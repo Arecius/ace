@@ -1,0 +1,45 @@
+import { assertEquals } from '@std/assert';
+import { parseArguments } from '@/cli/arguments.ts';
+
+Deno.test('workspace options retain repository branch argv and reject ambiguous repeats', () => {
+  const parsed = parseArguments([
+    'workspace',
+    'create',
+    'red',
+    '--services',
+    'web,db',
+    '--branch',
+    'backend:topic/name',
+    '--branch',
+    'frontend:ui',
+    '--offline',
+  ]);
+
+  assertEquals(parsed.success, true);
+
+  if (parsed.success) {
+    assertEquals(parsed.data.services, ['web', 'db']);
+    assertEquals(parsed.data.branches, { backend: 'topic/name', frontend: 'ui' });
+    assertEquals(parsed.data.offline, true);
+  }
+
+  assertEquals(
+    parseArguments([
+      'workspace',
+      'create',
+      'red',
+      '--branch',
+      'backend:a',
+      '--branch',
+      'backend:b',
+    ]),
+    { success: false, errors: ['arguments_invalid'] },
+  );
+
+  const literal = parseArguments(['plan', 'task', 'args', '--', '--unknown', '$(literal)']);
+  assertEquals(literal.success, true);
+
+  if (literal.success) {
+    assertEquals(literal.data.forwarded, ['--unknown', '$(literal)']);
+  }
+});
