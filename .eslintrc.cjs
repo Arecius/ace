@@ -1,0 +1,48 @@
+module.exports = {
+  root: true,
+  extends: ['airbnb-base', 'plugin:@typescript-eslint/recommended', 'plugin:prettier/recommended'],
+  parser: '@typescript-eslint/parser',
+  parserOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+  env: { es2022: true },
+  globals: {
+    Deno: 'readonly',
+    crypto: 'readonly',
+    AbortController: 'readonly',
+    AbortSignal: 'readonly',
+    TextEncoder: 'readonly',
+    TextDecoder: 'readonly',
+    ReadableStream: 'readonly',
+    URL: 'readonly',
+    setTimeout: 'readonly',
+    clearTimeout: 'readonly',
+  },
+  settings: {
+    'import/resolver': { typescript: { project: './tsconfig.eslint.json' } },
+    'import/core-modules': ['@std/assert', '@std/path', '@std/yaml', '@std/cli/parse-args', 'zod'],
+  },
+  rules: {
+    // Deno uses explicit TypeScript imports; shared conventions require named exports.
+    'import/extensions': ['error', 'ignorePackages', { ts: 'always' }],
+    'import/prefer-default-export': 'off',
+    'import/no-extraneous-dependencies': 'off',
+    // TypeScript checks bindings and declarations, including erased types.
+    'no-undef': 'off',
+    'no-unused-vars': 'off',
+    'no-use-before-define': 'off',
+    '@typescript-eslint/no-use-before-define': ['error', { functions: false, typedefs: false }],
+    // Ordered resource operations and stream iteration require native loops and await.
+    'no-await-in-loop': 'off',
+    'no-restricted-syntax': ['error', 'ForInStatement', 'LabeledStatement', 'WithStatement'],
+    curly: ['error', 'all'],
+    'max-statements-per-line': ['error', { max: 1 }],
+    'padding-line-between-statements': [
+      'error',
+      { blankLine: 'always', prev: '*', next: ['function', 'class', 'export'] },
+      { blankLine: 'always', prev: ['function', 'class', 'block-like'], next: '*' },
+      { blankLine: 'always', prev: '*', next: ['if', 'for', 'while', 'switch', 'try', 'return'] },
+      { blankLine: 'always', prev: 'multiline-const', next: '*' },
+      { blankLine: 'always', prev: '*', next: 'multiline-const' },
+      { blankLine: 'always', prev: 'multiline-expression', next: '*' },
+    ],
+  },
+};
