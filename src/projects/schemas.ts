@@ -1,0 +1,148 @@
+import { z } from 'zod';
+
+const text = z.string().refine((value) => !value.includes('\0'));
+const strings = z.array(text).default([]);
+const slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
+const relativePath = text.refine((value) => !value.startsWith('/'));
+
+const RepositorySchema = z.strictObject({
+  path: relativePath,
+  remote: text.optional(),
+  baseRef: text.optional(),
+  requires: strings,
+  environmentFiles: z
+    .array(
+      z.strictObject({
+        source: relativePath,
+        destination: relativePath,
+        workspaceSource: z.enum(['primary', 'example']).default('example'),
+      }),
+    )
+    .default([]),
+});
+
+export const TaskSchema = z.strictObject({
+  service: text,
+  repository: text.optional(),
+  mode: z.enum(['run', 'exec']).default('run'),
+  requires: strings,
+  dependsOn: strings,
+  argv: z.array(text).min(1),
+  targetedArgv: z.array(text).min(1).optional(),
+  forwardArgs: z.enum(['none', 'append']).default('none'),
+  environmentFiles: strings,
+  environment: z.record(text, text).default({}),
+  timeoutSeconds: z.number().int().positive().max(86400).default(600),
+  effect: z.enum([
+    'read-only',
+    'writes-source',
+    'writes-data',
+    'writes-test-data',
+    'idempotent-bootstrap',
+    'destructive',
+  ]),
+  affectedVolumes: z.array(text).optional(),
+});
+
+const ServiceSchema = z.strictObject({
+  repositories: strings,
+  buildOwner: text.optional(),
+  kind: z.enum(['daemon', 'oneshot']).default('daemon'),
+  gitAccess: z.boolean().default(false),
+});
+
+const PortSchema = z.strictObject({
+  service: text,
+  target: z.number().int().min(1).max(65535),
+  variable: z.string().regex(/^ACE_PORT_[A-Z0-9_]+$/),
+  protocol: z.enum(['tcp', 'udp']).default('tcp'),
+  preferred: z.number().int().min(1024).max(65535).optional(),
+  host: z.literal('127.0.0.1').default('127.0.0.1'),
+});
+
+const EndpointSchema = z.strictObject({
+  service: text,
+  port: text,
+  scheme: z.enum(['http', 'https']).default('http'),
+  path: text.refine((value) => value.startsWith('/')).default('/'),
+});
+
+const EnvironmentBindingSchema = z.strictObject({
+  service: text,
+  variable: text,
+  endpoint: text,
+});
+
+export const ManifestSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  project: z.strictObject({
+    id: slug,
+    description: text.optional(),
+  }),
+  compose: z.strictObject({
+    files: z.array(relativePath).min(1),
+    projectDirectory: relativePath.default('.'),
+    environmentFiles: strings,
+    profiles: strings,
+    definitionRepository: text.optional(),
+  }),
+  repositories: z.record(slug, RepositorySchema).default({}),
+  services: z.record(text, ServiceSchema).default({}),
+  defaults: z.strictObject({
+    services: z.array(text).min(1),
+    endpoint: text.optional(),
+  }),
+  workspaces: z
+    .strictObject({
+      mode: z.enum(['worktree', 'directory']).optional(),
+      root: relativePath.optional(),
+      branchPrefix: text.default('ace/'),
+    })
+    .default({ branchPrefix: 'ace/' }),
+  tasks: z.record(z.string().regex(/^[a-z][a-z0-9:-]{0,63}$/), TaskSchema).default({}),
+  startup: z.strictObject({ tasks: strings }).default({ tasks: [] }),
+  resources: z
+    .strictObject({
+      volumes: z
+        .record(
+          text,
+          z.strictObject({
+            scope: z.enum(['workspace', 'external']).default('workspace'),
+            persistent: z.boolean().default(true),
+            purpose: z.enum(['development', 'test', 'cache']).default('development'),
+          }),
+        )
+        .default({}),
+    })
+    .default({ volumes: {} }),
+  ports: z.record(text, PortSchema).default({}),
+  endpoints: z.record(text, EndpointSchema).default({}),
+  environmentBindings: z.array(EnvironmentBindingSchema).default([]),
+  routing: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+      defaultEndpoint: text.optional(),
+      routes: z
+        .record(
+          text,
+          z.strictObject({
+            service: text,
+            target: z.number().int().min(1).max(65535),
+            hostname: text.regex(/^(\*\.)?[a-zA-Z0-9.{}-]+$/),
+            path: text.default('/'),
+          }),
+        )
+        .default({}),
+    })
+    .optional(),
+});
+
+export type Manifest = z.infer<typeof ManifestSchema>;
+
+export type Project = {
+  manifest: Manifest;
+  manifestPath: string;
+  root: string;
+  hash: string;
+  unresolvedDefinitions?: string[];
+};

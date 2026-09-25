@@ -1,0 +1,37 @@
+schemaVersion: 1
+project:
+  id: deno-fixture
+compose:
+  files: [compose.yaml]
+repositories:
+  application:
+    path: .
+    baseRef: main
+services:
+  server:
+    repositories: [application]
+    buildOwner: server
+  worker:
+    repositories: [application]
+    buildOwner: server
+  test:
+    repositories: [application]
+    buildOwner: server
+    kind: oneshot
+defaults:
+  services: [server, worker]
+  endpoint: server
+ports:
+  server:
+    service: server
+    target: 8080
+    variable: ACE_PORT_SERVER
+    preferred: 18081
+endpoints:
+  server: { service: server, port: server, scheme: http, path: / }
+tasks:
+  test:
+    service: test
+    argv: [deno, test, "--allow-read=/app"]
+    forwardArgs: append
+    effect: read-only

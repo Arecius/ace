@@ -1,0 +1,16 @@
+services:
+  server:
+    build:
+      context: ./backend
+    working_dir: /app
+    volumes:
+      - ./backend:/app:ro
+    ports:
+      - "127.0.0.1:${ACE_PORT_SERVER}:8080"
+    command: [deno, run, "--allow-net=0.0.0.0:8080", server.ts]
+  web:
+    image: nginx:1.28-alpine
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    ports:
+      - "127.0.0.1:${ACE_PORT_WEB}:80"

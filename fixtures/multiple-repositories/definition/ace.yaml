@@ -1,0 +1,42 @@
+schemaVersion: 1
+project:
+  id: multi-fixture
+compose:
+  files: [compose.yaml]
+  projectDirectory: ..
+  definitionRepository: definition
+repositories:
+  backend:
+    path: backend
+    baseRef: main
+  frontend:
+    path: frontend
+    baseRef: main
+  definition:
+    path: definition
+    baseRef: main
+services:
+  server:
+    repositories: [backend]
+  web:
+    repositories: [frontend]
+defaults:
+  services: [server, web]
+ports:
+  server:
+    service: server
+    target: 8080
+    variable: ACE_PORT_SERVER
+    preferred: 18081
+  web:
+    service: web
+    target: 80
+    variable: ACE_PORT_WEB
+    preferred: 18080
+endpoints:
+  server:
+    service: server
+    port: server
+  web:
+    service: web
+    port: web

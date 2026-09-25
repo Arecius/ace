@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "strict": true },
+  "fmt": { "semiColons": false, "singleQuote": false }
+}
