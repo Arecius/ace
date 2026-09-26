@@ -11,7 +11,13 @@ const ArgumentsSchema = z.object({
   services: z.array(z.string()).default([]),
   branch: z.array(z.string()).default([]),
   profile: z.array(z.string()).default([]),
+  tail: z
+    .string()
+    .regex(/^\d{1,9}$/)
+    .optional(),
   offline: z.boolean(),
+  print: z.boolean(),
+  follow: z.boolean(),
   json: z.boolean(),
   quiet: z.boolean(),
   help: z.boolean(),
@@ -26,7 +32,10 @@ export type Arguments = {
   services: string[];
   branches: Record<string, string>;
   profiles: string[];
+  tail?: number;
   offline: boolean;
+  print: boolean;
+  follow: boolean;
   json: boolean;
   quiet: boolean;
   help: boolean;
@@ -36,9 +45,9 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
   let unknownOption = false;
 
   const parsed = parseArgs(args, {
-    string: ['project', 'workspace', 'root', 'services', 'branch', 'profile'],
+    string: ['project', 'workspace', 'root', 'services', 'branch', 'profile', 'tail'],
     collect: ['services', 'branch', 'profile'],
-    boolean: ['json', 'quiet', 'help', 'offline'],
+    boolean: ['json', 'quiet', 'help', 'offline', 'print', 'follow'],
     alias: { p: 'project', w: 'workspace', h: 'help' },
     '--': true,
     unknown: (argument) => {
@@ -65,7 +74,10 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     services,
     branch,
     profile,
+    tail,
     offline,
+    print,
+    follow,
     json,
     quiet,
     help,
@@ -94,7 +106,10 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     services: services.flatMap((value) => value.split(',')).filter(Boolean),
     branches,
     profiles: profile,
+    tail: tail === undefined ? undefined : Number(tail),
     offline,
+    print,
+    follow,
     json,
     quiet,
     help,

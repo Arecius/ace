@@ -11,6 +11,7 @@ import { createRegister } from '@/projects/operations/register.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
 import { resolveContext } from '@/projects/resolve.ts';
 import { createWorkspace } from './workspaces.ts';
+import { runOpen, runStack, stackOperations } from './stacks.ts';
 import { parseArguments, type Arguments } from './arguments.ts';
 import { exitCode, renderEnvelope, type Envelope } from './output.ts';
 
@@ -38,8 +39,12 @@ const help = [
   'ace plan setup [--project <installation>] [--offline] [--json]',
   'ace plan up [service ...] [--project <installation>] [-w <workspace>] [--json]',
   'ace plan task <task> [--project <installation>] [-w <workspace>] [--json] [-- args...]',
-  '',
-  'Lifecycle and task commands are under implementation.',
+  'ace stack up [service ...] [-w <workspace>] [--json]',
+  'ace stack stop [service ...] [-w <workspace>] [--json]',
+  'ace stack down [-w <workspace>] [--json]',
+  'ace stack status [-w <workspace>] [--json]',
+  'ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]',
+  'ace open [endpoint] --print [-w <workspace>] [--json]',
 ].join('\n');
 
 export async function runCli({
@@ -127,13 +132,13 @@ export async function runCli({
     }
   }
 
-  if (
-    input.command[0] === 'workspace' &&
-    input.command[1] === 'path' &&
-    envelope.result.success &&
-    !input.json
-  ) {
+  const printsPath = input.command[0] === 'workspace' && input.command[1] === 'path';
+  const printsURL = input.command[0] === 'open';
+
+  if (printsPath && envelope.result.success && !input.json) {
     stdout(`${envelope.result.data}\n`);
+  } else if (printsURL && envelope.result.success && !input.json) {
+    stdout(`${(envelope.result.data as { url: string }).url}\n`);
   } else {
     stdout(renderEnvelope(envelope, input.json));
   }
@@ -184,6 +189,8 @@ async function dispatch({
   const planningSetup = command === 'plan' && action === 'setup';
   const creating = command === 'workspace' && (action === 'create' || action === 'expand');
   const settingUp = command === 'setup';
+  const opening = command === 'open';
+  const readingLogs = command === 'stack' && action === 'logs';
 
   const creationOptions =
     input.root ||
@@ -196,7 +203,11 @@ async function dispatch({
     return complete(fail('arguments_invalid'));
   }
 
-  if ((input.forwarded.length && !planningTask) || (!action && !settingUp)) {
+  if ((input.forwarded.length && !planningTask) || (!action && !settingUp && !opening)) {
+    return complete(fail('arguments_invalid'));
+  }
+
+  if ((input.print && !opening) || ((input.follow || input.tail !== undefined) && !readingLogs)) {
     return complete(fail('arguments_invalid'));
   }
 
@@ -352,6 +363,20 @@ async function dispatch({
     });
 
     return complete(result);
+  }
+
+  if (command === 'stack' && Object.hasOwn(stackOperations, action)) {
+    operationName = stackOperations[action];
+
+    return complete(
+      await runStack({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
+    );
+  }
+
+  if (opening) {
+    operationName = 'Stacks.Open';
+
+    return complete(await runOpen({ input, project, workspace, state, trace: selectedTrace }));
   }
 
   return complete(fail('command_unavailable'));
