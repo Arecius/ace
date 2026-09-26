@@ -74,7 +74,10 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
     }
 
     if (!processSucceeded(result.data)) {
-      const missing = /no such (object|container|volume|network|image)/i.test(result.data.stderr);
+      const missing =
+        /no such (object|container|volume|network|image)|((?:object|container|volume|network|image) .+ not found)/i.test(
+          result.data.stderr,
+        );
 
       if (missing) {
         return succeed(null);
@@ -112,3 +115,163 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
 }
 
 export type Docker = ReturnType<typeof createDocker>;
+
+export type Readiness = { state: 'ready' | 'unverified' | 'exited'; exitCode: number | null };
+
+function classify(inspection: Inspection): {
+  running: boolean;
+  exitCode: number | null;
+  health: 'healthy' | 'unhealthy' | 'starting' | 'none';
+} {
+  const state = inspection.State;
+
+  return {
+    running: state?.Status === 'running',
+    exitCode: state?.ExitCode ?? null,
+    health: (state?.Health?.Status as 'healthy' | 'unhealthy' | 'starting' | undefined) ?? 'none',
+  };
+}
+
+function delay(ms: number, waitSignal: AbortSignal): Promise<void> {
+  if (ms <= 0 || waitSignal.aborted) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolvePromise) => {
+    let timer: ReturnType<typeof setTimeout>;
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolvePromise();
+    };
+
+    timer = setTimeout(() => {
+      waitSignal.removeEventListener('abort', onAbort);
+      resolvePromise();
+    }, ms);
+
+    waitSignal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Read-only, label-based inspection and bounded readiness waiting, built on
+ * top of {@link createDocker}'s `command`/`inspect` rather than duplicating
+ * subprocess plumbing.
+ */
+export function createDockerInspection({
+  docker,
+  signal,
+}: {
+  docker: Docker;
+  signal: AbortSignal;
+}) {
+  async function listByLabel(
+    kind: 'container' | 'volume' | 'network',
+    label: string,
+  ): Promise<OperationResult<Inspection[]>> {
+    const listArgv: Record<typeof kind, string[]> = {
+      container: ['ps', '--all', '--quiet', '--filter', `label=${label}`],
+      volume: ['volume', 'ls', '--quiet', '--filter', `label=${label}`],
+      network: ['network', 'ls', '--quiet', '--filter', `label=${label}`],
+    };
+
+    const listed = await docker.command(listArgv[kind]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    if (!processSucceeded(listed.data)) {
+      return fail('docker_inspect_failed');
+    }
+
+    const ids = listed.data.stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    const inspections: Inspection[] = [];
+
+    for (const id of ids) {
+      const inspected = await docker.inspect(kind, id);
+
+      if (!inspected.success) {
+        return inspected;
+      }
+
+      if (inspected.data) {
+        inspections.push(inspected.data);
+      }
+    }
+
+    return succeed(inspections);
+  }
+
+  async function waitForReady({
+    containerId,
+    expectation,
+    timeoutMs = 120000,
+    pollIntervalMs = 500,
+  }: {
+    containerId: string;
+    expectation: 'daemon' | 'oneshot';
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+  }): Promise<OperationResult<Readiness>> {
+    const deadline = performance.now() + timeoutMs;
+
+    // eslint-disable-next-line no-constant-condition -- bounded by the deadline check below
+    while (true) {
+      if (signal.aborted) {
+        return fail('operation_cancelled');
+      }
+
+      const inspected = await docker.inspect('container', containerId);
+
+      if (!inspected.success) {
+        return inspected;
+      }
+
+      if (inspected.data) {
+        const status = classify(inspected.data);
+
+        if (status.health === 'healthy') {
+          return succeed({ state: 'ready', exitCode: status.exitCode });
+        }
+
+        if (status.health === 'unhealthy') {
+          return fail('readiness_unhealthy');
+        }
+
+        if (status.health === 'none') {
+          if (expectation === 'oneshot' && !status.running) {
+            return status.exitCode === 0
+              ? succeed({ state: 'exited', exitCode: status.exitCode })
+              : fail('task_failed');
+          }
+
+          if (expectation === 'daemon' && status.running) {
+            return succeed({ state: 'unverified', exitCode: status.exitCode });
+          }
+        }
+      }
+
+      const remaining = deadline - performance.now();
+
+      if (remaining <= 0) {
+        return fail('readiness_timeout');
+      }
+
+      await delay(Math.min(pollIntervalMs, remaining), signal);
+
+      if (performance.now() >= deadline) {
+        return fail('readiness_timeout');
+      }
+    }
+  }
+
+  return { listByLabel, waitForReady };
+}
+
+export type DockerInspection = ReturnType<typeof createDockerInspection>;

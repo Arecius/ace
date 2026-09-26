@@ -552,7 +552,7 @@ export function createState(directory: string, options: StateOptions = {}) {
         mode: 0o700,
       });
 
-      const deadline = Date.now() + config.lockWaitMs;
+      const deadline = performance.now() + config.lockWaitMs;
       let queued = false;
 
       while (!(await tryCreate(path))) {
@@ -569,7 +569,7 @@ export function createState(directory: string, options: StateOptions = {}) {
         // Ownerless/malformed/legacy: check filesystem age for reclamation.
         const ownerlessStale = owner === null && (await isOwnerlessStale(path));
 
-        if (!stale && !ownerlessStale && Date.now() >= deadline) {
+        if (!stale && !ownerlessStale && performance.now() >= deadline) {
           return fail('operation_busy');
         }
 
