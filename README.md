@@ -264,8 +264,6 @@ This repository ships an Ace skill at `skills/ace/` that teaches AI coding agent
 ace skill install [--json]
 ```
 
-`scripts/install-skills.sh` does the same from a source checkout without a working `ace`.
-
 Each destination becomes a symlink to this checkout's `skills/ace` directory, so `git pull` updates the skill. Running it again is a no-op. If a destination already holds a regular file, a directory, or a symlink to somewhere else, `ace skill install` refuses to touch it, names it (`skill_install_conflict:<agent>:<path>`), installs the other destination and exits nonzero (3); there is no `--force`, remove the conflict yourself. The launcher grants write access to the two skill roots for this command only.
 
 To try it without touching your real home, point `HOME` and `CODEX_HOME` at temporary directories:
