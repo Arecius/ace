@@ -18,6 +18,7 @@ import { removeWorkspace } from './remove.ts';
 import { runRecover } from './recover.ts';
 import { runDoctor } from './doctor.ts';
 import { runRefresh } from './refresh.ts';
+import { runSkillInstall } from './skill.ts';
 import { parseArguments, type Arguments } from './arguments.ts';
 import { exitCode, renderEnvelope, type Envelope } from './output.ts';
 
@@ -61,6 +62,7 @@ const help = [
   'ace restart [service ...] [-w <workspace>] [--json]',
   'ace start [service ...] [-w <workspace>]',
   'ace up [-w <workspace>] [service ...] [--branch repo:branch] [--root path] [--json]',
+  'ace skill install [--json]',
 ].join('\n');
 
 export async function runCli({
@@ -214,6 +216,7 @@ async function dispatch({
   const upping = command === 'up';
   const restarting = command === 'restart';
   const starting = command === 'start';
+  const installingSkill = command === 'skill' && action === 'install';
 
   const creationOptions =
     input.root ||
@@ -229,7 +232,14 @@ async function dispatch({
   const forwarding = planningTask || runningTask || executing;
 
   const standalone =
-    settingUp || opening || recovering || diagnosing || upping || restarting || starting;
+    settingUp ||
+    opening ||
+    recovering ||
+    diagnosing ||
+    upping ||
+    restarting ||
+    starting ||
+    installingSkill;
 
   if ((input.forwarded.length && !forwarding) || (!action && !standalone && !listingActions)) {
     return complete(fail('arguments_invalid'));
@@ -256,6 +266,11 @@ async function dispatch({
     ((settingUp || diagnosing) && action !== undefined) ||
     (planningSetup && operands.length !== 0)
   ) {
+    return complete(fail('arguments_invalid'));
+  }
+
+  // The skill roots belong to the user, not to a project or workspace.
+  if (command === 'skill' && (!installingSkill || operands.length !== 0 || input.workspace)) {
     return complete(fail('arguments_invalid'));
   }
 
@@ -309,6 +324,20 @@ async function dispatch({
     workspaceName = null;
 
     return complete(result);
+  }
+
+  if (installingSkill) {
+    operationName = 'Skills.Install';
+
+    return complete(
+      await runSkillInstall({
+        home: Deno.env.get('HOME'),
+        codexHome: Deno.env.get('CODEX_HOME'),
+        runner,
+        signal,
+        output: trace.output,
+      }),
+    );
   }
 
   if (diagnosing) {

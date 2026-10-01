@@ -112,6 +112,13 @@ const messages: Record<string, string> = {
     'Volumes not owned by this workspace use its names; Ace left them untouched. Inspect them.',
   lock_foreign_host:
     'The lock is held by another host; Ace cannot prove it is dead. Use ace recover or ace doctor.',
+  skill_install_conflict:
+    'A file, directory or link that is not the Ace skill already exists there. Ace left it untouched; remove or rename it, then rerun ace skill install.',
+  skill_install_home_required: 'HOME is not set. Set HOME so Ace can find the skill roots.',
+  skill_install_root_invalid: 'HOME and CODEX_HOME must be absolute paths.',
+  skill_install_source_missing:
+    'The Ace skill (skills/ace/SKILL.md) is missing from this checkout.',
+  skill_install_link_failed: 'Ace could not create the skill link. See the stderr below.',
   workspace_root_invalid:
     'The workspace root path is outside the allowed state or source directories.',
 };

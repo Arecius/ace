@@ -253,6 +253,29 @@ When developing Ace itself (not using it), you run commands through the source-c
 
 The launcher validates `src/cli.ts` exists next to `bin/`, resolves Deno on PATH, and runs with the same scoped permissions as a distribution install.
 
+### Developer agents (Claude Code / Codex)
+
+This repository ships an Ace skill at `skills/ace/` that teaches AI coding agents how to work with Ace-managed repositories. Claude Code and Codex discover it from their skill roots, so the installer links the skill directory into both:
+
+- **Claude Code:** `${HOME}/.claude/skills/ace`
+- **Codex:** `${CODEX_HOME:-$HOME/.codex}/skills/ace`
+
+```sh
+ace skill install [--json]
+```
+
+`scripts/install-skills.sh` does the same from a source checkout without a working `ace`.
+
+Each destination becomes a symlink to this checkout's `skills/ace` directory, so `git pull` updates the skill. Running it again is a no-op. If a destination already holds a regular file, a directory, or a symlink to somewhere else, `ace skill install` refuses to touch it, names it (`skill_install_conflict:<agent>:<path>`), installs the other destination and exits nonzero (3); there is no `--force`, remove the conflict yourself. The launcher grants write access to the two skill roots for this command only.
+
+To try it without touching your real home, point `HOME` and `CODEX_HOME` at temporary directories:
+
+```sh
+tmp="$(mktemp -d)"
+HOME="$tmp/home" CODEX_HOME="$tmp/codex" ace skill install
+ls -l "$tmp/home/.claude/skills/ace" "$tmp/codex/skills/ace"
+```
+
 ## What is not in scope (first release)
 
 - Production deployment, cluster scheduling, or autoscaling.

@@ -97,6 +97,16 @@ if [ -n "${ACE_WRITE_ROOTS:-}" ]; then
   IFS="$_ifs"
 fi
 
+# The skill roots `ace skill install` links into: granted for that command only.
+_skill=""
+if [ "${1:-}" = skill ] && [ "${2:-}" = install ] && [ -n "${HOME:-}" ]; then
+  _codex="${CODEX_HOME:-$HOME/.codex}"
+  check_path "skill root" "$HOME/.claude/skills"
+  check_path "skill root" "$_codex/skills"
+  _skill="$HOME/.claude/skills,$_codex/skills"
+  _write="$_write,$_skill"
+fi
+
 if [ -n "${ACE_READ_ROOTS:-}" ]; then
   _read="$_root,$_write"
   _ifs="$IFS"
