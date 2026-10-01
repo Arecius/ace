@@ -43,3 +43,17 @@ Deno.test('workspace options retain repository branch argv and reject ambiguous 
     assertEquals(literal.data.forwarded, ['--unknown', '$(literal)']);
   }
 });
+
+Deno.test('the removed project selectors are unknown options', () => {
+  for (const args of [
+    ['stack', 'up', '--project', 'some-id'],
+    ['stack', 'up', '--project=some-id'],
+    ['stack', 'up', '-p', 'some-id'],
+  ]) {
+    assertEquals(
+      parseArguments(args),
+      { success: false, errors: ['arguments_invalid'] },
+      args.join(' '),
+    );
+  }
+});

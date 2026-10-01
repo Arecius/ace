@@ -10,7 +10,7 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { loadProject } from '@/projects/load.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createLogs } from '@/stacks/operations/logs.ts';
-import { createOpen } from '@/stacks/operations/open.ts';
+import { createOpen, resolveOpener } from '@/stacks/operations/open.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
 import { createUp } from '@/stacks/operations/up.ts';
@@ -49,11 +49,11 @@ endpoints:
 
 const composeYaml = `services:
   web:
-    image: nginx:1.28-alpine
+    image: nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
     ports:
       - "127.0.0.1:\${ACE_PORT_WEB}:80"
   store:
-    image: busybox:1.37
+    image: busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
     volumes:
       - records:/data
 volumes:
@@ -197,11 +197,11 @@ function composeModel(composeProject: string) {
   return {
     services: {
       web: {
-        image: 'nginx:1.28-alpine',
+        image: 'nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236',
         ports: [{ target: 80, published: String(port), host_ip: '127.0.0.1', protocol: 'tcp' }],
       },
       store: {
-        image: 'busybox:1.37',
+        image: 'busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e',
         volumes: [{ type: 'volume', source: 'records', target: '/data' }],
       },
     },
@@ -1128,8 +1128,8 @@ async function cli(fx: Fixture, args: string[], state: World = world(fx)) {
   };
 
   const code = await runCli({
-    args: [...args, '--project', fx.installation.id, '--workspace', 'feature'],
-    cwd: fx.root,
+    args,
+    cwd: fx.workspace.root,
     environment: {},
     stateDirectory: fx.stateDirectory,
     stdout: (text) => {
@@ -1169,13 +1169,27 @@ Deno.test('ace open --print --json uses the envelope', async () => {
   });
 });
 
-Deno.test('ace open without --print is unavailable', async () => {
+Deno.test('ace open without --print launches the platform opener with the URL', async () => {
   const fx = await fixture('cli-open-browser');
+  const opener = resolveOpener();
+  const state = world(fx);
 
-  const { code, stdout } = await cli(fx, ['open', 'web', '--json']);
+  assert(opener, 'the test host must be macOS or Linux');
+  state.onRequest = (request) => (request.executable === opener.executable ? outcome() : null);
 
-  assertEquals(code, 3);
-  assertEquals(JSON.parse(stdout).result, { success: false, errors: ['command_unavailable'] });
+  const { code, stdout, requests } = await cli(fx, ['open', 'web', '--json'], state);
+
+  assertEquals(code, 0);
+  assertEquals(JSON.parse(stdout).result, {
+    success: true,
+    errors: [],
+    data: { endpoint: 'web', url: `http://127.0.0.1:${port}/` },
+  });
+
+  assertEquals(
+    requests.map(({ executable, argv, env }) => ({ executable, argv, env })),
+    [{ ...opener, argv: [`http://127.0.0.1:${port}/`] }],
+  );
 });
 
 Deno.test('ace stack down --json runs Stacks.Down through the envelope', async () => {

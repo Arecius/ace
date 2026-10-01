@@ -66,14 +66,9 @@ Deno.test('registration and resolution compose without implicit mutations', asyn
       assertEquals(resolved.data.workspace, null);
     }
 
-    const unknown = await resolveContext({
-      state,
-      cwd: primary,
-      projectSelection: 'missing-project',
-      environment: { ACE_PROJECT: registered.data.installationId },
-    });
+    const neutral = await resolveContext({ state, cwd: root, environment: {} });
 
-    assertEquals(unknown, { success: false, errors: ['project_not_found'] });
+    assertEquals(neutral, { success: false, errors: ['project_required'] });
 
     const missingWorkspace = await resolveContext({
       state,

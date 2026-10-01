@@ -1,0 +1,74 @@
+schemaVersion: 1
+project:
+  id: drizzle-fixture
+compose:
+  files: [compose.yaml]
+repositories:
+  application:
+    path: .
+    baseRef: main
+services:
+  app:
+    repositories: [application]
+    buildOwner: app
+  test:
+    repositories: [application]
+    buildOwner: app
+    kind: oneshot
+  migrator:
+    repositories: [application]
+    buildOwner: migrator
+  db: {}
+  test-db: {}
+defaults:
+  services: [app]
+  endpoint: app
+startup:
+  tasks: [migrate]
+resources:
+  volumes:
+    database: { scope: workspace, persistent: true, purpose: development }
+    test-database: { scope: workspace, persistent: true, purpose: test }
+ports:
+  app:
+    service: app
+    target: 8080
+    variable: ACE_PORT_APP
+    preferred: 18082
+endpoints:
+  app: { service: app, port: app, scheme: http, path: / }
+tasks:
+  migrate:
+    service: app
+    mode: run
+    requires: [db]
+    argv: [deno, task, migrate]
+    timeoutSeconds: 180
+    effect: idempotent-bootstrap
+    affectedVolumes: [database]
+  seed:
+    service: app
+    mode: run
+    requires: [db]
+    dependsOn: [migrate]
+    argv: [deno, task, seed]
+    timeoutSeconds: 180
+    effect: writes-data
+    affectedVolumes: [database]
+  test:
+    service: test
+    mode: run
+    requires: [test-db]
+    argv: [deno, task, test]
+    forwardArgs: append
+    timeoutSeconds: 600
+    effect: writes-test-data
+    affectedVolumes: [test-database]
+  db:generate:
+    service: migrator
+    mode: run
+    requires: [db]
+    argv: [drizzle-kit, generate]
+    timeoutSeconds: 120
+    effect: writes-source
+    affectedVolumes: [database]

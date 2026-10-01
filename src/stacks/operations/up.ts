@@ -14,7 +14,8 @@ import {
   type PlannedResource,
   verifyInputHash,
 } from '@/stacks/ownership.ts';
-import { type ComposeModel, plan, type Plan } from '@/stacks/plan.ts';
+import { type ComposeModel, type Plan, plan } from '@/stacks/plan.ts';
+import { createRun } from '@/tasks/operations/run.ts';
 import { workspaceCreationLockKey } from '@/workspaces/operations/create.ts';
 import type { Workspace } from '@/workspaces/schemas.ts';
 
@@ -35,6 +36,12 @@ export type ServiceReadiness = {
 export type UpOutput = Omit<Plan, 'repositories'> & {
   services: ServiceReadiness[];
   readinessUnverified: boolean;
+};
+
+type Preflight = {
+  workspace: Workspace;
+  prepared: ComposeInvocation;
+  planned: Omit<Plan, 'repositories'>;
 };
 
 type Journal = (step: string, target: string, outcome: string, errors?: string[]) => Promise<void>;
@@ -114,6 +121,7 @@ export function createUp({
   compose,
   docker,
   inspection,
+  cleanupDocker = docker,
   trace,
   signal,
 }: {
@@ -121,11 +129,14 @@ export function createUp({
   compose: Compose;
   docker: Docker;
   inspection: DockerInspection;
+  // Removes startup task containers; built on a signal the caller never aborts.
+  cleanupDocker?: Docker;
   trace: Trace;
   signal: AbortSignal;
 }) {
   const operationId = trace.invocationId;
   const { report } = trace;
+  const Run = createRun({ state, compose, inspection, cleanupDocker, trace, signal });
 
   const journal: Journal = (step, target, outcome, errors = []) =>
     state.journal(operationId, step, target, outcome, journalErrors(errors));
@@ -300,13 +311,39 @@ export function createUp({
     return succeed(services);
   }
 
-  async function apply({
+  // While the build/start steps run, the workspace points at this operation's journal so a
+  // crashed `ace up` leaves recovery a way to find it. Clearing it never takes the caller's
+  // signal: once set, the pointer must be released; the registry lock deadline still bounds it.
+  function recordOperation(workspaceId: string, active: boolean) {
+    return state.update(
+      operationId,
+      (registry) => {
+        const current = registry.workspaces[workspaceId];
+
+        if (!current) {
+          return fail('workspace_not_found');
+        }
+
+        const workspace = active
+          ? { ...current, activeOperationId: operationId }
+          : { ...current, activeOperationId: null, lastOperationId: operationId };
+
+        Object.assign(registry, {
+          workspaces: { ...registry.workspaces, [workspaceId]: workspace },
+        });
+
+        return succeed(undefined);
+      },
+      active ? signal : undefined,
+    );
+  }
+
+  // Everything up checks before it creates or starts anything.
+  async function preflight({
     project,
     workspace: selected,
     services,
-    timeoutMs = 120000,
-    pollIntervalMs = 500,
-  }: UpInput & { workspace: Workspace }): Promise<OperationResult<UpOutput>> {
+  }: UpInput & { workspace: Workspace }): Promise<OperationResult<Preflight>> {
     const verified = await verifyDefinition(project);
 
     if (!verified.success) {
@@ -357,25 +394,56 @@ export function createUp({
       return foreign;
     }
 
+    return succeed({ workspace, prepared: prepared.data, planned: { roots, runtime, builds } });
+  }
+
+  async function apply(
+    input: UpInput & { workspace: Workspace },
+  ): Promise<OperationResult<UpOutput>> {
+    const checked = await preflight(input);
+
+    if (!checked.success) {
+      return checked;
+    }
+
+    const { workspace } = checked.data;
+    const pointed = await recordOperation(workspace.id, true);
+
+    if (!pointed.success) {
+      return pointed;
+    }
+
+    let result: OperationResult<UpOutput> | undefined;
+
+    try {
+      result = await start(input, checked.data);
+    } finally {
+      const cleared = await recordOperation(workspace.id, false);
+
+      if (result && !cleared.success) {
+        result = cleared;
+      }
+    }
+
+    return result;
+  }
+
+  async function start(
+    { project, timeoutMs = 120000, pollIntervalMs = 500 }: UpInput,
+    { workspace, prepared, planned }: Preflight,
+  ): Promise<OperationResult<UpOutput>> {
+    const { model } = prepared;
+    const { roots, runtime, builds } = planned;
+
     if (builds.length) {
-      const built = await runCompose(
-        prepared.data,
-        'build',
-        ['build', ...builds],
-        builds.join(','),
-      );
+      const built = await runCompose(prepared, 'build', ['build', ...builds], builds.join(','));
 
       if (!built.success) {
         return built;
       }
     }
 
-    const started = await runCompose(
-      prepared.data,
-      'start',
-      ['up', '-d', ...roots],
-      roots.join(','),
-    );
+    const started = await runCompose(prepared, 'start', ['up', '-d', ...roots], roots.join(','));
 
     if (!started.success) {
       return started;
@@ -409,6 +477,37 @@ export function createUp({
 
     const workspace = input.workspace as Workspace;
     const lockKey = await workspaceCreationLockKey(workspace.installationId, workspace.name);
+    const startup = input.project.manifest.startup.tasks;
+
+    // design.md §8.5: declared idempotent-bootstrap tasks run on every up, after their
+    // prerequisites and before the selected services start. Each task takes the workspace lock
+    // itself, so the checks that must precede any Docker change run under the lock first and
+    // run again once the lock is retaken to start the stack.
+    if (startup.length) {
+      const checked = await state.lock(
+        lockKey,
+        operationId,
+        () => preflight({ ...input, workspace }),
+        signal,
+      );
+
+      if (!checked.success) {
+        return checked;
+      }
+
+      const completed: string[] = [];
+      report.startupTasks = completed;
+
+      for (const task of startup) {
+        const ran = await Run.execute({ project: input.project, workspace, task, forwarded: [] });
+
+        if (!ran.success) {
+          return ran;
+        }
+
+        completed.push(task);
+      }
+    }
 
     return state.lock(lockKey, operationId, () => apply({ ...input, workspace }), signal);
   });

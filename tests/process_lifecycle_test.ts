@@ -36,3 +36,36 @@ Deno.test('source subprocess timeout and pre-cancellation cannot report success'
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test('a subprocess without a deadline runs until its AbortSignal cancels it', async () => {
+  await Deno.mkdir('/private/tmp/ace-tests', { recursive: true });
+
+  const root = await Deno.makeTempDir({ dir: '/private/tmp/ace-tests' });
+  const controller = new AbortController();
+  const started = Date.now();
+
+  try {
+    // Abort well after the 100 ms deadline the timeout test uses; with no deadline only this ends it.
+    const aborting = setTimeout(() => controller.abort(), 400);
+
+    const outcome = await createProcessRunner().run({
+      executable: Deno.execPath(),
+      argv: ['eval', '--no-config', 'setInterval(() => {}, 1000);'],
+      cwd: root,
+      env: { HOME: root, PATH: dirname(Deno.execPath()) },
+      stdin: 'closed',
+      output: 'capture',
+      timeoutMs: null,
+      signal: controller.signal,
+    });
+
+    clearTimeout(aborting);
+    assert(outcome.success);
+    assertEquals(outcome.data.timedOut, false);
+    assertEquals(outcome.data.cancelled, true);
+    assertEquals(outcome.data.exitCode, null);
+    assert(Date.now() - started >= 400, 'the child must run until the abort');
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

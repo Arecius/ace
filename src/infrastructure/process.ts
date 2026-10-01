@@ -7,7 +7,8 @@ export type ProcessRequest = {
   env: Record<string, string>;
   stdin: 'closed' | 'inherit' | Uint8Array;
   output: 'capture' | 'stream' | 'inherit';
-  timeoutMs: number;
+  // null means no deadline: the child runs until it exits or the signal cancels it.
+  timeoutMs: number | null;
   signal: AbortSignal;
 };
 
@@ -87,10 +88,13 @@ export function createProcessRunner({
 
         signal.addEventListener('abort', abort, { once: true });
 
-        const timer = setTimeout(() => {
-          timedOut = true;
-          terminate();
-        }, timeoutMs);
+        const timer =
+          timeoutMs === null
+            ? undefined
+            : setTimeout(() => {
+                timedOut = true;
+                terminate();
+              }, timeoutMs);
 
         const read = async (readable: ReadableStream<Uint8Array>): Promise<string> => {
           let tail = new Uint8Array();

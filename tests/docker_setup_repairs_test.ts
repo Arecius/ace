@@ -132,12 +132,12 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
     await Deno.writeTextFile(join(project, 'second.example'), 'SECOND=example\n');
 
     const harness = createHarness({ root, project, respond: () => outcome() });
-    const installationId = await register(harness);
+    await register(harness);
     const controller = new AbortController();
 
     const exit = await runCli({
       ...harness.options,
-      args: ['setup', '--project', installationId, '--json'],
+      args: ['setup', '--json'],
       signal: controller.signal,
       stderr: (output: string) => {
         if (JSON.parse(output).event === 'planned') {
@@ -399,11 +399,11 @@ Deno.test(
 
       for (const [identifier, flags] of Object.entries(interrupted)) {
         const harness = createHarness({ root, project, respond: () => outcome(flags) });
-        const installationId = await register(harness);
+        await register(harness);
 
         const exit = await runCli({
           ...harness.options,
-          args: ['plan', 'up', '--project', installationId, '--json'],
+          args: ['plan', 'up', '--json'],
         });
 
         const envelope = JSON.parse(harness.stdout.pop()!);
@@ -434,7 +434,8 @@ Deno.test(
 
       for (const [identifier, flags] of Object.entries(interrupted)) {
         const harness = createHarness({ root, project, respond: () => outcome(flags) });
-        const installationId = await register(harness);
+
+        await register(harness);
 
         const exit = await runCli({
           ...harness.options,
@@ -442,8 +443,6 @@ Deno.test(
             'workspace',
             'create',
             identifier.replace('operation_', ''),
-            '--project',
-            installationId,
             '--root',
             join(root, identifier),
             '--json',
@@ -513,11 +512,11 @@ Deno.test(
         respond: () => outcome({ exitCode: 17, stderr: composeDiagnostic }),
       });
 
-      const installationId = await register(harness);
+      await register(harness);
 
       const exit = await runCli({
         ...harness.options,
-        args: ['plan', 'up', '--project', installationId, '--json'],
+        args: ['plan', 'up', '--json'],
       });
 
       const output = harness.stdout.pop()!;
@@ -542,7 +541,7 @@ Deno.test(
 
       const quietExit = await runCli({
         ...harness.options,
-        args: ['plan', 'up', '--project', installationId, '--json', '--quiet'],
+        args: ['plan', 'up', '--json', '--quiet'],
       });
 
       const quiet = JSON.parse(harness.stdout.pop()!);

@@ -1,13 +1,15 @@
-import { fail, type OperationResult } from '@/core/operation.ts';
+import { fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import type { State } from '@/infrastructure/state.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import type { Project } from '@/projects/schemas.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createLogs } from '@/stacks/operations/logs.ts';
-import { createOpen } from '@/stacks/operations/open.ts';
+import { createOpen, resolveOpener } from '@/stacks/operations/open.ts';
+import { createRestart } from '@/stacks/operations/restart.ts';
+import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
 import { createUp } from '@/stacks/operations/up.ts';
@@ -49,7 +51,10 @@ export function runStack({
   const inspection = createDockerInspection({ docker, signal });
 
   if (action === 'up') {
-    return createUp({ state, compose, docker, inspection, trace, signal }).execute({
+    // Startup task cleanup must still run after the caller's signal aborts the task.
+    const cleanupDocker = createDocker({ runner, signal: new AbortController().signal });
+
+    return createUp({ state, compose, docker, inspection, cleanupDocker, trace, signal }).execute({
       project,
       workspace,
       services: operands,
@@ -88,23 +93,104 @@ export function runStack({
   return Promise.resolve(fail('arguments_invalid'));
 }
 
-export function runOpen({
+export async function runOpen({
   input,
   project,
   workspace,
   state,
   trace,
-}: Omit<StackCommand, 'runner' | 'signal'>): Promise<OperationResult<unknown>> {
+  runner,
+  signal,
+}: StackCommand): Promise<OperationResult<unknown>> {
   const [, endpoint, ...extra] = input.command;
 
   if (extra.length) {
-    return Promise.resolve(fail('arguments_invalid'));
+    return fail('arguments_invalid');
   }
 
-  // Only --print is implemented; launching a browser is an optional later module.
-  if (!input.print) {
-    return Promise.resolve(fail('command_unavailable'));
+  const resolved = await createOpen({ state, trace }).execute({
+    project,
+    workspace,
+    endpoint: endpoint ?? null,
+  });
+
+  // --print only reports the URL; it never launches a browser.
+  if (!resolved.success || input.print) {
+    return resolved;
   }
 
-  return createOpen({ state, trace }).execute({ project, workspace, endpoint: endpoint ?? null });
+  const opener = resolveOpener();
+
+  if (!opener) {
+    return fail('unsupported_platform');
+  }
+
+  // The URL is the opener's only argument; no shell is involved.
+  const opened = await runner.run({
+    executable: opener.executable,
+    argv: [resolved.data.url],
+    cwd: project.root,
+    env: opener.env,
+    stdin: 'closed',
+    output: 'capture',
+    timeoutMs: 10000,
+    signal,
+  });
+
+  // A spawn failure keeps the runner's own error (process_unavailable, permission_required).
+  if (!opened.success) {
+    return opened;
+  }
+
+  const { cancelled, timedOut, stderr, exitCode } = opened.data;
+
+  if (cancelled) {
+    return fail('operation_cancelled');
+  }
+
+  if (timedOut) {
+    return fail('operation_timeout');
+  }
+
+  if (!processSucceeded(opened.data)) {
+    return failWithDetails('opener_failed', { stderr, exitCode });
+  }
+
+  return resolved;
+}
+
+export function runRestart({
+  input,
+  project,
+  workspace,
+  state,
+  trace,
+  runner,
+  signal,
+}: StackCommand): Promise<OperationResult<unknown>> {
+  const compose = createCompose({ runner, signal, stateDirectory: state.directory, trace });
+
+  return createRestart({ state, compose, trace, signal }).execute({
+    project,
+    workspace,
+    services: [...input.command.slice(1), ...input.services],
+  });
+}
+
+export function runStart({
+  input,
+  project,
+  workspace,
+  state,
+  trace,
+  runner,
+  signal,
+}: StackCommand): Promise<OperationResult<unknown>> {
+  const compose = createCompose({ runner, signal, stateDirectory: state.directory, trace });
+
+  return createStackStart({ state, compose, trace, signal }).execute({
+    project,
+    workspace,
+    services: [...input.command.slice(1), ...input.services],
+  });
 }

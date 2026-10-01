@@ -25,6 +25,7 @@ export const TaskSchema = z.strictObject({
   service: text,
   repository: text.optional(),
   mode: z.enum(['run', 'exec']).default('run'),
+  interactive: z.boolean().default(false),
   requires: strings,
   dependsOn: strings,
   argv: z.array(text).min(1),

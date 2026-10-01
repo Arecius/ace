@@ -7,15 +7,11 @@ import { loadProject } from '@/projects/load.ts';
 import type { Project } from '@/projects/schemas.ts';
 import type { Installation, Registry, Workspace } from '@/workspaces/schemas.ts';
 
-type SelectionEnvironment = {
-  ACE_PROJECT?: string;
-  ACE_WORKSPACE?: string;
-};
+type SelectionEnvironment = Record<string, never>;
 
 type ResolveContextInput = {
   state: State;
   cwd: string;
-  projectSelection?: string;
   workspaceSelection?: string;
   environment?: SelectionEnvironment;
 };
@@ -34,57 +30,12 @@ const MarkerSchema = z.strictObject({
 
 type Marker = z.infer<typeof MarkerSchema>;
 
-function uniqueInstallations(installations: Installation[]): Installation[] {
-  return [
-    ...new Map(installations.map((installation) => [installation.id, installation])).values(),
-  ];
-}
-
 function chooseDeepest<T extends { root: string }>(entries: T[], cwd: string): T | null {
   const matching = entries.filter((entry) => contains(entry.root, cwd));
   const longest = Math.max(...matching.map((entry) => entry.root.length), 0);
   const deepest = matching.filter((entry) => entry.root.length === longest);
 
   return deepest.length === 1 ? deepest[0] : null;
-}
-
-async function selectionPath(selection: string, cwd: string): Promise<string> {
-  return canonical(resolve(cwd, selection));
-}
-
-async function selectExplicitInstallation({
-  installations,
-  selection,
-  cwd,
-}: {
-  installations: Installation[];
-  selection: string;
-  cwd: string;
-}): Promise<OperationResult<Installation>> {
-  const path = await selectionPath(selection, cwd);
-
-  const matching = uniqueInstallations(
-    installations.filter(
-      (installation) =>
-        installation.id === selection ||
-        installation.projectId === selection ||
-        installation.primaryManifest === path,
-    ),
-  );
-
-  if (matching.length > 1) {
-    return fail('project_ambiguous');
-  }
-
-  if (matching.length === 1) {
-    return succeed(matching[0]);
-  }
-
-  if (path.endsWith('ace.yaml')) {
-    return fail('project_not_registered');
-  }
-
-  return fail('project_not_found');
 }
 
 async function readMarker(path: string): Promise<Marker | null> {
@@ -226,35 +177,18 @@ async function selectDiscoveredInstallation({
     return installation ? succeed(installation) : fail('project_not_registered');
   }
 
-  const installation = chooseDeepest(
-    Object.values(registry.installations).map((entry) => ({ ...entry, root: entry.primaryRoot })),
-    cwd,
-  );
-
-  if (!installation) {
-    return fail('project_required');
-  }
-
-  return succeed(registry.installations[installation.id]);
+  // No marker, no registered workspace containing cwd, and no manifest found.
+  // Without a current-project context, refuse rather than falling back to the first installation.
+  return fail('project_required');
 }
 
 async function selectInstallation({
   registry,
   cwd,
-  selection,
 }: {
   registry: Registry;
   cwd: string;
-  selection?: string;
 }): Promise<OperationResult<Installation>> {
-  if (selection) {
-    return selectExplicitInstallation({
-      installations: Object.values(registry.installations),
-      selection,
-      cwd,
-    });
-  }
-
   return selectDiscoveredInstallation({ registry, cwd });
 }
 
@@ -294,7 +228,7 @@ function selectWorkspace({
   return succeed(workspaces.find((entry) => entry.name === 'default') ?? null);
 }
 
-function manifestPathForWorkspace({
+export function manifestPathForWorkspace({
   installation,
   workspace,
 }: {
@@ -319,9 +253,7 @@ function boundaryFailure(error: unknown): OperationResult<ResolvedContext> {
 export async function resolveContext({
   state,
   cwd,
-  projectSelection,
   workspaceSelection,
-  environment = {},
 }: ResolveContextInput): Promise<OperationResult<ResolvedContext>> {
   try {
     const loaded = await state.read();
@@ -335,7 +267,6 @@ export async function resolveContext({
     const installationResult = await selectInstallation({
       registry: loaded.data,
       cwd: canonicalCwd,
-      selection: projectSelection ?? environment.ACE_PROJECT,
     });
 
     if (!installationResult.success) {
@@ -346,7 +277,7 @@ export async function resolveContext({
       registry: loaded.data,
       installation: installationResult.data,
       cwd: canonicalCwd,
-      selection: workspaceSelection ?? environment.ACE_WORKSPACE,
+      selection: workspaceSelection,
     });
 
     if (!workspace.success) {

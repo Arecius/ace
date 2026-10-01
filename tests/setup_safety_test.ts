@@ -168,14 +168,14 @@ Deno.test('setup rejects a repository path escaping through a symlinked parent',
     });
 
     const { options, outputs, requests } = createHarness({ root, project });
-    const installationId = await register({ options, outputs });
+    await register({ options, outputs });
 
     await Deno.mkdir(outside);
     await symlink(outside, join(project, 'link'));
 
     const planExit = await runCli({
       ...options,
-      args: ['plan', 'setup', '--project', installationId, '--json'],
+      args: ['plan', 'setup', '--json'],
     });
 
     const plan = JSON.parse(outputs.pop()!);
@@ -188,7 +188,7 @@ Deno.test('setup rejects a repository path escaping through a symlinked parent',
 
     const setupExit = await runCli({
       ...options,
-      args: ['setup', '--project', installationId, '--json'],
+      args: ['setup', '--json'],
     });
 
     const setup = JSON.parse(outputs.pop()!);
@@ -231,11 +231,11 @@ Deno.test('setup rejects an environment source symlink escaping the repository',
     });
 
     const { options, outputs } = createHarness({ root, project });
-    const installationId = await register({ options, outputs });
+    await register({ options, outputs });
 
     const exit = await runCli({
       ...options,
-      args: ['setup', '--project', installationId, '--json'],
+      args: ['setup', '--json'],
     });
 
     const envelope = JSON.parse(outputs.pop()!);
@@ -280,11 +280,11 @@ Deno.test('setup rejects an environment destination parent escaping the reposito
     });
 
     const { options, outputs } = createHarness({ root, project });
-    const installationId = await register({ options, outputs });
+    await register({ options, outputs });
 
     const exit = await runCli({
       ...options,
-      args: ['setup', '--project', installationId, '--json'],
+      args: ['setup', '--json'],
     });
 
     const envelope = JSON.parse(outputs.pop()!);
@@ -321,11 +321,11 @@ Deno.test('failed setup exposes and journals the exact completed inventory', asy
     });
 
     const { options, outputs } = createHarness({ root, project });
-    const installationId = await register({ options, outputs });
+    await register({ options, outputs });
 
     const exit = await runCli({
       ...options,
-      args: ['setup', '--project', installationId, '--json'],
+      args: ['setup', '--json'],
     });
 
     const envelope = JSON.parse(outputs.pop()!);
@@ -375,7 +375,7 @@ Deno.test(
       await writeProject({ project, repositories: [] });
 
       const { options, outputs, requests } = createHarness({ root, project });
-      const installationId = await register({ options, outputs });
+      await register({ options, outputs });
       const beforeManifest = await Deno.readFile(join(project, 'ace.yaml'));
       const beforeCompose = await Deno.readFile(join(project, 'compose.yaml'));
       const beforeEntries = [...Deno.readDirSync(project)].map((entry) => entry.name).sort();
@@ -387,7 +387,7 @@ Deno.test(
       ]) {
         const exit = await runCli({
           ...options,
-          args: [...args, '--project', installationId, '--json'],
+          args: [...args, '--json'],
         });
 
         const envelope = JSON.parse(outputs.pop()!);
@@ -428,7 +428,7 @@ Deno.test('setup preserves a pre-existing environment file byte-identical', asyn
     });
 
     const { options, outputs } = createHarness({ root, project });
-    const installationId = await register({ options, outputs });
+    await register({ options, outputs });
     await git(project, ['clone', '--', remote, join(project, 'backend')]);
 
     const existing = new Uint8Array([0, 255, 10, 65, 61, 49, 10]);
@@ -436,7 +436,7 @@ Deno.test('setup preserves a pre-existing environment file byte-identical', asyn
 
     const exit = await runCli({
       ...options,
-      args: ['setup', '--project', installationId, '--json'],
+      args: ['setup', '--json'],
     });
 
     const envelope = JSON.parse(outputs.pop()!);

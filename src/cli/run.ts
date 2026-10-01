@@ -11,14 +11,20 @@ import { createRegister } from '@/projects/operations/register.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
 import { resolveContext } from '@/projects/resolve.ts';
 import { createWorkspace } from './workspaces.ts';
-import { runOpen, runStack, stackOperations } from './stacks.ts';
+import { runOpen, runStack, stackOperations, runRestart, runStart } from './stacks.ts';
+import { runUp } from './up.ts';
+import { runExec, runTask } from './tasks.ts';
+import { removeWorkspace } from './remove.ts';
+import { runRecover } from './recover.ts';
+import { runDoctor } from './doctor.ts';
+import { runRefresh } from './refresh.ts';
 import { parseArguments, type Arguments } from './arguments.ts';
 import { exitCode, renderEnvelope, type Envelope } from './output.ts';
 
 type RunOptions = {
   args: string[];
   cwd: string;
-  environment: { ACE_PROJECT?: string; ACE_WORKSPACE?: string };
+  environment: Record<string, never>;
   stateDirectory: string;
   stdout: (output: string) => void;
   stderr: (output: string) => void;
@@ -31,26 +37,35 @@ const help = [
   '',
   'ace project register <manifest> [--json]',
   'ace project list [--json]',
-  'ace setup [--project <installation>] [--offline] [--json]',
+  'ace setup [--offline] [--json]',
   'ace workspace create <name> [--services a,b] [--branch repo:branch] [--root path]',
   'ace workspace expand <name> --services a,b',
-  'ace workspace list [--project <installation>] [--json]',
-  'ace workspace path <name> [--project <installation>]',
-  'ace plan setup [--project <installation>] [--offline] [--json]',
-  'ace plan up [service ...] [--project <installation>] [-w <workspace>] [--json]',
-  'ace plan task <task> [--project <installation>] [-w <workspace>] [--json] [-- args...]',
+  'ace workspace list [--json]',
+  'ace workspace path <name>',
+  'ace workspace remove <name> [--delete-data] [--discard-source] [--yes]',
+  'ace workspace refresh <name> [--reallocate-ports] [--yes]',
+  'ace recover --workspace <name> [--resume | --rollback] [--allow-destructive]',
+  'ace doctor [--json]',
+  'ace plan setup [--offline] [--json]',
+  'ace plan up [service ...] [--json]',
+  'ace plan task <task> [--json]',
+  'ace run [action] [-w <workspace>] [--json] [-- args...]',
+  'ace task <task> [-w <workspace>] [--json] [-- args...]',
+  'ace exec <service> [-w <workspace>] [--json] -- command [args...]',
   'ace stack up [service ...] [-w <workspace>] [--json]',
   'ace stack stop [service ...] [-w <workspace>] [--json]',
   'ace stack down [-w <workspace>] [--json]',
   'ace stack status [-w <workspace>] [--json]',
   'ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]',
-  'ace open [endpoint] --print [-w <workspace>] [--json]',
+  'ace open [endpoint] [--print] [-w <workspace>] [--json]',
+  'ace restart [service ...] [-w <workspace>] [--json]',
+  'ace start [service ...] [-w <workspace>]',
+  'ace up [-w <workspace>] [service ...] [--branch repo:branch] [--root path] [--json]',
 ].join('\n');
 
 export async function runCli({
   args,
   cwd,
-  environment,
   stateDirectory,
   stdout,
   stderr,
@@ -110,7 +125,6 @@ export async function runCli({
       const response = await dispatch({
         input,
         cwd,
-        environment,
         stateDirectory,
         trace,
         runner,
@@ -133,7 +147,7 @@ export async function runCli({
   }
 
   const printsPath = input.command[0] === 'workspace' && input.command[1] === 'path';
-  const printsURL = input.command[0] === 'open';
+  const printsURL = input.command[0] === 'open' && input.print;
 
   if (printsPath && envelope.result.success && !input.json) {
     stdout(`${envelope.result.data}\n`);
@@ -149,7 +163,6 @@ export async function runCli({
 type DispatchOptions = {
   input: Arguments;
   cwd: string;
-  environment: RunOptions['environment'];
   stateDirectory: string;
   trace: Trace;
   runner: ProcessRunner;
@@ -159,7 +172,6 @@ type DispatchOptions = {
 async function dispatch({
   input,
   cwd,
-  environment,
   stateDirectory,
   trace,
   runner,
@@ -186,11 +198,22 @@ async function dispatch({
   const [command, action, ...operands] = input.command;
 
   const planningTask = command === 'plan' && action === 'task';
+  // `ace run <action>` is `ace task <action>` under the unified action syntax.
+  const runningTask = (command === 'task' || command === 'run') && action !== undefined;
+  const listingActions = command === 'run' && action === undefined;
+  const executing = command === 'exec';
   const planningSetup = command === 'plan' && action === 'setup';
   const creating = command === 'workspace' && (action === 'create' || action === 'expand');
   const settingUp = command === 'setup';
   const opening = command === 'open';
   const readingLogs = command === 'stack' && action === 'logs';
+  const removing = command === 'workspace' && action === 'remove';
+  const refreshing = command === 'workspace' && action === 'refresh';
+  const recovering = command === 'recover';
+  const diagnosing = command === 'doctor';
+  const upping = command === 'up';
+  const restarting = command === 'restart';
+  const starting = command === 'start';
 
   const creationOptions =
     input.root ||
@@ -199,11 +222,29 @@ async function dispatch({
     input.profiles.length ||
     input.offline;
 
-  if (creationOptions && !creating && !settingUp && !planningSetup) {
+  if (creationOptions && !creating && !settingUp && !planningSetup && !upping) {
     return complete(fail('arguments_invalid'));
   }
 
-  if ((input.forwarded.length && !planningTask) || (!action && !settingUp && !opening)) {
+  const forwarding = planningTask || runningTask || executing;
+
+  const standalone =
+    settingUp || opening || recovering || diagnosing || upping || restarting || starting;
+
+  if ((input.forwarded.length && !forwarding) || (!action && !standalone && !listingActions)) {
+    return complete(fail('arguments_invalid'));
+  }
+
+  // Each P5 flag belongs to exactly one command; elsewhere it is malformed input.
+  if (
+    ((input['delete-data'] || input['discard-source']) && !removing) ||
+    (input['reallocate-ports'] && !refreshing) ||
+    ((input.resume || input.rollback) && !recovering)
+  ) {
+    return complete(fail('arguments_invalid'));
+  }
+
+  if (executing && (operands.length !== 0 || !input.forwarded.length)) {
     return complete(fail('arguments_invalid'));
   }
 
@@ -211,8 +252,73 @@ async function dispatch({
     return complete(fail('arguments_invalid'));
   }
 
-  if ((settingUp && action !== undefined) || (planningSetup && operands.length !== 0)) {
+  if (
+    ((settingUp || diagnosing) && action !== undefined) ||
+    (planningSetup && operands.length !== 0)
+  ) {
     return complete(fail('arguments_invalid'));
+  }
+
+  // `ace up` requires -w/--workspace; it is a standalone command that may
+  // auto-register, auto-setup, and/or create+start a workspace.
+  if (upping) {
+    operationName = 'CLI.Up';
+
+    // `ace up [service ...]`: positional operands after the command are services to start.
+    // Extract them regardless of whether `-w` is present — the workspace flag selects the
+    // target workspace, not the services to start.  When there is no action (plain `ace up`
+    // with no services) the positional array stays empty so that the workspace's saved
+    // selectedServices are used instead.
+    const positional = action === undefined ? [] : [action, ...operands];
+
+    const result = await runUp({
+      input: { ...input, services: [...input.services, ...positional] },
+      cwd,
+      environment: {},
+      stateDirectory,
+      trace,
+      runner,
+      signal,
+    });
+
+    if (result.success) {
+      projectId = result.data.projectId;
+      installationId = result.data.installationId;
+      workspaceName = result.data.workspaceName;
+
+      // Always return the UpResult metadata, even when stack fails.
+      // The operation is considered successful if registration/creation succeeded;
+      // stack failures are captured in the metadata but don't invalidate the result.
+      return complete(
+        succeed({
+          registered: result.data.registered,
+          setupCompleted: result.data.setupCompleted,
+          created: result.data.created,
+          workspaceName: result.data.workspaceName,
+          installationId: result.data.installationId,
+          projectId: result.data.projectId,
+          stackResult: result.data.stackResult,
+        }),
+      );
+    }
+
+    // CORRECTION 2: Propagate failures to top-level with nonzero exit.
+    // Never return success:true with a nested failure.
+    projectId = null;
+    installationId = null;
+    workspaceName = null;
+
+    return complete(result);
+  }
+
+  if (diagnosing) {
+    operationName = 'Diagnostics.Doctor';
+
+    const result = await runDoctor({ input, cwd, environment: {}, state, trace, runner, signal });
+
+    workspaceName = result.success ? result.data.workspace : null;
+
+    return complete(result);
   }
 
   if (command === 'project' && action === 'register') {
@@ -244,18 +350,20 @@ async function dispatch({
   }
 
   let workspaceSelection = input.workspace;
+  // Removal and recovery name their target explicitly and may act on a workspace the
+  // registry no longer resolves, so they select only the installation.
+  const explicitTarget = creating || removing || recovering;
 
-  if (creating) {
+  if (explicitTarget) {
     workspaceSelection = 'default';
-  } else if (command === 'workspace' && action === 'path') {
+  } else if (command === 'workspace' && (action === 'path' || refreshing)) {
     [workspaceSelection] = operands;
   }
 
   const selected = await resolveContext({
     state,
     cwd,
-    environment,
-    projectSelection: input.project,
+    environment: {},
     workspaceSelection,
   });
 
@@ -271,7 +379,7 @@ async function dispatch({
   const selectedTrace = {
     ...trace,
     projectId: installation.projectId,
-    workspaceId: workspace?.id ?? null,
+    workspaceId: explicitTarget ? null : (workspace?.id ?? null),
   };
 
   if (creating) {
@@ -288,6 +396,42 @@ async function dispatch({
         signal,
         cwd,
       }),
+    );
+  }
+
+  if (removing) {
+    operationName = 'Workspaces.Remove';
+    workspaceName = operands[0] ?? null;
+
+    return complete(
+      await removeWorkspace({ input, installation, state, trace: selectedTrace, runner, signal }),
+    );
+  }
+
+  if (recovering) {
+    operationName = 'Workspaces.Recover';
+    workspaceName = input.workspace ?? null;
+
+    return complete(
+      await runRecover({
+        input,
+        installation,
+        state,
+        trace: selectedTrace,
+        runner,
+        signal,
+        resume: input.resume === true,
+        rollback: input.rollback === true,
+        allowDestructive: input['allow-destructive'] === true,
+      }),
+    );
+  }
+
+  if (refreshing) {
+    operationName = 'Workspaces.Refresh';
+
+    return complete(
+      await runRefresh({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
     );
   }
 
@@ -365,6 +509,43 @@ async function dispatch({
     return complete(result);
   }
 
+  // Reads the manifest only: no Docker call, no state write.
+  if (listingActions) {
+    operationName = 'Tasks.List';
+
+    const actions = Object.entries(project.manifest.tasks)
+      .map(([name, { mode, effect, interactive }]) => ({ name, mode, effect, interactive }))
+      .sort((left, right) => (left.name < right.name ? -1 : 1));
+
+    return complete(succeed(actions));
+  }
+
+  if (runningTask) {
+    operationName = 'Tasks.Run';
+
+    return complete(
+      await runTask({
+        input,
+        task: action,
+        project,
+        workspace,
+        state,
+        trace: selectedTrace,
+        runner,
+        signal,
+        installationId: installation.id,
+      }),
+    );
+  }
+
+  if (executing) {
+    operationName = 'Tasks.Exec';
+
+    return complete(
+      await runExec({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
+    );
+  }
+
   if (command === 'stack' && Object.hasOwn(stackOperations, action)) {
     operationName = stackOperations[action];
 
@@ -376,7 +557,27 @@ async function dispatch({
   if (opening) {
     operationName = 'Stacks.Open';
 
-    return complete(await runOpen({ input, project, workspace, state, trace: selectedTrace }));
+    return complete(
+      await runOpen({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
+    );
+  }
+
+  // `ace restart [service ...] [-w <workspace>] [--json]`
+  if (restarting) {
+    operationName = 'Stacks.Restart';
+
+    return complete(
+      await runRestart({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
+    );
+  }
+
+  // `ace start [service ...] [-w <workspace>]` — foreground, attached.
+  if (starting) {
+    operationName = 'Stacks.Start';
+
+    return complete(
+      await runStart({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
+    );
   }
 
   return complete(fail('command_unavailable'));

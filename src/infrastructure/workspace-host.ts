@@ -54,7 +54,10 @@ export function createHostInspector(docker: Docker, environment = hostEnvironmen
     }
 
     if (!processSucceeded(listed.data)) {
-      return fail('docker_inspect_failed');
+      return failWithDetails('docker_inspect_failed', {
+        stderr: listed.data.stderr,
+        exitCode: listed.data.exitCode,
+      });
     }
 
     const ids = listed.data.stdout.split(/\s+/).filter(Boolean);
@@ -78,7 +81,10 @@ export function createHostInspector(docker: Docker, environment = hostEnvironmen
       }
 
       if (!processSucceeded(inspected.data)) {
-        return fail('docker_inspect_failed');
+        return failWithDetails('docker_inspect_failed', {
+          stderr: inspected.data.stderr,
+          exitCode: inspected.data.exitCode,
+        });
       }
 
       try {

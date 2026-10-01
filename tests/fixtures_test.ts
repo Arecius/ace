@@ -19,6 +19,12 @@ Deno.test('all design fixture manifests load with their exact application roots'
       id: 'multi-fixture',
       repositories: ['backend', 'frontend', 'definition'],
     },
+    {
+      directory: 'deno-drizzle',
+      manifest: 'ace.yaml',
+      id: 'drizzle-fixture',
+      repositories: ['application'],
+    },
   ];
 
   for (const fixture of cases) {

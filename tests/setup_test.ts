@@ -89,12 +89,12 @@ Deno.test(
 
       assertEquals(registrationExit, 0, outputs.at(-1));
 
-      const registered = JSON.parse(outputs.pop()!);
+      outputs.pop();
 
       assertEquals(
         await runCli({
           ...options,
-          args: ['plan', 'setup', '--project', registered.result.data.installationId, '--json'],
+          args: ['plan', 'setup', '--json'],
         }),
         0,
       );
@@ -107,7 +107,7 @@ Deno.test(
       assertEquals(
         await runCli({
           ...options,
-          args: ['setup', '--project', registered.result.data.installationId, '--json'],
+          args: ['setup', '--json'],
         }),
         0,
       );
@@ -139,7 +139,7 @@ Deno.test(
       assertEquals(
         await runCli({
           ...options,
-          args: ['setup', '--project', registered.result.data.installationId, '--json'],
+          args: ['setup', '--json'],
         }),
         0,
       );

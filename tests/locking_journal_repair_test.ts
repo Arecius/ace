@@ -1914,24 +1914,28 @@ Deno.test('a fresh legacy metadata is not reclaimed', async () => {
   }
 });
 
-Deno.test('an expired foreign-host lease is reclaimed', async () => {
+Deno.test('an expired foreign-host lease is reported, never reclaimed', async () => {
   const root = await temporaryRoot();
 
-  // Foreign-host owners are reclaimed when their heartbeat lease expires, regardless of probe.
+  // A local probe cannot prove another host's process is gone, so a lapsed lease is not enough.
   const state = createState(root, {
-    lockConfig: { lockWaitMs: 500, lockBackoffMs: 20, heartbeatMs: 40, staleAfterMs: 200 },
-    processProbe: () => Promise.resolve('alive'), // probe says alive, but foreign host is still reclaimed
+    lockConfig: { lockWaitMs: 300, lockBackoffMs: 20, heartbeatMs: 40, staleAfterMs: 200 },
+    processProbe: () => Promise.resolve('absent'),
   });
 
   try {
-    await holdForeignOwner(root, 'registry', 300); // aged
+    const owner = await holdForeignOwner(root, 'registry', 300); // aged
 
     const result = await state.update('expired-foreign', (registry) => succeed(registry.revision));
 
-    assertEquals(result, { success: true, data: 0, errors: [] });
-    assertEquals(JSON.parse(await Deno.readTextFile(join(root, 'registry.json'))).revision, 1);
-    assertEquals(await lockEntries(root), []);
-    // No staging directories should remain.
+    assertEquals(result, {
+      success: false,
+      errors: ['operation_busy', 'lock_foreign_host:foreign-host.invalid'],
+    });
+
+    assertEquals(await exists(join(root, 'registry.json')), false);
+    assertEquals(await lockEntries(root), ['registry']);
+    assertEquals(await Deno.readTextFile(join(root, 'locks', 'registry', 'owner.json')), owner);
     assertEquals(await findStagingDirs(root), []);
   } finally {
     await Deno.remove(root, { recursive: true });

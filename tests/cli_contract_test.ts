@@ -64,13 +64,13 @@ Deno.test(
       assertEquals(requests.length, 0);
 
       const registration = JSON.parse(outputs.pop()!);
-      const { installationId } = registration.result.data;
+      assertEquals(typeof registration.result.data.installationId, 'string');
       const registryPath = join(root, 'state', 'registry.json');
       const before = await Deno.readTextFile(registryPath);
 
       const planExit = await runCli({
         ...options,
-        args: ['plan', 'up', '--project', installationId, '--json'],
+        args: ['plan', 'up', '--json'],
       });
 
       assertEquals(planExit, 0);
@@ -162,7 +162,7 @@ Deno.test(
         0,
       );
 
-      const registered = JSON.parse(outputs.pop()!);
+      outputs.pop();
       const registryPath = join(root, 'state', 'registry.json');
       const before = await Deno.readTextFile(registryPath);
       await Deno.remove(composePath);
@@ -170,7 +170,7 @@ Deno.test(
       assertEquals(
         await runCli({
           ...options,
-          args: ['plan', 'up', '--project', registered.result.data.installationId, '--json'],
+          args: ['plan', 'up', '--json'],
         }),
         0,
       );

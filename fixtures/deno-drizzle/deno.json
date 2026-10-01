@@ -1,0 +1,15 @@
+{
+  "compilerOptions": { "strict": true },
+  "fmt": { "semiColons": false, "singleQuote": false },
+  "imports": {
+    "drizzle-orm": "npm:drizzle-orm@0.44.5",
+    "drizzle-orm/": "npm:/drizzle-orm@0.44.5/",
+    "postgres": "npm:postgres@3.4.7"
+  },
+  "tasks": {
+    "serve": "deno run --frozen --allow-net --allow-env --allow-read=/app server.ts",
+    "migrate": "deno run --frozen --allow-net --allow-env --allow-read=/app migrate.ts",
+    "seed": "deno run --frozen --allow-net --allow-env seed.ts",
+    "test": "deno run --frozen --allow-net --allow-env --allow-read=/app reset.ts && deno test --frozen --allow-net --allow-env notes_test.ts"
+  }
+}

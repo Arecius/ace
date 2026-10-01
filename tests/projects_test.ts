@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { createState } from '@/infrastructure/state.ts';
@@ -76,7 +76,7 @@ async function seedWorkspace({
   return id;
 }
 
-Deno.test('logical project ID is ambiguous across canonical registrations', async () => {
+Deno.test('a shared logical project ID is resolved by cwd, never globally', async () => {
   const testRoot = '/private/tmp/ace-tests';
   await Deno.mkdir(testRoot, { recursive: true });
   const root = await Deno.makeTempDir({ dir: testRoot });
@@ -86,34 +86,6 @@ Deno.test('logical project ID is ambiguous across canonical registrations', asyn
     const first = await writeManifest(join(root, 'first'), 'shared-project');
     const second = await writeManifest(join(root, 'second'), 'shared-project');
     const Register = createRegister({ state, trace: trace() });
-
-    await Register.execute({ manifestPath: first });
-    await Register.execute({ manifestPath: second });
-
-    assertEquals(
-      await resolveContext({
-        state,
-        cwd: root,
-        projectSelection: 'shared-project',
-      }),
-      { success: false, errors: ['project_ambiguous'] },
-    );
-  } finally {
-    await Deno.remove(root, { recursive: true });
-  }
-});
-
-Deno.test('flags override cwd, environment, and stale workspace markers', async () => {
-  const testRoot = '/private/tmp/ace-tests';
-  await Deno.mkdir(testRoot, { recursive: true });
-  const root = await Deno.makeTempDir({ dir: testRoot });
-  const state = createState(join(root, 'state'));
-
-  try {
-    const first = await writeManifest(join(root, 'first'), 'first-project');
-    const secondRoot = join(root, 'second');
-    const second = await writeManifest(secondRoot, 'second-project');
-    const Register = createRegister({ state, trace: trace() });
     const firstRegistration = await Register.execute({ manifestPath: first });
     const secondRegistration = await Register.execute({ manifestPath: second });
 
@@ -121,42 +93,75 @@ Deno.test('flags override cwd, environment, and stale workspace markers', async 
       throw new Error('registration failed');
     }
 
-    const workspaceRoot = join(secondRoot, 'feature');
-    const workspaceId = crypto.randomUUID();
-    await Deno.mkdir(join(workspaceRoot, '.ace'), { recursive: true });
-    await Deno.writeTextFile(
-      join(workspaceRoot, '.ace', 'workspace.json'),
-      JSON.stringify({
-        schemaVersion: 1,
-        installationId: firstRegistration.data.installationId,
-        workspaceId,
-      }),
-    );
+    assertEquals(await resolveContext({ state, cwd: root }), {
+      success: false,
+      errors: ['project_required'],
+    });
 
-    const discovered = await resolveContext({ state, cwd: workspaceRoot });
-    assertEquals(discovered.success, true);
+    const fromFirst = await resolveContext({ state, cwd: join(root, 'first') });
+    const fromSecond = await resolveContext({ state, cwd: join(root, 'second') });
 
-    if (discovered.success) {
-      assertEquals(discovered.data.installation.id, secondRegistration.data.installationId);
-    }
-
-    assertEquals(
-      await resolveContext({
-        state,
-        cwd: workspaceRoot,
-        projectSelection: secondRegistration.data.installationId,
-        workspaceSelection: 'missing',
-        environment: {
-          ACE_PROJECT: firstRegistration.data.installationId,
-          ACE_WORKSPACE: 'also-missing',
-        },
-      }),
-      { success: false, errors: ['workspace_not_found'] },
-    );
+    assert(fromFirst.success && fromSecond.success, 'both repositories resolve from their cwd');
+    assertEquals(fromFirst.data.installation.id, firstRegistration.data.installationId);
+    assertEquals(fromSecond.data.installation.id, secondRegistration.data.installationId);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test(
+  'cwd and registry win over stale workspace markers; a workspace flag must exist',
+  async () => {
+    const testRoot = '/private/tmp/ace-tests';
+    await Deno.mkdir(testRoot, { recursive: true });
+    const root = await Deno.makeTempDir({ dir: testRoot });
+    const state = createState(join(root, 'state'));
+
+    try {
+      const first = await writeManifest(join(root, 'first'), 'first-project');
+      const secondRoot = join(root, 'second');
+      const second = await writeManifest(secondRoot, 'second-project');
+      const Register = createRegister({ state, trace: trace() });
+      const firstRegistration = await Register.execute({ manifestPath: first });
+      const secondRegistration = await Register.execute({ manifestPath: second });
+
+      if (!firstRegistration.success || !secondRegistration.success) {
+        throw new Error('registration failed');
+      }
+
+      const workspaceRoot = join(secondRoot, 'feature');
+      const workspaceId = crypto.randomUUID();
+      await Deno.mkdir(join(workspaceRoot, '.ace'), { recursive: true });
+      await Deno.writeTextFile(
+        join(workspaceRoot, '.ace', 'workspace.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          installationId: firstRegistration.data.installationId,
+          workspaceId,
+        }),
+      );
+
+      const discovered = await resolveContext({ state, cwd: workspaceRoot });
+      assertEquals(discovered.success, true);
+
+      if (discovered.success) {
+        assertEquals(discovered.data.installation.id, secondRegistration.data.installationId);
+      }
+
+      assertEquals(
+        await resolveContext({
+          state,
+          cwd: workspaceRoot,
+          workspaceSelection: 'missing',
+          environment: {},
+        }),
+        { success: false, errors: ['workspace_not_found'] },
+      );
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  },
+);
 
 Deno.test(
   'registered workspace containment loads its mapped definition without a marker',

@@ -38,20 +38,25 @@ export function createCompose({
     invocation,
     argv,
     stream = false,
+    output = stream ? 'stream' : 'capture',
+    stdin = 'closed',
     timeoutMs = 120000,
   }: {
     invocation: Omit<ComposeInvocation, 'model'>;
     argv: string[];
     stream?: boolean;
-    timeoutMs?: number;
+    // `inherit` hands the terminal to the child, which interactive commands need.
+    output?: 'capture' | 'stream' | 'inherit';
+    stdin?: 'closed' | 'inherit';
+    timeoutMs?: number | null;
   }): Promise<OperationResult<ProcessOutcome>> {
     const result = await runner.run({
       executable: 'docker',
       argv: [...invocation.prefix, ...argv],
       cwd: invocation.directory,
       env: invocation.environment,
-      stdin: 'closed',
-      output: stream ? 'stream' : 'capture',
+      stdin,
+      output,
       timeoutMs,
       signal,
     });

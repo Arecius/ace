@@ -16,10 +16,7 @@ if (import.meta.main) {
       args: Deno.args,
       cwd: Deno.cwd(),
       stateDirectory: stateDirectory(),
-      environment: {
-        ACE_PROJECT: Deno.env.get('ACE_PROJECT'),
-        ACE_WORKSPACE: Deno.env.get('ACE_WORKSPACE'),
-      },
+      environment: {},
       signal: controller.signal,
       stdout: (output) => {
         Deno.stdout.writeSync(new TextEncoder().encode(output));

@@ -1,0 +1,52 @@
+schemaVersion: 1
+project:
+  id: image-fixture
+compose:
+  files: [compose.yaml]
+  projectDirectory: .
+defaults:
+  services: [web, store]
+  endpoint: web
+workspaces:
+  mode: directory
+resources:
+  volumes:
+    records:
+      scope: workspace
+      persistent: true
+      purpose: development
+ports:
+  web:
+    service: web
+    target: 80
+    variable: ACE_PORT_WEB
+    preferred: 18080
+endpoints:
+  web:
+    service: web
+    port: web
+    scheme: http
+    path: /
+tasks:
+  write-marker:
+    service: store
+    mode: run
+    argv: [sh, -c, "printf '%s' ace-marker > /data/marker"]
+    effect: writes-data
+    affectedVolumes: [records]
+  read-marker:
+    service: store
+    mode: run
+    argv: [cat, /data/marker]
+    effect: read-only
+  fails:
+    service: store
+    mode: run
+    argv: [sh, -c, "exit 7"]
+    effect: read-only
+  args:
+    service: store
+    mode: run
+    argv: [printf, "%s\n"]
+    forwardArgs: append
+    effect: read-only

@@ -3,8 +3,8 @@ import { dirname, isAbsolute, join, resolve } from '@std/path';
 import {
   hostEnvironment,
   type ProcessOutcome,
-  processSucceeded,
   type ProcessRunner,
+  processSucceeded,
 } from './process.ts';
 
 export type GitRepository = {
@@ -515,5 +515,27 @@ export function createGit({ runner, signal }: GitDependencies) {
     });
   }
 
-  return { worktree, clone, exclude, primary };
+  // Git refuses a worktree with modified or untracked files unless force is passed explicitly.
+  async function removeWorktree(
+    repository: string,
+    path: string,
+    { force = false }: { force?: boolean } = {},
+  ): Promise<OperationResult<void>> {
+    if (!isAbsolute(repository) || !isAbsolute(path)) {
+      return fail('repository_path_invalid');
+    }
+
+    const removed = await execute(repository, [
+      '-C',
+      repository,
+      'worktree',
+      'remove',
+      ...(force ? ['--force'] : []),
+      path,
+    ]);
+
+    return removed.success ? succeed(undefined) : removed;
+  }
+
+  return { worktree, clone, exclude, primary, removeWorktree };
 }

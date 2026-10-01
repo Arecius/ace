@@ -1,0 +1,69 @@
+services:
+  app:
+    build:
+      context: .
+    image: ${ACE_NAMESPACE}-app:local
+    working_dir: /app
+    volumes:
+      - .:/app:ro
+    environment:
+      DATABASE_URL: postgres://ace:ace@db:5432/app_development
+    ports:
+      - "127.0.0.1:${ACE_PORT_APP}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: [deno, task, serve]
+  test:
+    image: ${ACE_NAMESPACE}-app:local
+    working_dir: /app
+    volumes:
+      - .:/app:ro
+    environment:
+      DATABASE_URL: postgres://ace:ace@test-db:5432/app_test
+    depends_on:
+      test-db:
+        condition: service_healthy
+    command: [deno, task, test]
+  migrator:
+    build:
+      context: ./toolchain
+    image: ${ACE_NAMESPACE}-migrator:local
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      DATABASE_URL: postgres://ace:ace@db:5432/app_development
+    depends_on:
+      db:
+        condition: service_healthy
+    command: [drizzle-kit, generate]
+  db:
+    image: postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+    environment:
+      POSTGRES_USER: ace
+      POSTGRES_PASSWORD: ace
+      POSTGRES_DB: app_development
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, ace, -d, app_development]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  test-db:
+    image: postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+    environment:
+      POSTGRES_USER: ace
+      POSTGRES_PASSWORD: ace
+      POSTGRES_DB: app_test
+    volumes:
+      - test-database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, ace, -d, app_test]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+volumes:
+  database: {}
+  test-database: {}

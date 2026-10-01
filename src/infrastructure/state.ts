@@ -1,7 +1,7 @@
 import { isAbsolute, join } from '@std/path';
 import { z } from 'zod';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { RegistrySchema, type Registry } from '@/workspaces/schemas.ts';
+import { type Registry, RegistrySchema } from '@/workspaces/schemas.ts';
 
 export function stateDirectory(): string {
   const override = Deno.env.get('ACE_STATE_DIR');
@@ -347,16 +347,15 @@ export function createState(directory: string, options: StateOptions = {}) {
     }
   }
 
-  async function reclaimable(owner: LockOwner): Promise<boolean> {
-    // Foreign-host owners: a local PID probe cannot validate a remote process, so we rely
-    // solely on the heartbeat lease.  A fresh foreign lease remains protected; once it
-    // expires, the lock is reclaimable without any process probe.
-    if (owner.host !== Deno.hostname()) {
-      return Date.now() - Date.parse(owner.heartbeatAt) >= config.staleAfterMs;
-    }
+  function heartbeatStale(owner: LockOwner): boolean {
+    return Date.now() - Date.parse(owner.heartbeatAt) >= config.staleAfterMs;
+  }
 
-    // Same-host owners: require both an expired heartbeat AND proof the process is gone.
-    if (Date.now() - Date.parse(owner.heartbeatAt) < config.staleAfterMs) {
+  // Only a same-host owner can be proven dead: it needs an expired heartbeat AND a local probe
+  // showing its process is gone. A local probe says nothing about another host's PID, so a
+  // foreign owner is never reclaimed; a stale one is reported for `ace recover` instead.
+  async function reclaimable(owner: LockOwner): Promise<boolean> {
+    if (owner.host !== Deno.hostname() || !heartbeatStale(owner)) {
       return false;
     }
 
@@ -570,7 +569,11 @@ export function createState(directory: string, options: StateOptions = {}) {
         const ownerlessStale = owner === null && (await isOwnerlessStale(path));
 
         if (!stale && !ownerlessStale && performance.now() >= deadline) {
-          return fail('operation_busy');
+          const foreign = owner && owner.host !== Deno.hostname() && heartbeatStale(owner);
+
+          return foreign
+            ? fail('operation_busy', `lock_foreign_host:${owner.host}`)
+            : fail('operation_busy');
         }
 
         if (stale || ownerlessStale) {

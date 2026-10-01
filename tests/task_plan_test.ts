@@ -48,6 +48,7 @@ Deno.test('task plan preserves argv and separates target from startup prerequisi
         effect: 'writes-test-data',
         affectedVolumes: ['test-data'],
         prerequisites: ['test-db'],
+        interactive: false,
       },
     ]);
 

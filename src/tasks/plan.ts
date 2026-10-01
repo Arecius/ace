@@ -7,6 +7,7 @@ type PlannedTask = {
   id: string;
   service: string;
   mode: 'run' | 'exec';
+  interactive: boolean;
   argv: string[];
   effect: string;
   affectedVolumes: string[];
@@ -87,6 +88,7 @@ export function planTask(
       id,
       service: task.service,
       mode: task.mode,
+      interactive: task.interactive ?? false,
       argv: [...command, ...extraArguments],
       effect: task.effect,
       affectedVolumes,
