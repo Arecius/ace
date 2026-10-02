@@ -1,300 +1,747 @@
-# Ace — from a normal repo checkout, `ace up` brings up your stack
+# Ace
 
-Ace is a CLI that lets software teams manage local Docker Compose stacks without memorising service-specific commands. From any repository checkout that declares an `ace.yaml`, a single command brings up the declared services; named workspaces give you isolated environments for concurrent branches.
+Ace starts the Docker Compose stack of a project with one command, `ace up`. It reads a small file
+in your repository, `ace.yaml`, that points to your Compose files and says which services start,
+which ports they get and which tasks (tests, migrations, consoles) the project has. It can also run
+a second copy of the same project, on another Git branch, next to the first.
 
-## Quick start
+## Why Ace instead of plain Compose
 
-```sh
-# 1. Install Deno 2.4.x (if not already present).
-curl -fsSL https://deno.land/install.sh | sh -s v2.4.5
+If you run one stack on one branch, plain Docker Compose is enough. Ace earns its place when you
+need more than one copy of the same project running at once, for example two branches side by side.
+On top of Compose, Ace adds:
 
-# 2. Install Ace (once per machine).
-npm install -g ace-cli   # or your preferred installation method
+- **A separate stack per workspace.** A workspace is one copy of the project with its own
+  containers, network, ports and data. `ace up -w feature` creates it and starts it.
+- **The code checkout too.** For a project that declares a Git repository, Ace creates a Git
+  worktree for the new workspace and removes it again with `ace workspace remove`.
+- **Ports chosen per workspace.** For the ports you declare, each workspace gets its own host port,
+  and `ace open` prints or opens the URL that matches the workspace you are in.
+- **Named project tasks.** The tasks in `ace.yaml` (`ace run test`, `ace run migrate`) run in the
+  right container of the right workspace.
+- **No flags to find your project.** Ace looks for `ace.yaml` from the current directory upward and
+  works out the workspace, so you do not pass `-f` or `-p`.
+- **Removal that refuses to delete your work.** `ace workspace remove` stops when the workspace has
+  uncommitted or unpublished changes, or data volumes, unless you say otherwise.
+- **For scripts and agents.** Commands take `--json`, and `ace skill install` links an Ace skill
+  into Claude Code and Codex.
 
-# 3. From inside any repository that ships an ace.yaml:
-cd ~/my-project
-ace up
-```
+The cost is a second file, `ace.yaml`, and Deno on your machine. Ace reads your Compose files; it
+never writes or rewrites them.
 
-That's it. `ace up` discovers the nearest `ace.yaml`, registers the project (one-time), provisions a default workspace rooted at your checkout, and starts every service declared in the manifest. Subsequent runs from anywhere inside that repository reuse the same workspace and Docker resources — no flags, no UUIDs.
+## What you need
 
-## Everyday commands
+| You need                                                                     | Why                                                                   |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| **Deno 2.4.5**                                                               | Ace is a Deno program. Install it from <https://deno.com>.            |
+| **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**     |
+| **Git**                                                                      | Only for projects that declare `repositories` (clones and worktrees). |
+| macOS or Linux                                                               | Native Windows is not supported.                                      |
 
-### Bring up the stack
+**Docker is required.** Ace has no mode without it. Everything that starts, stops, inspects or runs
+something in a stack needs Docker. These commands work with `docker` missing from `PATH` (checked by
+running them that way):
 
-```sh
-# From any subdirectory of a repository with ace.yaml:
-ace up
+- `ace --help`
+- `ace run` (without a task name: lists the tasks)
+- `ace setup` and `ace plan setup`
+- `ace workspace create`, `ace workspace path`
+- `ace workspace list` (it shows the stack of each workspace as `unknown`)
+- `ace doctor` (it reports that Docker is missing)
+- `ace skill install`
 
-# Start only specific services (one-time, does not change the saved selection):
-ace up server
+Every other command fails with `process_unavailable`. Deno itself first prints
+`Failed to resolve 'docker' for allow-run: cannot find binary path` on standard error; that line
+comes before Ace's own message and is not an Ace error.
 
-# Start a named workspace (creates it if needed, starts it otherwise):
-ace up -w feature
-```
-
-`ace up` is the primary entry point. It auto-registers a project when it finds an `ace.yaml`, provisions the default workspace (rooted at your primary checkout), and starts the stack. On repeated runs it reuses everything — installation, workspace, port reservations, Docker containers.
-
-### Service-scoped commands
-
-```sh
-# Inspect status of all services:
-ace stack status
-
-# View logs (last 200 lines by default):
-ace stack logs
-
-# Follow logs in real time:
-ace stack logs --follow
-
-# Start services attached, streaming output (foreground, no -d):
-ace start server
-
-# Restart containers (preserves data):
-ace restart
-
-# Open the default endpoint in a browser:
-ace open
-
-# Print (do not open) the endpoint URL:
-ace open --print
-```
-
-All stack commands resolve context from your current directory — you do not need `-w` when you are inside the project checkout or a named workspace root.
-
-### Discover and run repo actions
+## Install
 
 ```sh
-# List every action declared in the nearest ace.yaml:
-ace run
-
-# Run a specific action (test, migrate, etc.):
-ace run test
-
-# Forward arguments to an action that supports it:
-ace run test -- --filter integration
-
-# Run on a named workspace:
-ace run migrate -w staging
+git clone <this repository> ace
+ace/scripts/install.sh        # links ace into ~/.local/bin (pass --prefix <dir> to choose another)
+export PATH="$HOME/.local/bin:$PATH"   # only if that folder is not on your PATH yet; add it to your shell profile too
+ace --help
 ```
 
-`ace run` discovers actions declared in your `ace.yaml`. It is the unified entry point for both interactive and non-interactive tasks. Use `ace task <name>` when you want the legacy single-action syntax: it is the backward-compatible execution spelling, supports `-w <workspace>`, `--json`, and forwarded args (`--`) just like `ace run`; only plain `ace run` (no action name) lists actions.
+The folder the link goes into (`~/.local/bin`, or your `--prefix`) must be on your `PATH`. The
+installer warns when it is not and prints the line to add.
 
-### Interactive actions: console and shell
+`scripts/install.sh` only creates a symlink to `bin/ace`. If you prefer, put the `bin/` folder on
+your `PATH` yourself. The launcher finds Deno on `PATH` and reads and writes files like any other
+command-line tool; the only programs it may start are `deno`, `git`, `docker`, `ln` and the browser
+openers (`/usr/bin/open`, `/usr/bin/xdg-open`).
 
-Some tasks are declared `interactive: true` (for example, a REPL or an interactive shell). Ace runs these with inherited stdin and stdout, no timeout, and without the `-T` flag that suppresses a pseudo-terminal:
+To give your coding agents the Ace skill:
 
 ```sh
-# Open an interactive console in the app service:
-ace run console
-
-# Drop into a shell inside a running service (exec-mode):
-ace run shell
+ace skill install
 ```
 
-Interactive tasks refuse `--json` — they are meant for human interaction. If you need JSON output, use a non-interactive task instead.
+This creates two symbolic links in your home folder, `~/.claude/skills/ace` (Claude Code) and
+`$CODEX_HOME/skills/ace`, or `~/.codex/skills/ace` when `CODEX_HOME` is not set (Codex). Both point
+to `skills/ace` in your Ace checkout, so `git pull` updates the skill. Running it again changes
+nothing. If something else already sits at one of those paths, Ace leaves it alone, names it
+(`skill_install_conflict:<agent>:<path>`) and still installs the other link; remove the conflict
+yourself and run it again. To remove the skill, delete the two links.
 
-### Named workspaces (optional isolation)
+Every command prints its result on standard output. Progress events and the output of the programs
+Ace starts go to standard error (that includes Docker Compose's `Container … Creating` progress
+lines); add `--quiet` to any command to silence the events. Deno may also print a "new release"
+notice on standard error; ignore it.
 
-The default workspace lives at your primary checkout — you never need to name it. Named workspaces are optional: use them when you want to work on another branch or check-out concurrently while the primary checkout keeps running.
+## What `ace.yaml` is
 
-```sh
-# Create and start a named workspace:
-ace up -w feature-branch
+`ace.yaml` is a routing file. It tells Ace where your Compose files are, which services start by
+default, which host ports and URLs matter, which Git repositories make up the project and which
+tasks it has. It does not describe containers: that stays in **your** Compose files and Dockerfiles.
 
-# From inside that workspace, plain ace up reuses it:
-cd ~/my-project-workspaces/feature-branch
-ace up
+- Ace never searches for Compose files. It uses exactly the paths in `compose.files`.
+- Ace never generates, rewrites or adds to your Compose content. It hands Compose some environment
+  variables (see below) and checks the result.
+- The file is named exactly `ace.yaml` and lives in the project root. Ace finds it by looking in the
+  current directory, then its parent, and so on upward. Inside a named workspace folder it finds
+  that workspace.
 
-# List all workspaces:
-ace workspace list --json
+## Recommended layout
+
+```
+shop/                      the project: a Git repository
+├── ace.yaml               the only file Ace adds
+├── compose.yaml           your Compose file, wherever you already keep it
+├── Dockerfile             your Dockerfiles, wherever you already keep them
+├── bin/
+│   └── seed.sh            project scripts live in the repository ...
+└── src/ ...               ... and ace.yaml exposes them as tasks
 ```
 
-Named workspaces get their own directory (or Git worktree, depending on the project's `workspaces.mode`), their own Docker Compose project name, and independent port reservations. The primary checkout's default workspace is unaffected.
+- Put `ace.yaml` at the project root and list your Compose files in `compose.files`.
+- Keep project scripts in the repository and expose them as tasks (`script: bin/seed.sh`).
+- A project with source code should declare a **repository** (`repositories:`). Then a named
+  workspace gets a real Git checkout of it. A project with no repository gets only `ace.yaml` and
+  the Compose files copied into the named workspace, and its Compose file cannot bind-mount host
+  folders (Ace refuses with `directory_bind_unsupported`).
 
-## What Ace does for your team
+## What your Compose file must do
 
-| Command (full syntax) | What it does |
-| --- | --- |
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--root path] [--json]` | Registers the project if needed, provisions the workspace and starts the stack. Plain `ace up` uses the workspace your directory selects (the default one at the primary checkout); `-w` creates or starts a named one. Services given are for this run only. Idempotent on re-run. |
-| `ace run [action] [-w <workspace>] [--json] [-- args...]` | Without an action, lists the actions in the nearest `ace.yaml`; with one, runs it. Args after `--` are forwarded when the action allows it. |
-| `ace task <task> [-w <workspace>] [--json] [-- args...]` | Legacy spelling of `ace run <action>`: same workspace selection, JSON and forwarded-args rules; a task name is required. |
-| `ace stack up [service ...] [-w <workspace>] [--json]` | Starts the stack (detached), or only the named services. |
-| `ace stack stop [service ...] [-w <workspace>] [--json]` | Stops the stack or the named services. |
-| `ace stack down [-w <workspace>] [--json]` | Takes the stack down. |
-| `ace stack status [-w <workspace>] [--json]` | Shows container health and port mappings. |
-| `ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]` | Views logs (last 200 lines by default) or follows them. At most one service. |
-| `ace open [endpoint] [--print] [-w <workspace>] [--json]` | Opens the default (or named) endpoint in a browser; `--print` prints the URL instead. |
-| `ace restart [service ...] [-w <workspace>] [--json]` | Restarts containers, preserving persistent volumes. |
-| `ace start [service ...] [-w <workspace>]` | Starts services attached, streaming output in the foreground. |
+Workspaces run side by side, so they must not fight over names and ports. Ace checks the Compose
+model before it starts anything and refuses with a message when a rule is broken. It does not fix
+your file.
 
-`--branch`, `--root` and profile options are creation-only: they are valid on `ace up` (`--root` only together with `-w`), `workspace create` and `setup`/`plan setup`, and are rejected on an already-existing workspace and on every other command. `--tail` and `--follow` only apply to `stack logs`; `--print` only to `open`.
+- **Publish ports through the variables Ace passes**, on `127.0.0.1`:
+  `"127.0.0.1:${ACE_PORT_WEB}:80"`. Every port you publish must be declared under `ports:` in
+  `ace.yaml`, and every declared port must be published exactly once.
+- **Use `${ACE_URL_<ENDPOINT>}` for URLs between services** instead of hard-coded `localhost:8080`.
+- **Put `${ACE_NAMESPACE}` in the name of images you build** (`image: ${ACE_NAMESPACE}-app:local`),
+  or leave `image:` out. A built image whose name does not start with the workspace's Compose
+  project name is refused.
+- **No `container_name`**, no `network_mode: host`, no `pid` or `ipc` of another service or the
+  host, no `volumes_from`.
+- **Bind mounts stay inside the project folder** (or inside a declared repository).
+- **Named volumes and networks keep Compose's own names**; do not set `name:` on them. Volumes are
+  `workspace` scoped unless `resources.volumes` says `scope: external`.
 
-## Repo-defined task schema
+Variables Ace passes to Compose:
 
-Actions are declared in `ace.yaml` under the `tasks:` key. Each entry describes how Ace should run a task inside Docker:
+| Variable             | Holds                                                                                                                                                                         |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACE_PROJECT_ID`     | `project.id` from `ace.yaml`.                                                                                                                                                 |
+| `ACE_WORKSPACE`      | The workspace name: `default` or the name you gave.                                                                                                                           |
+| `ACE_NAMESPACE`      | The Compose project name of the workspace, for example `ace-shop-feature-be2c4da0`.                                                                                           |
+| `ACE_WORKSPACE_ROOT` | The workspace's project folder, where its `ace.yaml` and relative paths resolve from.                                                                                         |
+| `ACE_PORT_<NAME>`    | One per declared port (the `variable:` you chose): the host port picked for it.                                                                                               |
+| `ACE_URL_<KEY>`      | One per endpoint: its full URL, for example `http://127.0.0.1:8080/`. The key is upper-cased and anything outside `A-Z0-9` becomes `_` (`admin-ui` gives `ACE_URL_ADMIN_UI`). |
+
+Names starting with `ACE_` are reserved; a task may not set them.
+
+## Examples
+
+Both examples below were run with `ace up` against real Docker. To try one, put its files in a new
+Git repository with one commit.
+
+### A minimal project
+
+`ace.yaml`:
 
 ```yaml
+schemaVersion: 1
+project:
+  id: hello
+compose:
+  files: [compose.yaml]
+defaults:
+  services: [web]
+  endpoint: web
+ports:
+  web:
+    service: web
+    target: 80
+    variable: ACE_PORT_WEB
+    preferred: 8080
+endpoints:
+  web:
+    service: web
+    port: web
+```
+
+`compose.yaml`:
+
+```yaml
+services:
+  web:
+    image: nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    ports:
+      - '127.0.0.1:${ACE_PORT_WEB}:80'
+```
+
+```console
+$ ace up
+{
+  "created": false,
+  "workspaceName": "default",
+  "projectId": "hello",
+  "stackResult": {
+    "success": true
+  }
+}
+$ ace open --print
+http://127.0.0.1:8080/
+$ ace stack down
+{
+  "preservedVolumes": [],
+  "missingVolumes": []
+}
+```
+
+### A fuller project
+
+A Git repository with one service that serves a folder, one tools container, a data volume, an
+environment file, three tasks (one of them a script) and a startup task. `ace.yaml`:
+
+```yaml
+schemaVersion: 1
+project:
+  id: shop
+  description: A small shop front with a tools container.
+
+compose:
+  files: [compose.yaml]
+
+repositories:
+  app:
+    path: .
+    baseRef: main
+    environmentFiles:
+      - { source: .env.example, destination: .env, workspaceSource: primary }
+
+services:
+  web:
+    repositories: [app]
+  tools:
+    repositories: [app]
+
+defaults:
+  services: [web, tools]
+  endpoint: web
+
+resources:
+  volumes:
+    records:
+      persistent: true
+
+ports:
+  web:
+    service: web
+    target: 80
+    variable: ACE_PORT_WEB
+    preferred: 8080
+
+endpoints:
+  web:
+    service: web
+    port: web
+    path: /
+
 tasks:
-  migrate:
-    service: app          # Which Compose service to run in.
-    mode: run             # "run" (one-off container) or "exec" (into a running service).
-    interactive: false    # true for REPLs/shells; forces inherited I/O, no timeout.
-    argv: [deno, task, migrate]  # Command to execute (passed literally, no shell expansion).
-    forwardArgs: append   # "append" lets users pass extra args after --; "none" refuses them.
-    dependsOn: [seed]     # Other tasks that must succeed first (topological order).
-    requires: [db]        # Services that must be running before this task starts.
-    timeoutSeconds: 180   # Max seconds (default 600, max 86400).
-    effect: idempotent-bootstrap   # One of: read-only, writes-data, writes-source,
-                                   # writes-test-data, idempotent-bootstrap, destructive.
-    affectedVolumes: [database]   # Persistent volumes this task may modify (triggers --allow-destructive).
+  seed:
+    service: tools
+    script: bin/seed.sh
+  check:
+    service: tools
+    argv: [sh, -c, 'cat /data/seeded']
+  shell:
+    service: tools
+    mode: exec
+    interactive: true
+    argv: [sh]
+
+startup:
+  tasks: [seed]
 ```
 
-Key fields:
+`compose.yaml`:
 
-- **`mode`** — `"run"` (default) creates a one-off container; `"exec"` runs inside an existing service container.
-- **`interactive`** — when `true`, Ace inherits stdin/stdout, omits `-T`, and sets no timeout. Interactive tasks refuse `--json`.
-- **`effect`** — tells Ace whether the task modifies data, source, or is read-only. Destructive effects require `--allow-destructive` plus explicit workspace selection (`-w`).
-- **`forwardArgs`** — `"append"` lets users pass extra arguments after `--`; `"none"` (default) refuses forwarded args with an error.
-- **`dependsOn` / `requires`** — task-level and service-level ordering. A dependency failure halts all remaining tasks (stricter than the design spec).
+```yaml
+services:
+  web:
+    image: nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    ports:
+      - '127.0.0.1:${ACE_PORT_WEB}:80'
+    volumes:
+      - ./site:/usr/share/nginx/html:ro
+    environment:
+      PUBLIC_URL: ${ACE_URL_WEB}
+  tools:
+    image: busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+    command: [sh, -c, 'while :; do sleep 3600; done']
+    working_dir: /app
+    volumes:
+      - records:/data
+      - ./bin:/app/bin:ro
+volumes:
+  records: {}
+```
 
-### `ace task` backward compatibility
+Next to them are three more files, all committed on `main`. `site/index.html`:
 
-`ace task <name>` is the backward-compatible execution spelling. It supports `-w <workspace>`, `--json`, and forwarded args (`--`) just like `ace run`; the only difference is that plain `ace task` (no action name) is not supported — you must specify a task. For non-interactive tasks, `ace task` and `ace run` behave identically.
+```html
+<p>shop home</p>
+```
 
-## Where things live
+`.env.example`:
 
-| What | Where |
-| --- | --- |
-| **Project manifest** | `ace.yaml` in your repository (repo-owned). |
-| **Compose files** | Referenced from `ace.yaml` via `compose.files` (repo-owned). |
-| **Primary checkout** | Your normal repository directory. The default workspace lives here — no copy, no worktree (unless `workspaces.mode: worktree`). |
-| **Named workspace roots** | Under `<project>-workspaces/` next to the primary checkout (or a custom root). Each named workspace gets its own directory or Git worktree. |
-| **Workspace markers** | `.ace/workspace.json` inside a named workspace root, containing `schemaVersion: 1`, `installationId`, and `workspaceId`. The default workspace (plain `ace up` on the primary checkout) does **not** create a marker file or add anything to your source tree — it is used in place (verified by the P8 plain-up test and the `default` branch of the source materializer). Every named workspace, directory or worktree, gets a marker. Ace uses these markers to resolve context from subdirectories of named workspaces. |
-| **Global Ace state** | Under `ACE_STATE_DIR` (default: `~/Library/Application Support/ace` on macOS, `$XDG_STATE_HOME/ace` or `~/.local/state/ace` on Linux). Contains: |
-|  | — `registry.json`: installations, workspaces, port reservations. |
-|  | — `overlays/<workspaceId>.json`: generated Compose overlays for environment injection. |
-|  | — Journal files: operation intent for recovery. |
+```
+GREETING=hello
+```
 
-You can override the state directory by setting `ACE_STATE_DIR` to any absolute path you have write permission for.
-
-## Configuration
-
-| Variable | Purpose |
-| --- | --- |
-| `ACE_STATE_DIR` | Absolute path to the state directory (default: platform-specific). |
-| `ACE_WRITE_ROOTS` | Colon-separated list of extra directories Ace may write into (workspace roots). When set, must include every workspace root. |
-| `ACE_READ_ROOTS` | Colon-separated list of directories Ace may read from. When unset, reads are unrestricted (project checkouts can live anywhere). |
-
-Paths containing commas are rejected because Deno's permission lists cannot express them.
-
-## Fixture applications (included)
-
-Four generic fixture definitions ship with the repository under `fixtures/`. They require no external accounts or services.
-
-| Fixture | Layout | What it demonstrates |
-| --- | --- | --- |
-| `fixtures/image-only/` | Directory workspace (no Git) | Image-only stack: nginx + busybox, persistent volumes, tasks. No source checkout needed. |
-| `fixtures/deno-monorepo/` | Single Git repository, worktree workspace | Server + worker share one worktree; Deno runtime inside containers. |
-| `fixtures/deno-drizzle/` | Single Git repository, worktree workspace | Full-stack: Deno app + PostgreSQL (dev/test), Drizzle migrations via a Node toolchain container. |
-| `fixtures/multiple-repositories/` | Three Git repositories (backend, frontend, definition) | Multi-repository layout: separate source trees for server and web services. |
-
-## Command reference (summary)
-
-| Category | Commands |
-| --- | --- |
-| **Project** | `project register <manifest> [--json]` · `project list [--json]` |
-| **Setup** | `setup [--offline] [--json]` · `plan setup [--offline] [--json]` |
-| **Workspace** | `workspace create <name> [--services a,b] [--branch repo:branch] [--root path]` · `workspace expand <name> --services a,b` · `workspace list [--json]` · `workspace path <name>` · `workspace remove <name> [--delete-data] [--discard-source] [--yes]` · `workspace refresh <name> [--reallocate-ports] [--yes]` |
-| **Recovery** | `recover --workspace <name> [--resume \| --rollback] [--allow-destructive]` |
-| **Diagnostics** | `doctor [--json]` |
-| **Planning** | `plan up [service ...] [--json]` · `plan task <task> [--json]` |
-| **Actions** | `run [action] [-w <workspace>] [--json] [-- args...]` · `task <task> [-w <workspace>] [--json] [-- args...]` · `exec <service> [-w <workspace>] [--json] -- command [args...]` |
-| **Stack** | `stack up [service ...] [-w <workspace>] [--json]` · `stack stop [service ...] [-w <workspace>] [--json]` · `stack down [-w <workspace>] [--json]` · `stack status [-w <workspace>] [--json]` · `stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]` · `open [endpoint] [--print] [-w <workspace>] [--json]` · `restart [service ...] [-w <workspace>] [--json]` · `start [service ...] [-w <workspace>]` |
-| **Lifecycle** | `up [-w <workspace>] [service ...] [--branch repo:branch] [--root path] [--json]` |
-
-Run `ace --help` for the full usage text.
-
-## Prerequisites and installation (advanced)
-
-Ace runs on macOS and Linux with a local Docker engine. Native Windows, remote Docker engines, and production deployment are outside the first release scope.
-
-| Item | Version / note |
-| --- | --- |
-| Host OS | Designed for macOS and Linux; acceptance was demonstrated on Darwin arm64. Linux has not been verified. |
-| Deno | **2.4.5** — the Ace host runtime |
-| Docker | Local engine with the Compose plugin and a `docker` executable on PATH. |
-| Git | 2.x — required only for repository-based workspaces (worktrees, clones) |
-
-### How the launcher works
-
-The `bin/ace` script is a relocatable launcher. It follows symlinks to find the checkout root, validates that `src/cli.ts` exists next to it, locates Deno on PATH, and runs the CLI with explicit scoped permissions — never `--allow-all`.
-
-Permissions granted:
-
-| Grant | Purpose |
-| --- | --- |
-| `--allow-read` (unrestricted by default) | Read project checkouts, manifests, and state. Set `ACE_READ_ROOTS` to restrict. |
-| `--allow-write=<state-dir>` (plus declared write roots) | Write workspace state, Git worktrees, and journal files. |
-| `--allow-env` | Read environment variables (Ace itself reads none for project or workspace selection). |
-| `--allow-sys=hostname` | Resolve the local hostname for Docker project naming. |
-| `--allow-net=127.0.0.1` | Port probes and health checks on loopback only. |
-| `--allow-run=deno,git,docker,/bin/ln,ps,/usr/bin/open,/usr/bin/xdg-open` | Trusted executables: Deno (tasks), Git (worktrees/clones), Docker/Compose (stacks), `ln` (symlinks), `ps` (stale-lock owner death probing), `/usr/bin/open` and `/usr/bin/xdg-open` (platform browser openers, resolved by absolute path only). |
-
-### Source development
-
-When developing Ace itself (not using it), you run commands through the source-checkout launcher at `bin/ace`:
+and `bin/seed.sh`, which prints `seeding` and any arguments, then writes `seeded` to `/data/seeded`:
 
 ```sh
-# From an Ace source checkout:
-    bin/ace --help
-    bin/ace project register fixtures/image-only/ace.yaml --json
+#!/bin/sh
+echo seeding "$@"
+echo seeded > /data/seeded
 ```
 
-The launcher validates `src/cli.ts` exists next to `bin/`, resolves Deno on PATH, and runs with the same scoped permissions as a distribution install.
+Make the script executable before you commit it: `chmod +x bin/seed.sh`. Running it (the examples
+show what each command prints on standard output; the task's own output, such as `seeding`, and the
+Compose progress lines go to standard error and are shown where they appear in a terminal):
 
-### Developer agents (Claude Code / Codex)
+```console
+$ ace up
+ Container ace-shop-default-967c678d-tools-run-bd60b282c186 Creating
+ Container ace-shop-default-967c678d-tools-run-bd60b282c186 Created
+seeding
+{
+  "created": false,
+  "workspaceName": "default",
+  "projectId": "shop",
+  "stackResult": {
+    "success": true
+  }
+}
+$ ace open --print
+http://127.0.0.1:8080/
+$ curl -s http://127.0.0.1:8080/
+<p>shop home</p>
+$ ace run
+[
+  {
+    "name": "check",
+    "mode": "run",
+    "interactive": false
+  },
+  {
+    "name": "seed",
+    "mode": "run",
+    "interactive": false,
+    "script": "bin/seed.sh"
+  },
+  {
+    "name": "shell",
+    "mode": "exec",
+    "interactive": true
+  }
+]
+$ ace run check
+ Container ace-shop-default-967c678d-tools-run-ab514c0d580f Creating
+ Container ace-shop-default-967c678d-tools-run-ab514c0d580f Created
+seeded
+{
+  "task": "check",
+  "completed": [
+    "check"
+  ]
+}
+$ ace run seed -- extra args
+ Container ace-shop-default-967c678d-tools-run-f97ffc070ef6 Creating
+ Container ace-shop-default-967c678d-tools-run-f97ffc070ef6 Created
+seeding extra args
+{
+  "task": "seed",
+  "completed": [
+    "seed"
+  ]
+}
+```
 
-This repository ships an Ace skill at `skills/ace/` that teaches AI coding agents how to work with Ace-managed repositories. Claude Code and Codex discover it from their skill roots, so the installer links the skill directory into both:
+The container names differ on every run (the last part is random, and the `967c678d` part depends on
+the folder path).
 
-- **Claude Code:** `${HOME}/.claude/skills/ace`
-- **Codex:** `${CODEX_HOME:-$HOME/.codex}/skills/ace`
+(`seeding` comes from the startup task that `ace up` runs after the stack is up.) The first `ace up`
+also copied `.env.example` to `.env` because `.env` did not exist.
+
+## `ace.yaml` reference
+
+Required keys are marked **required**; everything else may be left out. A key not in this list is
+rejected (`manifest_invalid`).
+
+| Key                                   | Required     | Default                      | Meaning                                                                                                                                                                                                                                                        |
+| ------------------------------------- | ------------ | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion`                       | **required** |                              | Always `1`.                                                                                                                                                                                                                                                    |
+| `project.id`                          | **required** |                              | Lower-case letters, digits and `-`, starting with a letter, at most 40 characters. Part of every Compose project name and of the default workspaces folder.                                                                                                    |
+| `project.description`                 |              | none                         | Free text. Not used by Ace.                                                                                                                                                                                                                                    |
+| `compose.files`                       | **required** |                              | List of at least one Compose file, relative to `ace.yaml`.                                                                                                                                                                                                     |
+| `compose.projectDirectory`            |              | `.`                          | Compose's project directory, relative to `ace.yaml`.                                                                                                                                                                                                           |
+| `compose.environmentFiles`            |              | `[]`                         | Files given to Compose with `--env-file`.                                                                                                                                                                                                                      |
+| `compose.profiles`                    |              | `[]`                         | Compose profiles to enable.                                                                                                                                                                                                                                    |
+| `compose.definitionRepository`        |              | none                         | The repository (a key of `repositories`) that holds `ace.yaml` and the Compose files, when they live in a repository of their own.                                                                                                                             |
+| `repositories.<key>.path`             | **required** |                              | Folder of the repository, relative to the project directory. `.` means the project folder itself. Keys follow the same pattern as `project.id`.                                                                                                                |
+| `repositories.<key>.remote`           |              | none                         | Where `ace up` and `ace setup` clone it from when the folder is missing.                                                                                                                                                                                       |
+| `repositories.<key>.baseRef`          |              | none                         | The branch a new workspace branch starts from. Without it Ace uses the remote's default branch, and fails (`base_ref_unresolved`) when there is none.                                                                                                          |
+| `repositories.<key>.requires`         |              | `[]`                         | Other repositories this one needs.                                                                                                                                                                                                                             |
+| `repositories.<key>.environmentFiles` |              | `[]`                         | Files Ace copies when missing: `source`, `destination` (both relative to the repository) and `workspaceSource`: `example` (default, the source is read in the new workspace) or `primary` (read from the main checkout). Existing files are never overwritten. |
+| `services.<name>.repositories`        |              | `[]`                         | Repositories whose code the service runs.                                                                                                                                                                                                                      |
+| `services.<name>.buildOwner`          |              | none                         | Another service that builds the image this one uses.                                                                                                                                                                                                           |
+| `services.<name>.kind`                |              | `daemon`                     | `daemon` or `oneshot`. A one-shot service cannot be in `defaults.services`.                                                                                                                                                                                    |
+| `services.<name>.gitAccess`           |              | `false`                      | Accepted, not used by Ace today.                                                                                                                                                                                                                               |
+| `defaults.services`                   | **required** |                              | The services `ace up` starts. At least one.                                                                                                                                                                                                                    |
+| `defaults.endpoint`                   |              | none                         | The endpoint `ace open` opens.                                                                                                                                                                                                                                 |
+| `workspaces.mode`                     |              | none                         | `worktree` or `directory`. `directory` together with `repositories` is refused.                                                                                                                                                                                |
+| `workspaces.root`                     |              | `../<project id>-workspaces` | Where named workspaces are created, relative to `ace.yaml`.                                                                                                                                                                                                    |
+| `workspaces.branchPrefix`             |              | `ace/`                       | Branches are named `<branchPrefix><workspace name>`.                                                                                                                                                                                                           |
+| `resources.volumes.<name>.scope`      |              | `workspace`                  | `workspace` or `external`.                                                                                                                                                                                                                                     |
+| `resources.volumes.<name>.persistent` |              | `true`                       | `false` marks a disposable volume: `workspace remove` deletes it without `--delete-data`.                                                                                                                                                                      |
+| `resources.volumes.<name>.purpose`    |              | `development`                | `development`, `test` or `cache`. Informational.                                                                                                                                                                                                               |
+| `ports.<key>.service`                 | **required** |                              | The service that publishes it.                                                                                                                                                                                                                                 |
+| `ports.<key>.target`                  | **required** |                              | The container port.                                                                                                                                                                                                                                            |
+| `ports.<key>.variable`                | **required** |                              | The variable Compose reads, `ACE_PORT_` followed by capitals, digits or `_`. Unique per port.                                                                                                                                                                  |
+| `ports.<key>.protocol`                |              | `tcp`                        | `tcp` or `udp`.                                                                                                                                                                                                                                                |
+| `ports.<key>.preferred`               |              | none                         | The host port to try first (1024–65535). Without it Ace starts looking at 20000.                                                                                                                                                                               |
+| `ports.<key>.host`                    |              | `127.0.0.1`                  | The only value allowed.                                                                                                                                                                                                                                        |
+| `endpoints.<key>.service`             | **required** |                              | The service behind it.                                                                                                                                                                                                                                         |
+| `endpoints.<key>.port`                | **required** |                              | A `tcp` port key of the same service.                                                                                                                                                                                                                          |
+| `endpoints.<key>.scheme`              |              | `http`                       | `http` or `https`.                                                                                                                                                                                                                                             |
+| `endpoints.<key>.path`                |              | `/`                          | Starts with `/`.                                                                                                                                                                                                                                               |
+| `tasks.<name>`                        |              | `{}`                         | See below. Names: lower-case, digits, `:` and `-`.                                                                                                                                                                                                             |
+| `startup.tasks`                       |              | `[]`                         | Tasks `ace up` runs, in order, after the stack is up.                                                                                                                                                                                                          |
+| `routing`                             |              | none                         | Accepted, not used by Ace today.                                                                                                                                                                                                                               |
+
+Endpoint keys match `^[a-z][a-z0-9_-]*$`, and two keys may not give the same `ACE_URL_` variable.
+Two ports may not publish the same service, target and protocol.
+
+### Tasks
+
+A task runs one command in a container of one service. Give it **exactly one** of:
+
+- `argv`: the command and its arguments, as a list.
+- `script`: a path to a file in the project, such as `bin/seed.sh`. It must be relative, with no
+  `..` segment. Ace runs it as written; a name with no folder, `test.sh`, becomes `./test.sh`. Ace
+  does not check that the file exists or is executable: the container runs it and reports its own
+  error and exit code. Your Compose file must make the file visible in the container, as the example
+  does with `./bin:/app/bin:ro`.
+
+| Key                      | Default                                  | Meaning                                                                                                    |
+| ------------------------ | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `service` (**required**) |                                          | The service the task runs in.                                                                              |
+| `repository`             | none                                     | The repository its `environmentFiles` are relative to. Needed when the service maps to several.            |
+| `mode`                   | `run`                                    | `run`: a new container (`compose run --rm --no-deps`). `exec`: inside the running service (it must be up). |
+| `interactive`            | `false`                                  | Attach the terminal. Not allowed with `--json`.                                                            |
+| `requires`               | `[]`                                     | Services started (and waited for) first.                                                                   |
+| `dependsOn`              | `[]`                                     | Tasks run first, once each.                                                                                |
+| `forwardArgs`            | `append` for `script`, `none` for `argv` | `append` passes the words after `--` to the command.                                                       |
+| `targetedArgv`           | none                                     | For `argv` tasks only: the command used instead of `argv` when arguments are forwarded.                    |
+| `environmentFiles`       | `[]`                                     | Files read into the task's environment, in order.                                                          |
+| `environment`            | `{}`                                     | Variables set for the task. They win over files.                                                           |
+| `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                  |
+
+The environment reaches the container with `-e KEY=VALUE`.
+
+## Daily use
+
+Run these from any folder inside the project.
 
 ```sh
-ace skill install [--json]
+ace up                    # start the default services (and run the startup tasks)
+ace stack status          # the state of each service
+ace stack logs web        # last 200 lines (--tail 50, --follow)
+ace open                  # open the default endpoint in a browser (--print: only print the URL)
+ace run test              # run a task            (ace task test does the same)
+ace run test -- --fast    # words after -- go to tasks that accept them
+ace exec web -- ls /app   # a command in a running service
+ace restart web           # restart containers
+ace start                 # start in the foreground, attached, until you press Ctrl-C
+ace stack stop            # stop containers, keep them
+ace stack down            # remove containers and networks, keep data volumes
 ```
 
-Each destination becomes a symlink to this checkout's `skills/ace` directory, so `git pull` updates the skill. Running it again is a no-op. If a destination already holds a regular file, a directory, or a symlink to somewhere else, `ace skill install` refuses to touch it, names it (`skill_install_conflict:<agent>:<path>`), installs the other destination and exits nonzero (3); there is no `--force`, remove the conflict yourself. The launcher grants write access to the two skill roots for this command only.
+`ace up` clones missing repositories that have a `remote`, copies missing environment files, starts
+`defaults.services` (or the services you name: `ace up web`), waits until they are ready and runs
+`startup.tasks`. It always starts `defaults.services`; Ace does not remember what you started last.
 
-To try it without touching your real home, point `HOME` and `CODEX_HOME` at temporary directories:
+Before it does any of that, `ace up` (and `ace stack up`) looks at the workspace's containers. When
+every service it would start already has a running container, it starts nothing, sets nothing up and
+runs no startup task; it fails with `stack_already_running` (exit 3):
+
+```console
+$ ace up
+stack_already_running: Workspace default is already running (services: web, tools), so nothing was started and no setup or startup task ran. Use ace stack status to see it, ace restart to restart it or ace open to open it.
+```
+
+When only some of those services are running, or their containers exist but are stopped (after
+`ace stack stop` or an interrupted run), `ace up` starts what is missing. The services listed are
+the ones the command would start, with the services they depend on.
+
+`ace plan up`, `ace plan task <task>` and `ace plan setup` show what a command would do without
+doing it.
+
+### Working on another branch: named workspaces
 
 ```sh
-tmp="$(mktemp -d)"
-HOME="$tmp/home" CODEX_HOME="$tmp/codex" ace skill install
-ls -l "$tmp/home/.claude/skills/ace" "$tmp/codex/skills/ace"
+ace up -w feature         # create the workspace "feature" and start it
+ace open -w feature       # the URL of that workspace
+ace run test -w feature   # any command takes -w
 ```
 
-## What is not in scope (first release)
+`ace up -w feature` creates, next to your project:
 
-- Production deployment, cluster scheduling, or autoscaling.
-- Remote Docker engines with local bind mounts (rejected for source-mounted workspace operations).
-- Native Windows support.
-- HTTPS gateway, MCP transport, or editor integration (deferred optional modules).
-- Migration of existing tool installations (a future importer, not a release requirement).
-- Publication or distribution packaging.
+- a folder, `../<project id>-workspaces/feature` (or `<workspaces.root>/feature`);
+- for each declared repository, a Git worktree in that folder on the branch `ace/feature`
+  (`<branchPrefix>feature`). An existing branch of that name is used as it is; a new one starts at
+  `baseRef`. `--branch repo:name` picks another branch for one repository;
+- the environment files and, where no worktree provides them, `ace.yaml` and the Compose files;
+- a small `.ace/` folder inside it (see below).
 
-## Source layout (relevant to this walkthrough)
+Then it starts the stack. The stack has its own Compose project, its own containers, network and
+volumes, and its own host ports: the preferred port when it is free, otherwise the next free one.
+Running `ace up -w feature` again starts only what is not running; when all of it is running it
+fails with `stack_already_running`, as above.
+
+Workspace names are lower case letters, digits, `-` and `_`, start with a letter, at most 40
+characters. `default` is not a name you can give: it always means the project's own checkout, and it
+cannot be created or removed as a named workspace. Both are refused with
+`workspace_default_protected` (exit 3):
+
+```console
+$ ace workspace create default
+workspace_default_protected: default is the project's own checkout: it cannot be created or removed as a named workspace.
+```
+
+To create a folder without starting anything, give a real name: `ace workspace create feature`.
+
+You can also work from inside the workspace folder: run commands there **without** `-w` and Ace uses
+that workspace. From inside a workspace, `-w default` or `-w other` still reaches the others.
+
+```sh
+ace workspace list        # default and the named workspaces, with their folder and whether their
+                          # stack is running, stopped or none
+ace workspace path feature
+ace workspace remove feature
+```
+
+## What Ace writes
+
+Ace keeps no state between runs. Each command looks at `ace.yaml`, the folders, Git and Docker.
+Everything Ace writes:
+
+- **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
+- **A `.ace/` folder inside each named workspace**: `workspace.json` (the project, the workspace
+  name and the main checkout's path) and a `.gitignore` containing `*`, so Git never sees it. Do not
+  edit it.
+- **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository.
+- **Copied files**: environment files declared under `repositories`, and in a named workspace
+  `ace.yaml` and the Compose files where no worktree provides them. `ace up` and `ace setup` also
+  create a missing environment file in the main checkout; it appears as an untracked file in
+  `git status`, so add it to your `.gitignore`.
+- **Docker objects**, one Compose project per workspace, named
+  `ace-<project>-<workspace>-<8 hex digits>`. The digits come from the workspace folder's path. Ace
+  finds a workspace's containers, networks and volumes by Compose's own project label.
+
+Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
+in the project root** except what is listed above, and no state or log files anywhere.
+
+What follows from that:
+
+- Ports are kept while a workspace's containers exist, also after `ace stack stop`. After
+  `ace stack down` they are chosen again, and may differ.
+- Moving or renaming a project folder changes its Compose project names (the hash comes from the
+  path). The stack started from the old path keeps running under the old name and is not listed by
+  `ace doctor`; remove it with `docker compose --project-name <old name> down` (`docker ps` shows
+  the name). The `.ace/workspace.json` of named workspaces still names the old path, and
+  `ace doctor` reports them as `workspace_marker_mismatch`.
+- If you delete a named workspace folder by hand, its stack keeps running. `ace doctor` lists it as
+  an orphan, with its volumes and two commands:
+
+  ```json
+  "orphans": [
+    {
+      "composeProject": "ace-shop-orphan-5029c5b4",
+      "containers": 2,
+      "command": "docker compose --project-name ace-shop-orphan-5029c5b4 down --remove-orphans",
+      "volumes": [
+        "ace-shop-orphan-5029c5b4_records"
+      ],
+      "deleteDataCommand": "docker volume rm ace-shop-orphan-5029c5b4_records"
+    }
+  ],
+  ```
+
+  `command` removes the containers and the network and leaves the volumes. `deleteDataCommand`
+  **deletes the data** in those volumes; run it only when you no longer want them (`volumes` is
+  empty and `deleteDataCommand` is `null` when the stack has none). The same list comes from
+  `docker volume ls --filter label=com.docker.compose.project=<composeProject>`.
+
+  Once the containers are gone the stack is no longer an orphan, but its volumes remain.
+  `ace doctor` then lists them in a section of their own, `leftoverVolumes`:
+
+  ```json
+  "leftoverVolumes": [
+    {
+      "composeProject": "ace-shop-orphan-5029c5b4",
+      "volumes": [
+        "ace-shop-orphan-5029c5b4_records"
+      ],
+      "deleteDataCommand": "docker volume rm ace-shop-orphan-5029c5b4_records",
+      "note": "Volumes named like this project's workspaces, with no stack and no workspace folder. A project whose id starts with this one's can have volumes named the same way: check them before deleting. The command deletes their data."
+    }
+  ],
+  ```
+
+  Docker keeps no folder or project id on a volume, only the Compose project name, so Ace can only
+  go by the name: a project `shop-admin` can have volumes named like those of `shop`. Ace skips any
+  name that still has containers and any workspace of this project that exists (its data volumes
+  after `ace stack down` are never listed), but check the names before you run the command.
+  `deleteDataCommand` **deletes the data**.
+
+## Removing
+
+### A workspace
+
+```sh
+ace workspace remove feature            # asks you to confirm; --yes skips the question
+```
+
+It removes the workspace's containers and networks, its volumes, its Git worktrees and its folder.
+It stops before removing anything when:
+
+- the workspace holds **uncommitted changes, untracked files or commits that no other branch has**:
+  pass `--discard-source` to remove it anyway. A copied environment file does not count;
+- it has **data volumes** (every volume not marked `persistent: false` in `ace.yaml`): pass
+  `--delete-data`;
+- it is `default`: the main checkout is never removed (`workspace_default_protected`, exit 3).
+
+Without `--yes` the command asks you to confirm. When there is no terminal to ask on (a script, a
+pipe) it removes nothing and fails with `confirmation_required` (exit 2): pass `--yes`:
+
+```console
+$ ace workspace remove other
+confirmation_required: ace workspace remove asks you to confirm and there is no terminal to ask on. Pass --yes to confirm it.
+```
+
+The refusals for data volumes (`data_deletion_not_authorized`, exit 2) and for unsaved work
+(`workspace_dirty`, exit 3) come before anything is removed.
+
+The Git branch is left in place, and the output lists the branches left (`branchesLeft`). Delete a
+branch yourself with `git branch -D ace/feature` when you no longer want it. Running the command
+again after an interruption finishes the job.
+
+### Ace from a project
+
+1. `ace stack down` in the default workspace and in every named workspace (`-w <name>`).
+2. `ace workspace remove <name> --yes` for each named workspace (add `--delete-data` to delete its
+   volumes, `--discard-source` to drop unsaved work). `ace workspace list` shows them.
+3. Delete the data volumes of the default workspace if you want them gone (`docker volume ls`,
+   `docker volume rm`).
+4. Delete the leftover `ace/*` branches and the empty `../<project id>-workspaces` folder.
+5. Delete `ace.yaml`, and the `.env` files Ace copied if you do not want them.
+
+To remove Ace itself, delete the `ace` link that `scripts/install.sh` made, the two skill links and
+the checkout.
+
+## When something fails
+
+- Errors name the identifier, which tool refused (`git`, `docker`, `docker compose`) and the tool's
+  own message. Read that message first.
+- Exit codes: `0` success; `2` the command or the project files are invalid; `3` something else
+  refused (a workspace is dirty, a port is taken...); `4` Docker, Compose or a program could not
+  run; `5` a task failed; `6` cleanup did not finish; `124` timed out; `130` cancelled.
+- Every command is safe to run again after an interruption (Ctrl-C, a closed terminal, a crash). It
+  continues from what exists.
+- `ace up` on a stack that is already running fails with `stack_already_running` and changes nothing
+  (see Daily use). Two `ace up` for the **same** workspace started at the very same moment cannot
+  see each other: both may call Compose, and Docker can refuse one with a name conflict. Ace looks
+  at the containers again then. If the other command's stack is running, you get
+  `stack_already_running`; if it is not, you get `stack_start_conflict` (exit 3) with Docker's own
+  message: run `ace up` again. (In six real rounds of two simultaneous `ace up`, Docker never
+  refused either; both succeeded.)
+- `ace doctor` is read-only. Inside a project it reports: the Docker, Compose and Git versions; the
+  manifest; for each workspace whether its Compose model passes Ace's checks; stacks whose workspace
+  folder is gone, with their volumes and the commands that remove them; volumes left behind by
+  stacks that are gone (`leftoverVolumes`); and workspace folders whose marker is unreadable or
+  names another workspace. Outside a project it reports only the tools.
+
+## Commands
+
+| Command                                                                          | What it does                                                                     |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `ace setup [--offline] [--json]`                                                 | Clone missing repositories that have a `remote`, copy missing environment files. |
+| `ace workspace create <name> [--branch repo:branch] [--json]`                    | Create a named workspace without starting it.                                    |
+| `ace workspace list [--json]`                                                    | List `default` and the named workspaces and the state of their stacks.           |
+| `ace workspace path <name>`                                                      | Print a workspace's folder.                                                      |
+| `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`         | Remove a named workspace.                                                        |
+| `ace doctor [--json]`                                                            | Report tools, workspaces, orphan stacks and bad markers.                         |
+| `ace plan setup [--offline] [--json]`                                            | Show what `ace setup` would do.                                                  |
+| `ace plan up [service ...] [--json]`                                             | Show what `ace up` would start, with the ports.                                  |
+| `ace plan task <task> [--json]`                                                  | Show what a task would run.                                                      |
+| `ace run [action] [-w <workspace>] [--json] [-- args...]`                        | List the tasks, or run one.                                                      |
+| `ace task <task> [-w <workspace>] [--json] [-- args...]`                         | Run a task.                                                                      |
+| `ace exec <service> [-w <workspace>] [--json] -- command [args...]`              | Run a command in a running service.                                              |
+| `ace stack up [service ...] [-w <workspace>] [--json]`                           | Start the stack (same as the stack part of `ace up`).                            |
+| `ace stack stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                 |
+| `ace stack down [-w <workspace>] [--json]`                                       | Remove containers and networks, keep data volumes.                               |
+| `ace stack status [-w <workspace>] [--json]`                                     | Show the state of each service.                                                  |
+| `ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]` | Show logs.                                                                       |
+| `ace open [endpoint] [--print] [-w <workspace>] [--json]`                        | Open an endpoint, or print its URL.                                              |
+| `ace restart [service ...] [-w <workspace>] [--json]`                            | Restart containers.                                                              |
+| `ace start [service ...] [-w <workspace>]`                                       | Start in the foreground.                                                         |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`          | Create the workspace if needed, set up, start, run startup tasks.                |
+| `ace skill install [--json]`                                                     | Link the Ace skill into Claude Code and Codex.                                   |
+
+`--quiet` works on every command. `--json` prints one envelope (`schemaVersion`, `invocationId`,
+`operation`, `projectId`, `workspace`, `result`, `report`) instead of readable output.
+
+## For contributors
+
+```sh
+export PATH=/path/to/deno-2.4.5:$PATH
+deno task test          # the whole suite; it needs no Docker
+deno task check         # type-check src and tests
+npm install && npm run lint && npm run format:check
+```
+
+The tests write only under `/private/tmp/ace-tests` and use a fake Docker plus real Git.
 
 ```
-bin/ace                # Relocatable launcher (shell script)
-src/cli.ts             # Composition root — signal handling, entry point
-src/cli/run.ts         # Argument parsing, dispatch, envelope rendering
-src/cli/up.ts          # Auto-register/setup/create/start composite (ace up)
-src/cli/stacks.ts      # Stack up/stop/down/status/logs/open/restart/start handlers
-src/cli/tasks.ts       # Task run and exec handlers (with destructive auth)
-src/cli/workspaces.ts  # Create/expand/list/path/remove/refresh handlers
-src/cli/recover.ts     # Recovery handler (resume/rollback)
-src/cli/doctor.ts      # Diagnostics handler
-deno.json              # Deno config: imports, tasks (check/test/lint/fmt), unstable features
-fixtures/              # Generic fixture applications (image-only, monorepo, drizzle, multi-repo)
+bin/ace                    launcher (shell script)
+scripts/                   install.sh, install-smoke.sh
+skills/ace/SKILL.md        the skill `ace skill install` links
+src/cli.ts                 entry point
+src/cli/                   argument parsing, command dispatch, output and error messages
+src/core/                  shared result and error types
+src/environment/           environment files and variable precedence
+src/projects/              ace.yaml schema, validation, loading
+src/workspaces/            find the workspace, create and remove it, markers, Compose project name
+src/stacks/                ports, endpoint URLs, up/stop/down/status/logs/open/restart/start
+src/tasks/                 run and exec tasks
+src/diagnostics/           isolation checks and `ace doctor`
+src/infrastructure/        Docker, Compose, Git and process wrappers
+fixtures/                  example projects used by tests and by hand
 ```

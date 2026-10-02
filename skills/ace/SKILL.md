@@ -1,106 +1,140 @@
 ---
 name: ace
-description: "Work in repositories managed by Ace (Deno CLI for isolated Docker Compose workspaces). Triggers on: starting/stopping stacks, running declared actions/tests/migrations/consoles, logs/status/open, optional named workspaces, doctor/recovery. Use `ace` commands; resolve context from the current directory — no project selectors or mandatory workspaces needed."
+description: "Work in repositories managed by Ace (a Deno CLI that runs a project's Docker Compose stack and can run a second copy on another Git branch). Use it to set up a project with an ace.yaml, start and stop stacks, run the project's declared tasks (tests, migrations, consoles), read logs and status, open URLs, and work in named workspaces with `ace up -w <name>`. Ace finds the project from the current directory; no project selector is needed."
 ---
 
 # Ace skill
 
-You are working in a repository managed by **Ace**, a Deno CLI that orchestrates local Docker Compose stacks in isolated workspaces. Every command resolves context from your current directory — you do not need to specify a project or workspace when inside the checkout.
+Ace is a command-line tool for Docker Compose projects. One command, `ace up`, starts a project's
+stack. `ace up -w <name>` starts a second copy of the project, on its own Git branch, with its own
+containers and ports. Ace needs **Docker with Compose**; without it only a few read-only commands
+work. Ace keeps no state between runs: every command reads `ace.yaml`, the folders, Git and Docker.
 
-## When this skill applies
+## When to use it
 
-- The repository contains an `ace.yaml` manifest (or you are asked to create one).
-- You see `ace` on PATH or a `bin/ace` launcher in the repository.
-- The task involves starting, stopping, inspecting, or managing Docker Compose services declared by the project.
+- The repository has an `ace.yaml` at its root (or you are asked to add one).
+- You are asked to start, stop, inspect or restart the project's services, run its tests or
+  migrations, or work on two branches at the same time.
 
-## Core commands (from `ace --help`)
+Run `ace` from any folder inside the project. It finds `ace.yaml` by walking up from the current
+directory. Inside a named workspace's folder it uses that workspace without `-w`.
 
-### Lifecycle — bring up and tear down stacks
+## Setting a project up
 
-| Command | What it does |
-|---|---|
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--root path] [--json]` | Registers the project if needed, provisions the workspace and starts the stack. Plain `ace up` uses the default workspace at your primary checkout; `-w` creates or starts a named one. Services given are for this run only. Idempotent on re-run. |
-| `ace stack up [service ...] [-w <workspace>] [--json]` | Starts the stack (detached), or only the named services. |
-| `ace stack stop [service ...] [-w <workspace>] [--json]` | Stops the stack or the named services. |
-| `ace stack down [-w <workspace>] [--json]` | Takes the stack down (removes containers/networks; preserves persistent data). |
-| `ace start [service ...] [-w <workspace>]` | Starts services attached, streaming output in the foreground. |
-| `ace restart [service ...] [-w <workspace>] [--json]` | Restarts containers, preserving persistent volumes. |
+1. Write `ace.yaml` at the project root. It is a routing file: it **points to the project's existing
+   Compose files**; it never contains Compose content.
 
-### Status and observability
+   ```yaml
+   schemaVersion: 1
+   project:
+     id: shop # lower case letters, digits, -
+   compose:
+     files: [compose.yaml] # exactly where the Compose file already is
+   repositories: # declare the Git repository when there is source code
+     app: { path: ., baseRef: main }
+   defaults:
+     services: [web] # what `ace up` starts
+     endpoint: web
+   ports:
+     web: { service: web, target: 80, variable: ACE_PORT_WEB, preferred: 8080 }
+   endpoints:
+     web: { service: web, port: web }
+   tasks:
+     test: { service: web, script: bin/test.sh } # a project script: relative path, no ..
+     lint: { service: web, argv: [npm, run, lint] } # or a command; exactly one of script/argv
+   ```
 
-| Command | What it does |
-|---|---|
-| `ace stack status [-w <workspace>] [--json]` | Shows container health and port mappings. |
-| `ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]` | Views logs (last 200 lines by default) or follows them. At most one service. |
-| `ace open [endpoint] [--print] [-w <workspace>] [--json]` | Opens the default (or named) endpoint in a browser; `--print` prints the URL instead. |
+2. Change the Compose file only as far as workspaces need, and only with these variables Ace passes:
+   publish ports as `"127.0.0.1:${ACE_PORT_WEB}:80"`; use `${ACE_URL_<ENDPOINT>}` for URLs between
+   services; put `${ACE_NAMESPACE}` in names of images you build. No `container_name`, no
+   `network_mode: host`, no `volumes_from`, binds inside the project (and a declared repository when
+   you bind-mount). Ace checks this and refuses with a message; it does not fix the file. Other
+   variables: `ACE_PROJECT_ID`, `ACE_WORKSPACE`, `ACE_WORKSPACE_ROOT`. `ACE_*` is reserved.
+3. Put project scripts in the repository and expose them as tasks; make the Compose file mount them
+   into the service. A task needs `service` and exactly one of `argv` or `script`. Other task keys:
+   `mode` (`run` or `exec`), `requires` (services), `dependsOn` (tasks), `environment`,
+   `environmentFiles`, `forwardArgs`, `interactive`, `timeoutSeconds`. `startup.tasks` lists tasks
+   `ace up` runs after the stack is up.
+4. Check with `ace plan up` (what would start, with ports) and `ace plan task <task>`; then
+   `ace up`.
 
-### Actions — tests, migrations, consoles
+Never write Compose content for Ace's sake beyond the variables above, and never invent keys:
+`ace.yaml` rejects unknown keys (`manifest_invalid`).
 
-| Command | What it does |
-|---|---|
-| `ace run [action] [-w <workspace>] [--json] [-- args...]` | Without an action, lists the actions in the nearest `ace.yaml`; with one, runs it. Args after `--` are forwarded when the action allows it. |
-| `ace task <task> [-w <workspace>] [--json] [-- args...]` | Legacy spelling of `ace run <action>`: same workspace selection, JSON and forwarded-args rules; a task name is required. |
-| `ace exec <service> [-w <workspace>] [--json] -- command [args...]` | Execute a command inside a running service. |
+## Daily commands
 
-### Diagnostics and recovery
+| Command                                                                                                      | What it does                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`                                      | Set up, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it fails with `stack_already_running` and does nothing. |
+| `ace stack up [service ...] [-w <workspace>] [--json]`                                                       | Start the stack.                                                                                                                                                                                                                                                                                   |
+| `ace stack stop [service ...] [-w <workspace>] [--json]`                                                     | Stop containers.                                                                                                                                                                                                                                                                                   |
+| `ace stack down [-w <workspace>] [--json]`                                                                   | Remove containers and networks; data volumes stay.                                                                                                                                                                                                                                                 |
+| `ace stack status [-w <workspace>] [--json]`                                                                 | State of each service.                                                                                                                                                                                                                                                                             |
+| `ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]`                             | Logs; 200 lines by default.                                                                                                                                                                                                                                                                        |
+| `ace open [endpoint] [--print] [-w <workspace>] [--json]`                                                    | Open the endpoint; `--print` prints the URL.                                                                                                                                                                                                                                                       |
+| `ace run [action] [-w <workspace>] [--json] [-- args...]`                                                    | No action: list the tasks. With one: run it.                                                                                                                                                                                                                                                       |
+| `ace task <task> [-w <workspace>] [--json] [-- args...]`                                                     | Run a task. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`).                                                                                                                                                                                  |
+| `ace exec <service> [-w <workspace>] [--json] -- command [args...]`                                          | A command in a running service.                                                                                                                                                                                                                                                                    |
+| `ace restart [service ...] [-w <workspace>] [--json]`                                                        | Restart containers.                                                                                                                                                                                                                                                                                |
+| `ace start [service ...] [-w <workspace>]`                                                                   | Start in the foreground (attached).                                                                                                                                                                                                                                                                |
+| `ace setup [--offline] [--json]`                                                                             | Clone missing repositories (those with a `remote`), copy missing environment files. `ace up` does this too.                                                                                                                                                                                        |
+| `ace plan setup [--offline] [--json]`, `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]` | Preview without doing.                                                                                                                                                                                                                                                                             |
+| `ace doctor [--json]`                                                                                        | Read-only report (see below).                                                                                                                                                                                                                                                                      |
+| `ace skill install [--json]`                                                                                 | Link this skill into the Claude Code and Codex folders in the home directory.                                                                                                                                                                                                                      |
 
-| Command | What it does |
-|---|---|
-| `ace doctor [--json]` | Read-only structured diagnosis: prerequisites, manifest/state consistency, repository presence, container status, mounts, ports, labels. |
-| `ace recover --workspace <name> [--resume \| --rollback] [--allow-destructive]` | Recovery handler — resumes or rolls back a failed/partial workspace operation. |
+Use `--json` when you parse the result (one envelope on standard output); add `--quiet` to silence
+progress events. Interactive tasks cannot be used with `--json`. Exit codes: `0` ok, `2` invalid
+command or project files, `3` something refused, `4` Docker/Compose/program could not run, `5` a
+task failed, `6` cleanup incomplete, `124` timeout, `130` cancelled.
 
-### Agent skill
+## Named workspaces
 
-| Command | What it does |
-|---|---|
-| `ace skill install [--json]` | Links this checkout's `skills/ace` into `~/.claude/skills/ace` and `${CODEX_HOME:-~/.codex}/skills/ace`. Idempotent; a destination that holds anything other than that link is reported and left untouched (nonzero exit, the other root still installs). No `--force`: remove the conflict and rerun. |
+```sh
+ace up -w feature        # new folder ../<project id>-workspaces/feature, a Git worktree on branch
+                         # ace/feature per declared repository, its own stack and ports
+ace open -w feature      # that stack's URL (ports differ per workspace)
+ace run test -w feature
+ace workspace create <name> [--branch repo:branch] [--json]   # create without starting
+ace workspace list [--json]                                    # default + named, with stack state
+ace workspace path <name>                                      # the folder
+ace workspace remove <name> [--delete-data] [--discard-source] [--yes]
+```
 
-### Planning (dry-run)
+- `-w default` is the main checkout; `default` is never created or removed as a named workspace
+  (`workspace_default_protected`). Inside a workspace folder, commands use that workspace without
+  `-w`.
+- `workspace remove` refuses, and removes nothing, when the workspace has uncommitted or unpublished
+  work (`--discard-source` to override), or data volumes (`--delete-data`), and it never removes
+  `default`. Without `--yes` it asks to confirm; with no terminal it fails with
+  `confirmation_required` (exit 2). It leaves the Git branch and says which one. Do not pass those
+  flags without the user's say-so; they delete work.
+- Ports are kept while a workspace's containers exist and may change after `ace stack down`. Always
+  read the URL with `ace open --print` rather than assuming a port.
 
-| Command | What it does |
-|---|---|
-| `ace plan setup [--offline] [--json]` | Plan the project setup without side effects. |
-| `ace plan up [service ...] [--json]` | Resolve and show intended changes for starting services, without clone/start/task side effects. |
-| `ace plan task <task> [--json]` | Resolve and show intended changes for a task, without side effects. |
+## When a command fails
 
-### Project and workspace management (optional)
+1. Read the output: it names the identifier, the tool that refused (`git`, `docker`,
+   `docker compose`) and the tool's own message. Fix what the message says.
+2. Run the command again. Every command is safe to re-run after an interruption and continues from
+   what exists.
+3. `stack_already_running` means the stack is up and nothing was changed: use `ace stack status`,
+   `ace restart` or `ace open`. `stack_start_conflict` means two `ace up` for the same workspace ran
+   at the same moment and Docker refused a name: run it once more.
+4. `ace doctor` reports the tool versions, the manifest, the isolation checks of each workspace,
+   stacks whose workspace folder is gone (with the command that removes their containers and
+   network; their volumes are listed with them, and under `leftoverVolumes` once the containers are
+   gone: volumes named like this project's workspaces with no stack and no workspace folder; their
+   `deleteDataCommand` deletes data) and workspace folders with a bad marker.
 
-| Command | What it does |
-|---|---|
-| `ace project register <manifest> [--json]` | Register a project manifest (one-time). |
-| `ace project list [--json]` | List registered projects. |
-| `ace setup [--offline] [--json]` | One-time project setup/provisioning. |
-| `ace workspace create <name> [--services a,b] [--branch repo:branch] [--root path]` | Create an isolated named workspace. |
-| `ace workspace expand <name> --services a,b` | Add services to an existing workspace. |
-| `ace workspace list [--json]` | List all workspaces for the resolved project. |
-| `ace workspace path <name>` | Print the filesystem path of a named workspace. |
-| `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]` | Remove a named workspace. |
-| `ace workspace refresh <name> [--reallocate-ports] [--yes]` | Refresh a workspace (optionally reallocate ports). |
+## What not to do
 
-## How to work with Ace
-
-1. **Resolve context from cwd.** If you are inside a repository that has `ace.yaml`, plain commands like `ace up` or `ace stack status` work without flags.
-2. **Named workspaces are optional.** Use `-w <name>` only when you need isolation (another branch, concurrent checkout). The default workspace lives at your primary checkout — no flags needed.
-3. **Service scoping.** Most stack commands accept optional service names: `ace up server` starts only that service for this run.
-4. **JSON output.** Only commands whose `ace --help` line shows `[--json]` are documented to accept it (it prints a machine-readable envelope); omit it for human-readable output. `start`, `recover` and the `workspace` commands other than `workspace list` do not list it.
-5. **Forwarded args.** Actions that support `forwardArgs: append` accept extra arguments after `--`: `ace run test -- --filter integration`.
-6. **Interactive tasks.** Tasks declared `interactive: true` (consoles, shells) refuse `--json` and inherit your terminal.
-
-## Common workflows
-
-- **Start everything:** `ace up`
-- **Start specific services:** `ace up server worker`
-- **Check health:** `ace stack status`
-- **Follow logs:** `ace stack logs --follow`
-- **Run tests/migrations:** `ace run test`, `ace run migrate`
-- **Open a browser endpoint:** `ace open` (or `ace open --print` to just see the URL)
-- **Diagnose problems:** `ace doctor`
-- **Recover a broken workspace:** `ace recover --workspace <name> --resume`
-
-## Constraints to respect
-
-- No project selectors or mandatory workspaces — context resolves from cwd.
-- `--branch`, `--root` and `--services` are creation-only: accepted by `ace up`, `workspace create`, `workspace expand` (`--services`), `setup` and `plan setup`; rejected on every other command and on existing workspaces. `--root` needs `-w` (plain `ace up` rejects it).
-- `--tail` and `--follow` only apply to `stack logs`; `--print` only to `open`.
-- Interactive tasks refuse `--json`.
-- Destructive effects require `--allow-destructive` plus explicit workspace selection (`-w`).
+- Do not run bare `docker` or `docker compose` commands against Ace stacks to start, stop or remove
+  them; use `ace`. (Reading with `docker ps` or `docker logs` is fine.)
+- Do not edit or delete the `.ace/` folder of a workspace; do not move a workspace folder by hand.
+  Use `ace workspace remove`.
+- Do not delete a workspace folder yourself: its stack keeps running (`ace doctor` lists it under
+  `orphans`, with its volumes and two commands). After the first command, the volumes are listed
+  under `leftoverVolumes`; its `deleteDataCommand` deletes data, so ask the user before running it.
+- Do not add Compose content or helper files for Ace; do not search for Compose files: they are
+  listed in `compose.files`.
+- Do not pass `--delete-data` or `--discard-source` unasked.
