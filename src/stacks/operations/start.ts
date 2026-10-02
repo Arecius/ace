@@ -1,60 +1,19 @@
-import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, toolFailure, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/infrastructure/compose.ts';
-import type { State } from '@/infrastructure/state.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { Project } from '@/projects/schemas.ts';
-import { workspaceCreationLockKey } from '@/workspaces/operations/create.ts';
-import type { Workspace } from '@/workspaces/schemas.ts';
+import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 type StartInput = {
-  project: Project;
-  workspace: Workspace | null;
+  context: DerivedContext;
   services: string[];
 };
 
 type StartOutput = { exitCode: number | null };
 
-function validate({ workspace }: StartInput): string[] {
-  const errors: string[] = [];
-
-  if (!workspace) {
-    errors.push('workspace_not_found');
-  }
-
-  return errors;
-}
-
-export function createStart({
-  state,
-  compose,
-  trace,
-  signal,
-}: {
-  state: State;
-  compose: Compose;
-  trace: Trace;
-  signal: AbortSignal;
-}) {
-  const operationId = trace.invocationId;
-
-  async function apply({
-    project,
-    workspace,
-    services,
-  }: StartInput & { workspace: Workspace }): Promise<OperationResult<StartOutput>> {
-    const registry = await state.read();
-
-    if (!registry.success) {
-      return registry;
-    }
-
-    const prepared = await compose.prepare({
-      project,
-      workspace,
-      reservations: registry.data.reservations.filter(
-        (reservation) => reservation.workspaceId === workspace.id,
-      ),
-    });
+export function createStart({ compose, trace }: { compose: Compose; trace: Trace }) {
+  return operation<StartInput, StartOutput>('Stacks.Start', trace, async (input) => {
+    const { context, services } = input;
+    const prepared = await compose.prepare({ context });
 
     if (!prepared.success) {
       return prepared;
@@ -85,26 +44,13 @@ export function createStart({
     const { exitCode } = result.data;
 
     if (exitCode !== 0) {
-      return failWithDetails('compose_failed', {
+      return toolFailure('docker compose', 'compose_failed', {
         stderr: result.data.stderr,
         exitCode: result.data.exitCode,
       });
     }
 
     return succeed({ exitCode: 0 });
-  }
-
-  return operation<StartInput, StartOutput>('Stacks.Start', trace, async (input) => {
-    const errors = validate(input);
-
-    if (errors.length) {
-      return fail(...errors);
-    }
-
-    const workspace = input.workspace as Workspace;
-    const lockKey = await workspaceCreationLockKey(workspace.installationId, workspace.name);
-
-    return state.lock(lockKey, operationId, () => apply({ ...input, workspace }), signal);
   });
 }
 

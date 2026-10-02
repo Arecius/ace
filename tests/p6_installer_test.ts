@@ -113,13 +113,12 @@ Deno.test('[installer] fresh install creates symlink in destination bin', async 
     {
       HOME: join(base, 'home'),
       PATH: `${DENO_DIR}:/bin:/usr/bin`,
-      ACE_STATE_DIR: join(base, 'state'),
     },
     join(base, 'elsewhere'),
   );
 
   assertEquals(help.code, 0, help.output);
-  assertStringIncludes(help.output, 'ace project register');
+  assertStringIncludes(help.output, 'ace workspace create');
 
   // Cleanup.
   await Deno.remove(base, { recursive: true });
@@ -161,17 +160,16 @@ Deno.test('[installer] installed symlink works when invoked from a different cwd
   await Deno.mkdir(elsewhere, { recursive: true });
 
   const result = await sh(
-    [link, 'project', 'list', '--json'],
+    [link, 'doctor', '--json'],
     {
       HOME: join(base, 'home'),
       PATH: `${DENO_DIR}:/bin:/usr/bin`,
-      ACE_STATE_DIR: join(base, 'state'),
     },
     elsewhere,
   );
 
   assertEquals(result.code, 0, result.output);
-  assertStringIncludes(result.output, '"operation":"Projects.List"');
+  assertStringIncludes(result.output, '"operation":"Diagnostics.Doctor"');
 
   await Deno.remove(base, { recursive: true });
 });
@@ -196,7 +194,6 @@ Deno.test('[installer] checkout path containing spaces installs correctly', asyn
     {
       HOME: join(base, 'home'),
       PATH: `${DENO_DIR}:/bin:/usr/bin`,
-      ACE_STATE_DIR: join(base, 'state'),
     },
     join(base, 'elsewhere'),
   );

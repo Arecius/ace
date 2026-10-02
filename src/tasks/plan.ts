@@ -9,8 +9,6 @@ type PlannedTask = {
   mode: 'run' | 'exec';
   interactive: boolean;
   argv: string[];
-  effect: string;
-  affectedVolumes: string[];
   prerequisites: string[];
 };
 
@@ -20,6 +18,18 @@ type TaskPlan = {
   repositories: string[];
   startupRoots: string[];
 };
+
+// The command a task runs: its argv, or its script path as written, made explicitly relative when
+// it has no directory part so the container runs the file instead of looking it up on PATH.
+function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string[] {
+  if (task.script !== undefined) {
+    return [task.script.includes('/') ? task.script : `./${task.script}`];
+  }
+
+  const argv = task.argv as string[];
+
+  return forwarding ? (task.targetedArgv ?? argv) : argv;
+}
 
 export function planTask(
   manifest: Manifest,
@@ -64,15 +74,6 @@ export function planTask(
       return requirements;
     }
 
-    const targetVolumes = mountedVolumes(model, [task.service]);
-    const allVolumes = mountedVolumes(model, [task.service, ...prerequisites.data.runtime]);
-    const affectedVolumes = task.affectedVolumes ?? allVolumes;
-    const errors = validateVolumes(manifest, model, task.effect, targetVolumes, affectedVolumes);
-
-    if (errors.length) {
-      return fail(...errors);
-    }
-
     requirements.data.builds.forEach((service) => {
       builds.add(service);
     });
@@ -82,7 +83,7 @@ export function planTask(
     });
 
     const extraArguments = id === taskId ? forwarded : [];
-    const command = extraArguments.length ? (task.targetedArgv ?? task.argv) : task.argv;
+    const command = commandOf(task, extraArguments.length > 0);
 
     tasks.push({
       id,
@@ -90,8 +91,6 @@ export function planTask(
       mode: task.mode,
       interactive: task.interactive ?? false,
       argv: [...command, ...extraArguments],
-      effect: task.effect,
-      affectedVolumes,
       prerequisites: prerequisites.data.runtime,
     });
   }
@@ -102,49 +101,4 @@ export function planTask(
     repositories: [...repositories],
     startupRoots: [...manifest.defaults.services],
   });
-}
-
-function mountedVolumes(model: ComposeModel, services: string[]): string[] {
-  const volumes = services.flatMap((service) =>
-    (model.services[service]?.volumes ?? [])
-      .filter((mount) => mount.type === 'volume' && mount.source)
-      .map((mount) => mount.source!),
-  );
-
-  return [...new Set(volumes)].sort();
-}
-
-function validateVolumes(
-  manifest: Manifest,
-  model: ComposeModel,
-  effect: string,
-  targetVolumes: string[],
-  affectedVolumes: string[],
-): string[] {
-  const errors: string[] = [];
-  const persistent = (volume: string) => manifest.resources.volumes[volume]?.persistent !== false;
-
-  if (targetVolumes.some((volume) => persistent(volume) && !affectedVolumes.includes(volume))) {
-    errors.push('affected_volumes_incomplete');
-  }
-
-  for (const volume of affectedVolumes) {
-    if (!model.volumes[volume]) {
-      errors.push('volume_unknown');
-    }
-
-    if (
-      effect === 'writes-test-data' &&
-      persistent(volume) &&
-      manifest.resources.volumes[volume]?.purpose !== 'test'
-    ) {
-      errors.push('test_resource_unsafe');
-    }
-
-    if (effect !== 'read-only' && model.volumes[volume]?.external) {
-      errors.push('external_resource_mutation');
-    }
-  }
-
-  return [...new Set(errors)];
 }

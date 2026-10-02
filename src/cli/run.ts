@@ -1,23 +1,27 @@
-import { resolve, isAbsolute } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { createState } from '@/infrastructure/state.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
+import { createSelect, type DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createPlan } from '@/stacks/operations/plan.ts';
 import { createPlan as createTaskPlan } from '@/tasks/operations/plan.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
-import { createRegister } from '@/projects/operations/register.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
-import { resolveContext } from '@/projects/resolve.ts';
-import { createWorkspace } from './workspaces.ts';
-import { runOpen, runStack, stackOperations, runRestart, runStart } from './stacks.ts';
+import { createWorkspace, listWorkspaces, removeWorkspace, workspacePath } from './workspaces.ts';
+import {
+  deriveContext,
+  type Probe,
+  runOpen,
+  runRestart,
+  runStack,
+  runStart,
+  stackArgumentsValid,
+  stackOperations,
+} from './stacks.ts';
 import { runUp } from './up.ts';
 import { runExec, runTask } from './tasks.ts';
-import { removeWorkspace } from './remove.ts';
-import { runRecover } from './recover.ts';
 import { runDoctor } from './doctor.ts';
-import { runRefresh } from './refresh.ts';
 import { runSkillInstall } from './skill.ts';
 import { parseArguments, type Arguments } from './arguments.ts';
 import { exitCode, renderEnvelope, type Envelope } from './output.ts';
@@ -26,26 +30,22 @@ type RunOptions = {
   args: string[];
   cwd: string;
   environment: Record<string, never>;
-  stateDirectory: string;
   stdout: (output: string) => void;
   stderr: (output: string) => void;
   runner?: ProcessRunner;
   signal?: AbortSignal;
+  // Host port probe; tests inject one so port choice does not depend on the machine.
+  probe?: Probe;
 };
 
 const help = [
   'Ace — isolated Docker Compose workspaces',
   '',
-  'ace project register <manifest> [--json]',
-  'ace project list [--json]',
   'ace setup [--offline] [--json]',
-  'ace workspace create <name> [--services a,b] [--branch repo:branch] [--root path]',
-  'ace workspace expand <name> --services a,b',
+  'ace workspace create <name> [--branch repo:branch] [--json]',
   'ace workspace list [--json]',
   'ace workspace path <name>',
   'ace workspace remove <name> [--delete-data] [--discard-source] [--yes]',
-  'ace workspace refresh <name> [--reallocate-ports] [--yes]',
-  'ace recover --workspace <name> [--resume | --rollback] [--allow-destructive]',
   'ace doctor [--json]',
   'ace plan setup [--offline] [--json]',
   'ace plan up [service ...] [--json]',
@@ -61,18 +61,18 @@ const help = [
   'ace open [endpoint] [--print] [-w <workspace>] [--json]',
   'ace restart [service ...] [-w <workspace>] [--json]',
   'ace start [service ...] [-w <workspace>]',
-  'ace up [-w <workspace>] [service ...] [--branch repo:branch] [--root path] [--json]',
+  'ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]',
   'ace skill install [--json]',
 ].join('\n');
 
 export async function runCli({
   args,
   cwd,
-  stateDirectory,
   stdout,
   stderr,
   runner = createProcessRunner(),
   signal = new AbortController().signal,
+  probe,
 }: RunOptions): Promise<number> {
   const parsed = parseArguments(args);
   const invocationId = crypto.randomUUID();
@@ -81,7 +81,6 @@ export async function runCli({
     schemaVersion: 1,
     invocationId,
     projectId: null,
-    installationId: null,
     workspace: null,
     operation: 'CLI.Parse',
     result: fail('arguments_invalid'),
@@ -123,20 +122,7 @@ export async function runCli({
   };
 
   try {
-    if (isAbsolute(stateDirectory)) {
-      const response = await dispatch({
-        input,
-        cwd,
-        stateDirectory,
-        trace,
-        runner,
-        signal,
-      });
-
-      Object.assign(envelope, response);
-    } else {
-      envelope.result = fail('state_invalid');
-    }
+    Object.assign(envelope, await dispatch({ input, cwd, trace, runner, signal, probe }));
   } catch (error) {
     const permissionDenied =
       error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied;
@@ -165,25 +151,22 @@ export async function runCli({
 type DispatchOptions = {
   input: Arguments;
   cwd: string;
-  stateDirectory: string;
   trace: Trace;
   runner: ProcessRunner;
   signal: AbortSignal;
+  probe?: Probe;
 };
 
 async function dispatch({
   input,
   cwd,
-  stateDirectory,
   trace,
   runner,
   signal,
-}: DispatchOptions): Promise<
-  Pick<Envelope, 'operation' | 'result' | 'projectId' | 'installationId' | 'workspace'>
-> {
+  probe,
+}: DispatchOptions): Promise<Pick<Envelope, 'operation' | 'result' | 'projectId' | 'workspace'>> {
   let operationName = 'CLI.Execute';
   let projectId: string | null = null;
-  let installationId: string | null = null;
   let workspaceName: string | null = null;
 
   function complete(result: OperationResult<unknown>) {
@@ -191,12 +174,10 @@ async function dispatch({
       operation: operationName,
       result,
       projectId,
-      installationId,
       workspace: workspaceName,
     };
   }
 
-  const state = createState(stateDirectory);
   const [command, action, ...operands] = input.command;
 
   const planningTask = command === 'plan' && action === 'task';
@@ -205,13 +186,11 @@ async function dispatch({
   const listingActions = command === 'run' && action === undefined;
   const executing = command === 'exec';
   const planningSetup = command === 'plan' && action === 'setup';
-  const creating = command === 'workspace' && (action === 'create' || action === 'expand');
+  const creating = command === 'workspace' && action === 'create';
   const settingUp = command === 'setup';
   const opening = command === 'open';
   const readingLogs = command === 'stack' && action === 'logs';
   const removing = command === 'workspace' && action === 'remove';
-  const refreshing = command === 'workspace' && action === 'refresh';
-  const recovering = command === 'recover';
   const diagnosing = command === 'doctor';
   const upping = command === 'up';
   const restarting = command === 'restart';
@@ -232,25 +211,21 @@ async function dispatch({
   const forwarding = planningTask || runningTask || executing;
 
   const standalone =
-    settingUp ||
-    opening ||
-    recovering ||
-    diagnosing ||
-    upping ||
-    restarting ||
-    starting ||
-    installingSkill;
+    settingUp || opening || diagnosing || upping || restarting || starting || installingSkill;
 
   if ((input.forwarded.length && !forwarding) || (!action && !standalone && !listingActions)) {
     return complete(fail('arguments_invalid'));
   }
 
-  // Each P5 flag belongs to exactly one command; elsewhere it is malformed input.
-  if (
-    ((input['delete-data'] || input['discard-source']) && !removing) ||
-    (input['reallocate-ports'] && !refreshing) ||
-    ((input.resume || input.rollback) && !recovering)
-  ) {
+  // Only these workspace actions exist.
+  const workspaceActions = ['create', 'list', 'path', 'remove'];
+
+  if (command === 'project' || (command === 'workspace' && !workspaceActions.includes(action))) {
+    return complete(fail('arguments_invalid'));
+  }
+
+  // The removal flags belong to `workspace remove` alone.
+  if ((input['delete-data'] || input['discard-source']) && !removing) {
     return complete(fail('arguments_invalid'));
   }
 
@@ -274,56 +249,176 @@ async function dispatch({
     return complete(fail('arguments_invalid'));
   }
 
-  // `ace up` requires -w/--workspace; it is a standalone command that may
-  // auto-register, auto-setup, and/or create+start a workspace.
-  if (upping) {
-    operationName = 'CLI.Up';
+  const stacking = command === 'stack' && Object.hasOwn(stackOperations, action);
 
-    // `ace up [service ...]`: positional operands after the command are services to start.
-    // Extract them regardless of whether `-w` is present — the workspace flag selects the
-    // target workspace, not the services to start.  When there is no action (plain `ace up`
-    // with no services) the positional array stays empty so that the workspace's saved
-    // selectedServices are used instead.
-    const positional = action === undefined ? [] : [action, ...operands];
+  if (command === 'stack' && !stacking) {
+    return complete(fail('arguments_invalid'));
+  }
 
-    const result = await runUp({
-      input: { ...input, services: [...input.services, ...positional] },
-      cwd,
-      environment: {},
-      stateDirectory,
-      trace,
-      runner,
-      signal,
-    });
+  // The stack commands run on a context derived from the directory.
+  if (upping || stacking || opening || restarting || starting) {
+    if ((stacking && !stackArgumentsValid(action, operands)) || (opening && operands.length)) {
+      return complete(fail('arguments_invalid'));
+    }
 
-    if (result.success) {
-      projectId = result.data.projectId;
-      installationId = result.data.installationId;
-      workspaceName = result.data.workspaceName;
+    const onContext = (derived: DerivedContext) => {
+      projectId = derived.manifest.project.id;
+      workspaceName = derived.workspaceName;
+    };
 
-      // Always return the UpResult metadata, even when stack fails.
-      // The operation is considered successful if registration/creation succeeded;
-      // stack failures are captured in the metadata but don't invalidate the result.
+    if (upping) {
+      operationName = 'CLI.Up';
+
+      // `ace up [service ...]`: operands after the command are services to start.
+      const positional = action === undefined ? [] : [action, ...operands];
+
       return complete(
-        succeed({
-          registered: result.data.registered,
-          setupCompleted: result.data.setupCompleted,
-          created: result.data.created,
-          workspaceName: result.data.workspaceName,
-          installationId: result.data.installationId,
-          projectId: result.data.projectId,
-          stackResult: result.data.stackResult,
+        await runUp({
+          input: { ...input, services: [...input.services, ...positional] },
+          cwd,
+          trace,
+          runner,
+          signal,
+          probe,
+          onContext,
         }),
       );
     }
 
-    // CORRECTION 2: Propagate failures to top-level with nonzero exit.
-    // Never return success:true with a nested failure.
-    projectId = null;
-    installationId = null;
-    workspaceName = null;
+    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
 
-    return complete(result);
+    if (!derived.success) {
+      return complete(derived);
+    }
+
+    const { data: context } = derived;
+    onContext(context);
+
+    const stack = {
+      input,
+      context,
+      trace: { ...trace, projectId: context.manifest.project.id },
+      runner,
+      signal,
+    };
+
+    if (stacking) {
+      operationName = stackOperations[action];
+
+      return complete(await runStack(stack));
+    }
+
+    if (opening) {
+      operationName = 'Stacks.Open';
+
+      return complete(await runOpen(stack));
+    }
+
+    if (restarting) {
+      operationName = 'Stacks.Restart';
+
+      return complete(await runRestart(stack));
+    }
+
+    // `ace start [service ...]` runs attached to the terminal.
+    operationName = 'Stacks.Start';
+
+    return complete(await runStart(stack));
+  }
+
+  // Tasks, setup and their plans also run on the derived context.
+  const planningTaskNow = planningTask && operands.length === 1;
+  const settingUpNow = (settingUp || planningSetup) && operands.length === 0;
+
+  if (planningTaskNow || runningTask || executing || listingActions || settingUpNow) {
+    const onSelected = (selected: { manifest: Manifest; workspaceName: string }) => {
+      projectId = selected.manifest.project.id;
+      workspaceName = selected.workspaceName;
+    };
+
+    // Reading the manifest needs no Docker: listing actions and setting up only select the workspace.
+    if (listingActions || settingUpNow) {
+      operationName = 'Projects.Setup.Plan';
+
+      if (listingActions) {
+        operationName = 'Tasks.List';
+      } else if (settingUp) {
+        operationName = 'Projects.Setup';
+      }
+
+      const selected = await createSelect({ trace }).execute({
+        directory: cwd,
+        workspace: input.workspace,
+      });
+
+      if (!selected.success) {
+        return complete(selected);
+      }
+
+      onSelected(selected.data);
+
+      if (listingActions) {
+        const actions = Object.entries(selected.data.manifest.tasks)
+          .map(([name, { mode, interactive, script }]) => ({
+            name,
+            mode,
+            interactive,
+            ...(script === undefined ? {} : { script }),
+          }))
+          .sort((left, right) => (left.name < right.name ? -1 : 1));
+
+        return complete(succeed(actions));
+      }
+
+      const setupTrace = { ...trace, projectId: selected.data.manifest.project.id };
+      const setupInput = { project: selected.data.project, offline: input.offline };
+
+      return complete(
+        await (
+          settingUp
+            ? createSetup({ trace: setupTrace, runner, signal })
+            : createPlanSetup({ trace: setupTrace })
+        ).execute(setupInput),
+      );
+    }
+
+    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
+
+    if (!derived.success) {
+      return complete(derived);
+    }
+
+    const { data: context } = derived;
+    onSelected(context);
+
+    const taskCommand = {
+      input,
+      context,
+      trace: { ...trace, projectId: context.manifest.project.id },
+      runner,
+      signal,
+    };
+
+    if (planningTaskNow) {
+      operationName = 'Tasks.Plan';
+
+      return complete(
+        await createTaskPlan({
+          compose: createCompose({ runner, signal, trace }),
+          trace: taskCommand.trace,
+        }).execute({ context, task: operands[0], forwarded: input.forwarded }),
+      );
+    }
+
+    if (executing) {
+      operationName = 'Tasks.Exec';
+
+      return complete(await runExec(taskCommand));
+    }
+
+    operationName = 'Tasks.Run';
+
+    return complete(await runTask({ ...taskCommand, task: action as string }));
   }
 
   if (installingSkill) {
@@ -343,271 +438,55 @@ async function dispatch({
   if (diagnosing) {
     operationName = 'Diagnostics.Doctor';
 
-    const result = await runDoctor({ input, cwd, environment: {}, state, trace, runner, signal });
-
-    workspaceName = result.success ? result.data.workspace : null;
-
-    return complete(result);
+    return complete(await runDoctor({ cwd, trace, runner, signal, probe }));
   }
 
-  if (command === 'project' && action === 'register') {
-    if (operands.length !== 1) {
-      return complete(fail('arguments_invalid'));
+  if (command === 'workspace') {
+    const workspaceCommand = { input, cwd, trace, runner, signal };
+    operationName = `Workspaces.${action[0].toUpperCase()}${action.slice(1)}`;
+
+    if (creating) {
+      workspaceName = operands[0] ?? null;
+
+      return complete(await createWorkspace(workspaceCommand));
     }
 
-    operationName = 'Projects.Register';
+    if (removing) {
+      workspaceName = operands[0] ?? null;
 
-    const result = await createRegister({ state, trace, signal }).execute({
-      manifestPath: resolve(cwd, operands[0]),
-    });
-
-    if (result.success) {
-      projectId = result.data.projectId;
-      installationId = result.data.installationId;
+      return complete(await removeWorkspace(workspaceCommand));
     }
 
-    return complete(result);
-  }
+    if (action === 'path') {
+      workspaceName = operands[0] ?? null;
 
-  if (command === 'project' && action === 'list' && operands.length === 0) {
-    operationName = 'Projects.List';
-    const registry = await state.read();
-
-    return complete(
-      registry.success ? succeed(Object.values(registry.data.installations)) : registry,
-    );
-  }
-
-  let workspaceSelection = input.workspace;
-  // Removal and recovery name their target explicitly and may act on a workspace the
-  // registry no longer resolves, so they select only the installation.
-  const explicitTarget = creating || removing || recovering;
-
-  if (explicitTarget) {
-    workspaceSelection = 'default';
-  } else if (command === 'workspace' && (action === 'path' || refreshing)) {
-    [workspaceSelection] = operands;
-  }
-
-  const selected = await resolveContext({
-    state,
-    cwd,
-    environment: {},
-    workspaceSelection,
-  });
-
-  if (!selected.success) {
-    return complete(selected);
-  }
-
-  const { installation, project, workspace } = selected.data;
-  projectId = installation.projectId;
-  installationId = installation.id;
-  workspaceName = workspace?.name ?? 'default';
-
-  const selectedTrace = {
-    ...trace,
-    projectId: installation.projectId,
-    workspaceId: explicitTarget ? null : (workspace?.id ?? null),
-  };
-
-  if (creating) {
-    operationName = 'Workspaces.Create';
-    workspaceName = operands[0] ?? null;
+      return complete(await workspacePath(workspaceCommand));
+    }
 
     return complete(
-      await createWorkspace({
-        input,
-        installation,
-        state,
-        trace: selectedTrace,
-        runner,
-        signal,
-        cwd,
-      }),
+      operands.length ? fail('arguments_invalid') : await listWorkspaces(workspaceCommand),
     );
-  }
-
-  if (removing) {
-    operationName = 'Workspaces.Remove';
-    workspaceName = operands[0] ?? null;
-
-    return complete(
-      await removeWorkspace({ input, installation, state, trace: selectedTrace, runner, signal }),
-    );
-  }
-
-  if (recovering) {
-    operationName = 'Workspaces.Recover';
-    workspaceName = input.workspace ?? null;
-
-    return complete(
-      await runRecover({
-        input,
-        installation,
-        state,
-        trace: selectedTrace,
-        runner,
-        signal,
-        resume: input.resume === true,
-        rollback: input.rollback === true,
-        allowDestructive: input['allow-destructive'] === true,
-      }),
-    );
-  }
-
-  if (refreshing) {
-    operationName = 'Workspaces.Refresh';
-
-    return complete(
-      await runRefresh({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
-    );
-  }
-
-  if (settingUp && operands.length === 0) {
-    operationName = 'Projects.Setup';
-    workspaceName = null;
-
-    return complete(
-      await createSetup({ state, trace: selectedTrace, runner, signal }).execute({
-        project,
-        offline: input.offline,
-      }),
-    );
-  }
-
-  if (planningSetup && operands.length === 0) {
-    operationName = 'Projects.Setup.Plan';
-    workspaceName = null;
-
-    return complete(
-      await createPlanSetup({ trace: selectedTrace }).execute({
-        project,
-        offline: input.offline,
-      }),
-    );
-  }
-
-  if (command === 'workspace' && action === 'list' && operands.length === 0) {
-    operationName = 'Workspaces.List';
-    const registry = await state.read();
-
-    return complete(
-      registry.success
-        ? succeed(
-            Object.values(registry.data.workspaces).filter(
-              (entry) => entry.installationId === installation.id,
-            ),
-          )
-        : registry,
-    );
-  }
-
-  if (command === 'workspace' && action === 'path' && operands.length === 1) {
-    operationName = 'Workspaces.Path';
-
-    return complete(succeed(workspace?.root ?? installation.primaryRoot));
   }
 
   if (command === 'plan' && action === 'up') {
     operationName = 'Stacks.Plan';
-    const compose = createCompose({ runner, signal, stateDirectory, trace: selectedTrace });
 
-    const result = await createPlan({ state, compose, trace: selectedTrace }).execute({
-      installation,
-      project,
-      workspace,
-      services: operands,
-    });
+    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
 
-    return complete(result);
-  }
+    if (!derived.success) {
+      return complete(derived);
+    }
 
-  if (planningTask && operands.length === 1) {
-    operationName = 'Tasks.Plan';
-    const compose = createCompose({ runner, signal, stateDirectory, trace: selectedTrace });
-
-    const result = await createTaskPlan({ state, compose, trace: selectedTrace }).execute({
-      installation,
-      project,
-      workspace,
-      task: operands[0],
-      forwarded: input.forwarded,
-    });
-
-    return complete(result);
-  }
-
-  // Reads the manifest only: no Docker call, no state write.
-  if (listingActions) {
-    operationName = 'Tasks.List';
-
-    const actions = Object.entries(project.manifest.tasks)
-      .map(([name, { mode, effect, interactive }]) => ({ name, mode, effect, interactive }))
-      .sort((left, right) => (left.name < right.name ? -1 : 1));
-
-    return complete(succeed(actions));
-  }
-
-  if (runningTask) {
-    operationName = 'Tasks.Run';
+    projectId = derived.data.manifest.project.id;
+    workspaceName = derived.data.workspaceName;
 
     return complete(
-      await runTask({
-        input,
-        task: action,
-        project,
-        workspace,
-        state,
-        trace: selectedTrace,
-        runner,
-        signal,
-        installationId: installation.id,
+      await createPlan({ compose: createCompose({ runner, signal, trace }), trace }).execute({
+        context: derived.data,
+        services: operands,
       }),
     );
   }
 
-  if (executing) {
-    operationName = 'Tasks.Exec';
-
-    return complete(
-      await runExec({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
-    );
-  }
-
-  if (command === 'stack' && Object.hasOwn(stackOperations, action)) {
-    operationName = stackOperations[action];
-
-    return complete(
-      await runStack({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
-    );
-  }
-
-  if (opening) {
-    operationName = 'Stacks.Open';
-
-    return complete(
-      await runOpen({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
-    );
-  }
-
-  // `ace restart [service ...] [-w <workspace>] [--json]`
-  if (restarting) {
-    operationName = 'Stacks.Restart';
-
-    return complete(
-      await runRestart({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
-    );
-  }
-
-  // `ace start [service ...] [-w <workspace>]` — foreground, attached.
-  if (starting) {
-    operationName = 'Stacks.Start';
-
-    return complete(
-      await runStart({ input, project, workspace, state, trace: selectedTrace, runner, signal }),
-    );
-  }
-
-  return complete(fail('command_unavailable'));
+  return complete(fail('arguments_invalid'));
 }

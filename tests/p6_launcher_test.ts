@@ -43,34 +43,36 @@ async function fresh(name: string): Promise<string> {
   return dir;
 }
 
-Deno.test('[p6/launcher] source grants no all-permissions and grants ps', async () => {
+Deno.test('[p6/launcher] source grants no all-permissions and no ps or hostname', async () => {
   const source = await Deno.readTextFile(LAUNCHER);
 
   assert(!source.includes('--allow-all') && !/\s-A\s/.test(source));
   // Exact run grant: the browser openers only by absolute path, never a PATH name or a shell.
   assertEquals(source.match(/--allow-run=[^\s\\]+/g), [
-    '--allow-run=deno,git,docker,/bin/ln,ps,/usr/bin/open,/usr/bin/xdg-open',
+    '--allow-run=deno,git,docker,/bin/ln,/usr/bin/open,/usr/bin/xdg-open',
   ]);
 
-  assertStringIncludes(source, '--allow-net=127.0.0.1');
+  assertEquals(source.includes('--allow-sys'), false);
+  // The port probe binds loopback, every IPv4 interface and every IPv6 interface.
+  assertStringIncludes(source, "'--allow-net=127.0.0.1,0.0.0.0,[::]'");
+  // Files are unrestricted: no state directory, no write roots, no read roots.
+  assertEquals(/ACE_STATE_DIR|ACE_WRITE_ROOTS|ACE_READ_ROOTS/.test(source), false);
+  assertEquals(source.match(/--allow-(read|write)\b[^=]/g)?.length, 2);
   assertStringIncludes(source, '--no-prompt');
 });
 
 Deno.test('[p6/launcher] help works by direct path from outside the checkout', async () => {
-  const state = await fresh('direct-state');
-  const run = await launch(LAUNCHER, ['--help'], { ACE_STATE_DIR: state });
+  const run = await launch(LAUNCHER, ['--help'], {});
 
   assertEquals(run.code, 0, run.output);
-  assertStringIncludes(run.output, 'ace project register');
+  assertStringIncludes(run.output, 'ace workspace create');
 });
 
 Deno.test('[p6/launcher] relocated via symlink, copied to a path with spaces', async () => {
   const base = await fresh('space path');
   const copy = join(base, 'copied checkout');
-  const state = join(base, 'state dir');
 
   await Deno.mkdir(copy);
-  await Deno.mkdir(state);
 
   for (const item of ['bin', 'src', 'deno.json', 'deno.lock']) {
     const cp = await new Deno.Command('/bin/sh', {
@@ -86,74 +88,11 @@ Deno.test('[p6/launcher] relocated via symlink, copied to a path with spaces', a
 
   assert(link.success);
 
-  const run = await launch(join(base, 'ace-link'), ['project', 'list', '--json'], {
-    ACE_STATE_DIR: state,
-  });
+  const run = await launch(join(base, 'ace-link'), ['doctor', '--json'], {});
 
   assertEquals(run.code, 0, run.output);
-  assertStringIncludes(run.output, '"operation":"Projects.List"');
+  assertStringIncludes(run.output, '"operation":"Diagnostics.Doctor"');
 });
-
-Deno.test('[p6/launcher] denied and invalid roots fail with exit 3 and no mutation', async () => {
-  const base = await fresh('denied');
-  const readonly = join(base, 'readonly');
-  const state = join(base, 'state');
-
-  await Deno.mkdir(readonly);
-  await Deno.mkdir(state);
-  await Deno.chmod(readonly, 0o555);
-
-  try {
-    const cases: [string, Record<string, string>, string][] = [
-      ['state dir under read-only parent', { ACE_STATE_DIR: join(readonly, 's') }, 'not writable'],
-      ['read-only write root', { ACE_STATE_DIR: state, ACE_WRITE_ROOTS: readonly }, 'not writable'],
-      [
-        'missing write root',
-        { ACE_STATE_DIR: state, ACE_WRITE_ROOTS: join(base, 'nope') },
-        'does not exist',
-      ],
-      ['relative state dir', { ACE_STATE_DIR: 'relative' }, 'absolute'],
-      ['comma in write root', { ACE_STATE_DIR: state, ACE_WRITE_ROOTS: `${base}/a,b` }, 'comma'],
-      [
-        'missing read root',
-        { ACE_STATE_DIR: state, ACE_READ_ROOTS: join(base, 'nope') },
-        'read root',
-      ],
-    ];
-
-    for (const [name, env, message] of cases) {
-      const run = await launch(LAUNCHER, ['--help'], env);
-
-      assertEquals(run.code, 3, `${name}: ${run.output}`);
-      assertStringIncludes(run.output, message, name);
-    }
-
-    assertEquals((await Array.fromAsync(Deno.readDir(readonly))).length, 0);
-    assertEquals((await Array.fromAsync(Deno.readDir(state))).length, 0);
-  } finally {
-    await Deno.chmod(readonly, 0o755);
-  }
-});
-
-Deno.test(
-  '[p6/launcher] explicit read roots and colon-separated write roots are accepted',
-  async () => {
-    const base = await fresh('roots');
-    const state = join(base, 'state');
-    const write = join(base, 'workspace root');
-
-    await Deno.mkdir(state);
-    await Deno.mkdir(write);
-
-    const run = await launch(LAUNCHER, ['project', 'list', '--json'], {
-      ACE_STATE_DIR: state,
-      ACE_WRITE_ROOTS: write,
-      ACE_READ_ROOTS: base,
-    });
-
-    assertEquals(run.code, 0, run.output);
-  },
-);
 
 Deno.test('[p6/launcher] scripts/install-smoke.sh passes', async () => {
   const run = await launch(join(PROJECT, 'scripts', 'install-smoke.sh'), [], {});

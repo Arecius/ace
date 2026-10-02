@@ -19,9 +19,7 @@ type PlanSetupDependencies = {
 };
 
 function fileFailure(error: unknown): string {
-  return error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied
-    ? 'permission_required'
-    : 'source_missing';
+  return error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'source_missing';
 }
 
 export async function validateRepositoryPath({

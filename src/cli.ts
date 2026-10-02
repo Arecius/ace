@@ -1,5 +1,4 @@
 import { runCli } from '@/cli/run.ts';
-import { stateDirectory } from '@/infrastructure/state.ts';
 
 if (import.meta.main) {
   const controller = new AbortController();
@@ -15,7 +14,6 @@ if (import.meta.main) {
     const code = await runCli({
       args: Deno.args,
       cwd: Deno.cwd(),
-      stateDirectory: stateDirectory(),
       environment: {},
       signal: controller.signal,
       stdout: (output) => {

@@ -38,18 +38,18 @@ Deno.test('deno-drizzle manifest declares bootstrap, seed and test-only tasks', 
   const { migrate, seed, test } = manifest.tasks;
 
   assertEquals(
-    [migrate?.service, migrate?.requires, migrate?.argv, migrate?.effect, migrate?.affectedVolumes],
-    ['app', ['db'], ['deno', 'task', 'migrate'], 'idempotent-bootstrap', ['database']],
+    [migrate?.service, migrate?.requires, migrate?.argv],
+    ['app', ['db'], ['deno', 'task', 'migrate']],
   );
 
   assertEquals(
-    [seed?.service, seed?.dependsOn, seed?.argv, seed?.effect, seed?.affectedVolumes],
-    ['app', ['migrate'], ['deno', 'task', 'seed'], 'writes-data', ['database']],
+    [seed?.service, seed?.dependsOn, seed?.argv],
+    ['app', ['migrate'], ['deno', 'task', 'seed']],
   );
 
   assertEquals(
-    [test?.service, test?.requires, test?.argv, test?.effect, test?.affectedVolumes],
-    ['test', ['test-db'], ['deno', 'task', 'test'], 'writes-test-data', ['test-database']],
+    [test?.service, test?.requires, test?.argv],
+    ['test', ['test-db'], ['deno', 'task', 'test']],
   );
 
   assertEquals(test?.forwardArgs, 'append');
@@ -57,8 +57,8 @@ Deno.test('deno-drizzle manifest declares bootstrap, seed and test-only tasks', 
   const generate = manifest.tasks['db:generate'];
 
   assertEquals(
-    [generate?.service, generate?.requires, generate?.argv, generate?.effect],
-    ['migrator', ['db'], ['drizzle-kit', 'generate'], 'writes-source'],
+    [generate?.service, generate?.requires, generate?.argv],
+    ['migrator', ['db'], ['drizzle-kit', 'generate']],
   );
 });
 

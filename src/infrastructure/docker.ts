@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import {
+  fail,
+  failWithDetails,
+  type OperationResult,
+  succeed,
+  toolFailure,
+} from '@/core/operation.ts';
 import {
   hostEnvironment,
   processSucceeded,
@@ -31,7 +37,29 @@ const InspectionSchema = z.array(
     .passthrough(),
 );
 
+// `docker inspect` prints every field of an object, which for a container with a large environment
+// is far beyond the output Ace captures. Ace asks for the fields it reads and nothing else.
+const inspectTemplates = {
+  container:
+    '[{"Id":{{json .Id}},"Name":{{json .Name}},"Config":{"Labels":{{json .Config.Labels}}},' +
+    '"HostConfig":{"PortBindings":{{json .HostConfig.PortBindings}}},' +
+    '"State":{"Status":{{json .State.Status}},"ExitCode":{{json .State.ExitCode}}' +
+    '{{with index .State "Health"}},"Health":{"Status":{{json .Status}}}{{end}}}}]',
+  network: '[{"Id":{{json .Id}},"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
+  volume: '[{"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
+  image: '[{"Id":{{json .Id}}}]',
+};
+
 export type Inspection = z.infer<typeof InspectionSchema>[number];
+
+// Output Ace cannot read keeps what Docker said, so the user can see what it printed.
+function unreadable(output: ProcessOutcome) {
+  return failWithDetails(
+    'docker_output_invalid',
+    { stderr: output.stderr, exitCode: output.exitCode },
+    'docker',
+  );
+}
 
 export function createDocker({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
   const environment = hostEnvironment();
@@ -60,14 +88,14 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
       return fail('operation_timeout');
     }
 
-    return result.data.truncated ? fail('docker_output_invalid') : result;
+    return result.data.truncated ? unreadable(result.data) : result;
   }
 
   async function inspect(
     kind: 'container' | 'volume' | 'network' | 'image',
     id: string,
   ): Promise<OperationResult<Inspection | null>> {
-    const result = await command([kind, 'inspect', id]);
+    const result = await command([kind, 'inspect', '--format', inspectTemplates[kind], id]);
 
     if (!result.success) {
       return result;
@@ -83,7 +111,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
         return succeed(null);
       }
 
-      return fail('docker_inspect_failed');
+      return toolFailure('docker', 'docker_inspect_failed', result.data);
     }
 
     try {
@@ -91,27 +119,13 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
 
       return parsed.success && parsed.data.length === 1
         ? succeed(parsed.data[0])
-        : fail('docker_output_invalid');
+        : unreadable(result.data);
     } catch {
-      return fail('docker_output_invalid');
+      return unreadable(result.data);
     }
   }
 
-  async function daemon(): Promise<OperationResult<string>> {
-    const result = await command(['info', '--format', '{{.ID}}']);
-
-    if (!result.success) {
-      return result;
-    }
-
-    if (!processSucceeded(result.data) || !result.data.stdout.trim()) {
-      return fail('compose_unavailable');
-    }
-
-    return succeed(result.data.stdout.trim());
-  }
-
-  return { command, inspect, daemon };
+  return { command, inspect };
 }
 
 export type Docker = ReturnType<typeof createDocker>;
@@ -183,7 +197,7 @@ export function createDockerInspection({
     }
 
     if (!processSucceeded(listed.data)) {
-      return fail('docker_inspect_failed');
+      return toolFailure('docker', 'docker_inspect_failed', listed.data);
     }
 
     const ids = listed.data.stdout

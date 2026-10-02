@@ -1,11 +1,8 @@
-import { dirname, join, resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import type { Project } from '@/projects/schemas.ts';
+import { resolve } from '@std/path';
+import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
 import { ComposeSchema, type ComposeModel } from '@/stacks/plan.ts';
-import type { Reservation, Workspace } from '@/workspaces/schemas.ts';
-import { endpointURL, labels } from '@/workspaces/identity.ts';
-import { validateIsolation } from '@/diagnostics/isolation.ts';
-import { atomicWrite } from './state.ts';
+import { checkIsolation } from '@/diagnostics/isolation.ts';
+import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Trace } from './trace.ts';
 import {
   hostEnvironment,
@@ -24,12 +21,10 @@ export type ComposeInvocation = {
 export function createCompose({
   runner,
   signal,
-  stateDirectory,
   trace,
 }: {
   runner: ProcessRunner;
   signal: AbortSignal;
-  stateDirectory: string;
   trace: Trace;
 }) {
   const { report } = trace;
@@ -85,9 +80,8 @@ export function createCompose({
 
     if (!processSucceeded(result.data)) {
       report.childExitCode = result.data.exitCode;
-      trace.output?.(result.data.stderr);
 
-      return fail('compose_failed');
+      return toolFailure('docker compose', 'compose_failed', result.data);
     }
 
     try {
@@ -99,19 +93,23 @@ export function createCompose({
     }
   }
 
+  // Argv and environment come from ace.yaml and the derived context only; nothing is written.
   async function prepare({
-    project,
-    workspace,
-    reservations,
-    overlay = true,
+    context,
   }: {
-    project: Project;
-    workspace: Workspace;
-    reservations: Reservation[];
-    overlay?: boolean;
+    context: DerivedContext;
   }): Promise<OperationResult<ComposeInvocation>> {
-    const { manifest } = project;
-    const definitionDirectory = dirname(project.manifestPath);
+    const { project, manifest, composeProject } = context;
+    const definitionDirectory = project.directory;
+
+    // A workspace made before its definition was complete (or edited since) must say which file
+    // is missing rather than hand Compose a path that does not exist.
+    const [missing] = project.unresolvedDefinitions ?? [];
+
+    if (missing) {
+      return fail(`definition_missing:${missing}`);
+    }
+
     const prefix = ['compose'];
 
     for (const file of manifest.compose.files) {
@@ -122,32 +120,15 @@ export function createCompose({
       prefix.push('--env-file', resolve(definitionDirectory, file));
     }
 
-    prefix.push('--project-directory', project.root, '--project-name', workspace.composeProject);
+    prefix.push('--project-directory', project.root, '--project-name', composeProject);
 
-    for (const profile of workspace.profiles) {
+    for (const profile of manifest.compose.profiles) {
       prefix.push('--profile', profile);
     }
 
-    const environment = {
-      ...hostEnvironment(),
-      ACE_PROJECT_ID: manifest.project.id,
-      ACE_INSTALLATION_ID: workspace.installationId,
-      ACE_WORKSPACE_ID: workspace.id,
-      ACE_WORKSPACE: workspace.name,
-      ACE_NAMESPACE: workspace.composeProject,
-      ACE_WORKSPACE_ROOT: workspace.root,
-    };
-
-    const portEnvironment = Object.fromEntries(
-      reservations.map((reservation) => [
-        manifest.ports[reservation.key].variable,
-        String(reservation.port),
-      ]),
-    );
-
     const invocation = {
       prefix,
-      environment: { ...environment, ...portEnvironment },
+      environment: { ...hostEnvironment(), ...context.environment },
       directory: project.root,
     };
 
@@ -157,83 +138,18 @@ export function createCompose({
       return normalized;
     }
 
-    if (!overlay) {
-      return succeed({ ...invocation, model: normalized.data });
-    }
-
-    const errors = await validateIsolation({
-      project,
-      workspace,
+    const errors = await checkIsolation({
+      manifest,
+      projectRoot: project.root,
+      composeProject,
       model: normalized.data,
-      reservations,
+      reservations: context.ports.map(({ key, port }) => ({ key, port, host: '127.0.0.1' })),
     });
 
-    if (errors.length) {
-      return fail(...errors);
-    }
-
-    const generated = generateOverlay({ project, workspace, reservations, model: normalized.data });
-    const directory = join(stateDirectory, 'overlays');
-    await Deno.mkdir(directory, { recursive: true, mode: 0o700 });
-    const overlayPath = join(directory, `${workspace.id}.json`);
-    await atomicWrite(overlayPath, generated);
-    prefix.push('-f', overlayPath);
-    const effective = await normalize(invocation);
-
-    return effective.success ? succeed({ ...invocation, model: effective.data }) : effective;
+    return errors.length ? fail(...errors) : succeed({ ...invocation, model: normalized.data });
   }
 
   return { prepare, command };
-}
-
-function generateOverlay({
-  project,
-  workspace,
-  reservations,
-  model,
-}: {
-  project: Project;
-  workspace: Workspace;
-  reservations: Reservation[];
-  model: ComposeModel;
-}): Record<string, unknown> {
-  const ownership = labels(project.manifest.project.id, workspace);
-
-  const services = Object.fromEntries(
-    Object.entries(model.services).map(([name, service]) => {
-      const environment = Object.fromEntries(
-        project.manifest.environmentBindings
-          .filter((binding) => binding.service === name)
-          .map((binding) => [
-            binding.variable,
-            endpointURL(project.manifest, reservations, binding.endpoint),
-          ]),
-      );
-
-      return [
-        name,
-        {
-          labels: ownership,
-          ...(service.build ? { build: { labels: ownership } } : {}),
-          ...(Object.keys(environment).length ? { environment } : {}),
-        },
-      ];
-    }),
-  );
-
-  const volumes = Object.fromEntries(
-    Object.entries(model.volumes)
-      .filter(([, volume]) => !volume.external)
-      .map(([name]) => [name, { labels: ownership }]),
-  );
-
-  const networks = Object.fromEntries(
-    Object.entries(model.networks)
-      .filter(([, network]) => !network.external)
-      .map(([name]) => [name, { labels: ownership }]),
-  );
-
-  return { services, volumes, networks };
 }
 
 export type Compose = ReturnType<typeof createCompose>;

@@ -102,7 +102,6 @@ function declaredServiceReferences(manifest: Manifest, roots: string[]): string[
     ...Object.values(manifest.tasks).flatMap((task) => [task.service, ...task.requires]),
     ...Object.values(manifest.ports).map((port) => port.service),
     ...Object.values(manifest.endpoints).map((endpoint) => endpoint.service),
-    ...manifest.environmentBindings.map((binding) => binding.service),
   ];
 }
 
@@ -144,12 +143,7 @@ function validateModelReferences(
     return 'service_unknown';
   }
 
-  const referencedVolumes = [
-    ...Object.keys(manifest.resources.volumes),
-    ...Object.values(manifest.tasks).flatMap((task) => task.affectedVolumes ?? []),
-  ];
-
-  if (referencedVolumes.some((key) => !model.volumes[key])) {
+  if (Object.keys(manifest.resources.volumes).some((key) => !model.volumes[key])) {
     return 'volume_unknown';
   }
 

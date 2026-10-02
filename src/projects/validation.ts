@@ -2,6 +2,12 @@ import { cyclePath } from '@/workspaces/selection.ts';
 import type { Manifest } from './schemas.ts';
 
 const reservedEnvironmentName = /^ACE_/;
+const endpointKeyPattern = /^[a-z][a-z0-9_-]*$/;
+
+// The ACE_URL_* variable an endpoint key is published as.
+export function endpointVariableName(key: string): string {
+  return `ACE_URL_${key.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+}
 
 function validateRepositoryReferences(manifest: Manifest, errors: string[]): void {
   const graph = Object.fromEntries(
@@ -21,6 +27,24 @@ function validateRepositoryReferences(manifest: Manifest, errors: string[]): voi
   }
 }
 
+// Exactly one of argv and script; a script is a relative path without `..` segments and goes with
+// no targetedArgv.
+function validTaskCommand(task: Manifest['tasks'][string]): boolean {
+  if ((task.argv === undefined) === (task.script === undefined)) {
+    return false;
+  }
+
+  if (task.script === undefined) {
+    return true;
+  }
+
+  return (
+    !task.script.startsWith('/') &&
+    !task.script.split('/').includes('..') &&
+    task.targetedArgv === undefined
+  );
+}
+
 function validateTaskReferences(manifest: Manifest, errors: string[]): void {
   const taskGraph = Object.fromEntries(
     Object.entries(manifest.tasks).map(([key, task]) => [key, task.dependsOn]),
@@ -35,6 +59,10 @@ function validateTaskReferences(manifest: Manifest, errors: string[]): void {
   }
 
   for (const task of Object.values(manifest.tasks)) {
+    if (!validTaskCommand(task)) {
+      errors.push('task_command_invalid');
+    }
+
     const serviceRepositories = manifest.services[task.service]?.repositories ?? [];
 
     if (task.repository && !manifest.repositories[task.repository]) {
@@ -72,8 +100,8 @@ function validateManifestReferences(manifest: Manifest, errors: string[]): void 
     errors.push('repository_unknown');
   }
 
-  if (startup.tasks.some((key) => tasks[key]?.effect !== 'idempotent-bootstrap')) {
-    errors.push('startup_task_unsafe');
+  if (startup.tasks.some((key) => !tasks[key])) {
+    errors.push('task_unknown');
   }
 
   for (const endpoint of Object.values(endpoints)) {
@@ -98,14 +126,22 @@ function validateManifestReferences(manifest: Manifest, errors: string[]): void 
     errors.push('port_invalid');
   }
 
-  for (const binding of manifest.environmentBindings) {
-    if (!endpoints[binding.endpoint]) {
-      errors.push('endpoint_invalid');
-    }
+  // Two keys for one service, target and protocol would be handed the same host port.
+  const bindings = Object.values(ports).map(
+    (port) => `${port.service}:${port.target}/${port.protocol}`,
+  );
 
-    if (reservedEnvironmentName.test(binding.variable)) {
-      errors.push('environment_reserved');
-    }
+  if (new Set(bindings).size !== bindings.length) {
+    errors.push('port_invalid');
+  }
+
+  const endpointKeys = Object.keys(endpoints);
+
+  if (
+    endpointKeys.some((key) => !endpointKeyPattern.test(key)) ||
+    new Set(endpointKeys.map(endpointVariableName)).size !== endpointKeys.length
+  ) {
+    errors.push('endpoint_invalid');
   }
 }
 

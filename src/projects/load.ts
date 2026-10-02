@@ -5,9 +5,15 @@ import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import { ManifestSchema, type Manifest, type Project } from './schemas.ts';
 import { validateReferences } from './validation.ts';
 
-export async function loadProject(manifestFile: string): Promise<OperationResult<Project>> {
+// `directory` is where every relative path of the manifest resolves from; it is the manifest's
+// own folder unless a workspace reads the primary's manifest for a folder of its own.
+export async function loadProject(
+  manifestFile: string,
+  definitionDirectory?: string,
+): Promise<OperationResult<Project>> {
   try {
     const manifestPath = await canonical(manifestFile);
+    const directory = definitionDirectory ?? dirname(manifestPath);
     const raw = await Deno.readTextFile(manifestPath);
     const parsed = ManifestSchema.safeParse(parse(raw));
 
@@ -22,7 +28,7 @@ export async function loadProject(manifestFile: string): Promise<OperationResult
       return fail(...errors);
     }
 
-    const root = await canonical(resolve(dirname(manifestPath), manifest.compose.projectDirectory));
+    const root = await canonical(resolve(directory, manifest.compose.projectDirectory));
     const paths: string[] = [];
 
     for (const repository of Object.values(manifest.repositories)) {
@@ -48,7 +54,7 @@ export async function loadProject(manifestFile: string): Promise<OperationResult
       return fail('workspace_mode_unsupported');
     }
 
-    const taskFileErrors = await validateTaskFiles({ manifest, manifestPath, root });
+    const taskFileErrors = await validateTaskFiles({ manifest, directory, root });
 
     if (taskFileErrors.length) {
       return fail(...taskFileErrors);
@@ -58,7 +64,7 @@ export async function loadProject(manifestFile: string): Promise<OperationResult
     const unresolvedDefinitions: string[] = [];
 
     for (const file of [...manifest.compose.files, ...manifest.compose.environmentFiles]) {
-      const path = await containedPath(root, resolve(dirname(manifestPath), file));
+      const path = await containedPath(root, resolve(directory, file));
 
       if (!path) {
         return fail('definition_path_invalid');
@@ -83,32 +89,31 @@ export async function loadProject(manifestFile: string): Promise<OperationResult
     return succeed({
       manifest,
       manifestPath,
+      directory,
       root,
       hash,
       unresolvedDefinitions,
     });
   } catch (error) {
     return fail(
-      error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied
-        ? 'permission_required'
-        : 'manifest_invalid',
+      error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'manifest_invalid',
     );
   }
 }
 
 async function validateTaskFiles({
   manifest,
-  manifestPath,
+  directory,
   root,
 }: {
   manifest: Manifest;
-  manifestPath: string;
+  directory: string;
   root: string;
 }): Promise<string[]> {
   for (const task of Object.values(manifest.tasks)) {
     const repositoryKey = task.repository ?? manifest.services[task.service]?.repositories[0];
     const repository = repositoryKey ? manifest.repositories[repositoryKey] : undefined;
-    const ownerRoot = repository ? resolve(root, repository.path) : dirname(manifestPath);
+    const ownerRoot = repository ? resolve(root, repository.path) : directory;
 
     for (const file of task.environmentFiles) {
       if (isAbsolute(file) || !(await containedPath(ownerRoot, file))) {

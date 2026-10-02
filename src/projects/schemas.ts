@@ -21,29 +21,28 @@ const RepositorySchema = z.strictObject({
     .default([]),
 });
 
-export const TaskSchema = z.strictObject({
-  service: text,
-  repository: text.optional(),
-  mode: z.enum(['run', 'exec']).default('run'),
-  interactive: z.boolean().default(false),
-  requires: strings,
-  dependsOn: strings,
-  argv: z.array(text).min(1),
-  targetedArgv: z.array(text).min(1).optional(),
-  forwardArgs: z.enum(['none', 'append']).default('none'),
-  environmentFiles: strings,
-  environment: z.record(text, text).default({}),
-  timeoutSeconds: z.number().int().positive().max(86400).default(600),
-  effect: z.enum([
-    'read-only',
-    'writes-source',
-    'writes-data',
-    'writes-test-data',
-    'idempotent-bootstrap',
-    'destructive',
-  ]),
-  affectedVolumes: z.array(text).optional(),
-});
+// A task runs either an `argv` or a `script`: a path to a file in the project, run inside the
+// service. A script takes the arguments after `--` unless `forwardArgs: none` says otherwise.
+export const TaskSchema = z
+  .strictObject({
+    service: text,
+    repository: text.optional(),
+    mode: z.enum(['run', 'exec']).default('run'),
+    interactive: z.boolean().default(false),
+    requires: strings,
+    dependsOn: strings,
+    argv: z.array(text).min(1).optional(),
+    script: text.optional(),
+    targetedArgv: z.array(text).min(1).optional(),
+    forwardArgs: z.enum(['none', 'append']).optional(),
+    environmentFiles: strings,
+    environment: z.record(text, text).default({}),
+    timeoutSeconds: z.number().int().positive().max(86400).default(600),
+  })
+  .transform((task) => ({
+    ...task,
+    forwardArgs: task.forwardArgs ?? (task.script === undefined ? 'none' : 'append'),
+  }));
 
 const ServiceSchema = z.strictObject({
   repositories: strings,
@@ -66,12 +65,6 @@ const EndpointSchema = z.strictObject({
   port: text,
   scheme: z.enum(['http', 'https']).default('http'),
   path: text.refine((value) => value.startsWith('/')).default('/'),
-});
-
-const EnvironmentBindingSchema = z.strictObject({
-  service: text,
-  variable: text,
-  endpoint: text,
 });
 
 export const ManifestSchema = z.strictObject({
@@ -118,7 +111,6 @@ export const ManifestSchema = z.strictObject({
     .default({ volumes: {} }),
   ports: z.record(text, PortSchema).default({}),
   endpoints: z.record(text, EndpointSchema).default({}),
-  environmentBindings: z.array(EnvironmentBindingSchema).default([]),
   routing: z
     .strictObject({
       enabled: z.boolean().default(false),
@@ -143,6 +135,8 @@ export type Manifest = z.infer<typeof ManifestSchema>;
 export type Project = {
   manifest: Manifest;
   manifestPath: string;
+  // Where the manifest's relative paths resolve from: its own folder, or the workspace's.
+  directory: string;
   root: string;
   hash: string;
   unresolvedDefinitions?: string[];

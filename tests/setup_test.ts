@@ -72,7 +72,6 @@ Deno.test(
       const options = {
         cwd: project,
         environment: {},
-        stateDirectory: join(root, 'state'),
         runner,
         stdout: (output: string) => {
           outputs.push(output);
@@ -81,15 +80,6 @@ Deno.test(
           events.push(output);
         },
       };
-
-      const registrationExit = await runCli({
-        ...options,
-        args: ['project', 'register', 'ace.yaml', '--json'],
-      });
-
-      assertEquals(registrationExit, 0, outputs.at(-1));
-
-      outputs.pop();
 
       assertEquals(
         await runCli({

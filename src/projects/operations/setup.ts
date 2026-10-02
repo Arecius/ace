@@ -3,7 +3,6 @@ import { fail, type Operation, type OperationResult, succeed } from '@/core/oper
 import { createGit } from '@/infrastructure/git.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { State } from '@/infrastructure/state.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Project } from '@/projects/schemas.ts';
 import { createPlanSetup, type SetupPlan, validateRepositoryPath } from './plan-setup.ts';
@@ -20,16 +19,13 @@ type SetupResult = {
 };
 
 type Dependencies = {
-  state: State;
   trace: Trace;
   runner: ProcessRunner;
   signal: AbortSignal;
 };
 
 function fileFailure(error: unknown): string {
-  return error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied
-    ? 'permission_required'
-    : 'source_missing';
+  return error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'source_missing';
 }
 
 async function validateEnvironmentSource({
@@ -175,7 +171,6 @@ async function copyEnvironment({
 }
 
 export function createSetup({
-  state,
   trace,
   runner,
   signal,
@@ -226,28 +221,10 @@ export function createSetup({
         let destination = repositoryPath.data;
 
         if (planned.data.repositories.includes(key)) {
-          await state.journal(
-            trace.invocationId,
-            'repository_clone',
-            destination,
-            'intent',
-            [],
-            signal,
-          );
-
           await Deno.mkdir(dirname(destination), { recursive: true });
           const created = await git.clone({ remote: repository.remote!, destination });
 
           if (!created.success) {
-            await state.journal(
-              trace.invocationId,
-              'repository_clone',
-              destination,
-              'failed',
-              created.errors,
-              signal,
-            );
-
             return created;
           }
 
@@ -257,29 +234,11 @@ export function createSetup({
           });
 
           if (!clonedPath.success) {
-            await state.journal(
-              trace.invocationId,
-              'repository_clone',
-              destination,
-              'failed',
-              clonedPath.errors,
-              signal,
-            );
-
             return clonedPath;
           }
 
           destination = clonedPath.data;
           cloned.push(key);
-
-          await state.journal(
-            trace.invocationId,
-            'repository_clone',
-            destination,
-            'completed',
-            [],
-            signal,
-          );
         }
 
         if (signal.aborted) {
@@ -295,12 +254,6 @@ export function createSetup({
               return fail('operation_cancelled');
             }
 
-            await state.journal(trace.invocationId, 'copy_file', target, 'intent', [], signal);
-
-            if (signal.aborted) {
-              return fail('operation_cancelled');
-            }
-
             const copied = await copyEnvironment({
               repositoryRoot: destination,
               source,
@@ -309,23 +262,12 @@ export function createSetup({
             });
 
             if (!copied.success) {
-              await state.journal(
-                trace.invocationId,
-                'copy_file',
-                target,
-                'failed',
-                copied.errors,
-                signal,
-              );
-
               return copied;
             }
 
             if (copied.data) {
               environmentFiles.push(target);
             }
-
-            await state.journal(trace.invocationId, 'copy_file', target, 'completed', [], signal);
           }
         }
       }

@@ -1,60 +1,20 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
-import type { State } from '@/infrastructure/state.ts';
+import { fail, succeed, toolFailure } from '@/core/operation.ts';
+import { processSucceeded } from '@/infrastructure/process.ts';
+import type { Compose } from '@/infrastructure/compose.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { Project } from '@/projects/schemas.ts';
-import { workspaceCreationLockKey } from '@/workspaces/operations/create.ts';
-import type { Workspace } from '@/workspaces/schemas.ts';
+import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 type RestartInput = {
-  project: Project;
-  workspace: Workspace | null;
+  context: DerivedContext;
   services: string[];
 };
 
 type RestartOutput = { services: string[] };
 
-function validate({ workspace }: RestartInput): string[] {
-  const errors: string[] = [];
-
-  if (!workspace) {
-    errors.push('workspace_not_found');
-  }
-
-  return errors;
-}
-
-export function createRestart({
-  state,
-  compose,
-  trace,
-  signal,
-}: {
-  state: State;
-  compose: Compose;
-  trace: Trace;
-  signal: AbortSignal;
-}) {
-  const operationId = trace.invocationId;
-
-  async function apply({
-    project,
-    workspace,
-    services,
-  }: RestartInput & { workspace: Workspace }): Promise<OperationResult<RestartOutput>> {
-    const registry = await state.read();
-
-    if (!registry.success) {
-      return registry;
-    }
-
-    const prepared = await compose.prepare({
-      project,
-      workspace,
-      reservations: registry.data.reservations.filter(
-        (reservation) => reservation.workspaceId === workspace.id,
-      ),
-    });
+export function createRestart({ compose, trace }: { compose: Compose; trace: Trace }) {
+  return operation<RestartInput, RestartOutput>('Stacks.Restart', trace, async (input) => {
+    const { context, services } = input;
+    const prepared = await compose.prepare({ context });
 
     if (!prepared.success) {
       return prepared;
@@ -76,23 +36,10 @@ export function createRestart({
       return restarted;
     }
 
-    const restartedServices = services.length ? services : declared;
-
-    return succeed({ services: restartedServices });
-  }
-
-  return operation<RestartInput, RestartOutput>('Stacks.Restart', trace, async (input) => {
-    const errors = validate(input);
-
-    if (errors.length) {
-      return fail(...errors);
+    if (!processSucceeded(restarted.data)) {
+      return toolFailure('docker compose', 'compose_failed', restarted.data);
     }
 
-    const workspace = input.workspace as Workspace;
-    const lockKey = await workspaceCreationLockKey(workspace.installationId, workspace.name);
-
-    return state.lock(lockKey, operationId, () => apply({ ...input, workspace }), signal);
+    return succeed({ services: services.length ? services : declared });
   });
 }
-
-type Compose = ReturnType<typeof createCompose>;

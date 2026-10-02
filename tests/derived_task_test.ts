@@ -1,0 +1,481 @@
+import { assert, assertEquals } from '@std/assert';
+import { join } from '@std/path';
+import type { ProcessRequest } from '@/infrastructure/process.ts';
+import { composeTail, fakeStack } from './helpers/fake-docker.ts';
+import { createProject, envelope, listTree, runAce } from './helpers/derived-project.ts';
+
+const composeProject = 'ace-shop-default-8c5be2b6';
+
+const tasks = [
+  'tasks: {',
+  '  migrate: { service: web, requires: [store], argv: [migrate], environmentFiles: [.env.task], environment: { MODE: test, PRICE: "$5" } },',
+  '  seed: { service: web, requires: [store], dependsOn: [migrate], argv: [seed] },',
+  '  fails: { service: web, argv: [fail] },',
+  '  console: { service: web, interactive: true, argv: [sh] },',
+  '  shell: { service: web, mode: exec, interactive: true, argv: [sh], environment: { LEVEL: "2" } },',
+  '  wrapped: { service: web, dependsOn: [console], argv: [wrapped] },',
+  '  test: { service: web, argv: [deno, task, test], targetedArgv: [deno, test], forwardArgs: append },',
+  '  inspect: { service: web, mode: exec, argv: [ls], environment: { A: "1" } },',
+  '}',
+].join(' ');
+
+async function fixture(name = 'task') {
+  const created = await createProject(name, [tasks]);
+  await Deno.writeTextFile(join(created.project, '.env.task'), 'FROM_FILE=yes\nMODE=file\n');
+
+  return created;
+}
+
+const web = {
+  name: `${composeProject}-web-1`,
+  project: composeProject,
+  service: 'web',
+  status: 'running',
+  hostPorts: { '80/tcp': '38080' },
+};
+
+function lifecycle(requests: ProcessRequest[]) {
+  return requests.filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] !== 'config');
+}
+
+const files = (project: string) => [
+  'compose',
+  '-f',
+  join(project, 'compose.yaml'),
+  '--project-directory',
+  project,
+  '--project-name',
+  composeProject,
+];
+
+Deno.test(
+  'ace run <task> runs compose run with the derived project name and -e flags',
+  async () => {
+    const { project } = await fixture();
+    const stack = fakeStack();
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'migrate', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 0);
+    assertEquals(envelope(stdout).result.data, { task: 'migrate', completed: ['migrate'] });
+    assertEquals(envelope(stdout).operation, 'Tasks.Run');
+
+    const [prerequisites, run] = lifecycle(stack.requests);
+
+    assertEquals(prerequisites.argv, [...files(project), 'up', '-d', '--wait', 'store']);
+
+    const label = run.argv.find((entry) => entry.startsWith('dev.ace.operation='));
+
+    assert(label);
+    assertEquals(run.argv, [
+      ...files(project),
+      'run',
+      '--rm',
+      '--no-deps',
+      '-T',
+      '-e',
+      'FROM_FILE=yes',
+      '-e',
+      'MODE=test',
+      '-e',
+      'PRICE=$5',
+      '--label',
+      label,
+      'web',
+      'migrate',
+    ]);
+
+    assertEquals(
+      [run.stdin, run.output, run.timeoutMs, run.cwd],
+      ['closed', 'stream', 600000, project],
+    );
+  },
+);
+
+Deno.test('ace task and ace run <task> issue the same compose calls', async () => {
+  const { project } = await fixture();
+  const first = fakeStack();
+  const second = fakeStack();
+
+  await runAce({ args: ['task', 'seed'], cwd: project, runner: first.runner });
+  await runAce({ args: ['run', 'seed'], cwd: project, runner: second.runner });
+
+  const normalise = (requests: ProcessRequest[]) =>
+    lifecycle(requests).map((r) =>
+      r.argv.filter((entry) => !entry.startsWith('dev.ace.operation=')),
+    );
+
+  assertEquals(normalise(first.requests), normalise(second.requests));
+  assertEquals(
+    normalise(first.requests).map((argv) => composeTail(argv).slice(0, 3)),
+    [
+      ['up', '-d', '--wait'],
+      ['run', '--rm', '--no-deps'],
+      ['run', '--rm', '--no-deps'],
+    ],
+  );
+});
+
+Deno.test('a dependency runs once, first, and its failure halts the dependent', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack({ runOutcome: { exitCode: 7 } });
+
+  const { code, stdout } = await runAce({
+    args: ['task', 'seed', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 5);
+  assertEquals(envelope(stdout).result.errors, ['task_failed']);
+  assertEquals(lifecycle(stack.requests).filter((r) => composeTail(r.argv)[0] === 'run').length, 1);
+});
+
+Deno.test('forwarded arguments use targetedArgv and only for append tasks', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack();
+
+  assertEquals(
+    (
+      await runAce({
+        args: ['run', 'test', '--', '--filter', 'x'],
+        cwd: project,
+        runner: stack.runner,
+      })
+    ).code,
+    0,
+  );
+
+  assertEquals(lifecycle(stack.requests).at(-1)?.argv.slice(-5), [
+    'web',
+    'deno',
+    'test',
+    '--filter',
+    'x',
+  ]);
+
+  const refused = fakeStack();
+
+  const result = await runAce({
+    args: ['run', 'migrate', '--json', '--', 'x'],
+    cwd: project,
+    runner: refused.runner,
+  });
+
+  assertEquals(result.code, 2);
+  assertEquals(envelope(result.stdout).result.errors, ['task_arguments_not_allowed']);
+  assertEquals(lifecycle(refused.requests), []);
+});
+
+Deno.test('an unknown task is task_unknown before any compose call', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack();
+
+  const { code, stdout } = await runAce({
+    args: ['run', 'nope', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 2);
+  assertEquals(envelope(stdout).result.errors, ['task_unknown']);
+  assertEquals(lifecycle(stack.requests), []);
+});
+
+Deno.test('ace run without an action lists the declared tasks without effect', async () => {
+  const { project } = await fixture('tasklist');
+  const stack = fakeStack();
+
+  const { code, stdout } = await runAce({
+    args: ['run', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 0);
+  assertEquals(envelope(stdout).result.data, [
+    { name: 'console', mode: 'run', interactive: true },
+    { name: 'fails', mode: 'run', interactive: false },
+    { name: 'inspect', mode: 'exec', interactive: false },
+    { name: 'migrate', mode: 'run', interactive: false },
+    { name: 'seed', mode: 'run', interactive: false },
+    { name: 'shell', mode: 'exec', interactive: true },
+    { name: 'test', mode: 'run', interactive: false },
+    { name: 'wrapped', mode: 'run', interactive: false },
+  ]);
+
+  // Reading the manifest only: no Docker call at all.
+  assertEquals(stack.requests, []);
+});
+
+Deno.test('an interactive run has no -T, inherits the terminal and has no deadline', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack();
+
+  assertEquals(
+    (await runAce({ args: ['run', 'console'], cwd: project, runner: stack.runner })).code,
+    0,
+  );
+
+  const run = lifecycle(stack.requests).at(-1) as ProcessRequest;
+
+  assertEquals(run.argv.includes('-T'), false);
+  assertEquals([run.stdin, run.output, run.timeoutMs], ['inherit', 'inherit', null]);
+});
+
+Deno.test(
+  'interactive tasks refuse --json, directly or as a dependency, before running',
+  async () => {
+    const { project } = await fixture();
+
+    for (const task of ['console', 'wrapped']) {
+      const stack = fakeStack();
+
+      const { code, stdout } = await runAce({
+        args: ['run', task, '--json'],
+        cwd: project,
+        runner: stack.runner,
+      });
+
+      assertEquals(code, 2, task);
+      assertEquals(envelope(stdout).result.errors, ['interactive_json_not_allowed'], task);
+      assertEquals(lifecycle(stack.requests), [], task);
+    }
+  },
+);
+
+Deno.test('an exec-mode task passes its environment with -e on compose exec', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack({ containers: [web] });
+  const { code } = await runAce({ args: ['run', 'inspect'], cwd: project, runner: stack.runner });
+
+  assertEquals(code, 0);
+  assertEquals(lifecycle(stack.requests).at(-1)?.argv, [
+    ...files(project),
+    'exec',
+    '-T',
+    '-e',
+    'A=1',
+    'web',
+    'ls',
+  ]);
+
+  const interactive = fakeStack({ containers: [web] });
+
+  assertEquals(
+    (await runAce({ args: ['run', 'shell'], cwd: project, runner: interactive.runner })).code,
+    0,
+  );
+
+  const exec = lifecycle(interactive.requests).at(-1) as ProcessRequest;
+
+  assertEquals(exec.argv, [...files(project), 'exec', '-e', 'LEVEL=2', 'web', 'sh']);
+  assertEquals([exec.stdin, exec.output, exec.timeoutMs], ['inherit', 'inherit', null]);
+});
+
+Deno.test(
+  'ace exec runs the forwarded argv in the running service of the derived project',
+  async () => {
+    const { project } = await fixture();
+    const stack = fakeStack({ containers: [web] });
+
+    const { code, stdout } = await runAce({
+      args: ['exec', 'web', '--json', '--', 'ls', '-la'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 0);
+    assertEquals(envelope(stdout).result.data, { service: 'web' });
+    assertEquals(lifecycle(stack.requests).at(-1)?.argv, [
+      ...files(project),
+      'exec',
+      '-T',
+      'web',
+      'ls',
+      '-la',
+    ]);
+  },
+);
+
+Deno.test('ace exec needs a running target and a declared service', async () => {
+  const { project } = await fixture();
+  const idle = fakeStack();
+
+  const notRunning = await runAce({
+    args: ['exec', 'web', '--json', '--', 'ls'],
+    cwd: project,
+    runner: idle.runner,
+  });
+
+  assertEquals(notRunning.code, 3);
+  assertEquals(envelope(notRunning.stdout).result.errors, ['target_not_running']);
+
+  const unknown = await runAce({
+    args: ['exec', 'ghost', '--json', '--', 'ls'],
+    cwd: project,
+    runner: fakeStack().runner,
+  });
+
+  assertEquals(envelope(unknown.stdout).result.errors, ['service_unknown']);
+});
+
+Deno.test('ace plan task prints the plan from the derived context and runs nothing', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack();
+
+  const { code, stdout } = await runAce({
+    args: ['plan', 'task', 'migrate', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 0);
+  assertEquals(envelope(stdout).result.data, {
+    tasks: [
+      {
+        id: 'migrate',
+        service: 'web',
+        mode: 'run',
+        interactive: false,
+        argv: ['migrate'],
+        prerequisites: ['store'],
+      },
+    ],
+    builds: [],
+    repositories: [],
+    startupRoots: ['web', 'store'],
+  });
+
+  assertEquals(lifecycle(stack.requests), []);
+});
+
+Deno.test(
+  'an interrupted task removes only its own container and keeps the interruption',
+  async () => {
+    const { project } = await fixture();
+
+    for (const [runOutcome, errors, code] of [
+      [{ timedOut: true }, ['operation_timeout'], 124],
+      [{ cancelled: true }, ['operation_cancelled'], 130],
+    ] as const) {
+      const stack = fakeStack({
+        runOutcome,
+        containers: [web],
+      });
+
+      const result = await runAce({
+        args: ['run', 'fails', '--json'],
+        cwd: project,
+        runner: stack.runner,
+      });
+
+      assertEquals(result.code, code);
+      assertEquals(envelope(result.stdout).result.errors, [...errors]);
+      assertEquals([...stack.containers.keys()], [web.name]);
+    }
+  },
+);
+
+Deno.test('a task container that cannot be removed is cleanup_incomplete with exit 6', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack({ runOutcome: { timedOut: true }, failRemove: true });
+
+  const { code, stdout } = await runAce({
+    args: ['run', 'fails', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 6);
+  assertEquals(envelope(stdout).result.errors, ['operation_timeout', 'cleanup_incomplete']);
+});
+
+Deno.test('task commands read and write nothing outside the project', async () => {
+  const { base, project } = await fixture();
+  const before = await listTree(base);
+
+  for (const args of [
+    ['run', 'migrate'],
+    ['run'],
+    ['plan', 'task', 'migrate'],
+    ['exec', 'web', '--', 'ls'],
+  ]) {
+    const { stateDirectory } = await runAce({
+      args,
+      cwd: project,
+      runner: fakeStack({ containers: [web] }).runner,
+    });
+
+    assertEquals(await Deno.stat(stateDirectory).catch(() => null), null);
+  }
+
+  assertEquals(await listTree(base), before);
+});
+
+Deno.test('a task that still declares effect is rejected as an unknown manifest key', async () => {
+  const { project } = await createProject('tasklist', [
+    'tasks: { migrate: { service: web, argv: [migrate], effect: read-only } }',
+  ]);
+
+  const stack = fakeStack();
+
+  const { code, stdout } = await runAce({
+    args: ['run', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 2);
+  assertEquals(envelope(stdout).result.errors, ['manifest_invalid']);
+});
+
+Deno.test('--allow-destructive is no longer a task flag', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack();
+
+  const { code } = await runAce({
+    args: ['run', 'migrate', '--allow-destructive', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 2);
+  assertEquals(lifecycle(stack.requests), []);
+});
+
+Deno.test('a cancelled interactive run exits 130 and removes only its own container', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack({ runOutcome: { cancelled: true }, containers: [web] });
+  const { code } = await runAce({ args: ['run', 'console'], cwd: project, runner: stack.runner });
+
+  assertEquals(code, 130);
+  assertEquals([...stack.containers.keys()], [web.name]);
+  assertEquals(
+    stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv.slice(0, 2)),
+    [['rm', '--force']],
+  );
+});
+
+Deno.test('an interactive run returns the exit status of its child as task_failed', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack({ runOutcome: { exitCode: 3 } });
+
+  const { code, stdout } = await runAce({
+    args: ['run', 'console'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 5);
+  assertEquals(
+    stdout,
+    'task_failed: The task exited unsuccessfully. See the child exit code and output above.\n  exitCode: 3\n',
+  );
+
+  assertEquals(lifecycle(stack.requests).filter((r) => composeTail(r.argv)[0] === 'run').length, 1);
+});

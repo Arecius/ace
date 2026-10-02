@@ -1,21 +1,33 @@
-import type { Project } from '@/projects/schemas.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
-import type { Reservation, Workspace } from '@/workspaces/schemas.ts';
+import { resolve } from '@std/path';
 import { contains, canonical } from '@/infrastructure/paths.ts';
 
-export async function validateIsolation({
-  project,
-  workspace,
+// Reports what would break isolation between workspaces; it changes nothing.
+export async function checkIsolation({
+  manifest,
+  projectRoot,
+  composeProject,
   model,
   reservations,
 }: {
-  project: Project;
-  workspace: Workspace;
+  manifest: Manifest;
+  // The workspace's project directory: where its manifest's relative paths resolve from.
+  projectRoot: string;
+  composeProject: string;
   model: ComposeModel;
-  reservations: Reservation[];
+  reservations: { key: string; host: string; port: number }[];
 }): Promise<string[]> {
   const errors: string[] = [];
-  const { manifest } = project;
+
+  // A bind source belongs to the workspace when it is in its project directory or in the checkout
+  // of one of its repositories.
+  const bindRoots = [
+    projectRoot,
+    ...Object.values(manifest.repositories).map((repository) =>
+      resolve(projectRoot, repository.path),
+    ),
+  ];
 
   for (const [name, service] of Object.entries(model.services)) {
     if (service.container_name || service.volumes_from) {
@@ -32,7 +44,7 @@ export async function validateIsolation({
       if (mount.type === 'bind') {
         const source = mount.source ? await canonical(mount.source) : null;
 
-        if (!source || !contains(workspace.root, source)) {
+        if (!source || !bindRoots.some((root) => contains(root, source))) {
           errors.push('resource_ownership_unknown');
         }
 
@@ -61,7 +73,7 @@ export async function validateIsolation({
       }
     }
 
-    if (service.build && service.image && !service.image.startsWith(workspace.composeProject)) {
+    if (service.build && service.image && !service.image.startsWith(composeProject)) {
       errors.push('build_image_not_isolated');
     }
   }
@@ -88,13 +100,13 @@ export async function validateIsolation({
       errors.push('resource_scope_invalid');
     }
 
-    if (!volume.external && volume.name !== `${workspace.composeProject}_${key}`) {
+    if (!volume.external && volume.name !== `${composeProject}_${key}`) {
       errors.push('resource_ownership_unknown');
     }
   }
 
   for (const [key, network] of Object.entries(model.networks)) {
-    if (!network.external && network.name !== `${workspace.composeProject}_${key}`) {
+    if (!network.external && network.name !== `${composeProject}_${key}`) {
       errors.push('resource_ownership_unknown');
     }
   }

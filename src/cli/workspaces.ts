@@ -1,113 +1,158 @@
-import { dirname, resolve } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
+import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { State } from '@/infrastructure/state.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
-import { createHostInspector } from '@/infrastructure/workspace-host.ts';
-import { loadProject } from '@/projects/load.ts';
-import { probePort } from '@/workspaces/identity.ts';
-import type { Installation, Workspace } from '@/workspaces/schemas.ts';
-import { createSourceMaterializer } from '@/workspaces/materialize.ts';
-import { createCreate } from '@/workspaces/operations/create.ts';
+import { createSelect } from '@/workspaces/operations/derive.ts';
+import { createEnsure } from '@/workspaces/operations/ensure.ts';
+import { createList } from '@/workspaces/operations/list.ts';
+import { createRemove } from '@/workspaces/operations/remove.ts';
 import type { Arguments } from './arguments.ts';
 
-export async function createWorkspace({
-  input,
-  installation,
-  state,
-  trace,
-  runner,
-  signal,
-  cwd,
-}: {
+type WorkspaceCommand = {
   input: Arguments;
-  installation: Installation;
-  state: State;
+  cwd: string;
   trace: Trace;
   runner: ProcessRunner;
   signal: AbortSignal;
-  cwd: string;
-}): Promise<OperationResult<Workspace>> {
-  const [, action, name, ...extra] = input.command;
+};
 
-  if (!name || extra.length || input.workspace || (action === 'expand' && input.root)) {
+// `ace workspace create <name> [--branch repo:branch]`: makes the workspace without starting it.
+// An existing workspace is left exactly as it is.
+export async function createWorkspace({
+  input,
+  cwd,
+  trace,
+  runner,
+  signal,
+}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  const [, , name, ...extra] = input.command;
+
+  if (
+    !name ||
+    extra.length ||
+    input.workspace ||
+    input.root !== undefined ||
+    input.services.length ||
+    input.profiles.length
+  ) {
     return fail('arguments_invalid');
   }
 
-  const loaded = await loadProject(installation.primaryManifest);
-
-  if (!loaded.success) {
-    return loaded;
+  // `default` is the project's own checkout, never a named workspace.
+  if (name === 'default') {
+    return fail('workspace_default_protected');
   }
 
-  const project = loaded.data;
+  const Select = createSelect({ trace });
+  const existing = await Select.execute({ directory: cwd, workspace: name });
 
-  const configuredRoot =
-    project.manifest.workspaces.root ?? `../${installation.projectId}-workspaces`;
-
-  let root =
-    name === 'default'
-      ? installation.primaryRoot
-      : resolve(dirname(installation.primaryManifest), configuredRoot, name);
-
-  if (input.root) {
-    root = resolve(cwd, input.root);
+  if (existing.success) {
+    return succeed({ name, workspaceRoot: existing.data.workspaceRoot, created: false });
   }
 
-  if (action === 'expand') {
-    const registry = await state.read();
-
-    if (!registry.success) {
-      return registry;
-    }
-
-    const existing = Object.values(registry.data.workspaces).find(
-      (workspace) => workspace.installationId === installation.id && workspace.name === name,
-    );
-
-    if (!existing) {
-      return fail('workspace_not_found');
-    }
-
-    root = existing.root;
+  if (!existing.errors.includes('workspace_not_found')) {
+    return existing;
   }
 
-  const compose = createCompose({ runner, signal, stateDirectory: state.directory, trace });
-  const source = createSourceMaterializer({ state, trace, runner, signal });
-  const inspectHost = createHostInspector(createDocker({ runner, signal }));
+  const project = await Select.execute({ directory: cwd });
 
-  const Create = createCreate({
-    state,
-    trace,
-    signal,
-    source,
-    inspectHost,
-    available: probePort,
-    normalize: async (definition, workspace, reservations) => {
-      const prepared = await compose.prepare({
-        project: definition,
-        workspace,
-        reservations,
-        overlay: false,
-      });
+  if (!project.success) {
+    return project;
+  }
 
-      return prepared.success ? succeed(prepared.data.model) : prepared;
-    },
+  const ensured = await createEnsure({ runner, signal, trace }).execute({
+    context: project.data,
+    name,
+    branches: input.branches,
   });
 
-  const { report } = trace;
-  report.sourceRefs = 'local';
+  return ensured.success ? succeed({ name, ...ensured.data, created: true }) : ensured;
+}
 
-  return Create.execute({
-    installation,
-    project,
+export async function listWorkspaces({
+  cwd,
+  trace,
+  runner,
+  signal,
+}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
+
+  return createList({ inspection, trace }).execute({ directory: cwd });
+}
+
+export async function workspacePath({
+  input,
+  cwd,
+  trace,
+}: WorkspaceCommand): Promise<OperationResult<string>> {
+  const [, , name, ...extra] = input.command;
+
+  if (!name || extra.length) {
+    return fail('arguments_invalid');
+  }
+
+  const selected = await createSelect({ trace }).execute({ directory: cwd, workspace: name });
+
+  return selected.success ? succeed(selected.data.workspaceRoot) : selected;
+}
+
+// --yes acknowledges the removal; otherwise only an interactive terminal can confirm it.
+function confirmed(input: Arguments, name: string): boolean {
+  if (input.yes) {
+    return true;
+  }
+
+  try {
+    if (input.json || !Deno.stdin.isTerminal()) {
+      return false;
+    }
+
+    Deno.stderr.writeSync(new TextEncoder().encode(`Remove workspace ${name}? [y/N]: `));
+
+    const buffer = new Uint8Array(32);
+    const read = Deno.stdin.readSync(buffer);
+
+    const answer = new TextDecoder()
+      .decode(buffer.subarray(0, read ?? 0))
+      .trim()
+      .toLowerCase();
+
+    return answer === 'y' || answer === 'yes';
+  } catch {
+    return false;
+  }
+}
+
+export function removeWorkspace({
+  input,
+  cwd,
+  trace,
+  runner,
+  signal,
+}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  const [, , name, ...extra] = input.command;
+
+  // Removal never infers its target: the name is a required positional, as for create.
+  if (!name || extra.length || input.workspace) {
+    return Promise.resolve(fail('arguments_invalid'));
+  }
+
+  if (name !== 'default' && !confirmed(input, name)) {
+    return Promise.resolve(fail('confirmation_required'));
+  }
+
+  const docker = createDocker({ runner, signal });
+
+  return createRemove({
+    docker,
+    inspection: createDockerInspection({ docker, signal }),
+    runner,
+    signal,
+    trace,
+  }).execute({
+    directory: cwd,
     name,
-    root,
-    services: input.services,
-    branches: input.branches,
-    profiles: input.profiles,
-    expand: action === 'expand',
+    deleteData: input['delete-data'] === true,
+    discardSource: input['discard-source'] === true,
   });
 }

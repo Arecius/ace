@@ -14,8 +14,8 @@ Deno.test('manifest validation rejects unselected task and repository cycles', (
       beta: { path: 'beta', requires: ['alpha'] },
     },
     tasks: {
-      alpha: { service: 'web', argv: ['true'], effect: 'read-only', dependsOn: ['beta'] },
-      beta: { service: 'web', argv: ['true'], effect: 'read-only', dependsOn: ['alpha'] },
+      alpha: { service: 'web', argv: ['true'], dependsOn: ['beta'] },
+      beta: { service: 'web', argv: ['true'], dependsOn: ['alpha'] },
     },
   });
 

@@ -28,7 +28,7 @@ Deno.test(
 
       await Deno.writeTextFile(
         manifestPath,
-        `${definition}\ntasks:\n  check:\n    service: web\n    argv: ["true"]\n    effect: read-only\n    environmentFiles: [../outside.env]\n`,
+        `${definition}\ntasks:\n  check:\n    service: web\n    argv: ["true"]\n    environmentFiles: [../outside.env]\n`,
       );
 
       assertEquals(await loadProject(manifestPath), {

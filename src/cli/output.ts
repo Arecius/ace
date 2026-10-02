@@ -4,7 +4,6 @@ export type Envelope = {
   schemaVersion: 1;
   invocationId: string;
   projectId: string | null;
-  installationId: string | null;
   workspace: string | null;
   operation: string;
   result: OperationResult<unknown>;
@@ -15,28 +14,20 @@ const messages: Record<string, string> = {
   arguments_invalid: 'Check the command and options with ace help.',
   base_ref_unresolved:
     'The repository base ref could not be resolved. Check the remote and branch.',
-  branch_in_use: 'This workspace name is already in use by another active workspace.',
+  branch_in_use:
+    'The branch is already checked out in another worktree. Pick another workspace name or pass --branch.',
   branch_invalid: 'The repository or branch name is invalid.',
-  command_unavailable: 'This command has not been implemented yet.',
-  project_required: 'Run inside a registered project or one of its workspaces.',
-  project_not_found: 'The selected project does not exist. Run ace project list.',
-  project_not_registered: 'Register this manifest with ace project register <manifest>.',
-  project_ambiguous: 'Multiple installations match. Select an installation UUID.',
+  project_required: 'Run inside a project (a folder with ace.yaml) or one of its workspaces.',
   workspace_not_found: 'The selected workspace does not exist.',
   manifest_invalid: 'The manifest is invalid. Check the documented schema and file paths.',
-  state_invalid: 'The state registry is invalid. Preserve it for inspection; do not reset it.',
   dependency_cycle: 'Remove the dependency cycle from the project definition.',
   service_unknown: 'A referenced service is absent from the effective Compose model.',
   task_unknown: 'The requested task is not declared in the manifest.',
-  permission_required: 'Grant access to the required project/state roots or trusted executable.',
+  permission_required:
+    'The system or the launcher refused access to a file or program. Check its permissions.',
   compose_failed: 'Compose could not validate or execute this definition.',
-  compose_unavailable: 'Check that the selected local Docker engine and Compose are available.',
-  operation_busy:
-    'Another operation holds this workspace or registry lock. Retry after it finishes.',
   internal_error: 'An unexpected internal error occurred. Use the invocation ID for diagnostics.',
-  definition_changed: 'The project definition changed since it was planned. Rerun the command.',
   definition_path_invalid: 'The project manifest path does not exist or is inaccessible.',
-  volume_missing: 'A recorded persistent volume is missing. Ace will not recreate it empty.',
   foreign_resource_conflict:
     'A Docker object with a planned name is not owned by this workspace. Remove or rename it.',
   resource_ownership_unknown: 'Ace cannot prove it owns this resource, so it left it untouched.',
@@ -49,7 +40,7 @@ const messages: Record<string, string> = {
   compose_output_invalid: 'Compose returned a model Ace could not read. Check Compose version.',
   compose_feature_unsupported: 'The Compose definition uses a feature Ace does not isolate.',
   build_image_not_isolated: 'Built images need a workspace-namespaced tag such as ACE_NAMESPACE.',
-  directory_bind_unsupported: 'A bind mount points outside the workspace source or state roots.',
+  directory_bind_unsupported: 'A bind mount needs a repository to hold its source.',
   port_binding_invalid: 'Publish managed ports only through their generated port variables.',
   resource_scope_invalid: 'A volume or network scope conflicts with its Compose declaration.',
   port_conflict: 'The allocated port is already in use by another workspace or process.',
@@ -59,29 +50,23 @@ const messages: Record<string, string> = {
   task_failed: 'The task exited unsuccessfully. See the child exit code and output above.',
   task_arguments_not_allowed: 'This task does not accept arguments after --.',
   target_not_running: 'The target service is not running. Start it with ace stack up.',
-  exec_environment_unsupported: 'Exec tasks cannot carry task environment; use run mode.',
-  override_cleanup_failed: 'A temporary environment override could not be removed.',
-  override_write_failed: 'The temporary environment override could not be written.',
-  environment_mismatch: 'Compose did not resolve the task environment as written.',
   environment_file_missing: 'A declared task environment file does not exist.',
-  environment_invalid: 'A task environment value is invalid.',
   dotenv_malformed: 'A task environment file has a malformed assignment.',
-  data_deletion_not_authorized: 'This destructive task needs explicit data-deletion authorization.',
+  data_deletion_not_authorized:
+    'The workspace has data volumes. Pass --delete-data to delete them with the workspace.',
   confirmation_required:
-    'Confirm interactively, or pass --yes to workspace remove; destructive tasks in default do not accept --yes.',
+    'ace workspace remove asks you to confirm and there is no terminal to ask on. Pass --yes to confirm it.',
   interactive_json_not_allowed:
     'Interactive execution cannot share output with a JSON channel; drop --json.',
-  test_resource_unsafe: 'Test-data tasks may only write volumes declared with purpose: test.',
-  external_resource_mutation: 'A data-changing task may not write an external resource.',
-  volume_unknown: 'A task names a volume that is not declared in resources.volumes.',
-  affected_volumes_incomplete: 'affectedVolumes must list every persistent mount of the task.',
-  startup_task_unsafe: 'Startup tasks must declare effect: idempotent-bootstrap.',
+  volume_unknown: 'A declared volume is absent from the effective Compose model.',
   startup_service_invalid: 'Default services must be long-running; remove one-shot services.',
   opener_failed: 'The browser opener exited with an error. Use ace open --print to get the URL.',
   unsupported_platform: 'Opening a browser is supported on macOS and Linux. Use ace open --print.',
   endpoint_unknown: 'The requested endpoint is not declared. Check endpoints in the manifest.',
-  endpoint_invalid: 'An endpoint or binding references an undeclared endpoint or a non-TCP port.',
-  port_invalid: 'Each managed port needs its own unique variable name.',
+  endpoint_invalid:
+    'An endpoint is invalid: its port must be a tcp port of its service, its key must match ^[a-z][a-z0-9_-]*$ and give its own ACE_URL_ variable, and defaults.endpoint must name a declared endpoint.',
+  port_invalid:
+    'Each port needs its own variable, and no two ports may publish the same service, target and protocol.',
   build_owner_invalid: 'A buildOwner must declare a build and share its image with its consumers.',
   process_unavailable: 'A required executable could not be started. Check that it is installed.',
   environment_reserved: 'ACE_* variables are reserved for Ace; rename the variable.',
@@ -94,24 +79,16 @@ const messages: Record<string, string> = {
   repository_unknown: 'A referenced repository is not declared in the manifest.',
   source_path_invalid: 'The source path does not exist within the workspace.',
   source_missing: 'A required source checkout is missing from the workspace.',
-  remote_workspace_unsupported:
-    'Remote Docker contexts are not supported for source-mounted workspaces.',
-  workspace_exists: 'A workspace with this name already exists in the selected installation.',
-  workspace_failed:
-    'The workspace is in a failed state. Remove and recreate it, or inspect its journal.',
-  workspace_mode_unsupported: 'The requested workspace mode is not supported by this installation.',
+  workspace_mode_unsupported:
+    'workspaces.mode directory cannot be used together with repositories.',
   workspace_default_protected:
-    'The default workspace is the primary checkout; ace workspace remove never deletes it.',
-  workspace_is_default: 'This action does not apply to the default workspace. Name another one.',
+    "default is the project's own checkout: it cannot be created or removed as a named workspace.",
+  stack_already_running:
+    'Workspace {1} is already running (services: {2}), so nothing was started and no setup or startup task ran. Use ace stack status to see it, ace restart to restart it or ace open to open it.',
+  stack_start_conflict:
+    "Another command was starting the same stack at the same time and Docker refused a name the other command had just taken. Docker's own message is below. Run the command again.",
   workspace_dirty:
-    'The workspace source has uncommitted or untracked changes. Commit them or pass --discard-source.',
-  workspace_not_stopped: 'Workspace containers did not stop, so nothing was deleted. Retry.',
-  workspace_running: 'Stop the workspace with ace stack stop before refreshing it.',
-  workspace_not_ready: 'The workspace is not ready. Inspect it with ace recover --workspace.',
-  foreign_volumes_present:
-    'Volumes not owned by this workspace use its names; Ace left them untouched. Inspect them.',
-  lock_foreign_host:
-    'The lock is held by another host; Ace cannot prove it is dead. Use ace recover or ace doctor.',
+    'The workspace holds uncommitted, unpublished or unrelated files (listed below). Save them or pass --discard-source.',
   skill_install_conflict:
     'A file, directory or link that is not the Ace skill already exists there. Ace left it untouched; remove or rename it, then rerun ace skill install.',
   skill_install_home_required: 'HOME is not set. Set HOME so Ace can find the skill roots.',
@@ -119,8 +96,30 @@ const messages: Record<string, string> = {
   skill_install_source_missing:
     'The Ace skill (skills/ace/SKILL.md) is missing from this checkout.',
   skill_install_link_failed: 'Ace could not create the skill link. See the stderr below.',
-  workspace_root_invalid:
-    'The workspace root path is outside the allowed state or source directories.',
+  directory_required: 'A directory is needed to resolve the workspace.',
+  workspace_marker_invalid:
+    'The .ace/workspace.json marker is unreadable or malformed. Fix or remove it.',
+  workspace_project_mismatch:
+    'The workspace marker belongs to a different project than its manifest.',
+  workspace_resolution_failed: 'Ace could not resolve the workspace for this directory.',
+  project_name_invalid: 'The project name is empty or cannot be used in a Compose project name.',
+  workspace_name_invalid:
+    'The workspace name is empty or cannot be used in a Compose project name.',
+  stack_project_invalid: 'The Compose project name is empty or contains unsupported characters.',
+  ports_required: 'The manifest declares no managed ports to resolve.',
+  task_command_invalid:
+    'A task needs exactly one of argv or script; a script is a relative path without .. that goes with no targetedArgv.',
+  workspace_creation_failed:
+    'The workspace folder could not be created. Re-run the command; it continues where it stopped.',
+  permission_denied: 'A tool was refused access by the system. Its own message is below.',
+  workspace_path_exists:
+    'The workspace folder already exists and holds files Ace did not put there (listed below). Move them or choose another name.',
+  workspace_root_invalid: 'The workspace folder is the project itself or contains it.',
+  workspace_owned_elsewhere:
+    'The workspace folder belongs to another checkout or project. Choose another name.',
+  definition_missing: 'A Compose file of the definition is missing from the workspace.',
+  docker_remove_failed:
+    'Docker could not remove an object of the workspace. Its own message is below.',
 };
 
 export function exitCode(result: OperationResult<unknown>): number {
@@ -130,7 +129,7 @@ export function exitCode(result: OperationResult<unknown>): number {
 
   const { errors } = result;
 
-  if (errors.some((error) => ['cleanup_incomplete', 'override_cleanup_failed'].includes(error))) {
+  if (errors.includes('cleanup_incomplete')) {
     return 6;
   }
 
@@ -178,21 +177,32 @@ export function renderEnvelope(envelope: Envelope, json: boolean): string {
   }
 
   const lines = envelope.result.errors.map((error) => {
-    // Some ids carry a ':kind:name' detail suffix; the prose is keyed by the bare id.
-    const message =
-      messages[error.split(':')[0]] ?? 'Check the project definition and selected operation.';
+    // Some ids carry a ':kind:name' detail suffix; the prose is keyed by the bare id. A message
+    // with {1}, {2} placeholders is filled from the suffix parts and is shown under the bare id.
+    const [id, ...parts] = error.split(':');
+    const template = messages[id] ?? 'Check the project definition and selected operation.';
+    const filled = /\{\d\}/.test(template);
+
+    const message = template.replace(/\{(\d)\}/g, (_, index) =>
+      (parts[Number(index) - 1] ?? '').replaceAll(',', ', '),
+    );
+
+    const label = filled ? id : error;
 
     if (
       !envelope.result.success &&
       'details' in envelope.result &&
       envelope.result.details !== undefined
     ) {
-      const { stderr, exitCode: childExitCode } = envelope.result.details;
+      const { stderr, exitCode: childExitCode, tool } = envelope.result.details;
+      const refusedBy = tool ? `\n  tool: ${tool}` : '';
 
-      return `${error}: ${message}\n  stderr: ${stderr}\n  exitCode: ${childExitCode}`;
+      const output = stderr ? `\n  stderr: ${stderr}` : '';
+
+      return `${label}: ${message}${refusedBy}${output}\n  exitCode: ${childExitCode}`;
     }
 
-    return `${error}: ${message}`;
+    return `${label}: ${message}`;
   });
 
   return `${lines.join('\n')}\n`;

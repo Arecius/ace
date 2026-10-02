@@ -1,15 +1,9 @@
-import { fail, succeed } from '@/core/operation.ts';
+import { succeed } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { Project } from '@/projects/schemas.ts';
-import { generateOwnershipLabels } from '@/stacks/ownership.ts';
-import { owns } from '@/workspaces/identity.ts';
-import type { Workspace } from '@/workspaces/schemas.ts';
+import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
-type StatusInput = {
-  project: Project;
-  workspace: Workspace | null;
-};
+type StatusInput = { context: DerivedContext };
 
 type RuntimeState =
   | 'absent'
@@ -28,10 +22,6 @@ type ServiceStatus = {
 };
 
 type StatusOutput = { services: ServiceStatus[] };
-
-function validate({ workspace }: StatusInput): string[] {
-  return workspace ? [] : ['workspace_not_found'];
-}
 
 function runtimeState(container: Inspection): RuntimeState {
   const health = container.State?.Health?.Status;
@@ -61,41 +51,28 @@ export function createStatus({
   trace: Trace;
 }) {
   return operation<StatusInput, StatusOutput>('Stacks.Status', trace, async (input) => {
-    const errors = validate(input);
+    const { context } = input;
 
-    if (errors.length) {
-      return fail(...errors);
-    }
-
-    const { project } = input;
-    const workspace = input.workspace as Workspace;
-    const listed = await inspection.listByLabel('container', `dev.ace.workspace=${workspace.id}`);
-
-    if (!listed.success) {
-      return listed;
-    }
-
-    const ownership = generateOwnershipLabels(
-      workspace.installationId,
-      workspace.id,
-      project.manifest.project.id,
+    // A container belongs to the workspace when its Compose project label is the derived name.
+    const owned = await inspection.listByLabel(
+      'container',
+      `com.docker.compose.project=${context.composeProject}`,
     );
 
-    // A workspace label alone is not proof of ownership; require the full label set.
-    const owned = listed.data.filter((container) =>
-      owns(container.Config?.Labels ?? {}, ownership),
-    );
+    if (!owned.success) {
+      return owned;
+    }
 
-    const observed = owned.flatMap((container) => {
+    const observed = owned.data.flatMap((container) => {
       const service = serviceOf(container);
 
       return service ? [service] : [];
     });
 
-    const names = [...new Set([...workspace.selectedServices, ...observed])];
+    const names = [...new Set([...context.manifest.defaults.services, ...observed])];
 
     const services = names.map((service): ServiceStatus => {
-      const container = owned.find((candidate) => serviceOf(candidate) === service);
+      const container = owned.data.find((candidate) => serviceOf(candidate) === service);
 
       if (!container) {
         return { service, containerId: null, state: 'absent', exitCode: null };

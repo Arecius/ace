@@ -233,7 +233,6 @@ async function ace(base: string, args: string[], env: Record<string, string>) {
     env: {
       PATH,
       DENO_DIR: await dependencyCache(),
-      ACE_STATE_DIR: join(base, 'state'),
       ...env,
     },
     stdout: 'piped',
@@ -326,21 +325,6 @@ Deno.test(
   },
 );
 
-Deno.test('[skill/launcher] ACE_READ_ROOTS still lets the install inspect its roots', async () => {
-  const base = await fresh('launcher-read-roots');
-  const home = join(base, 'home');
-
-  await Deno.mkdir(home);
-
-  const run = await ace(base, ['skill', 'install', '--quiet'], {
-    HOME: home,
-    ACE_READ_ROOTS: base,
-  });
-
-  assertEquals(run.code, 0, run.stderr);
-  assert(await resolves(join(home, '.claude', 'skills', 'ace')));
-});
-
 Deno.test('[skill/cli] help lists skill install and malformed forms are rejected', async () => {
   const base = await fresh('cli-args');
   const home = join(base, 'home');
@@ -377,10 +361,11 @@ Deno.test('[skill/doc] the canonical SKILL.md and README document skill install'
   assertStringIncludes(readme, 'ace skill install');
 });
 
-Deno.test('[skill/launcher] only skill install widens the launcher write grants', async () => {
+Deno.test('[skill/launcher] the launcher grants no widening for skill install', async () => {
   const source = await Deno.readTextFile(LAUNCHER);
 
-  assert(/"\$\{1:-\}" = skill/.test(source));
+  // Files are unrestricted, so the install needs no grant of its own.
+  assertEquals(/"\$\{1:-\}" = skill/.test(source), false);
   assertEquals(source.match(/--allow-run=[^\s\\]+/g)?.length, 1);
   assert(!source.includes('--allow-all'));
 });

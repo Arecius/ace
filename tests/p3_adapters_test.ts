@@ -7,7 +7,7 @@ import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastruc
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Project } from '@/projects/schemas.ts';
-import type { Reservation, Workspace } from '@/workspaces/schemas.ts';
+import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 const testRoot = '/private/tmp/ace-tests';
 
@@ -53,7 +53,7 @@ async function fixture(name: string) {
   const manifest = ManifestSchema.parse({
     schemaVersion: 1,
     project: { id: 'adapters-fixture' },
-    compose: { files: ['compose.yaml'] },
+    compose: { files: ['compose.yaml'], profiles: ['default'] },
     defaults: { services: ['web'] },
     ports: { web: { service: 'web', target: 80, variable: 'ACE_PORT_WEB' } },
   });
@@ -61,38 +61,31 @@ async function fixture(name: string) {
   const project: Project = {
     manifest,
     manifestPath: join(projectRoot, 'ace.yaml'),
+    directory: projectRoot,
     root: projectRoot,
     hash: 'fixture-hash',
   };
 
-  const workspace: Workspace = {
-    id: crypto.randomUUID(),
-    installationId: crypto.randomUUID(),
-    name: 'adapters',
-    root: workspaceRoot,
-    composeProject: 'ace-adapters-fixture-adapters-abcd1234',
-    selectedServices: ['web'],
-    profiles: ['default'],
-    repositories: {},
-    definitionHash: 'fixture-hash',
-    state: 'ready',
-    resources: [],
-    activeOperationId: null,
-    lastOperationId: null,
+  const composeProject = 'ace-adapters-fixture-adapters-abcd1234';
+
+  const context: DerivedContext = {
+    project,
+    manifest,
+    projectRoot,
+    workspaceName: 'adapters',
+    workspaceRoot,
+    composeProject,
+    ports: [{ key: 'web', port: 20000 }],
+    environment: {
+      ACE_PROJECT_ID: 'adapters-fixture',
+      ACE_WORKSPACE: 'adapters',
+      ACE_NAMESPACE: composeProject,
+      ACE_WORKSPACE_ROOT: workspaceRoot,
+      ACE_PORT_WEB: '20000',
+    },
   };
 
-  const reservations: Reservation[] = [
-    {
-      daemonId: 'daemon-fixture',
-      host: '127.0.0.1',
-      port: 20000,
-      protocol: 'tcp',
-      workspaceId: workspace.id,
-      key: 'web',
-    },
-  ];
-
-  return { root, projectRoot, workspaceRoot, project, workspace, reservations };
+  return { root, projectRoot, workspaceRoot, project, context };
 }
 
 function trace() {
@@ -125,10 +118,17 @@ Deno.test(
     Deno.env.set('COMPOSE_PROJECT_NAME', 'bogus-project');
 
     try {
-      const { root, project, workspace, reservations } = await fixture('compose-invocation');
+      const { project, context } = await fixture('compose-invocation');
 
       const { runner, requests } = recordingRunner(() =>
-        outcome({ stdout: composeConfig({ web: { image: 'nginx' } }) }),
+        outcome({
+          stdout: composeConfig({
+            web: {
+              image: 'nginx',
+              ports: [{ target: 80, published: '20000', protocol: 'tcp', host_ip: '127.0.0.1' }],
+            },
+          }),
+        }),
       );
 
       const { trace: t } = trace();
@@ -136,11 +136,10 @@ Deno.test(
       const compose = createCompose({
         runner,
         signal: new AbortController().signal,
-        stateDirectory: join(root, 'state'),
         trace: t,
       });
 
-      const result = await compose.prepare({ project, workspace, reservations, overlay: false });
+      const result = await compose.prepare({ context });
 
       assert(result.success);
       assertEquals(requests.length, 1);
@@ -155,7 +154,7 @@ Deno.test(
         '--project-directory',
         project.root,
         '--project-name',
-        workspace.composeProject,
+        context.composeProject,
         '--profile',
         'default',
         'config',
@@ -167,7 +166,7 @@ Deno.test(
       assertEquals('COMPOSE_FILE' in request.env, false);
       assertEquals('COMPOSE_PROJECT_NAME' in request.env, false);
       assertEquals(request.env.ACE_PROJECT_ID, 'adapters-fixture');
-      assertEquals(request.env.ACE_NAMESPACE, workspace.composeProject);
+      assertEquals(request.env.ACE_NAMESPACE, context.composeProject);
       assertEquals(request.env.ACE_PORT_WEB, '20000');
     } finally {
       if (previousFile === undefined) {
@@ -186,42 +185,45 @@ Deno.test(
 );
 
 Deno.test('compose normalize failure reports compose_failed with the child exit code', async () => {
-  const { root, project, workspace, reservations } = await fixture('compose-failed');
+  const { context } = await fixture('compose-failed');
   const { runner } = recordingRunner(() => outcome({ exitCode: 3, stderr: 'boom' }));
   const { report, trace: t } = trace();
 
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    stateDirectory: join(root, 'state'),
     trace: t,
   });
 
-  const result = await compose.prepare({ project, workspace, reservations, overlay: false });
+  const result = await compose.prepare({ context });
 
-  assertEquals(result, fail('compose_failed'));
+  assertEquals(result, {
+    success: false,
+    errors: ['compose_failed'],
+    details: { stderr: 'boom', exitCode: 3, truncated: false, tool: 'docker compose' },
+  });
+
   assertEquals(report.childExitCode, 3);
 });
 
 Deno.test('compose normalize rejects unparseable output with compose_output_invalid', async () => {
-  const { root, project, workspace, reservations } = await fixture('compose-invalid');
+  const { context } = await fixture('compose-invalid');
   const { runner } = recordingRunner(() => outcome({ stdout: 'not json' }));
   const { trace: t } = trace();
 
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    stateDirectory: join(root, 'state'),
     trace: t,
   });
 
-  const result = await compose.prepare({ project, workspace, reservations, overlay: false });
+  const result = await compose.prepare({ context });
 
   assertEquals(result, fail('compose_output_invalid'));
 });
 
 Deno.test('compose command surfaces cancellation and timeout as specific identifiers', async () => {
-  const { root, project } = await fixture('compose-interrupted');
+  const { project } = await fixture('compose-interrupted');
   const { trace: t } = trace();
 
   for (const [identifier, flags] of Object.entries({
@@ -233,7 +235,6 @@ Deno.test('compose command surfaces cancellation and timeout as specific identif
     const compose = createCompose({
       runner,
       signal: new AbortController().signal,
-      stateDirectory: join(root, 'state'),
       trace: t,
     });
 
@@ -249,7 +250,7 @@ Deno.test('compose command surfaces cancellation and timeout as specific identif
 // ── (b) Normalize and validate the effective model ─────────────────
 
 Deno.test('an unmanaged published port is rejected', async () => {
-  const { root, project, workspace, reservations } = await fixture('compose-port');
+  const { context } = await fixture('compose-port');
 
   const { runner } = recordingRunner(() =>
     outcome({
@@ -267,11 +268,10 @@ Deno.test('an unmanaged published port is rejected', async () => {
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    stateDirectory: join(root, 'state'),
     trace: t,
   });
 
-  const result = await compose.prepare({ project, workspace, reservations, overlay: true });
+  const result = await compose.prepare({ context });
 
   assertEquals(result.success, false);
 
@@ -281,7 +281,7 @@ Deno.test('an unmanaged published port is rejected', async () => {
 });
 
 Deno.test('a bind-mount source outside the workspace root is rejected', async () => {
-  const { root, project, workspace, reservations } = await fixture('compose-bind');
+  const { root, context } = await fixture('compose-bind');
   const outside = join(root, 'outside');
   await Deno.mkdir(outside, { recursive: true });
 
@@ -301,11 +301,10 @@ Deno.test('a bind-mount source outside the workspace root is rejected', async ()
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    stateDirectory: join(root, 'state'),
     trace: t,
   });
 
-  const result = await compose.prepare({ project, workspace, reservations, overlay: true });
+  const result = await compose.prepare({ context });
 
   assertEquals(result.success, false);
 
@@ -315,7 +314,7 @@ Deno.test('a bind-mount source outside the workspace root is rejected', async ()
 });
 
 Deno.test('a build image tag outside the workspace namespace is rejected', async () => {
-  const { root, project, workspace, reservations } = await fixture('compose-build-tag');
+  const { context } = await fixture('compose-build-tag');
 
   const { runner } = recordingRunner(() =>
     outcome({
@@ -330,11 +329,10 @@ Deno.test('a build image tag outside the workspace namespace is rejected', async
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    stateDirectory: join(root, 'state'),
     trace: t,
   });
 
-  const result = await compose.prepare({ project, workspace, reservations, overlay: true });
+  const result = await compose.prepare({ context });
 
   assertEquals(result.success, false);
 
@@ -387,13 +385,17 @@ Deno.test('listByLabel inspects each identifier returned by the filtered listing
 
   assert(result.success);
   assertEquals(
-    requests.map((request) => request.argv),
+    requests.map((request) => request.argv.filter((word) => !word.startsWith('[{'))),
     [
       ['ps', '--all', '--quiet', '--filter', 'label=dev.ace.managed=true'],
-      ['container', 'inspect', 'id-one'],
-      ['container', 'inspect', 'id-two'],
+      ['container', 'inspect', '--format', 'id-one'],
+      ['container', 'inspect', '--format', 'id-two'],
     ],
   );
+
+  // Only the fields Ace reads are requested; the template is one argument.
+  assertEquals(requests[1].argv.length, 5);
+  assertEquals(requests[1].argv[3].startsWith('[{"Id":{{json .Id}}'), true);
 
   assertEquals(
     result.data.map((entry: Inspection) => entry.Id),
@@ -606,7 +608,7 @@ Deno.test('inspect treats a missing container as missing (No such container)', a
 
 Deno.test('inspect rejects unrelated daemon errors with docker_inspect_failed', async () => {
   const { runner } = recordingRunner(() =>
-    outcome({ exitCode: 1, stderr: 'Error response from daemon: permission denied\n' }),
+    outcome({ exitCode: 1, stderr: 'Cannot connect to the Docker daemon. Is it running?\n' }),
   );
 
   const { signal } = new AbortController();
@@ -614,9 +616,40 @@ Deno.test('inspect rejects unrelated daemon errors with docker_inspect_failed', 
 
   const result = await docker.inspect('network', 'ace-some-network');
 
-  assertEquals(result.success, false);
+  assertEquals(result, {
+    success: false,
+    errors: ['docker_inspect_failed'],
+    details: {
+      stderr: 'Cannot connect to the Docker daemon. Is it running?\n',
+      exitCode: 1,
+      truncated: false,
+      tool: 'docker',
+    },
+  });
+});
 
-  if (!result.success) {
-    assertEquals(result.errors[0], 'docker_inspect_failed');
-  }
+function captured(stdout: string, truncated = false): ProcessOutcome {
+  return {
+    exitCode: 0,
+    signal: null,
+    timedOut: false,
+    cancelled: false,
+    stdout,
+    stderr: '',
+    truncated,
+  };
+}
+
+Deno.test('docker inspection rejects parseable truncated JSON', async () => {
+  const runner: ProcessRunner = {
+    run: () => Promise.resolve(succeed(captured('[{"Id":"abcdef123456"}]', true))),
+  };
+
+  const docker = createDocker({ runner, signal: new AbortController().signal });
+
+  assertEquals(await docker.inspect('container', 'abcdef123456'), {
+    success: false,
+    errors: ['docker_output_invalid'],
+    details: { stderr: '', exitCode: 0, truncated: false, tool: 'docker' },
+  });
 });

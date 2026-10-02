@@ -26,12 +26,10 @@ Deno.test(
           environmentFiles: ['env/test.env'],
           environment: { ACE_NAMESPACE: 'overridden' },
           argv: ['true'],
-          effect: 'read-only',
         },
       },
       ports: { api: { service: 'worker', target: 8080, variable: 'ACE_PORT_API' } },
       endpoints: { api: { service: 'worker', port: 'api' } },
-      environmentBindings: [{ service: 'missing', variable: 'ACE_PORT_API', endpoint: 'api' }],
     });
 
     assertEquals(validateReferences(value), ['task_repository_invalid', 'environment_reserved']);
@@ -65,14 +63,13 @@ Deno.test(
   },
 );
 
-Deno.test('planner checks unselected endpoint bindings and volume metadata against Compose', () => {
+Deno.test('planner checks unselected endpoint services and volume metadata against Compose', () => {
   const model = ComposeSchema.parse({ services: { worker: {} }, volumes: {} });
 
   assertEquals(
     plan(
       manifest({
-        environmentBindings: [{ service: 'missing', variable: 'PUBLIC_API_URL', endpoint: 'api' }],
-        endpoints: { api: { service: 'worker', port: 'api' } },
+        endpoints: { api: { service: 'missing', port: 'api' } },
         ports: { api: { service: 'worker', target: 8080, variable: 'ACE_PORT_API' } },
       }),
       model,
@@ -108,26 +105,6 @@ Deno.test('planner validates all effective Compose dependency edges before selec
       ['worker'],
     ),
     { success: false, errors: ['service_unknown'] },
-  );
-});
-
-Deno.test('planner validates unselected task affected volumes', () => {
-  assertEquals(
-    plan(
-      manifest({
-        tasks: {
-          check: {
-            service: 'worker',
-            argv: ['true'],
-            effect: 'read-only',
-            affectedVolumes: ['missing'],
-          },
-        },
-      }),
-      ComposeSchema.parse({ services: { worker: {} }, volumes: {} }),
-      ['worker'],
-    ),
-    { success: false, errors: ['volume_unknown'] },
   );
 });
 
@@ -187,4 +164,16 @@ Deno.test('planner accepts self ownership and includes all build-owner source re
     },
     errors: [],
   });
+});
+
+Deno.test('environmentBindings is no longer a manifest key', () => {
+  const parsed = ManifestSchema.safeParse({
+    schemaVersion: 1,
+    project: { id: 'planning-fixture' },
+    compose: { files: ['compose.yaml'] },
+    defaults: { services: ['worker'] },
+    environmentBindings: [{ service: 'worker', variable: 'PUBLIC_API_URL', endpoint: 'api' }],
+  });
+
+  assertEquals(parsed.success, false);
 });

@@ -2,25 +2,24 @@ import { fail, failWithDetails, type OperationResult } from '@/core/operation.ts
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import type { State } from '@/infrastructure/state.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
-import type { Project } from '@/projects/schemas.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createLogs } from '@/stacks/operations/logs.ts';
 import { createOpen, resolveOpener } from '@/stacks/operations/open.ts';
+import type { createResolvePorts } from '@/stacks/operations/resolve-ports.ts';
 import { createRestart } from '@/stacks/operations/restart.ts';
 import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
 import { createUp } from '@/stacks/operations/up.ts';
-import type { Workspace } from '@/workspaces/schemas.ts';
+import { createDerive, type DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
+
+export type Probe = Parameters<typeof createResolvePorts>[0]['probe'];
 
 type StackCommand = {
   input: Arguments;
-  project: Project;
-  workspace: Workspace | null;
-  state: State;
+  context: DerivedContext;
   trace: Trace;
   runner: ProcessRunner;
   signal: AbortSignal;
@@ -36,17 +35,52 @@ export const stackOperations: Record<string, string> = {
 
 const defaultLogTail = 200;
 
+// The context of the current directory, or of the named workspace of the same project, derived
+// from ace.yaml, the filesystem, Git and Docker.
+export function deriveContext({
+  input,
+  cwd,
+  trace,
+  runner,
+  signal,
+  probe,
+}: {
+  input: Arguments;
+  cwd: string;
+  trace: Trace;
+  runner: ProcessRunner;
+  signal: AbortSignal;
+  probe?: Probe;
+}): Promise<OperationResult<DerivedContext>> {
+  const inspection = createDockerInspection({
+    docker: createDocker({ runner, signal }),
+    signal,
+  });
+
+  return createDerive({ inspection, probe, trace }).execute({
+    directory: cwd,
+    workspace: input.workspace,
+  });
+}
+
+// Whether the operands fit the stack action; checked before anything is derived or run.
+export function stackArgumentsValid(action: string, operands: string[]): boolean {
+  if (action === 'down' || action === 'status') {
+    return operands.length === 0;
+  }
+
+  return action !== 'logs' || operands.length <= 1;
+}
+
 export function runStack({
   input,
-  project,
-  workspace,
-  state,
+  context,
   trace,
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
   const [, action, ...operands] = input.command;
-  const compose = createCompose({ runner, signal, stateDirectory: state.directory, trace });
+  const compose = createCompose({ runner, signal, trace });
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
 
@@ -54,36 +88,27 @@ export function runStack({
     // Startup task cleanup must still run after the caller's signal aborts the task.
     const cleanupDocker = createDocker({ runner, signal: new AbortController().signal });
 
-    return createUp({ state, compose, docker, inspection, cleanupDocker, trace, signal }).execute({
-      project,
-      workspace,
+    return createUp({ compose, docker, inspection, cleanupDocker, trace }).execute({
+      context,
       services: operands,
     });
   }
 
   if (action === 'stop') {
-    return createStop({ state, compose, inspection, trace, signal }).execute({
-      project,
-      workspace,
-      services: operands,
-    });
+    return createStop({ compose, trace }).execute({ context, services: operands });
   }
 
-  if (action === 'down' && operands.length === 0) {
-    return createDown({ state, compose, docker, inspection, trace, signal }).execute({
-      project,
-      workspace,
-    });
+  if (action === 'down') {
+    return createDown({ compose, docker, trace }).execute({ context });
   }
 
-  if (action === 'status' && operands.length === 0) {
-    return createStatus({ inspection, trace }).execute({ project, workspace });
+  if (action === 'status') {
+    return createStatus({ inspection, trace }).execute({ context });
   }
 
-  if (action === 'logs' && operands.length <= 1) {
-    return createLogs({ state, compose, trace }).execute({
-      project,
-      workspace,
+  if (action === 'logs') {
+    return createLogs({ compose, trace }).execute({
+      context,
       service: operands[0] ?? null,
       follow: input.follow,
       tail: input.tail ?? defaultLogTail,
@@ -95,24 +120,13 @@ export function runStack({
 
 export async function runOpen({
   input,
-  project,
-  workspace,
-  state,
+  context,
   trace,
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const [, endpoint, ...extra] = input.command;
-
-  if (extra.length) {
-    return fail('arguments_invalid');
-  }
-
-  const resolved = await createOpen({ state, trace }).execute({
-    project,
-    workspace,
-    endpoint: endpoint ?? null,
-  });
+  const [, endpoint] = input.command;
+  const resolved = await createOpen({ trace }).execute({ context, endpoint: endpoint ?? null });
 
   // --print only reports the URL; it never launches a browser.
   if (!resolved.success || input.print) {
@@ -129,7 +143,7 @@ export async function runOpen({
   const opened = await runner.run({
     executable: opener.executable,
     argv: [resolved.data.url],
-    cwd: project.root,
+    cwd: context.projectRoot,
     env: opener.env,
     stdin: 'closed',
     output: 'capture',
@@ -153,7 +167,7 @@ export async function runOpen({
   }
 
   if (!processSucceeded(opened.data)) {
-    return failWithDetails('opener_failed', { stderr, exitCode });
+    return failWithDetails('opener_failed', { stderr, exitCode }, 'browser opener');
   }
 
   return resolved;
@@ -161,36 +175,30 @@ export async function runOpen({
 
 export function runRestart({
   input,
-  project,
-  workspace,
-  state,
+  context,
   trace,
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const compose = createCompose({ runner, signal, stateDirectory: state.directory, trace });
+  const compose = createCompose({ runner, signal, trace });
 
-  return createRestart({ state, compose, trace, signal }).execute({
-    project,
-    workspace,
+  return createRestart({ compose, trace }).execute({
+    context,
     services: [...input.command.slice(1), ...input.services],
   });
 }
 
 export function runStart({
   input,
-  project,
-  workspace,
-  state,
+  context,
   trace,
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const compose = createCompose({ runner, signal, stateDirectory: state.directory, trace });
+  const compose = createCompose({ runner, signal, trace });
 
-  return createStackStart({ state, compose, trace, signal }).execute({
-    project,
-    workspace,
+  return createStackStart({ compose, trace }).execute({
+    context,
     services: [...input.command.slice(1), ...input.services],
   });
 }

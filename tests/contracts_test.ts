@@ -8,9 +8,7 @@ import {
   hostEnvironment,
   processSucceeded,
 } from '@/infrastructure/process.ts';
-import { allocatePorts, endpointURL, owns } from '@/workspaces/identity.ts';
 import { ComposeSchema, plan } from '@/stacks/plan.ts';
-import { createState } from '@/infrastructure/state.ts';
 import { succeed } from '@/core/operation.ts';
 
 const manifest = ManifestSchema.parse({
@@ -116,45 +114,6 @@ Deno.test('containment excludes similarly prefixed siblings', () => {
   assertEquals(contains('/tmp/app', '/tmp/app/child'), true);
 });
 
-Deno.test('ports skip reservations and listeners and render expected URL', async () => {
-  const id = crypto.randomUUID();
-
-  const allocated = await allocatePorts({
-    manifest,
-    workspaceId: id,
-    daemonId: 'local',
-    reservations: [
-      {
-        daemonId: 'other',
-        host: '127.0.0.1',
-        port: 20000,
-        protocol: 'tcp',
-        workspaceId: crypto.randomUUID(),
-        key: 'web',
-      },
-    ],
-    available: (port) => Promise.resolve(port !== 20001),
-  });
-
-  assertEquals(
-    allocated,
-    succeed([
-      {
-        daemonId: 'local',
-        host: '127.0.0.1' as const,
-        port: 20002,
-        protocol: 'tcp' as const,
-        workspaceId: id,
-        key: 'web',
-      },
-    ]),
-  );
-
-  if (allocated.success) {
-    assertEquals(endpointURL(manifest, allocated.data, 'web'), 'http://127.0.0.1:20002/api');
-  }
-});
-
 Deno.test('manifest rejects missing, unknown and invalid references', () => {
   assertEquals(ManifestSchema.safeParse({}).success, false);
   assertEquals(
@@ -183,10 +142,6 @@ Deno.test('manifest rejects missing, unknown and invalid references', () => {
     }),
     ['endpoint_invalid'],
   );
-});
-
-Deno.test('ownership requires exact workspace labels', () => {
-  assertEquals(owns({ 'dev.ace.workspace': 'B' }, { 'dev.ace.workspace': 'A' }), false);
 });
 
 Deno.test('process keeps argv literal and bounded tails; signal cannot succeed', async () => {
@@ -224,35 +179,3 @@ Deno.test('process keeps argv literal and bounded tails; signal cannot succeed',
     false,
   );
 });
-
-Deno.test(
-  'registry fresh mutations preserve concurrent updates and reject corruption',
-  async () => {
-    const testRoot = '/private/tmp/ace-tests';
-    await Deno.mkdir(testRoot, { recursive: true });
-    const directory = await Deno.makeTempDir({ dir: testRoot });
-
-    try {
-      const state = createState(directory);
-
-      const results = await Promise.all(
-        Array.from({ length: 4 }, () => state.update(crypto.randomUUID(), () => succeed(true))),
-      );
-
-      assertEquals(
-        results,
-        Array.from({ length: 4 }, () => succeed(true)),
-      );
-
-      const registry = await state.read();
-      assertEquals(registry.success && registry.data.revision, 4);
-      await Deno.writeTextFile(`${directory}/registry.json`, 'broken');
-      assertEquals(await state.read(), {
-        success: false,
-        errors: ['state_invalid'],
-      });
-    } finally {
-      await Deno.remove(directory, { recursive: true });
-    }
-  },
-);

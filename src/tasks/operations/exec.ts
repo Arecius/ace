@@ -1,15 +1,13 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
+import { environmentArguments } from '@/environment/precedence.ts';
 import type { ComposeInvocation, Compose } from '@/infrastructure/compose.ts';
-import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { owns, type OwnershipLabels } from '@/stacks/ownership.ts';
-import type { Workspace } from '@/workspaces/schemas.ts';
 
 type ExecInput = {
   invocation: Omit<ComposeInvocation, 'model'>;
-  workspace: Workspace;
-  ownership: OwnershipLabels;
+  composeProject: string;
   service: string;
   argv: string[];
   environment: Record<string, string>;
@@ -19,16 +17,6 @@ type ExecInput = {
 };
 
 const interruptions = ['operation_timeout', 'operation_cancelled'];
-
-function inspectedLabels(inspection: Inspection): Record<string, string> {
-  return inspection.Config?.Labels ?? inspection.Labels ?? {};
-}
-
-function validate({ environment }: ExecInput): string[] {
-  // A task-only override file cannot reach an existing container, and `exec -e` would put the
-  // values in argv, so exec tasks cannot carry task environment in v1.
-  return Object.keys(environment).length ? ['exec_environment_unsupported'] : [];
-}
 
 export function createExec({
   compose,
@@ -41,40 +29,30 @@ export function createExec({
 }) {
   const { report } = trace;
 
+  // The target is running when a container of the derived Compose project runs the service.
   async function targetRunning({
-    workspace,
-    ownership,
+    composeProject,
     service,
   }: ExecInput): Promise<OperationResult<boolean>> {
     const listed = await inspection.listByLabel(
       'container',
-      `com.docker.compose.project=${workspace.composeProject}`,
+      `com.docker.compose.project=${composeProject}`,
     );
 
     if (!listed.success) {
       return listed;
     }
 
-    const running = listed.data.some((container) => {
-      const labels = inspectedLabels(container);
-
-      return (
-        labels['com.docker.compose.service'] === service &&
-        owns(labels, ownership) &&
-        container.State?.Status === 'running'
-      );
-    });
-
-    return succeed(running);
+    return succeed(
+      listed.data.some(
+        (container) =>
+          (container.Config?.Labels ?? container.Labels ?? {})['com.docker.compose.service'] ===
+            service && container.State?.Status === 'running',
+      ),
+    );
   }
 
   return operation<ExecInput, void>('Tasks.Exec', trace, async (input) => {
-    const errors = validate(input);
-
-    if (errors.length) {
-      return fail(...errors);
-    }
-
     const running = await targetRunning(input);
 
     if (!running.success) {
@@ -85,18 +63,20 @@ export function createExec({
       return fail('target_not_running');
     }
 
+    const environment = environmentArguments(input.environment);
+
     const result = await compose.command(
       input.interactive
         ? {
             invocation: input.invocation,
-            argv: ['exec', input.service, ...input.argv],
+            argv: ['exec', ...environment, input.service, ...input.argv],
             stdin: 'inherit',
             output: 'inherit',
             timeoutMs: null,
           }
         : {
             invocation: input.invocation,
-            argv: ['exec', '-T', input.service, ...input.argv],
+            argv: ['exec', '-T', ...environment, input.service, ...input.argv],
             stream: true,
             timeoutMs: input.timeoutMs,
           },
@@ -115,7 +95,7 @@ export function createExec({
     if (!processSucceeded(result.data)) {
       report.childExitCode = result.data.exitCode;
 
-      return fail('task_failed');
+      return failWithDetails('task_failed', { stderr: '', exitCode: result.data.exitCode });
     }
 
     return succeed(undefined);

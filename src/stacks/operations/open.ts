@@ -1,31 +1,24 @@
 import { fail, succeed } from '@/core/operation.ts';
-import type { State } from '@/infrastructure/state.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { Project } from '@/projects/schemas.ts';
-import { endpointURL } from '@/workspaces/identity.ts';
-import type { Workspace } from '@/workspaces/schemas.ts';
+import { endpointVariableName } from '@/projects/validation.ts';
+import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 type OpenInput = {
-  project: Project;
-  workspace: Workspace | null;
+  context: DerivedContext;
   endpoint: string | null;
 };
 
 type OpenOutput = { endpoint: string; url: string };
 
-function selectEndpoint({ project, endpoint }: OpenInput): string | undefined {
-  return endpoint ?? project.manifest.defaults.endpoint;
+function selectEndpoint({ context, endpoint }: OpenInput): string | undefined {
+  return endpoint ?? context.manifest.defaults.endpoint;
 }
 
 function validate(input: OpenInput): string[] {
   const errors: string[] = [];
   const endpoint = selectEndpoint(input);
 
-  if (!input.workspace) {
-    errors.push('workspace_not_found');
-  }
-
-  if (!endpoint || !Object.hasOwn(input.project.manifest.endpoints, endpoint)) {
+  if (!endpoint || !Object.hasOwn(input.context.manifest.endpoints, endpoint)) {
     errors.push('endpoint_unknown');
   }
 
@@ -70,28 +63,17 @@ export function resolveOpener(
 }
 
 // Resolves the endpoint URL only; opening a browser is outside this operation.
-export function createOpen({ state, trace }: { state: State; trace: Trace }) {
-  return operation<OpenInput, OpenOutput>('Stacks.Open', trace, async (input) => {
+export function createOpen({ trace }: { trace: Trace }) {
+  return operation<OpenInput, OpenOutput>('Stacks.Open', trace, (input) => {
     const errors = validate(input);
 
     if (errors.length) {
-      return fail(...errors);
+      return Promise.resolve(fail(...errors));
     }
 
     const endpoint = selectEndpoint(input) as string;
-    const workspace = input.workspace as Workspace;
-    const registry = await state.read();
+    const url = input.context.environment[endpointVariableName(endpoint)];
 
-    if (!registry.success) {
-      return registry;
-    }
-
-    const reservations = registry.data.reservations.filter(
-      (reservation) => reservation.workspaceId === workspace.id,
-    );
-
-    const url = endpointURL(input.project.manifest, reservations, endpoint);
-
-    return url ? succeed({ endpoint, url }) : fail('endpoint_unavailable');
+    return Promise.resolve(url ? succeed({ endpoint, url }) : fail('endpoint_unavailable'));
   });
 }

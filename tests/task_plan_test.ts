@@ -15,7 +15,6 @@ Deno.test('task plan preserves argv and separates target from startup prerequisi
         requires: ['test-db'],
         argv: ['deno', 'test'],
         forwardArgs: 'append',
-        effect: 'writes-test-data',
       },
     },
     resources: { volumes: { 'test-data': { purpose: 'test' } } },
@@ -45,8 +44,6 @@ Deno.test('task plan preserves argv and separates target from startup prerequisi
         service: 'test',
         mode: 'run',
         argv: ['deno', 'test', 'one two', '--flag=three', '$(touch sentinel)'],
-        effect: 'writes-test-data',
-        affectedVolumes: ['test-data'],
         prerequisites: ['test-db'],
         interactive: false,
       },
@@ -54,10 +51,4 @@ Deno.test('task plan preserves argv and separates target from startup prerequisi
 
     assertEquals(result.data.startupRoots, ['worker']);
   }
-
-  manifest.resources.volumes['test-data'].purpose = 'development';
-  assertEquals(planTask(manifest, model, 'test', []), {
-    success: false,
-    errors: ['test_resource_unsafe'],
-  });
 });

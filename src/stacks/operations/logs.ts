@@ -1,14 +1,11 @@
-import { fail, failWithDetails, succeed } from '@/core/operation.ts';
+import { fail, toolFailure, succeed } from '@/core/operation.ts';
 import type { Compose } from '@/infrastructure/compose.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import type { State } from '@/infrastructure/state.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { Project } from '@/projects/schemas.ts';
-import type { Workspace } from '@/workspaces/schemas.ts';
+import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 type LogsInput = {
-  project: Project;
-  workspace: Workspace | null;
+  context: DerivedContext;
   service: string | null;
   follow: boolean;
   tail: number;
@@ -21,12 +18,8 @@ const finiteTimeoutMs = 120000;
 // Following ends on the AbortSignal; this is the largest delay setTimeout accepts.
 const followTimeoutMs = 2 ** 31 - 1;
 
-function validate({ workspace, tail }: LogsInput): string[] {
+function validate({ tail }: LogsInput): string[] {
   const errors: string[] = [];
-
-  if (!workspace) {
-    errors.push('workspace_not_found');
-  }
 
   if (!Number.isInteger(tail) || tail < 0) {
     errors.push('arguments_invalid');
@@ -35,15 +28,7 @@ function validate({ workspace, tail }: LogsInput): string[] {
   return errors;
 }
 
-export function createLogs({
-  state,
-  compose,
-  trace,
-}: {
-  state: State;
-  compose: Compose;
-  trace: Trace;
-}) {
+export function createLogs({ compose, trace }: { compose: Compose; trace: Trace }) {
   const { report } = trace;
 
   return operation<LogsInput, LogsOutput>('Stacks.Logs', trace, async (input) => {
@@ -53,23 +38,8 @@ export function createLogs({
       return fail(...errors);
     }
 
-    const { project, service, follow, tail } = input;
-    const workspace = input.workspace as Workspace;
-    const registry = await state.read();
-
-    if (!registry.success) {
-      return registry;
-    }
-
-    // Logs are read-only: no generated overlay is written for them.
-    const prepared = await compose.prepare({
-      project,
-      workspace,
-      reservations: registry.data.reservations.filter(
-        (reservation) => reservation.workspaceId === workspace.id,
-      ),
-      overlay: false,
-    });
+    const { context, service, follow, tail } = input;
+    const prepared = await compose.prepare({ context });
 
     if (!prepared.success) {
       return prepared;
@@ -101,7 +71,7 @@ export function createLogs({
     if (!processSucceeded(result.data)) {
       report.childExitCode = result.data.exitCode;
 
-      return failWithDetails('compose_failed', result.data);
+      return toolFailure('docker compose', 'compose_failed', result.data);
     }
 
     return succeed({ service, follow, tail, truncated: result.data.truncated });

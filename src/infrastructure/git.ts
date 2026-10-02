@@ -1,5 +1,12 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { dirname, isAbsolute, join, resolve } from '@std/path';
+import {
+  fail,
+  type Failure,
+  type OperationResult,
+  renameFailure,
+  succeed,
+  toolFailure,
+} from '@/core/operation.ts';
+import { dirname, isAbsolute, normalize } from '@std/path';
 import {
   hostEnvironment,
   type ProcessOutcome,
@@ -19,17 +26,22 @@ type GitDependencies = {
   signal: AbortSignal;
 };
 
-function escapeGitIgnoreLiteral(path: string): string {
-  const metacharactersEscaped = path
-    .replaceAll('\\', '\\\\')
-    .replaceAll('*', '\\*')
-    .replaceAll('?', '\\?')
-    .replaceAll('[', '\\[')
-    .replaceAll(']', '\\]');
+// A refusal by git itself takes the caller's identifier and keeps git's own message; anything else
+// (a permission refusal, a spawn failure) keeps its own identifier.
+function refine(failure: Failure, error: string): Failure {
+  return failure.errors[0] === 'git_failed' ? renameFailure(failure, error) : failure;
+}
 
-  const leadingMarkerEscaped = metacharactersEscaped.replace(/^([#!])/, '\\$1');
+async function missingOrEmpty(path: string): Promise<boolean> {
+  try {
+    return (await Array.fromAsync(Deno.readDir(path))).length === 0;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return true;
+    }
 
-  return leadingMarkerEscaped.replace(/ +$/, (spaces) => '\\ '.repeat(spaces.length));
+    throw error;
+  }
 }
 
 export function createGit({ runner, signal }: GitDependencies) {
@@ -67,7 +79,9 @@ export function createGit({ runner, signal }: GitDependencies) {
       return result;
     }
 
-    return processSucceeded(result.data) ? succeed(result.data.stdout.trim()) : fail('git_failed');
+    return processSucceeded(result.data)
+      ? succeed(result.data.stdout.trim())
+      : toolFailure('git', 'git_failed', result.data);
   }
 
   async function probe(cwd: string, argv: string[]): Promise<OperationResult<string | null>> {
@@ -81,7 +95,9 @@ export function createGit({ runner, signal }: GitDependencies) {
       return succeed(result.data.stdout.trim());
     }
 
-    return result.data.exitCode === 1 && !result.data.signal ? succeed(null) : fail('git_failed');
+    return result.data.exitCode === 1 && !result.data.signal
+      ? succeed(null)
+      : toolFailure('git', 'git_failed', result.data);
   }
 
   async function worktree({
@@ -108,7 +124,7 @@ export function createGit({ runner, signal }: GitDependencies) {
     const branchValid = await execute(primaryPath, ['check-ref-format', '--branch', branch]);
 
     if (!branchValid.success) {
-      return branchValid.errors[0] === 'git_failed' ? fail('branch_invalid') : branchValid;
+      return refine(branchValid, 'branch_invalid');
     }
 
     const topLevel = await execute(primaryPath, [
@@ -186,7 +202,17 @@ export function createGit({ runner, signal }: GitDependencies) {
     ]);
 
     if (!base.success) {
-      return base.errors[0] === 'git_failed' ? fail('base_ref_unresolved') : base;
+      return refine(base, 'base_ref_unresolved');
+    }
+
+    // A folder deleted by hand leaves its worktree registered, which makes Git refuse the path;
+    // pruning only forgets worktrees whose folder is gone.
+    if (await missingOrEmpty(workspacePath)) {
+      const pruned = await execute(primaryPath, ['-C', primaryPath, 'worktree', 'prune']);
+
+      if (!pruned.success) {
+        return pruned;
+      }
     }
 
     let args = ['-C', primaryPath, 'worktree', 'add', '-b', branch, workspacePath, base.data];
@@ -210,7 +236,17 @@ export function createGit({ runner, signal }: GitDependencies) {
     const added = await execute(primaryPath, args);
 
     if (!added.success) {
-      return added.errors[0] === 'git_failed' ? fail('branch_in_use') : added;
+      const stderr = added.details?.stderr ?? '';
+
+      if (/already exists/i.test(stderr)) {
+        return refine(added, 'workspace_path_exists');
+      }
+
+      // Only a branch that is checked out in another worktree is `branch_in_use`; any other
+      // refusal stays Git's own `git_failed` with its message.
+      return /already (checked out|used by worktree)/i.test(stderr)
+        ? refine(added, 'branch_in_use')
+        : added;
     }
 
     return succeed({
@@ -219,6 +255,33 @@ export function createGit({ runner, signal }: GitDependencies) {
       branch,
       baseCommit: base.data,
     });
+  }
+
+  // The folders of every worktree registered to a repository, its own checkout included.
+  async function worktrees(primaryPath: string): Promise<OperationResult<string[]>> {
+    const listed = await run(primaryPath, [
+      '-C',
+      primaryPath,
+      'worktree',
+      'list',
+      '--porcelain',
+      '-z',
+    ]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    if (!processSucceeded(listed.data)) {
+      return toolFailure('git', 'git_failed', listed.data);
+    }
+
+    return succeed(
+      listed.data.stdout
+        .split('\0')
+        .filter((field) => field.startsWith('worktree '))
+        .map((field) => field.slice('worktree '.length)),
+    );
   }
 
   async function clone({
@@ -238,281 +301,7 @@ export function createGit({ runner, signal }: GitDependencies) {
       return succeed(undefined);
     }
 
-    return cloned.errors[0] === 'git_failed' ? fail('source_missing') : cloned;
-  }
-
-  async function enableWorktreeConfig(cwd: string): Promise<OperationResult<void>> {
-    const common = await execute(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-
-    if (!common.success) {
-      return common;
-    }
-
-    const config = join(common.data, 'config');
-    const staged = `${config}.lock`;
-    let locked = false;
-
-    try {
-      const file = await Deno.open(staged, { createNew: true, write: true, mode: 0o600 });
-      locked = true;
-      file.close();
-      await Deno.copyFile(config, staged);
-
-      const enabled = await run(cwd, [
-        'config',
-        '--file',
-        staged,
-        '--bool',
-        '--get',
-        'extensions.worktreeConfig',
-      ]);
-
-      if (!enabled.success) {
-        return enabled;
-      }
-
-      if (enabled.data.exitCode === 0 && enabled.data.stdout.trim() === 'true') {
-        return succeed(undefined);
-      }
-
-      if (enabled.data.exitCode !== 0 && enabled.data.exitCode !== 1) {
-        return fail('git_failed');
-      }
-
-      // These values applied only to the main checkout before the extension. Stage
-      // their new scope before atomically enabling it in the shared configuration.
-      for (const key of ['core.bare', 'core.worktree']) {
-        const value = await run(cwd, ['config', '--file', staged, '--get', key]);
-
-        if (!value.success) {
-          return value;
-        }
-
-        if (value.data.exitCode !== 1 && !processSucceeded(value.data)) {
-          return fail('git_failed');
-        }
-
-        if (processSucceeded(value.data)) {
-          const moved = await execute(cwd, [
-            'config',
-            '--file',
-            join(common.data, 'config.worktree'),
-            key,
-            value.data.stdout.trim(),
-          ]);
-
-          if (!moved.success) {
-            return moved;
-          }
-
-          const removed = await execute(cwd, ['config', '--file', staged, '--unset-all', key]);
-
-          if (!removed.success) {
-            return removed;
-          }
-        }
-      }
-
-      const enabledConfig = await execute(cwd, [
-        'config',
-        '--file',
-        staged,
-        'extensions.worktreeConfig',
-        'true',
-      ]);
-
-      if (!enabledConfig.success) {
-        return enabledConfig;
-      }
-
-      if (signal.aborted) {
-        return fail('operation_cancelled');
-      }
-
-      await Deno.rename(staged, config);
-      locked = false;
-
-      return succeed(undefined);
-    } catch (error) {
-      return fail(error instanceof Deno.errors.AlreadyExists ? 'operation_busy' : 'git_failed');
-    } finally {
-      if (locked) {
-        await Deno.remove(staged);
-      }
-    }
-  }
-
-  async function exclude(cwd: string, path: string): Promise<OperationResult<void>> {
-    if (!path || /[\r\n\0]/.test(path) || isAbsolute(path) || path.split('/').includes('..')) {
-      return fail('source_path_invalid');
-    }
-
-    const configured = await configureWorktreeExcludes(cwd);
-
-    if (!configured.success) {
-      return configured;
-    }
-
-    const { excludePath, inherited } = configured.data;
-    let file: Deno.FsFile | undefined;
-
-    try {
-      const before = await Deno.lstat(excludePath).catch((error) => {
-        if (error instanceof Deno.errors.NotFound) {
-          return null;
-        }
-
-        throw error;
-      });
-
-      if (before && (!before.isFile || before.nlink !== 1)) {
-        return fail('source_path_invalid');
-      }
-
-      file = await Deno.open(excludePath, {
-        read: true,
-        append: true,
-        createNew: !before,
-        mode: 0o600,
-      });
-
-      const opened = await file.stat();
-      const current = await Deno.lstat(excludePath);
-
-      if (
-        !current.isFile ||
-        current.nlink !== 1 ||
-        current.dev !== opened.dev ||
-        current.ino !== opened.ino ||
-        (before && (before.dev !== opened.dev || before.ino !== opened.ino))
-      ) {
-        return fail('source_path_invalid');
-      }
-
-      const decoder = new TextDecoder();
-      const buffer = new Uint8Array(65536);
-      let existing = '';
-      let bytes = await file.read(buffer);
-
-      while (bytes !== null) {
-        existing += decoder.decode(buffer.subarray(0, bytes), { stream: true });
-        bytes = await file.read(buffer);
-      }
-
-      existing += decoder.decode();
-      let addition = before ? '' : inherited;
-      const pattern = `/${escapeGitIgnoreLiteral(path)}`;
-      const content = existing + addition;
-
-      if (!content.split('\n').includes(pattern)) {
-        addition += `${content && !content.endsWith('\n') ? '\n' : ''}${pattern}\n`;
-      }
-
-      const encoded = new TextEncoder().encode(addition);
-      let offset = 0;
-
-      while (offset < encoded.length) {
-        if (signal.aborted) {
-          return fail('operation_cancelled');
-        }
-
-        offset += await file.write(encoded.subarray(offset));
-      }
-
-      const saved = await execute(cwd, ['config', '--worktree', 'core.excludesFile', excludePath]);
-
-      return saved.success ? succeed(undefined) : saved;
-    } catch (error) {
-      return fail(
-        error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied
-          ? 'permission_required'
-          : 'source_path_invalid',
-      );
-    } finally {
-      file?.close();
-    }
-  }
-
-  async function configureWorktreeExcludes(
-    cwd: string,
-  ): Promise<OperationResult<{ excludePath: string; inherited: string }>> {
-    const enabled = await enableWorktreeConfig(cwd);
-
-    if (!enabled.success) {
-      return enabled;
-    }
-
-    const gitDirectory = await execute(cwd, ['rev-parse', '--absolute-git-dir']);
-
-    if (!gitDirectory.success) {
-      return gitDirectory;
-    }
-
-    const excludePath = join(gitDirectory.data, 'ace-exclude');
-    const configured = await run(cwd, ['config', '--path', '--get', 'core.excludesFile']);
-
-    if (!configured.success) {
-      return configured;
-    }
-
-    if (processSucceeded(configured.data)) {
-      const path = configured.data.stdout.trim();
-      const configuredPath = isAbsolute(path) ? path : resolve(cwd, path);
-
-      if (configuredPath !== excludePath) {
-        try {
-          const inherited = await Deno.readTextFile(configuredPath).catch((error) => {
-            if (error instanceof Deno.errors.NotFound) {
-              return '';
-            }
-
-            throw error;
-          });
-
-          return succeed({ excludePath, inherited });
-        } catch {
-          return fail('permission_required');
-        }
-      }
-    } else if (configured.data.exitCode !== 1 || configured.data.signal) {
-      return fail('git_failed');
-    }
-
-    return succeed({ excludePath, inherited: '' });
-  }
-
-  async function primary(primaryPath: string): Promise<OperationResult<GitRepository>> {
-    const topLevel = await execute(primaryPath, [
-      '-C',
-      primaryPath,
-      'rev-parse',
-      '--show-toplevel',
-    ]);
-
-    const branch = await execute(primaryPath, ['-C', primaryPath, 'branch', '--show-current']);
-
-    const commit = await execute(primaryPath, [
-      '-C',
-      primaryPath,
-      'rev-parse',
-      '--verify',
-      'HEAD^{commit}',
-    ]);
-
-    if (!topLevel.success || topLevel.data !== primaryPath) {
-      return fail('source_missing');
-    }
-
-    if (!branch.success || !commit.success) {
-      return fail('base_ref_unresolved');
-    }
-
-    return succeed({
-      primaryPath,
-      workspacePath: primaryPath,
-      branch: branch.data,
-      baseCommit: commit.data,
-    });
+    return refine(cloned, 'source_missing');
   }
 
   // Git refuses a worktree with modified or untracked files unless force is passed explicitly.
@@ -537,5 +326,79 @@ export function createGit({ runner, signal }: GitDependencies) {
     return removed.success ? succeed(undefined) : removed;
   }
 
-  return { worktree, clone, exclude, primary, removeWorktree };
+  // Uncommitted or untracked changes in a checkout, one `XY path` entry each (git's short status
+  // format), except untracked files whose path is exactly one of `ignore` (relative to the
+  // checkout, such as copied env files). The output is read raw and NUL-separated: a trimmed
+  // listing loses the leading space of ` M path`, and `--porcelain` text quotes odd paths.
+  async function status(
+    path: string,
+    { ignore = [] }: { ignore?: string[] } = {},
+  ): Promise<OperationResult<string[]>> {
+    const listed = await run(path, [
+      '-C',
+      path,
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+    ]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    if (!processSucceeded(listed.data)) {
+      return toolFailure('git', 'git_failed', listed.data);
+    }
+
+    const tokens = listed.data.stdout.split('\0').filter(Boolean);
+    const entries: string[] = [];
+
+    for (let index = 0; index < tokens.length; index += 1) {
+      const entry = tokens[index];
+
+      entries.push(entry);
+
+      // A rename or copy is followed by the path it came from, which has no status of its own.
+      if (/[RC]/.test(entry.slice(0, 2))) {
+        index += 1;
+      }
+    }
+
+    const copies = ignore.map((file) => normalize(file));
+
+    return succeed(
+      entries.filter((entry) => !(entry.startsWith('?? ') && copies.includes(entry.slice(3)))),
+    );
+  }
+
+  // The branch a checkout is on; empty when HEAD is detached.
+  function currentBranch(path: string): Promise<OperationResult<string>> {
+    return execute(path, ['-C', path, 'branch', '--show-current']);
+  }
+
+  // Commits of the checked-out branch that no other branch, local or remote, contains.
+  async function unpublishedCommits(path: string): Promise<OperationResult<number>> {
+    const branch = await execute(path, ['-C', path, 'branch', '--show-current']);
+
+    if (!branch.success) {
+      return branch;
+    }
+
+    const counted = await execute(path, [
+      '-C',
+      path,
+      'rev-list',
+      '--count',
+      'HEAD',
+      '--not',
+      ...(branch.data ? [`--exclude=${branch.data}`] : []),
+      '--branches',
+      '--remotes',
+    ]);
+
+    return counted.success ? succeed(Number(counted.data)) : counted;
+  }
+
+  return { worktree, clone, worktrees, removeWorktree, status, currentBranch, unpublishedCommits };
 }
