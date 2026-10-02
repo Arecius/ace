@@ -35,14 +35,11 @@ cleanup() { rm -rf "$_base"; }
 trap cleanup EXIT INT TERM
 
 _copy="$_base/copied checkout"
-_state="$_base/state dir"
-_bad="$_base/denied-root"
 _out="$_base/out"
 _failures=0
 
-mkdir -p "$_copy" "$_state" "$_bad" "$_base/link-dir" "$_base/elsewhere"
+mkdir -p "$_copy" "$_base/link-dir" "$_base/elsewhere"
 for _item in bin src deno.json deno.lock; do cp -R "$_here/$_item" "$_copy/"; done
-chmod 555 "$_bad"
 ln -s "$_copy/bin/ace" "$_base/link-dir/ace"
 
 # ── Link docker into a disposable tool directory (avoids exposing /usr/local/bin) ─
@@ -53,21 +50,20 @@ _docker=""
 for _cand in /usr/local/bin/docker /usr/bin/docker; do
   [ -x "$_cand" ] && { _docker="$_cand"; break; }
 done
-[ -n "$_docker" ] || { echo "smoke: docker not found in /usr/local/bin or /usr/bin; cannot link" >&2; chmod 755 "$_bad"; exit 127; }
-ln -s "$_docker" "$_tool_dir/docker" || { echo "smoke: failed to link docker into tool directory" >&2; chmod 755 "$_bad"; exit 1; }
+[ -n "$_docker" ] || { echo "smoke: docker not found in /usr/local/bin or /usr/bin; cannot link" >&2; exit 127; }
+ln -s "$_docker" "$_tool_dir/docker" || { echo "smoke: failed to link docker into tool directory" >&2; exit 1; }
 
 # Runtime PATH: deno, linked docker, plus system tools. Node must be absent.
 _path="$_tool_dir:$_denodir:/bin:/usr/bin"
 if PATH="$_path" command -v node >/dev/null 2>&1; then
   echo "smoke: node is on the runtime PATH ($_path); cannot prove Node-free operation" >&2
-  chmod 755 "$_bad"
   exit 1
 fi
 
 step() { # name expected-exit command...
   _name="$1"; _want="$2"; shift 2
   set +e
-  (cd "$_base/elsewhere" && env -i HOME="$_base/home" PATH="$_path" ACE_STATE_DIR="$_state" "$@") >"$_out" 2>&1
+  (cd "$_base/elsewhere" && env -i HOME="$_base/home" PATH="$_path" "$@") >"$_out" 2>&1
   _got=$?
   set -e
   echo "smoke $_name: exit $_got (expected $_want)"
@@ -77,27 +73,8 @@ step() { # name expected-exit command...
 
 step "help via direct path" 0 "$_copy/bin/ace" --help
 step "help via symlink" 0 "$_base/link-dir/ace" --help
-step "read-only project list" 0 "$_copy/bin/ace" project list --json
-_before="$(find "$_state" | sort | wc -l)"
-step "project list leaves state untouched" 0 "$_copy/bin/ace" project list --json
-_after="$(find "$_state" | sort | wc -l)"
-echo "smoke state entries before/after list: $_before/$_after"
-[ "$_before" = "$_after" ] || _failures=$((_failures + 1))
+step "doctor outside a project" 0 "$_copy/bin/ace" doctor --json
 
-set +e
-(cd "$_base/elsewhere" && env -i HOME="$_base/home" PATH="$_path" ACE_STATE_DIR="$_bad/state" "$_copy/bin/ace" --help) >"$_out" 2>&1
-_got=$?
-(cd "$_base/elsewhere" && env -i HOME="$_base/home" PATH="$_path" ACE_STATE_DIR="$_state" ACE_WRITE_ROOTS="$_bad" "$_copy/bin/ace" --help) >"$_out.2" 2>&1
-_got2=$?
-set -e
-echo "smoke denied state dir: exit $_got (expected 3)"; sed 's/^/    | /' "$_out"
-echo "smoke denied write root: exit $_got2 (expected 3)"; sed 's/^/    | /' "$_out.2"
-[ "$_got" -eq 3 ] && [ "$_got2" -eq 3 ] || _failures=$((_failures + 1))
-_left="$(ls -A "$_bad" | wc -l | tr -d ' ')"
-echo "smoke denied root entries after run: $_left (expected 0)"
-[ "$_left" = 0 ] || _failures=$((_failures + 1))
-
-chmod 755 "$_bad"
 if [ "$_failures" -ne 0 ]; then
   echo "smoke: FAILED ($_failures checks)"
   exit 1

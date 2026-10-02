@@ -2,20 +2,11 @@
 # Ace source-checkout launcher (distribution 0.1.0-dev.0).
 #
 # Relocatable: resolves its own path (following symlinks), so it works when run by
-# direct path or through a symlink from any directory. Runs src/cli.ts with explicit,
-# noninteractive Deno permissions (no blanket all-permissions flag).
+# direct path or through a symlink from any directory. Runs src/cli.ts noninteractively.
+# Ace reads and writes files like any other command-line tool, so file access is
+# unrestricted; what stays explicit is the list of programs it may start and the network.
 #
-# Environment:
-#   ACE_STATE_DIR    absolute state directory (default: platform state directory)
-#   ACE_WRITE_ROOTS  comma-free, colon-separated absolute extra write roots
-#                    (workspace roots Ace may create)
-#   ACE_READ_ROOTS   colon-separated absolute read roots. When unset, read access is
-#                    unrestricted (project checkouts can live anywhere and are
-#                    discovered from the registry). When set, reads are limited to
-#                    this checkout, the state directory, the write roots and these
-#                    roots, so it must cover every registered project checkout.
-#
-# Exit codes: 3 unmet precondition (bad or missing root), 127 deno not found.
+# Exit codes: 1 broken checkout, 127 deno not found.
 
 set -eu
 
@@ -42,98 +33,15 @@ _root="$(cd "$(dirname "$_self")/.." && pwd)"
 _deno="$(command -v deno 2>/dev/null || true)"
 [ -n "$_deno" ] || fail "'deno' not found in PATH; install Deno 2.4.5 or add it to PATH" 127
 
-# ── State directory ─────────────────────────────────────────────────────────
-if [ -n "${ACE_STATE_DIR:-}" ]; then
-  _state="$ACE_STATE_DIR"
-  case "$_state" in
-    /*) ;;
-    *) fail "ACE_STATE_DIR must be an absolute path (got '$_state')" ;;
-  esac
-else
-  [ -n "${HOME:-}" ] || fail "HOME is not set; set ACE_STATE_DIR to an absolute directory"
-  if [ "$(uname)" = "Darwin" ]; then
-    _state="$HOME/Library/Application Support/ace"
-  else
-    _state="${XDG_STATE_HOME:-$HOME/.local/state}/ace"
-  fi
-fi
-
-# ── Root validation (commas break Deno's grant lists) ───────────────────────
-check_path() { # name path
-  case "$2" in
-    *,*) fail "$1 '$2' contains a comma, which Deno permission lists cannot express; use a path without commas" ;;
-    /*) ;;
-    *) fail "$1 '$2' must be an absolute path" ;;
-  esac
-}
-
-# The nearest existing ancestor must be a writable directory; the state directory itself
-# may be created by Ace on first use.
-check_writable() { # name path must_exist
-  check_path "$1" "$2"
-  if [ -d "$2" ]; then
-    [ -w "$2" ] || fail "$1 '$2' is not writable; fix its permissions or choose another directory"
-  elif [ "$3" = yes ]; then
-    fail "$1 '$2' does not exist; create it or remove it from ACE_WRITE_ROOTS"
-  else
-    _parent="$(dirname "$2")"
-    [ -d "$_parent" ] || fail "$1 '$2' does not exist and neither does its parent; create '$_parent' first"
-    [ -w "$_parent" ] || fail "$1 '$2' does not exist and its parent '$_parent' is not writable"
-  fi
-}
-
-check_writable "state directory" "$_state" no
-
-_write="$_state"
-_read=""
-if [ -n "${ACE_WRITE_ROOTS:-}" ]; then
-  _ifs="$IFS"
-  IFS=':'
-  for _r in $ACE_WRITE_ROOTS; do
-    [ -n "$_r" ] || continue
-    check_writable "write root" "$_r" yes
-    _write="$_write,$_r"
-  done
-  IFS="$_ifs"
-fi
-
-# The skill roots `ace skill install` links into: granted for that command only.
-_skill=""
-if [ "${1:-}" = skill ] && [ "${2:-}" = install ] && [ -n "${HOME:-}" ]; then
-  _codex="${CODEX_HOME:-$HOME/.codex}"
-  check_path "skill root" "$HOME/.claude/skills"
-  check_path "skill root" "$_codex/skills"
-  _skill="$HOME/.claude/skills,$_codex/skills"
-  _write="$_write,$_skill"
-fi
-
-if [ -n "${ACE_READ_ROOTS:-}" ]; then
-  _read="$_root,$_write"
-  _ifs="$IFS"
-  IFS=':'
-  for _r in $ACE_READ_ROOTS; do
-    [ -n "$_r" ] || continue
-    check_path "read root" "$_r"
-    [ -d "$_r" ] || fail "read root '$_r' does not exist; fix ACE_READ_ROOTS"
-    [ -r "$_r" ] || fail "read root '$_r' is not readable; fix its permissions"
-    _read="$_read,$_r"
-  done
-  IFS="$_ifs"
-  _readflag="--allow-read=$_read"
-else
-  _readflag="--allow-read"
-fi
-
-# Trusted executables: deno, git, docker, ln and ps (ps probes lock owners so stale
-# locks can be taken over), plus the browser openers by absolute path only. Network is
-# loopback only.
+# Trusted executables: deno, git, docker and ln (skill links), plus the browser openers by
+# absolute path only. The network grant covers the host-port probe that decides which ports
+# are free: loopback, every IPv4 interface and every IPv6 interface.
 exec "$_deno" run \
   --no-prompt \
   --config="$_root/deno.json" \
-  "$_readflag" \
-  "--allow-write=$_write" \
+  --allow-read \
+  --allow-write \
   --allow-env \
-  --allow-sys=hostname \
-  --allow-net=127.0.0.1 \
-  --allow-run=deno,git,docker,/bin/ln,ps,/usr/bin/open,/usr/bin/xdg-open \
+  '--allow-net=127.0.0.1,0.0.0.0,[::]' \
+  --allow-run=deno,git,docker,/bin/ln,/usr/bin/open,/usr/bin/xdg-open \
   "$_root/src/cli.ts" "$@"
