@@ -32,21 +32,16 @@ tasks:
     service: store
     mode: run
     argv: [sh, -c, "printf '%s' ace-marker > /data/marker"]
-    effect: writes-data
-    affectedVolumes: [records]
   read-marker:
     service: store
     mode: run
     argv: [cat, /data/marker]
-    effect: read-only
   fails:
     service: store
     mode: run
     argv: [sh, -c, "exit 7"]
-    effect: read-only
   args:
     service: store
     mode: run
     argv: [printf, "%s\n"]
     forwardArgs: append
-    effect: read-only

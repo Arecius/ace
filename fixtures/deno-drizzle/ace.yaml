@@ -44,8 +44,6 @@ tasks:
     requires: [db]
     argv: [deno, task, migrate]
     timeoutSeconds: 180
-    effect: idempotent-bootstrap
-    affectedVolumes: [database]
   seed:
     service: app
     mode: run
@@ -53,8 +51,6 @@ tasks:
     dependsOn: [migrate]
     argv: [deno, task, seed]
     timeoutSeconds: 180
-    effect: writes-data
-    affectedVolumes: [database]
   test:
     service: test
     mode: run
@@ -62,13 +58,9 @@ tasks:
     argv: [deno, task, test]
     forwardArgs: append
     timeoutSeconds: 600
-    effect: writes-test-data
-    affectedVolumes: [test-database]
   db:generate:
     service: migrator
     mode: run
     requires: [db]
     argv: [drizzle-kit, generate]
     timeoutSeconds: 120
-    effect: writes-source
-    affectedVolumes: [database]

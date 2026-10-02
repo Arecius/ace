@@ -34,4 +34,6 @@ tasks:
     service: test
     argv: [deno, test, "--allow-read=/app"]
     forwardArgs: append
-    effect: read-only
+  script-marker:
+    service: test
+    script: bin/marker.sh
