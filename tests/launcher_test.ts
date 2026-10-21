@@ -43,7 +43,7 @@ async function fresh(name: string): Promise<string> {
   return dir;
 }
 
-Deno.test('[p6/launcher] source grants no all-permissions and no ps or hostname', async () => {
+Deno.test('[launcher] source grants no all-permissions and no ps or hostname', async () => {
   const source = await Deno.readTextFile(LAUNCHER);
 
   assert(!source.includes('--allow-all') && !/\s-A\s/.test(source));
@@ -61,14 +61,14 @@ Deno.test('[p6/launcher] source grants no all-permissions and no ps or hostname'
   assertStringIncludes(source, '--no-prompt');
 });
 
-Deno.test('[p6/launcher] help works by direct path from outside the checkout', async () => {
+Deno.test('[launcher] help works by direct path from outside the checkout', async () => {
   const run = await launch(LAUNCHER, ['--help'], {});
 
   assertEquals(run.code, 0, run.output);
   assertStringIncludes(run.output, 'workspace create <name>');
 });
 
-Deno.test('[p6/launcher] relocated via symlink, copied to a path with spaces', async () => {
+Deno.test('[launcher] relocated via symlink, copied to a path with spaces', async () => {
   const base = await fresh('space path');
   const copy = join(base, 'copied checkout');
 
@@ -94,7 +94,7 @@ Deno.test('[p6/launcher] relocated via symlink, copied to a path with spaces', a
   assertStringIncludes(run.output, '"operation":"Diagnostics.Doctor"');
 });
 
-Deno.test('[p6/launcher] scripts/install-smoke.sh passes', async () => {
+Deno.test('[launcher] scripts/install-smoke.sh passes', async () => {
   const run = await launch(join(PROJECT, 'scripts', 'install-smoke.sh'), [], {});
 
   assertEquals(run.code, 0, run.output);
@@ -104,7 +104,7 @@ Deno.test('[p6/launcher] scripts/install-smoke.sh passes', async () => {
 // Regression: a preexisting sentinel under the smoke parent must survive the script.
 // The script now uses mktemp to create a unique disposable directory, so it never
 // touches or deletes anything outside that subdirectory.
-Deno.test('[p6/launcher] smoke script preserves preexisting sentinel in parent', async () => {
+Deno.test('[launcher] smoke script preserves preexisting sentinel in parent', async () => {
   const parent = TEST_ROOT; // /private/tmp/ace-tests (the smoke script's safe parent)
   const sentinel = join(parent, '.smoke-sentinel-regression');
 
