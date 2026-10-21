@@ -59,17 +59,34 @@ export async function runSkillInstall({
   const conflicts: string[] = [];
 
   for (const { agent, path } of targets) {
+    const root = join(path, '..');
+
     const existing = await Deno.lstat(path).catch((error) => {
       if (error instanceof Deno.errors.NotFound) {
         return null;
       }
 
+      // A file where the skills folder should be.
+      if (error instanceof Deno.errors.NotADirectory) {
+        return 'unusable' as const;
+      }
+
       throw error;
     });
 
-    if (existing === null) {
-      await Deno.mkdir(join(path, '..'), { recursive: true });
+    // The skills folder may be a link to a folder that no longer exists, or a file. It is the
+    // user's, so it is reported and left alone, like a conflicting destination.
+    const rootUsable =
+      existing !== 'unusable' &&
+      (await Deno.mkdir(root, { recursive: true }).then(
+        () => true,
+        () => false,
+      ));
 
+    if (!rootUsable) {
+      output?.(`skill install: refusing ${root}: it is not a usable folder\n`);
+      conflicts.push(`skill_install_root_unusable:${agent}:${root}`);
+    } else if (existing === null) {
       // Deno.symlink demands write access to its target, which is the source checkout. The
       // trusted /bin/ln needs only the destination write grant.
       const linked = await runner.run({

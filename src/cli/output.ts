@@ -91,6 +91,8 @@ const messages: Record<string, string> = {
     'The workspace holds uncommitted, unpublished or unrelated files (listed below). Save them or pass --discard-source.',
   skill_install_conflict:
     'A file, directory or link that is not the Ace skill already exists there. Ace left it untouched; remove or rename it, then rerun ace skill install.',
+  skill_install_root_unusable:
+    'The skills folder is not a usable folder: it is a file, or a link to a folder that no longer exists. Ace left it untouched; fix or remove it, then rerun ace skill install.',
   skill_install_home_required: 'HOME is not set. Set HOME so Ace can find the skill roots.',
   skill_install_root_invalid: 'HOME and CODEX_HOME must be absolute paths.',
   skill_install_source_missing:

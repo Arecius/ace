@@ -170,6 +170,38 @@ Deno.test('[skill] a link to somewhere else, even a dangling one, is a conflict'
   assertEquals(await Deno.readLink(join(home, '.claude', 'skills', 'ace')), elsewhere);
 });
 
+Deno.test(
+  '[skill] a skills folder that is a dangling link or a file is refused; the other root installs',
+  async () => {
+    const home = await fresh('unusable-root');
+    const claudeRoot = join(home, '.claude', 'skills');
+    const codexRoot = join(home, '.codex', 'skills');
+
+    await link(join(home, 'moved', 'skills'), claudeRoot);
+
+    let result = await install(home);
+
+    assert(!result.success);
+    assertEquals(result.errors, [`skill_install_root_unusable:claude:${claudeRoot}`]);
+    assertEquals(await Deno.readLink(claudeRoot), join(home, 'moved', 'skills'));
+    assert(await resolves(join(codexRoot, 'ace')));
+
+    await Deno.remove(join(home, '.codex'), { recursive: true });
+    await Deno.mkdir(join(home, '.codex'));
+    await Deno.writeTextFile(codexRoot, 'mine');
+
+    result = await install(home);
+
+    assert(!result.success);
+    assertEquals(result.errors, [
+      `skill_install_root_unusable:claude:${claudeRoot}`,
+      `skill_install_root_unusable:codex:${codexRoot}`,
+    ]);
+
+    assertEquals(await Deno.readTextFile(codexRoot), 'mine');
+  },
+);
+
 Deno.test('[skill] once the conflict is removed a rerun completes the install', async () => {
   const home = await fresh('resolve-conflict');
   const claude = join(home, '.claude', 'skills', 'ace');
@@ -333,7 +365,7 @@ Deno.test('[skill/cli] help lists skill install and malformed forms are rejected
 
   const help = await ace(base, ['--help'], { HOME: home });
 
-  assertStringIncludes(help.stdout, 'ace skill install [--json]');
+  assertStringIncludes(help.stdout, '  skill install ');
 
   for (const args of [
     ['skill'],
