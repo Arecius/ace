@@ -469,7 +469,7 @@ Deno.test('the registry-era commands and --allow-destructive are gone', async ()
     assertEquals(help.stdout.includes(gone), false, gone);
   }
 
-  assert(help.stdout.includes('ace workspace create <name> [--branch repo:branch]'));
+  assert(help.stdout.includes('  workspace create <name> [--branch repo:branch]\n'));
 });
 
 Deno.test(

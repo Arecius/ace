@@ -38,32 +38,102 @@ type RunOptions = {
   probe?: Probe;
 };
 
-const help = [
-  'Ace — isolated Docker Compose workspaces',
-  '',
-  'ace setup [--offline] [--json]',
-  'ace workspace create <name> [--branch repo:branch] [--json]',
-  'ace workspace list [--json]',
-  'ace workspace path <name>',
-  'ace workspace remove <name> [--delete-data] [--discard-source] [--yes]',
-  'ace doctor [--json]',
-  'ace plan setup [--offline] [--json]',
-  'ace plan up [service ...] [--json]',
-  'ace plan task <task> [--json]',
-  'ace run [action] [-w <workspace>] [--json] [-- args...]',
-  'ace task <task> [-w <workspace>] [--json] [-- args...]',
-  'ace exec <service> [-w <workspace>] [--json] -- command [args...]',
-  'ace stack up [service ...] [-w <workspace>] [--json]',
-  'ace stack stop [service ...] [-w <workspace>] [--json]',
-  'ace stack down [-w <workspace>] [--json]',
-  'ace stack status [-w <workspace>] [--json]',
-  'ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]',
-  'ace open [endpoint] [--print] [-w <workspace>] [--json]',
-  'ace restart [service ...] [-w <workspace>] [--json]',
-  'ace start [service ...] [-w <workspace>]',
-  'ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]',
-  'ace skill install [--json]',
-].join('\n');
+// Grouped by what people reach for; each entry is [usage after `ace `, what it does].
+const helpSections: Array<[string, Array<[string, string]>]> = [
+  [
+    'Start and work',
+    [
+      ['up [service ...] [--branch repo:branch]', 'Set up, start the stack, run startup tasks'],
+      ['open [endpoint] [--print]', 'Open an endpoint in the browser, or print its URL'],
+      ['restart [service ...]', 'Restart containers'],
+      ['start [service ...]', 'Start in the foreground (no --json)'],
+    ],
+  ],
+  [
+    'Tasks',
+    [
+      ['run [task] [-- args...]', 'List the tasks, or run one'],
+      ['task <task> [-- args...]', 'Run a task (same as ace run <task>)'],
+      ['exec <service> -- command [args...]', 'Run a command in a running service'],
+    ],
+  ],
+  [
+    'Stack',
+    [
+      ['stack up [service ...]', 'Start containers (the stack part of ace up)'],
+      ['stack stop [service ...]', 'Stop containers'],
+      ['stack down', 'Remove containers and networks, keep data volumes'],
+      ['stack status', 'Show the state of each service'],
+      ['stack logs [service] [--tail <count>] [--follow]', 'Show logs'],
+    ],
+  ],
+  [
+    'Workspaces',
+    [
+      [
+        'workspace create <name> [--branch repo:branch]',
+        'Create a named workspace, do not start it',
+      ],
+      ['workspace list', 'List the workspaces and the state of their stacks'],
+      ['workspace path <name>', "Print a workspace's folder (no --json)"],
+      [
+        'workspace remove <name> [--delete-data] [--discard-source] [--yes]',
+        'Remove a named workspace',
+      ],
+    ],
+  ],
+  [
+    'Setup and preview',
+    [
+      ['setup [--offline]', 'Clone missing repositories, copy missing env files'],
+      ['plan up [service ...]', 'Show what ace up would start, with the ports'],
+      ['plan setup [--offline]', 'Show what ace setup would do'],
+      ['plan task <task>', 'Show what a task would run'],
+    ],
+  ],
+  [
+    'Tools',
+    [
+      ['doctor', 'Report tools, workspaces, orphan stacks and bad markers'],
+      ['skill install', 'Link the Ace skill into Claude Code and Codex'],
+    ],
+  ],
+];
+
+const helpOptions: Array<[string, string]> = [
+  ['-w, --workspace <name>', 'Use a named workspace instead of the default one'],
+  ['--json', 'Print one JSON envelope instead of readable output'],
+  ['--quiet', 'Do not print progress on stderr'],
+  ['-h, --help', 'Show this help'],
+];
+
+function renderHelp(): string {
+  // Usages longer than the column go on their own line, with the description below them.
+  const column = 44;
+
+  const entry = (usage: string, text: string) =>
+    usage.length <= column - 5
+      ? `  ${usage.padEnd(column - 2)}${text}`
+      : `  ${usage}\n${' '.repeat(column)}${text}`;
+
+  return [
+    'Ace — isolated Docker Compose workspaces',
+    '',
+    'Usage: ace <command> [options]',
+    ...helpSections.flatMap(([title, commands]) => [
+      '',
+      `${title}:`,
+      ...commands.map(([usage, text]) => entry(usage, text)),
+    ]),
+    '',
+    'Options:',
+    ...helpOptions.map(([usage, text]) => entry(usage, text)),
+    '',
+    'Ace finds the project from the current folder (the nearest ace.yaml).',
+  ].join('\n');
+}
+
+const help = renderHelp();
 
 export async function runCli({
   args,

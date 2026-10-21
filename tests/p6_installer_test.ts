@@ -118,7 +118,7 @@ Deno.test('[installer] fresh install creates symlink in destination bin', async 
   );
 
   assertEquals(help.code, 0, help.output);
-  assertStringIncludes(help.output, 'ace workspace create');
+  assertStringIncludes(help.output, 'workspace create <name>');
 
   // Cleanup.
   await Deno.remove(base, { recursive: true });

@@ -20,14 +20,19 @@ Deno.test(
 
     assertEquals(code, 0);
 
-    const lines = stdout.split('\n');
+    // Each usage starts a line, after the two-space indent of its section.
+    const usages = stdout.split('\n').map((line) => line.trim().split(/ {2,}/)[0]);
 
-    for (const line of [
-      'ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]',
-      'ace workspace remove <name> [--delete-data] [--discard-source] [--yes]',
-      'ace doctor [--json]',
+    for (const usage of [
+      'up [service ...] [--branch repo:branch]',
+      'workspace remove <name> [--delete-data] [--discard-source] [--yes]',
+      'doctor',
     ]) {
-      assert(lines.includes(line), line);
+      assert(usages.includes(usage), usage);
+    }
+
+    for (const option of ['-w, --workspace <name>', '--json', '--quiet', '-h, --help']) {
+      assert(usages.includes(option), option);
     }
   },
 );

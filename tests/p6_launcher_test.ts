@@ -65,7 +65,7 @@ Deno.test('[p6/launcher] help works by direct path from outside the checkout', a
   const run = await launch(LAUNCHER, ['--help'], {});
 
   assertEquals(run.code, 0, run.output);
-  assertStringIncludes(run.output, 'ace workspace create');
+  assertStringIncludes(run.output, 'workspace create <name>');
 });
 
 Deno.test('[p6/launcher] relocated via symlink, copied to a path with spaces', async () => {
