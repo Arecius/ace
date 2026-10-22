@@ -1,11 +1,11 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { loadProject } from '@/projects/load.ts';
+import { testRoot } from './helpers/test-root.ts';
 
 Deno.test(
   'manifest loader rejects duplicate keys and task files escaping their repository',
   async () => {
-    const testRoot = '/private/tmp/ace-tests';
     await Deno.mkdir(testRoot, { recursive: true });
     const root = await Deno.makeTempDir({ dir: testRoot });
 

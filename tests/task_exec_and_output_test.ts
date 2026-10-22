@@ -5,7 +5,7 @@ import { renderEnvelope } from '@/cli/output.ts';
 import { createProcessRunner, hostEnvironment } from '@/infrastructure/process.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
-import { createProject, envelope, runAce } from './helpers/derived-project.ts';
+import { createProject, envelope, runAce, testRoot } from './helpers/derived-project.ts';
 
 const lifecycle = (requests: ProcessRequest[]) =>
   requests.filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] !== 'config');
@@ -370,7 +370,7 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
       '--no-prompt',
       '--allow-read',
       '--allow-env',
-      '--allow-write=/private/tmp/ace-tests',
+      `--allow-write=${testRoot}`,
       '--allow-net=127.0.0.1,0.0.0.0,[::]',
       '--allow-run=docker,git',
       join(sourceRoot, 'src', 'cli.ts'),

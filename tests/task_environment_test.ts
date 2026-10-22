@@ -7,8 +7,7 @@ import {
   loadEnvironmentFiles,
   resolveTaskEnvironment,
 } from '@/environment/precedence.ts';
-
-const testRoot = '/private/tmp/ace-tests';
+import { testRoot } from './helpers/test-root.ts';
 
 async function temporaryRoot(): Promise<string> {
   await Deno.mkdir(testRoot, { recursive: true });

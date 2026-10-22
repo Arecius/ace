@@ -6,8 +6,7 @@ import {
   type ProcessRequest,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
-
-const testRoot = '/private/tmp/ace-tests';
+import { testRoot } from './helpers/test-root.ts';
 
 async function git(cwd: string, args: string[]): Promise<void> {
   const result = await new Deno.Command('git', { args, cwd }).output();

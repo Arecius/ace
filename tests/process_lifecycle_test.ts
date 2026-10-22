@@ -1,11 +1,12 @@
 import { assert, assertEquals } from '@std/assert';
 import { dirname } from '@std/path';
 import { createProcessRunner, processSucceeded } from '@/infrastructure/process.ts';
+import { testRoot } from './helpers/test-root.ts';
 
 Deno.test('source subprocess timeout and pre-cancellation cannot report success', async () => {
-  await Deno.mkdir('/private/tmp/ace-tests', { recursive: true });
+  await Deno.mkdir(testRoot, { recursive: true });
 
-  const root = await Deno.makeTempDir({ dir: '/private/tmp/ace-tests' });
+  const root = await Deno.makeTempDir({ dir: testRoot });
   const runner = createProcessRunner();
 
   const request = {
@@ -38,9 +39,9 @@ Deno.test('source subprocess timeout and pre-cancellation cannot report success'
 });
 
 Deno.test('a subprocess without a deadline runs until its AbortSignal cancels it', async () => {
-  await Deno.mkdir('/private/tmp/ace-tests', { recursive: true });
+  await Deno.mkdir(testRoot, { recursive: true });
 
-  const root = await Deno.makeTempDir({ dir: '/private/tmp/ace-tests' });
+  const root = await Deno.makeTempDir({ dir: testRoot });
   const controller = new AbortController();
   const started = Date.now();
 

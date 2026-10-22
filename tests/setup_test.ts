@@ -6,6 +6,7 @@ import {
   type ProcessRequest,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
+import { testRoot } from './helpers/test-root.ts';
 
 async function git(cwd: string, args: string[]): Promise<void> {
   const result = await new Deno.Command('git', { args, cwd }).output();
@@ -18,7 +19,6 @@ async function git(cwd: string, args: string[]): Promise<void> {
 Deno.test(
   'explicit setup clones only declared missing remotes and creates declared environment files',
   async () => {
-    const testRoot = '/private/tmp/ace-tests';
     await Deno.mkdir(testRoot, { recursive: true });
 
     const root = await Deno.makeTempDir({ dir: testRoot });

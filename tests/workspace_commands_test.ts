@@ -6,6 +6,7 @@ import {
   createProject,
   createRepositoryProject,
   envelope,
+  fixtureProjectName,
   git,
   listTree,
   manifestText,
@@ -13,8 +14,8 @@ import {
   withRealGit,
 } from './helpers/derived-project.ts';
 
-const defaultProject = 'ace-shop-default-3cf3b3af';
-const featureProject = 'ace-shop-feature-0ec0ab31';
+const defaultProject = await fixtureProjectName('ws');
+const featureProject = await fixtureProjectName('ws', 'feature');
 
 const lifecycle = (requests: ProcessRequest[]) =>
   requests.filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] !== 'config');
@@ -221,7 +222,7 @@ async function withWorkspace(extra: string[] = []) {
   return { ...created, workspace: join(created.base, 'shop-workspaces', 'feature') };
 }
 
-const dockerObjects = {
+const dockerObjects: Record<string, Record<string, string>> = {
   [`volume:${featureProject}_records`]: {
     'com.docker.compose.project': featureProject,
     'com.docker.compose.volume': 'records',

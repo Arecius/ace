@@ -4,9 +4,15 @@ import type { ProcessRequest } from '@/infrastructure/process.ts';
 import { fail, succeed } from '@/core/operation.ts';
 import { resolveOpener } from '@/stacks/operations/open.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
-import { createProject, envelope, listTree, runAce } from './helpers/derived-project.ts';
+import {
+  createProject,
+  envelope,
+  fixtureProjectName,
+  listTree,
+  runAce,
+} from './helpers/derived-project.ts';
 
-const composeProject = 'ace-shop-default-5ce6073d';
+const composeProject = await fixtureProjectName('stack');
 
 function lifecycle(requests: ProcessRequest[]) {
   return requests.filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] !== 'config');

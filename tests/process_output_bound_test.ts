@@ -1,14 +1,13 @@
 import { assertEquals, assert } from '@std/assert';
 import { createProcessRunner } from '@/infrastructure/process.ts';
+import { testRoot } from './helpers/test-root.ts';
 
-const testRoot = '/private/tmp/ace-tests';
 await Deno.mkdir(testRoot, { recursive: true });
 
-function generateLargeOutput(bytes: number): string {
-  const chunk = 'A'.repeat(1024); // 1 KiB per chunk
-  const count = Math.ceil(bytes / chunk.length);
-
-  return Array.from({ length: count }, () => chunk).join('');
+// A script that prints a JSON payload of the given size. The child builds the payload itself:
+// passing it as an argument would exceed Linux's 128 KiB limit on a single argument.
+function printLargeOutput(bytes: number): string {
+  return `console.log(JSON.stringify({payload:'A'.repeat(${bytes})}))`;
 }
 
 Deno.test(
@@ -20,15 +19,10 @@ Deno.test(
       const runner = createProcessRunner();
 
       // Generate 256 KiB of output — well above the 64 KiB bound
-      const largePayload = generateLargeOutput(256 * 1024);
 
       const result = await runner.run({
         executable: Deno.execPath(),
-        argv: [
-          'eval',
-          '--no-config',
-          `console.log(JSON.stringify({payload:${JSON.stringify(largePayload)}}))`,
-        ],
+        argv: ['eval', '--no-config', printLargeOutput(256 * 1024)],
         cwd: root,
         env: { HOME: root, PATH: Deno.env.get('PATH') ?? '' },
         stdin: 'closed',
@@ -63,15 +57,10 @@ Deno.test('process adapter keeps memory bounded regardless of output size', asyn
     const runner = createProcessRunner();
 
     // Generate 512 KiB — well above the 64 KiB bound but within memory limits
-    const hugePayload = generateLargeOutput(512 * 1024);
 
     const result = await runner.run({
       executable: Deno.execPath(),
-      argv: [
-        'eval',
-        '--no-config',
-        `console.log(JSON.stringify({payload:${JSON.stringify(hugePayload)}}))`,
-      ],
+      argv: ['eval', '--no-config', printLargeOutput(512 * 1024)],
       cwd: root,
       env: { HOME: root, PATH: Deno.env.get('PATH') ?? '' },
       stdin: 'closed',
@@ -103,14 +92,13 @@ Deno.test('process adapter preserves stderr and exit details on truncation', asy
     const runner = createProcessRunner();
 
     // Generate 128 KiB of stdout + some stderr
-    const largePayload = generateLargeOutput(128 * 1024);
 
     const result = await runner.run({
       executable: Deno.execPath(),
       argv: [
         'eval',
         '--no-config',
-        `console.error("stderr_warning: operation exceeded expected output"); console.log(JSON.stringify({payload:${JSON.stringify(largePayload)}}))`,
+        `console.error("stderr_warning: operation exceeded expected output"); ${printLargeOutput(128 * 1024)}`,
       ],
       cwd: root,
       env: { HOME: root, PATH: Deno.env.get('PATH') ?? '' },

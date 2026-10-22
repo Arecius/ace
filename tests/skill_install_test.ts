@@ -2,13 +2,14 @@ import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import { runSkillInstall } from '@/cli/skill.ts';
+import { denoBinDir, testRoot } from './helpers/test-root.ts';
 
-const TEST_ROOT = '/private/tmp/ace-tests/skill-install';
+const TEST_ROOT = join(testRoot, 'skill-install');
 const PROJECT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const SKILL_SOURCE = join(PROJECT, 'skills', 'ace');
 const LAUNCHER = join(PROJECT, 'bin', 'ace');
 // Deno's own directory plus system tools only, as the launcher tests do.
-const PATH = `${Deno.env.get('DENO_TEST_BIN_DIR') ?? '/private/tmp/ace-deno'}:/bin:/usr/bin`;
+const PATH = `${denoBinDir}:/bin:/usr/bin`;
 
 const runner = createProcessRunner();
 

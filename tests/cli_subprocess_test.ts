@@ -1,11 +1,11 @@
 import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { createProcessRunner, hostEnvironment } from '@/infrastructure/process.ts';
+import { testRoot } from './helpers/test-root.ts';
 
 Deno.test(
   'public CLI reads an image-only project from its directory without Node on PATH',
   async () => {
-    const testRoot = '/private/tmp/ace-tests';
     await Deno.mkdir(testRoot, { recursive: true });
     const root = await Deno.makeTempDir({ dir: testRoot });
     const sourceRoot = dirname(dirname(fromFileUrl(import.meta.url)));

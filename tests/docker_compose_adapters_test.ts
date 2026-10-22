@@ -8,8 +8,7 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Project } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
-
-const testRoot = '/private/tmp/ace-tests';
+import { testRoot } from './helpers/test-root.ts';
 
 function outcome(overrides: Partial<ProcessOutcome> = {}): ProcessOutcome {
   return {

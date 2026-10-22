@@ -2,13 +2,13 @@
 # Repeatable copied-checkout install smoke for the Ace source launcher.
 # Usage: [ACE_DENO=/absolute/path/to/deno] scripts/install-smoke.sh
 # Deno comes from ACE_DENO when set (absolute executable path), otherwise from PATH.
-# Writes only under /private/tmp/ace-tests (or $SMOKE_PARENT if set).
+# Writes only under $SMOKE_PARENT (default: ace-tests in the system temp folder).
 # Prints "smoke <step>: exit <code> (expected <code>)" per step and exits non-zero on any mismatch.
 set -eu
 
 _here="$(cd "$(dirname "$0")/.." && pwd)"
-# Safe parent for mktemp; configurable via SMOKE_PARENT, defaults to /private/tmp/ace-tests.
-_smoke_parent="${SMOKE_PARENT:-/private/tmp/ace-tests}"
+# Safe parent for mktemp; configurable via SMOKE_PARENT.
+_smoke_parent="${SMOKE_PARENT:-${TMPDIR:-/tmp}/ace-tests}"
 
 if [ -n "${ACE_DENO:-}" ]; then
   case "$ACE_DENO" in
@@ -42,19 +42,22 @@ mkdir -p "$_copy" "$_base/link-dir" "$_base/elsewhere"
 for _item in bin src deno.json deno.lock; do cp -R "$_here/$_item" "$_copy/"; done
 ln -s "$_copy/bin/ace" "$_base/link-dir/ace"
 
-# ── Link docker into a disposable tool directory (avoids exposing /usr/local/bin) ─
+# ── Link the tools Ace needs into a disposable tool directory ────────────────
+# Only these are on the runtime PATH, so Node is absent even where the system keeps it in
+# /usr/bin (Linux distributions do) and /usr/local/bin is never exposed.
 _tool_dir="$_base/tool-dir"
 mkdir -p "$_tool_dir"
-# Search common locations for docker; fail clearly if absent.
-_docker=""
-for _cand in /usr/local/bin/docker /usr/bin/docker; do
-  [ -x "$_cand" ] && { _docker="$_cand"; break; }
+for _tool in sh dirname readlink git ps docker; do
+  _found=""
+  for _dir in /bin /usr/bin /usr/local/bin; do
+    [ -x "$_dir/$_tool" ] && { _found="$_dir/$_tool"; break; }
+  done
+  [ -n "$_found" ] || { echo "smoke: $_tool not found in /bin, /usr/bin or /usr/local/bin" >&2; exit 127; }
+  ln -s "$_found" "$_tool_dir/$_tool" || { echo "smoke: failed to link $_tool into the tool directory" >&2; exit 1; }
 done
-[ -n "$_docker" ] || { echo "smoke: docker not found in /usr/local/bin or /usr/bin; cannot link" >&2; exit 127; }
-ln -s "$_docker" "$_tool_dir/docker" || { echo "smoke: failed to link docker into tool directory" >&2; exit 1; }
 
-# Runtime PATH: deno, linked docker, plus system tools. Node must be absent.
-_path="$_tool_dir:$_denodir:/bin:/usr/bin"
+# Runtime PATH: the linked tools and Deno's directory. Node must be absent.
+_path="$_tool_dir:$_denodir"
 if PATH="$_path" command -v node >/dev/null 2>&1; then
   echo "smoke: node is on the runtime PATH ($_path); cannot prove Node-free operation" >&2
   exit 1

@@ -1,14 +1,13 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
+import { denoBinDir, testRoot } from './helpers/test-root.ts';
 
-const TEST_ROOT = '/private/tmp/ace-tests/installer';
+const TEST_ROOT = join(testRoot, 'installer');
 const PROJECT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const INSTALLER = join(PROJECT, 'scripts', 'install.sh');
 
 // Deno executable for tests: use the project's deno binary or ACE_DENO env.
-const DENO_BIN =
-  Deno.env.get('ACE_DENO') ||
-  join(Deno.env.get('DENO_TEST_BIN_DIR') ?? '/private/tmp/ace-deno', 'deno');
+const DENO_BIN = Deno.env.get('ACE_DENO') || join(denoBinDir, 'deno');
 
 // Directory containing the deno executable (for PATH).
 const DENO_DIR = join(DENO_BIN, '..');

@@ -6,8 +6,7 @@ import {} from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { loadProject } from '@/projects/load.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
-
-const testRoot = '/private/tmp/ace-tests';
+import { testRoot } from './helpers/test-root.ts';
 
 const composeDiagnostic =
   'validating compose.yaml: services.web.healthcheck.interval: invalid duration "bogus"\n';

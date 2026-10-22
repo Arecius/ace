@@ -2,9 +2,15 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
-import { createProject, envelope, listTree, runAce } from './helpers/derived-project.ts';
+import {
+  createProject,
+  envelope,
+  fixtureProjectName,
+  listTree,
+  runAce,
+} from './helpers/derived-project.ts';
 
-const composeProject = 'ace-shop-default-8c5be2b6';
+const composeProject = await fixtureProjectName('task');
 
 const tasks = [
   'tasks: {',

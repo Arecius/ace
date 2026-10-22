@@ -1,11 +1,12 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
+import { denoBinDir, testRoot } from './helpers/test-root.ts';
 
-const TEST_ROOT = '/private/tmp/ace-tests/p6';
+const TEST_ROOT = join(testRoot, 'launcher');
 const PROJECT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const LAUNCHER = join(PROJECT, 'bin', 'ace');
-// Deno's own directory plus system tools only: Node is absent from the runtime PATH.
-const PATH = `${Deno.env.get('DENO_TEST_BIN_DIR') ?? '/private/tmp/ace-deno'}:/bin:/usr/bin`;
+// Deno's own directory plus system tools only.
+const PATH = `${denoBinDir}:/bin:/usr/bin`;
 
 interface Run {
   code: number;
@@ -18,6 +19,9 @@ async function launch(
   env: Record<string, string>,
   cwd = TEST_ROOT,
 ): Promise<Run> {
+  // The default cwd is the suite's own folder, which no earlier test has to create.
+  await Deno.mkdir(cwd, { recursive: true });
+
   // Everything goes through /bin/sh (the only shell the test grants allow); sh runs the
   // launcher file by path, so symlink and $0 resolution are exercised unchanged.
   const { code, stdout, stderr } = await new Deno.Command('/bin/sh', {
@@ -95,7 +99,9 @@ Deno.test('[launcher] relocated via symlink, copied to a path with spaces', asyn
 });
 
 Deno.test('[launcher] scripts/install-smoke.sh passes', async () => {
-  const run = await launch(join(PROJECT, 'scripts', 'install-smoke.sh'), [], {});
+  const run = await launch(join(PROJECT, 'scripts', 'install-smoke.sh'), [], {
+    SMOKE_PARENT: TEST_ROOT,
+  });
 
   assertEquals(run.code, 0, run.output);
   assertStringIncludes(run.output, 'smoke: OK');
@@ -105,14 +111,16 @@ Deno.test('[launcher] scripts/install-smoke.sh passes', async () => {
 // The script now uses mktemp to create a unique disposable directory, so it never
 // touches or deletes anything outside that subdirectory.
 Deno.test('[launcher] smoke script preserves preexisting sentinel in parent', async () => {
-  const parent = TEST_ROOT; // /private/tmp/ace-tests (the smoke script's safe parent)
+  const parent = TEST_ROOT; // the smoke script's safe parent (SMOKE_PARENT)
   const sentinel = join(parent, '.smoke-sentinel-regression');
 
   // Create the sentinel before running the smoke script.
   await Deno.writeTextFile(sentinel, 'regression-sentinel');
 
   try {
-    const run = await launch(join(PROJECT, 'scripts', 'install-smoke.sh'), [], {});
+    const run = await launch(join(PROJECT, 'scripts', 'install-smoke.sh'), [], {
+      SMOKE_PARENT: TEST_ROOT,
+    });
 
     assertEquals(run.code, 0, run.output);
     assertStringIncludes(run.output, 'smoke: OK');

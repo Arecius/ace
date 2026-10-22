@@ -1,14 +1,16 @@
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
 import { canonical } from '@/infrastructure/paths.ts';
+import { composeProjectName } from '@/workspaces/compose-name.ts';
 import {
   createProcessRunner,
   type ProcessRequest,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
 import type { Probe } from '@/cli/stacks.ts';
+import { testRoot } from './test-root.ts';
 
-export const testRoot = '/private/tmp/ace-tests';
+export { testRoot };
 
 export const defaultPort = 38080;
 
@@ -42,7 +44,24 @@ volumes:
   records: {}
 `;
 
-// A project at a fixed path (so its Compose project name is a literal), starting empty.
+// The Compose project name of a workspace of the project createProject(name) makes. The name
+// hashes the workspace folder, which lives under the test root, so it differs per machine.
+export async function fixtureProjectName(name: string, workspace = 'default'): Promise<string> {
+  const base = join(testRoot, `derived-${name}`);
+
+  const folder =
+    workspace === 'default' ? join(base, 'shop') : join(base, 'shop-workspaces', workspace);
+
+  const result = await composeProjectName({ project: 'shop', workspace, folder });
+
+  if (!result.success) {
+    throw new Error(result.errors.join(', '));
+  }
+
+  return result.data;
+}
+
+// A project at a fixed path under the test root, starting empty.
 export async function createProject(
   name: string,
   extra: string[] = [],

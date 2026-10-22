@@ -727,11 +727,12 @@ deno task check         # type-check src and tests
 npm install && npm run lint && npm run format:check
 ```
 
-The tests write only under `/private/tmp/ace-tests` and use a fake Docker plus real Git.
+The tests write only under `ace-tests` in the system temp folder (`$TMPDIR` or `/tmp`) and use a
+fake Docker plus real Git. They run the same on Linux and macOS.
 
 ```
 bin/ace                    launcher (shell script)
-scripts/                   install.sh, install-smoke.sh
+scripts/                   install.sh, install-smoke.sh, test.sh
 skills/ace/SKILL.md        the skill `ace skill install` links
 src/cli.ts                 entry point
 src/cli/                   argument parsing, command dispatch, output and error messages

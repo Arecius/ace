@@ -6,13 +6,14 @@ import {
   composeText,
   createProject,
   envelope,
+  fixtureProjectName,
   listTree,
   manifestText,
   runAce,
   withRealGit,
 } from './helpers/derived-project.ts';
 
-const defaultProject = 'ace-shop-default-636b4ccd';
+const defaultProject = await fixtureProjectName('up');
 
 function lifecycle(requests: ProcessRequest[]) {
   return requests.filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] !== 'config');
@@ -203,7 +204,7 @@ Deno.test('ace up -w feature creates the workspace folder and marker, then start
     '--project-directory',
     workspace,
     '--project-name',
-    'ace-shop-feature-874bfc38',
+    await fixtureProjectName('up', 'feature'),
   ]);
 
   assertEquals(up.cwd, workspace);
@@ -445,7 +446,7 @@ const startupTasks = [
   'startup: { tasks: [migrate, seed] }',
 ];
 
-const startupProject = 'ace-shop-default-e86c1d69';
+const startupProject = await fixtureProjectName('taskup');
 
 Deno.test('ace up runs the startup tasks in order after the stack is up, every time', async () => {
   const { project } = await createProject('taskup', startupTasks);
