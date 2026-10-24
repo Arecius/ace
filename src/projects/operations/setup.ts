@@ -9,7 +9,6 @@ import { createPlanSetup, type SetupPlan, validateRepositoryPath } from './plan-
 
 type SetupInput = {
   project: Project;
-  offline: boolean;
 };
 
 type SetupResult = {
@@ -179,8 +178,8 @@ export function createSetup({
   const planSetup = createPlanSetup({ trace });
   const { report } = trace;
 
-  return operation('Projects.Setup', trace, async ({ project, offline }) => {
-    const planned = await planSetup.execute({ project, offline });
+  return operation('Projects.Setup', trace, async ({ project }) => {
+    const planned = await planSetup.execute({ project });
 
     if (!planned.success) {
       return planned;

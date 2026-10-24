@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
 import {
@@ -6,6 +6,7 @@ import {
   type ProcessRequest,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
+import { planSetup, setup } from './helpers/setup.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 async function git(cwd: string, args: string[]): Promise<void> {
@@ -93,8 +94,7 @@ function repository({
   ];
 }
 
-function createHarness({ project }: { project: string }) {
-  const outputs: string[] = [];
+function createHarness() {
   const requests: ProcessRequest[] = [];
   const process = createProcessRunner();
 
@@ -106,17 +106,7 @@ function createHarness({ project }: { project: string }) {
     },
   };
 
-  const options = {
-    cwd: project,
-    environment: {},
-    runner,
-    stdout: (output: string) => {
-      outputs.push(output);
-    },
-    stderr: () => {},
-  };
-
-  return { options, outputs, requests };
+  return { runner, requests };
 }
 
 async function pathMissing(path: string): Promise<boolean> {
@@ -151,33 +141,21 @@ Deno.test('setup rejects a repository path escaping through a symlinked parent',
       }),
     });
 
-    const { options, outputs, requests } = createHarness({ project });
+    const { runner, requests } = createHarness();
 
     await Deno.mkdir(outside);
     await symlink(outside, join(project, 'link'));
 
-    const planExit = await runCli({
-      ...options,
-      args: ['plan', 'setup', '--json'],
-    });
+    const plan = await planSetup(project);
 
-    const plan = JSON.parse(outputs.pop()!);
-
-    assertEquals(planExit, 2);
-    assertEquals(plan.result.errors, ['repository_path_invalid']);
+    assertEquals(plan.result, { success: false, errors: ['repository_path_invalid'] });
     assertEquals(requests, []);
     assertEquals([...Deno.readDirSync(outside)], []);
     assertEquals(await pathMissing(join(root, 'state', 'journals')), true);
 
-    const setupExit = await runCli({
-      ...options,
-      args: ['setup', '--json'],
-    });
+    const done = await setup(project, runner);
 
-    const setup = JSON.parse(outputs.pop()!);
-
-    assertEquals(setupExit, 2);
-    assertEquals(setup.result.errors, ['repository_path_invalid']);
+    assertEquals(done.result, { success: false, errors: ['repository_path_invalid'] });
     assertEquals(
       requests.filter((request) => request.executable === 'git' && request.argv[0] === 'clone'),
       [],
@@ -213,17 +191,9 @@ Deno.test('setup rejects an environment source symlink escaping the repository',
       repositories: repository({ key: 'backend', path: 'backend', remote }),
     });
 
-    const { options, outputs } = createHarness({ project });
+    const done = await setup(project, createHarness().runner);
 
-    const exit = await runCli({
-      ...options,
-      args: ['setup', '--json'],
-    });
-
-    const envelope = JSON.parse(outputs.pop()!);
-
-    assertEquals(exit, 2);
-    assertEquals(envelope.result.errors, ['source_path_invalid']);
+    assertEquals(done.result, { success: false, errors: ['source_path_invalid'] });
     assertEquals(await Deno.readTextFile(outside), 'OUTSIDE=secret\n');
     assertEquals(await pathMissing(join(project, 'backend', '.env')), true);
   } finally {
@@ -261,17 +231,9 @@ Deno.test('setup rejects an environment destination parent escaping the reposito
       ],
     });
 
-    const { options, outputs } = createHarness({ project });
+    const done = await setup(project, createHarness().runner);
 
-    const exit = await runCli({
-      ...options,
-      args: ['setup', '--json'],
-    });
-
-    const envelope = JSON.parse(outputs.pop()!);
-
-    assertEquals(exit, 2);
-    assertEquals(envelope.result.errors, ['source_path_invalid']);
+    assertEquals(done.result, { success: false, errors: ['source_path_invalid'] });
     assertEquals(await pathMissing(join(outside, '.env')), true);
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -301,19 +263,12 @@ Deno.test('failed setup exposes the exact completed inventory', async () => {
       ],
     });
 
-    const { options, outputs } = createHarness({ project });
+    const done = await setup(project, createHarness().runner);
 
-    const exit = await runCli({
-      ...options,
-      args: ['setup', '--json'],
-    });
-
-    const envelope = JSON.parse(outputs.pop()!);
-
-    assertEquals(exit, 3);
-    assertEquals(envelope.result.errors, ['source_missing']);
-    assertEquals('data' in envelope.result, false);
-    assertEquals(envelope.report.setup, {
+    assert(!done.result.success);
+    assertEquals(done.result.errors, ['source_missing']);
+    assertEquals('data' in done.result, false);
+    assertEquals(done.report.setup, {
       cloned: ['a'],
       environmentFiles: [join(project, 'a', '.env')],
     });
@@ -325,7 +280,7 @@ Deno.test('failed setup exposes the exact completed inventory', async () => {
 });
 
 Deno.test(
-  'setup actions and creation flags are rejected before process or project writes',
+  'the removed setup commands and --offline are invalid input before process or project writes',
   async () => {
     await Deno.mkdir(testRoot, { recursive: true });
 
@@ -335,15 +290,31 @@ Deno.test(
     try {
       await writeProject({ project, repositories: [] });
 
-      const { options, outputs, requests } = createHarness({ project });
+      const { runner, requests } = createHarness();
+      const outputs: string[] = [];
+
+      const options = {
+        cwd: project,
+        environment: {},
+        runner,
+        stdout: (output: string) => {
+          outputs.push(output);
+        },
+        stderr: () => {},
+      };
+
       const beforeManifest = await Deno.readFile(join(project, 'ace.yaml'));
       const beforeCompose = await Deno.readFile(join(project, 'compose.yaml'));
       const beforeEntries = [...Deno.readDirSync(project)].map((entry) => entry.name).sort();
 
       for (const args of [
+        ['setup'],
         ['setup', 'extra'],
         ['setup', '--create'],
+        ['plan', 'setup'],
         ['plan', 'setup', 'extra'],
+        ['up', '--offline'],
+        ['plan', 'up', '--offline'],
       ]) {
         const exit = await runCli({
           ...options,
@@ -352,8 +323,8 @@ Deno.test(
 
         const envelope = JSON.parse(outputs.pop()!);
 
-        assertEquals(exit, 2);
-        assertEquals(envelope.result.errors, ['arguments_invalid']);
+        assertEquals(exit, 2, args.join(' '));
+        assertEquals(envelope.result.errors, ['arguments_invalid'], args.join(' '));
       }
 
       assertEquals(requests, []);
@@ -387,21 +358,15 @@ Deno.test('setup preserves a pre-existing environment file byte-identical', asyn
       repositories: repository({ key: 'backend', path: 'backend', remote }),
     });
 
-    const { options, outputs } = createHarness({ project });
     await git(project, ['clone', '--', remote, join(project, 'backend')]);
 
     const existing = new Uint8Array([0, 255, 10, 65, 61, 49, 10]);
     await Deno.writeFile(join(project, 'backend', '.env'), existing);
 
-    const exit = await runCli({
-      ...options,
-      args: ['setup', '--json'],
-    });
+    const done = await setup(project, createHarness().runner);
 
-    const envelope = JSON.parse(outputs.pop()!);
-
-    assertEquals(exit, 0);
-    assertEquals(envelope.result.data.environmentFiles, []);
+    assert(done.result.success);
+    assertEquals((done.result.data as { environmentFiles: string[] }).environmentFiles, []);
     assertEquals(await Deno.readFile(join(project, 'backend', '.env')), existing);
   } finally {
     await Deno.remove(root, { recursive: true });

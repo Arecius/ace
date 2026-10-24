@@ -72,7 +72,7 @@ Deno.test(
       const results = await Promise.all(
         names.flatMap((name) => [
           execute(['run'], join(root, name)),
-          execute(['plan', 'setup'], join(root, name)),
+          execute(['workspace', 'list'], join(root, name)),
         ]),
       );
 

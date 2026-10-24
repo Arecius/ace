@@ -12,7 +12,6 @@ Deno.test('workspace options retain repository branch argv and reject ambiguous 
     'backend:topic/name',
     '--branch',
     'frontend:ui',
-    '--offline',
   ]);
 
   assertEquals(parsed.success, true);
@@ -20,7 +19,6 @@ Deno.test('workspace options retain repository branch argv and reject ambiguous 
   if (parsed.success) {
     assertEquals(parsed.data.services, ['web', 'db']);
     assertEquals(parsed.data.branches, { backend: 'topic/name', frontend: 'ui' });
-    assertEquals(parsed.data.offline, true);
   }
 
   assertEquals(
@@ -46,9 +44,9 @@ Deno.test('workspace options retain repository branch argv and reject ambiguous 
 
 Deno.test('the removed project selectors are unknown options', () => {
   for (const args of [
-    ['stack', 'up', '--project', 'some-id'],
-    ['stack', 'up', '--project=some-id'],
-    ['stack', 'up', '-p', 'some-id'],
+    ['up', '--project', 'some-id'],
+    ['up', '--project=some-id'],
+    ['up', '-p', 'some-id'],
   ]) {
     assertEquals(
       parseArguments(args),

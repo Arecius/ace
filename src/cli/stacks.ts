@@ -11,7 +11,6 @@ import { createRestart } from '@/stacks/operations/restart.ts';
 import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
-import { createUp } from '@/stacks/operations/up.ts';
 import { createDerive, type DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 
@@ -26,7 +25,6 @@ type StackCommand = {
 };
 
 export const stackOperations: Record<string, string> = {
-  up: 'Stacks.Up',
   stop: 'Stacks.Stop',
   down: 'Stacks.Down',
   status: 'Stacks.Status',
@@ -79,20 +77,10 @@ export function runStack({
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const [, action, ...operands] = input.command;
+  const [action, ...operands] = input.command;
   const compose = createCompose({ runner, signal, trace });
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
-
-  if (action === 'up') {
-    // Startup task cleanup must still run after the caller's signal aborts the task.
-    const cleanupDocker = createDocker({ runner, signal: new AbortController().signal });
-
-    return createUp({ compose, docker, inspection, cleanupDocker, trace }).execute({
-      context,
-      services: operands,
-    });
-  }
 
   if (action === 'stop') {
     return createStop({ compose, trace }).execute({ context, services: operands });

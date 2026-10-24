@@ -49,7 +49,7 @@ const messages: Record<string, string> = {
   operation_timeout: 'The operation timed out.',
   task_failed: 'The task exited unsuccessfully. See the child exit code and output above.',
   task_arguments_not_allowed: 'This task does not accept arguments after --.',
-  target_not_running: 'The target service is not running. Start it with ace stack up.',
+  target_not_running: 'The target service is not running. Start it with ace up.',
   environment_file_missing: 'A declared task environment file does not exist.',
   dotenv_malformed: 'A task environment file has a malformed assignment.',
   data_deletion_not_authorized:
@@ -84,7 +84,7 @@ const messages: Record<string, string> = {
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
   stack_already_running:
-    'Workspace {1} is already running (services: {2}), so nothing was started and no setup or startup task ran. Use ace stack status to see it, ace restart to restart it or ace open to open it.',
+    'Workspace {1} is already running (services: {2}), so nothing was started and no setup or startup task ran. Use ace status to see it, ace restart to restart it or ace open to open it.',
   stack_start_conflict:
     "Another command was starting the same stack at the same time and Docker refused a name the other command had just taken. Docker's own message is below. Run the command again.",
   workspace_dirty:
@@ -96,8 +96,7 @@ const messages: Record<string, string> = {
   skill_install_home_required: 'HOME is not set. Set HOME so Ace can find the skill roots.',
   skill_install_root_invalid: 'HOME and CODEX_HOME must be absolute paths.',
   skill_install_source_missing:
-    'The Ace skill (skills/ace/SKILL.md) is missing from this checkout.',
-  skill_install_link_failed: 'Ace could not create the skill link. See the stderr below.',
+    'The Ace skill (skills/ace/SKILL.md) is missing from this Ace build or checkout.',
   directory_required: 'A directory is needed to resolve the workspace.',
   workspace_marker_invalid:
     'The .ace/workspace.json marker is unreadable or malformed. Fix or remove it.',

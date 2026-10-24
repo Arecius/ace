@@ -19,6 +19,7 @@
   "tasks": {
     "check": "deno check src/cli.ts src/**/*.ts tests/*.ts tests/helpers/*.ts",
     "test": "sh scripts/test.sh",
+    "compile": "deno compile --no-prompt --allow-read --allow-write --allow-env '--allow-net=127.0.0.1,0.0.0.0,[::]' --allow-run=git,docker,/usr/bin/open,/usr/bin/xdg-open --include skills/ace/SKILL.md --output dist/ace src/cli.ts",
     "lint": "npm run lint",
     "fmt": "npm run format"
   },

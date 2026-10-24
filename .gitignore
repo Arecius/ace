@@ -2,3 +2,4 @@
 .ace-local/
 node_modules/
 docs/
+dist/

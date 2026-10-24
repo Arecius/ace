@@ -1,6 +1,5 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import { createProcessRunner } from '@/infrastructure/process.ts';
 import { runSkillInstall } from '@/cli/skill.ts';
 import { denoBinDir, testRoot } from './helpers/test-root.ts';
 
@@ -10,8 +9,6 @@ const SKILL_SOURCE = join(PROJECT, 'skills', 'ace');
 const LAUNCHER = join(PROJECT, 'bin', 'ace');
 // Deno's own directory plus system tools only, as the launcher tests do.
 const PATH = `${denoBinDir}:/bin:/usr/bin`;
-
-const runner = createProcessRunner();
 
 async function fresh(name: string): Promise<string> {
   const dir = join(TEST_ROOT, name);
@@ -35,24 +32,27 @@ async function link(target: string, destination: string): Promise<void> {
 }
 
 function install(home: string | undefined, codexHome?: string) {
-  return runSkillInstall({
-    home,
-    codexHome,
-    runner,
-    signal: new AbortController().signal,
-    output: () => undefined,
-  });
+  return runSkillInstall({ home, codexHome, output: () => undefined });
 }
 
-async function resolves(path: string): Promise<boolean> {
+const SKILL_TEXT = await Deno.readTextFile(join(SKILL_SOURCE, 'SKILL.md'));
+
+// A real folder (not a link) holding the built-in skill and nothing else.
+async function copied(path: string): Promise<boolean> {
   try {
-    return (await Deno.realPath(path)) === (await Deno.realPath(SKILL_SOURCE));
+    const entries = await Array.fromAsync(Deno.readDir(path));
+
+    return (
+      !(await Deno.lstat(path)).isSymlink &&
+      entries.length === 1 &&
+      (await Deno.readTextFile(join(path, 'SKILL.md'))) === SKILL_TEXT
+    );
   } catch {
     return false;
   }
 }
 
-Deno.test('[skill] installs links to the canonical skill in both agent roots', async () => {
+Deno.test('[skill] writes the built-in skill into both agent roots', async () => {
   const home = await fresh('both');
   const result = await install(home);
 
@@ -62,18 +62,17 @@ Deno.test('[skill] installs links to the canonical skill in both agent roots', a
     { agent: 'codex', path: join(home, '.codex', 'skills', 'ace'), status: 'installed' },
   ]);
 
-  assertEquals(result.data.source, await Deno.realPath(SKILL_SOURCE));
-  assert(await resolves(join(home, '.claude', 'skills', 'ace')));
-  assert(await resolves(join(home, '.codex', 'skills', 'ace')));
-  assert((await Deno.lstat(join(home, '.claude', 'skills', 'ace'))).isSymlink);
+  assert(await copied(join(home, '.claude', 'skills', 'ace')));
+  assert(await copied(join(home, '.codex', 'skills', 'ace')));
 });
 
-Deno.test('[skill] a rerun leaves matching links untouched', async () => {
+Deno.test('[skill] a rerun leaves an up-to-date copy untouched', async () => {
   const home = await fresh('rerun');
 
   await install(home);
 
-  const before = await Deno.lstat(join(home, '.claude', 'skills', 'ace'));
+  const file = join(home, '.claude', 'skills', 'ace', 'SKILL.md');
+  const before = await Deno.lstat(file);
   const result = await install(home);
 
   assert(result.success);
@@ -82,9 +81,28 @@ Deno.test('[skill] a rerun leaves matching links untouched', async () => {
     ['unchanged', 'unchanged'],
   );
 
-  const after = await Deno.lstat(join(home, '.claude', 'skills', 'ace'));
+  assertEquals((await Deno.lstat(file)).mtime, before.mtime);
+});
 
-  assertEquals(after.ino, before.ino);
+Deno.test('[skill] an older copy of the Ace skill is updated', async () => {
+  const home = await fresh('update');
+  const claude = join(home, '.claude', 'skills', 'ace');
+
+  await Deno.mkdir(claude, { recursive: true });
+  await Deno.writeTextFile(
+    join(claude, 'SKILL.md'),
+    '---\nname: ace\ndescription: old\n---\nold\n',
+  );
+
+  const result = await install(home);
+
+  assert(result.success, JSON.stringify(result));
+  assertEquals(
+    result.data.destinations.map((destination) => destination.status),
+    ['updated', 'installed'],
+  );
+
+  assert(await copied(claude));
 });
 
 Deno.test('[skill] CODEX_HOME replaces the default codex root', async () => {
@@ -93,7 +111,7 @@ Deno.test('[skill] CODEX_HOME replaces the default codex root', async () => {
   const result = await install(home, codexHome);
 
   assert(result.success);
-  assert(await resolves(join(codexHome, 'skills', 'ace')));
+  assert(await copied(join(codexHome, 'skills', 'ace')));
   await Deno.lstat(join(home, '.codex')).then(
     () => assert(false, 'default codex root must not be created'),
     (error) => assert(error instanceof Deno.errors.NotFound),
@@ -101,9 +119,9 @@ Deno.test('[skill] CODEX_HOME replaces the default codex root', async () => {
 });
 
 Deno.test(
-  '[skill] links that reach the skill by a relative path or a chain count as ours',
+  '[skill] a link to an Ace skill (how earlier versions installed it) becomes a copy',
   async () => {
-    const home = await fresh('indirect');
+    const home = await fresh('old-links');
     const hop = join(home, 'hop');
 
     await link(SKILL_SOURCE, hop);
@@ -115,8 +133,14 @@ Deno.test(
     assert(result.success, JSON.stringify(result));
     assertEquals(
       result.data.destinations.map((destination) => destination.status),
-      ['unchanged', 'unchanged'],
+      ['installed', 'installed'],
     );
+
+    assert(await copied(join(home, '.claude', 'skills', 'ace')));
+    assert(await copied(join(home, '.codex', 'skills', 'ace')));
+    // Only the links were removed: the checkout's skill and the intermediate link remain.
+    assertEquals(await Deno.readTextFile(join(SKILL_SOURCE, 'SKILL.md')), SKILL_TEXT);
+    assert((await Deno.lstat(hop)).isSymlink);
   },
 );
 
@@ -134,22 +158,31 @@ Deno.test(
     assert(!result.success);
     assertEquals(result.errors, [`skill_install_conflict:claude:${claude}`]);
     assertEquals(await Deno.readTextFile(claude), 'mine');
-    assert(await resolves(join(home, '.codex', 'skills', 'ace')));
+    assert(await copied(join(home, '.codex', 'skills', 'ace')));
   },
 );
 
-Deno.test('[skill] a foreign directory is refused with its contents intact', async () => {
+Deno.test('[skill] a folder holding another skill or extra files is refused intact', async () => {
   const home = await fresh('foreign-dir');
+  const claude = join(home, '.claude', 'skills', 'ace');
   const codex = join(home, '.codex', 'skills', 'ace');
 
+  await Deno.mkdir(claude, { recursive: true });
+  await Deno.writeTextFile(join(claude, 'SKILL.md'), '---\nname: other\n---\nother skill\n');
   await Deno.mkdir(codex, { recursive: true });
-  await Deno.writeTextFile(join(codex, 'SKILL.md'), 'other skill');
+  await Deno.writeTextFile(join(codex, 'SKILL.md'), SKILL_TEXT);
+  await Deno.writeTextFile(join(codex, 'notes.md'), 'mine');
 
   const result = await install(home);
 
   assert(!result.success);
-  assertEquals(result.errors, [`skill_install_conflict:codex:${codex}`]);
-  assertEquals(await Deno.readTextFile(join(codex, 'SKILL.md')), 'other skill');
+  assertEquals(result.errors, [
+    `skill_install_conflict:claude:${claude}`,
+    `skill_install_conflict:codex:${codex}`,
+  ]);
+
+  assertStringIncludes(await Deno.readTextFile(join(claude, 'SKILL.md')), 'other skill');
+  assertEquals(await Deno.readTextFile(join(codex, 'notes.md')), 'mine');
 });
 
 Deno.test('[skill] a link to somewhere else, even a dangling one, is a conflict', async () => {
@@ -185,7 +218,7 @@ Deno.test(
     assert(!result.success);
     assertEquals(result.errors, [`skill_install_root_unusable:claude:${claudeRoot}`]);
     assertEquals(await Deno.readLink(claudeRoot), join(home, 'moved', 'skills'));
-    assert(await resolves(join(codexRoot, 'ace')));
+    assert(await copied(join(codexRoot, 'ace')));
 
     await Deno.remove(join(home, '.codex'), { recursive: true });
     await Deno.mkdir(join(home, '.codex'));
@@ -208,9 +241,10 @@ Deno.test('[skill] once the conflict is removed a rerun completes the install', 
   const claude = join(home, '.claude', 'skills', 'ace');
 
   await Deno.mkdir(claude, { recursive: true });
+  await Deno.writeTextFile(join(claude, 'other.md'), 'mine');
   assert(!(await install(home)).success);
 
-  await Deno.remove(claude);
+  await Deno.remove(claude, { recursive: true });
 
   const result = await install(home);
 
@@ -235,7 +269,7 @@ Deno.test(
   },
 );
 
-// --- The real launcher, through an installed symlink, from another directory ---
+// --- The real launcher, through a link to it, from another directory ---
 
 async function dependencyCache(): Promise<string> {
   const { code, stdout } = await new Deno.Command(Deno.execPath(), {
@@ -277,7 +311,7 @@ async function ace(base: string, args: string[], env: Record<string, string>) {
   return { code, stdout: decoder.decode(stdout), stderr: decoder.decode(stderr) };
 }
 
-Deno.test('[skill/launcher] works through an installed ace symlink from another cwd', async () => {
+Deno.test('[skill/launcher] works through a linked launcher from another cwd', async () => {
   const base = await fresh('launcher');
   const home = join(base, 'home');
   const codexHome = join(base, 'codex');
@@ -304,8 +338,8 @@ Deno.test('[skill/launcher] works through an installed ace symlink from another 
     ],
   );
 
-  assert(await resolves(join(home, '.claude', 'skills', 'ace')));
-  assert(await resolves(join(codexHome, 'skills', 'ace')));
+  assert(await copied(join(home, '.claude', 'skills', 'ace')));
+  assert(await copied(join(codexHome, 'skills', 'ace')));
 
   const second = await ace(base, ['skill', 'install', '--json', '--quiet'], env);
 
@@ -327,7 +361,7 @@ Deno.test(
     const run = await ace(base, ['skill', 'install', '--quiet'], { HOME: home });
 
     assertEquals(run.code, 0, run.stderr);
-    assert(await resolves(join(home, '.codex', 'skills', 'ace')));
+    assert(await copied(join(home, '.codex', 'skills', 'ace')));
   },
 );
 
@@ -346,7 +380,7 @@ Deno.test(
     assertStringIncludes(human.stdout, `skill_install_conflict:claude:${claude}`);
     assertStringIncludes(human.stdout, 'remove or rename');
     assert((await Deno.lstat(claude)).isDirectory);
-    assert(await resolves(join(home, '.codex', 'skills', 'ace')));
+    assert(await copied(join(home, '.codex', 'skills', 'ace')));
 
     const json = await ace(base, ['skill', 'install', '--json', '--quiet'], { HOME: home });
 

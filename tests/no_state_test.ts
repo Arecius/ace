@@ -28,22 +28,21 @@ Deno.test('no command family reads or writes HOME or ACE_STATE_DIR', async () =>
     const families = [
       ['up'],
       ['up', '-w', 'feature'],
-      ['stack', 'status'],
-      ['stack', 'logs'],
+      ['status'],
+      ['logs'],
+      ['stop'],
       ['restart'],
       ['open', '--print'],
       ['run', 'migrate'],
       ['run'],
       ['plan', 'task', 'migrate'],
       ['plan', 'up'],
-      ['plan', 'setup'],
-      ['setup'],
       ['workspace', 'create', 'other'],
       ['workspace', 'list'],
       ['workspace', 'path', 'other'],
       ['workspace', 'remove', 'other', '--yes', '--delete-data'],
       ['doctor'],
-      ['stack', 'down'],
+      ['down'],
     ];
 
     for (const args of families) {

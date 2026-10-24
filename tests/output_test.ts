@@ -165,7 +165,7 @@ Deno.test(
     assertEquals(
       render(result),
       'stack_already_running: Workspace feature is already running (services: web, store), so ' +
-        'nothing was started and no setup or startup task ran. Use ace stack status to see it, ' +
+        'nothing was started and no setup or startup task ran. Use ace status to see it, ' +
         'ace restart to restart it or ace open to open it.\n',
     );
   },

@@ -43,8 +43,8 @@ Deno.test('flags that belong to one command are invalid on every other', async (
   const { project } = await createProject('restored-cli');
 
   for (const args of [
-    ['stack', 'status', '--delete-data'],
-    ['stack', 'status', '--discard-source'],
+    ['status', '--delete-data'],
+    ['status', '--discard-source'],
     ['up', '--delete-data'],
     ['doctor', 'extra'],
   ]) {
@@ -139,19 +139,19 @@ Deno.test('-w picks a sibling workspace of the same project from inside another 
   const stack = fakeStack();
 
   const inside = await runAce({
-    args: ['stack', 'status', '--json'],
+    args: ['status', '--json'],
     cwd: blue,
     runner: stack.runner,
   });
 
   const sibling = await runAce({
-    args: ['stack', 'status', '-w', 'green', '--json'],
+    args: ['status', '-w', 'green', '--json'],
     cwd: blue,
     runner: stack.runner,
   });
 
   const home = await runAce({
-    args: ['stack', 'status', '-w', 'default', '--json'],
+    args: ['status', '-w', 'default', '--json'],
     cwd: blue,
     runner: stack.runner,
   });
@@ -179,9 +179,9 @@ Deno.test(
     const { project } = await createProject('restored-cli');
 
     for (const args of [
-      ['stack', 'status'],
-      ['stack', 'down'],
-      ['stack', 'logs'],
+      ['status'],
+      ['down'],
+      ['logs'],
       ['restart'],
       ['open', '--print'],
       ['plan', 'up'],
@@ -225,7 +225,7 @@ Deno.test(
     };
 
     const { code, stdout } = await runAce({
-      args: ['stack', 'status', '--json'],
+      args: ['status', '--json'],
       cwd: project,
       runner,
     });
@@ -289,7 +289,7 @@ Deno.test(
     const { runner, requests } = dockerWithLargeContainer();
 
     const { code, stdout } = await runAce({
-      args: ['stack', 'status', '--json'],
+      args: ['status', '--json'],
       cwd: project,
       runner,
     });
@@ -345,7 +345,7 @@ Deno.test(
     };
 
     const { code, stdout } = await runAce({
-      args: ['stack', 'status', '--json'],
+      args: ['status', '--json'],
       cwd: project,
       runner,
     });

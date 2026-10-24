@@ -66,7 +66,7 @@ Deno.test('compose runs with the derived project name, files and environment', a
   });
 });
 
-Deno.test('stack status lists only containers of the derived compose project', async () => {
+Deno.test('status lists only containers of the derived compose project', async () => {
   const { project } = await fixture();
 
   const stack = fakeStack({
@@ -89,7 +89,7 @@ Deno.test('stack status lists only containers of the derived compose project', a
   });
 
   const { code, stdout } = await runAce({
-    args: ['stack', 'status', '--json'],
+    args: ['status', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -206,12 +206,12 @@ Deno.test('open of an undeclared endpoint is invalid input and launches nothing'
   );
 });
 
-Deno.test('stack stop stops the named services only, with the exact argv', async () => {
+Deno.test('stop stops the named services only, with the exact argv', async () => {
   const { project } = await fixture();
   const stack = fakeStack();
 
   const { code, stdout } = await runAce({
-    args: ['stack', 'stop', 'web', '--json'],
+    args: ['stop', 'web', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -225,12 +225,12 @@ Deno.test('stack stop stops the named services only, with the exact argv', async
   assertEquals(lifecycle(stack.requests).length, 1);
 });
 
-Deno.test('stack stop without services stops everything the model declares', async () => {
+Deno.test('stop without services stops everything the model declares', async () => {
   const { project } = await fixture();
   const stack = fakeStack();
 
   const { stdout } = await runAce({
-    args: ['stack', 'stop', '--json'],
+    args: ['stop', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -239,12 +239,12 @@ Deno.test('stack stop without services stops everything the model declares', asy
   assertEquals(composeTail(lifecycle(stack.requests)[0].argv), ['stop']);
 });
 
-Deno.test('stack stop of an unknown service stops nothing', async () => {
+Deno.test('stop of an unknown service stops nothing', async () => {
   const { project } = await fixture();
   const stack = fakeStack();
 
   const { code, stdout } = await runAce({
-    args: ['stack', 'stop', 'ghost', '--json'],
+    args: ['stop', 'ghost', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -254,58 +254,55 @@ Deno.test('stack stop of an unknown service stops nothing', async () => {
   assertEquals(lifecycle(stack.requests), []);
 });
 
-Deno.test(
-  'stack down removes only the derived project and never passes a volume flag',
-  async () => {
-    const { project } = await fixture();
+Deno.test('down removes only the derived project and never passes a volume flag', async () => {
+  const { project } = await fixture();
 
-    const stack = fakeStack({
-      containers: [
-        {
-          name: `${composeProject}-web-1`,
-          project: composeProject,
-          service: 'web',
-          status: 'running',
-          hostPorts: {},
-        },
-        {
-          name: 'ace-shop-feature-11111111-web-1',
-          project: 'ace-shop-feature-11111111',
-          service: 'web',
-          status: 'running',
-          hostPorts: {},
-        },
-      ],
-      objects: {
-        [`volume:${composeProject}_records`]: { 'com.docker.compose.project': composeProject },
+  const stack = fakeStack({
+    containers: [
+      {
+        name: `${composeProject}-web-1`,
+        project: composeProject,
+        service: 'web',
+        status: 'running',
+        hostPorts: {},
       },
-    });
+      {
+        name: 'ace-shop-feature-11111111-web-1',
+        project: 'ace-shop-feature-11111111',
+        service: 'web',
+        status: 'running',
+        hostPorts: {},
+      },
+    ],
+    objects: {
+      [`volume:${composeProject}_records`]: { 'com.docker.compose.project': composeProject },
+    },
+  });
 
-    const { code, stdout } = await runAce({
-      args: ['stack', 'down', '--json'],
-      cwd: project,
-      runner: stack.runner,
-    });
+  const { code, stdout } = await runAce({
+    args: ['down', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
 
-    assertEquals(code, 0);
-    assertEquals(envelope(stdout).result.data, {
-      preservedVolumes: [`${composeProject}_records`],
-      missingVolumes: [],
-    });
+  assertEquals(code, 0);
+  assertEquals(envelope(stdout).result.data, {
+    preservedVolumes: [`${composeProject}_records`],
+    missingVolumes: [],
+  });
 
-    const [down] = lifecycle(stack.requests);
+  const [down] = lifecycle(stack.requests);
 
-    assertEquals(composeTail(down.argv), ['down', '--remove-orphans']);
-    assertEquals([...stack.containers.keys()], ['ace-shop-feature-11111111-web-1']);
-  },
-);
+  assertEquals(composeTail(down.argv), ['down', '--remove-orphans']);
+  assertEquals([...stack.containers.keys()], ['ace-shop-feature-11111111-web-1']);
+});
 
-Deno.test('stack down reports a missing persistent volume without recreating it', async () => {
+Deno.test('down reports a missing persistent volume without recreating it', async () => {
   const { project } = await fixture();
   const stack = fakeStack();
 
   const { stdout } = await runAce({
-    args: ['stack', 'down', '--json'],
+    args: ['down', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -321,12 +318,12 @@ Deno.test('stack down reports a missing persistent volume without recreating it'
   );
 });
 
-Deno.test('stack logs is finite by default and rejects an unknown service', async () => {
+Deno.test('logs is finite by default and rejects an unknown service', async () => {
   const { project } = await fixture();
   const stack = fakeStack();
 
   const { code } = await runAce({
-    args: ['stack', 'logs', 'web'],
+    args: ['logs', 'web'],
     cwd: project,
     runner: stack.runner,
   });
@@ -335,7 +332,7 @@ Deno.test('stack logs is finite by default and rejects an unknown service', asyn
   assertEquals(composeTail(lifecycle(stack.requests)[0].argv), ['logs', '--tail', '200', 'web']);
 
   const unknown = await runAce({
-    args: ['stack', 'logs', 'ghost', '--json'],
+    args: ['logs', 'ghost', '--json'],
     cwd: project,
     runner: fakeStack().runner,
   });
@@ -415,13 +412,7 @@ Deno.test('stack commands read and write nothing outside the project', async () 
   const { base, project } = await fixture();
   const before = await listTree(base);
 
-  for (const args of [
-    ['stack', 'status'],
-    ['stack', 'stop'],
-    ['stack', 'down'],
-    ['restart'],
-    ['open', '--print'],
-  ]) {
+  for (const args of [['status'], ['stop'], ['down'], ['restart'], ['open', '--print']]) {
     const { stateDirectory } = await runAce({ args, cwd: project, runner: fakeStack().runner });
 
     assertEquals(await Deno.stat(stateDirectory).catch(() => null), null);
@@ -430,26 +421,32 @@ Deno.test('stack commands read and write nothing outside the project', async () 
   assertEquals(await listTree(base), before);
 });
 
-Deno.test('an unknown stack action or extra operands are invalid input', async () => {
-  const { project } = await fixture();
+Deno.test(
+  'the removed ace stack forms, an unknown command or extra operands are invalid input',
+  async () => {
+    const { project } = await fixture();
 
-  for (const args of [
-    ['stack', 'frob'],
-    ['stack', 'down', 'web'],
-    ['stack', 'status', 'web'],
-    ['open', 'web', 'extra'],
-  ]) {
-    const { code } = await runAce({
-      args: [...args, '--json'],
-      cwd: project,
-      runner: fakeStack().runner,
-    });
+    for (const args of [
+      ['stack', 'status'],
+      ['stack', 'up'],
+      ['stack', 'frob'],
+      ['frob'],
+      ['down', 'web'],
+      ['status', 'web'],
+      ['open', 'web', 'extra'],
+    ]) {
+      const { code } = await runAce({
+        args: [...args, '--json'],
+        cwd: project,
+        runner: fakeStack().runner,
+      });
 
-    assertEquals(code, 2, args.join(' '));
-  }
+      assertEquals(code, 2, args.join(' '));
+    }
 
-  assertEquals(outcome().exitCode, 0);
-});
+    assertEquals(outcome().exitCode, 0);
+  },
+);
 
 Deno.test('resolveOpener returns an absolute opener per OS', () => {
   const empty = () => undefined;
@@ -536,8 +533,10 @@ Deno.test('stack commands outside any project are refused before any process run
   for (const args of [
     ['up'],
     ['up', '-w', 'feature'],
-    ['stack', 'up'],
-    ['stack', 'status'],
+    ['status'],
+    ['stop'],
+    ['down'],
+    ['logs'],
     ['restart'],
     ['start'],
     ['open'],
@@ -560,9 +559,9 @@ Deno.test('lifecycle flags outside their commands are invalid input', async () =
   const { project } = await fixture();
 
   for (const args of [
-    ['stack', 'status', '--print'],
-    ['stack', 'down', '--follow'],
-    ['stack', 'logs', '--tail', 'ten'],
+    ['status', '--print'],
+    ['down', '--follow'],
+    ['logs', '--tail', 'ten'],
     ['up', '--root', '/tmp/elsewhere'],
   ]) {
     const stack = fakeStack();

@@ -33,8 +33,8 @@ _root="$(cd "$(dirname "$_self")/.." && pwd)"
 _deno="$(command -v deno 2>/dev/null || true)"
 [ -n "$_deno" ] || fail "'deno' not found in PATH; install Deno 2.4.5 or add it to PATH" 127
 
-# Trusted executables: deno, git, docker and ln (skill links), plus the browser openers by
-# absolute path only. The network grant covers the host-port probe that decides which ports
+# Trusted executables: git and docker, plus the browser openers by absolute path only. The same
+# grants are compiled into the installed binary (the `compile` task in deno.json). The network grant covers the host-port probe that decides which ports
 # are free: loopback, every IPv4 interface and every IPv6 interface.
 exec "$_deno" run \
   --no-prompt \
@@ -43,5 +43,5 @@ exec "$_deno" run \
   --allow-write \
   --allow-env \
   '--allow-net=127.0.0.1,0.0.0.0,[::]' \
-  --allow-run=deno,git,docker,/bin/ln,/usr/bin/open,/usr/bin/xdg-open \
+  --allow-run=git,docker,/usr/bin/open,/usr/bin/xdg-open \
   "$_root/src/cli.ts" "$@"

@@ -6,7 +6,6 @@ import type { Project } from '@/projects/schemas.ts';
 
 type PlanSetupInput = {
   project: Project;
-  offline: boolean;
 };
 
 export type SetupPlan = {
@@ -56,13 +55,11 @@ async function missing(path: string): Promise<OperationResult<boolean>> {
 function validateRepository({
   absent,
   remote,
-  offline,
 }: {
   absent: boolean;
   remote?: string;
-  offline: boolean;
 }): OperationResult<void> {
-  if (absent && (!remote || offline)) {
+  if (absent && !remote) {
     return fail('source_missing');
   }
 
@@ -72,7 +69,7 @@ function validateRepository({
 export function createPlanSetup({
   trace,
 }: PlanSetupDependencies): Operation<PlanSetupInput, SetupPlan> {
-  return operation('Projects.Setup.Plan', trace, async ({ project, offline }) => {
+  return operation('Projects.Setup.Plan', trace, async ({ project }) => {
     const repositories: string[] = [];
     const environmentFiles = new Set<string>();
 
@@ -100,7 +97,6 @@ export function createPlanSetup({
       const validation = validateRepository({
         absent: absent.data,
         remote: repository.remote,
-        offline,
       });
 
       if (!validation.success) {

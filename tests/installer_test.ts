@@ -4,36 +4,35 @@ import { denoBinDir, testRoot } from './helpers/test-root.ts';
 
 const TEST_ROOT = join(testRoot, 'installer');
 const PROJECT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const INSTALLER = join(PROJECT, 'scripts', 'install.sh');
 
-// Deno executable for tests: use the project's deno binary or ACE_DENO env.
+// The deno executable for tests, alone in its folder, so PATH can hold Deno and system tools only.
 const DENO_BIN = Deno.env.get('ACE_DENO') || join(denoBinDir, 'deno');
+const DENO_BIN_DIR = join(DENO_BIN, '..');
+const PATH = `${DENO_BIN_DIR}:/bin:/usr/bin`;
 
-// Directory containing the deno executable (for PATH).
-const DENO_DIR = join(DENO_BIN, '..');
+// The marker the installer looks for in an executable an earlier install wrote.
+const MARKER = 'Ace — isolated Docker Compose workspaces';
+
+// The installer runs with HOME pointing at an empty folder, so it compiles from Deno's own cache
+// (the locked dependencies and the compile runtime) instead of fetching them again.
+async function dependencyCache(): Promise<string> {
+  const { success, stdout } = await new Deno.Command(Deno.execPath(), {
+    args: ['info', '--json', '--no-config'],
+    stdout: 'piped',
+    stderr: 'null',
+  }).output();
+
+  assert(success, 'deno info failed');
+
+  return JSON.parse(new TextDecoder().decode(stdout)).denoDir;
+}
 
 interface Run {
   code: number;
   output: string;
 }
 
-// Helper to run the installer script through /bin/sh.
-async function install(args: string[], env: Record<string, string>, cwd = TEST_ROOT): Promise<Run> {
-  const { code, stdout, stderr } = await new Deno.Command('/bin/sh', {
-    args: [INSTALLER, ...args],
-    cwd,
-    clearEnv: true,
-    env: { HOME: join(TEST_ROOT, 'home'), PATH: `${DENO_DIR}:/bin:/usr/bin`, ...env },
-    stdout: 'piped',
-    stderr: 'piped',
-  }).output();
-
-  const decoder = new TextDecoder();
-
-  return { code, output: decoder.decode(stdout) + decoder.decode(stderr) };
-}
-
-// Helper to run a command through /bin/sh and return decoded output.
+// Runs a command through /bin/sh, the only shell the test grants allow, with a clean environment.
 async function sh(args: string[], env: Record<string, string>, cwd = TEST_ROOT): Promise<Run> {
   const { code, stdout, stderr } = await new Deno.Command('/bin/sh', {
     args,
@@ -49,6 +48,25 @@ async function sh(args: string[], env: Record<string, string>, cwd = TEST_ROOT):
   return { code, output: decoder.decode(stdout) + decoder.decode(stderr) };
 }
 
+// Runs the installer of a checkout copy, so `deno task compile` writes dist/ inside the test root.
+async function install(checkout: string, args: string[], env: Record<string, string>) {
+  return sh([join(checkout, 'scripts', 'install.sh'), ...args], {
+    HOME: join(TEST_ROOT, 'home'),
+    PATH,
+    DENO_DIR: await dependencyCache(),
+    ...env,
+  });
+}
+
+// Runs an installed executable from `cwd`; sh execs it, since the test grants allow only sh.
+function runInstalled(executable: string, args: string[], cwd: string): Promise<Run> {
+  return sh(
+    ['-c', 'exec "$0" "$@"', executable, ...args],
+    { HOME: cwd, PATH: '/bin:/usr/bin' },
+    cwd,
+  );
+}
+
 async function fresh(name: string): Promise<string> {
   const dir = join(TEST_ROOT, name);
   await Deno.remove(dir, { recursive: true }).catch(() => undefined);
@@ -57,12 +75,12 @@ async function fresh(name: string): Promise<string> {
   return dir;
 }
 
-// Helper: copy the checkout into a disposable directory, returning its path.
+// A copy of what the installer needs from the checkout, in a folder whose name has a space.
 async function copyCheckout(base: string): Promise<string> {
-  const copy = join(base, 'checkout');
+  const copy = join(base, 'ace checkout');
   await Deno.mkdir(copy, { recursive: true });
 
-  for (const item of ['bin', 'src', 'deno.json', 'deno.lock']) {
+  for (const item of ['bin', 'scripts', 'skills', 'src', 'deno.json', 'deno.lock']) {
     const cp = await new Deno.Command('/bin/sh', {
       args: ['-c', `cp -R "$1" "$2"`, 'cp', join(PROJECT, item), join(copy, item)],
     }).output();
@@ -75,285 +93,207 @@ async function copyCheckout(base: string): Promise<string> {
   return copy;
 }
 
-// Check if a path is a symlink (using file mode bits).
-async function isSymlink(path: string): Promise<boolean> {
-  try {
-    const info = await Deno.lstat(path);
-
-    return info.isSymlink;
-  } catch {
-    return false;
-  }
-}
-
-// ── Test: fresh install creates the symlink ───────────────────────────────
-Deno.test('[installer] fresh install creates symlink in destination bin', async () => {
-  const base = await fresh('fresh');
-  await copyCheckout(base);
-  const prefix = join(base, 'local', 'bin');
-
-  const result = await install([], { ACE_INSTALL_PREFIX: prefix });
-
-  assertEquals(result.code, 0, result.output);
-  assertStringIncludes(result.output, 'installed symlink');
-
-  const link = join(prefix, 'ace');
-  assert(await isSymlink(link), `expected a symlink at ${link}`);
-
-  const target = await Deno.readLink(link);
-  // The symlink should point to the checkout's bin/ace (absolute).
-  assertStringIncludes(target, 'bin/ace');
-
-  // Verify the installed symlink works: `ace --help` through it.
-  await Deno.mkdir(join(base, 'elsewhere'), { recursive: true });
-
-  const help = await sh(
-    [link, '--help'],
-    {
-      HOME: join(base, 'home'),
-      PATH: `${DENO_DIR}:/bin:/usr/bin`,
-    },
-    join(base, 'elsewhere'),
-  );
-
-  assertEquals(help.code, 0, help.output);
-  assertStringIncludes(help.output, 'workspace create <name>');
-
-  // Cleanup.
-  await Deno.remove(base, { recursive: true });
-});
-
-// ── Test: idempotent reinstall succeeds without error ─────────────────────
-Deno.test('[installer] re-running for the same checkout succeeds', async () => {
-  const base = await fresh('reinstall');
-  await copyCheckout(base);
-  const prefix = join(base, 'local', 'bin');
-
-  // First install.
-  let result = await install([], { ACE_INSTALL_PREFIX: prefix });
-  assertEquals(result.code, 0, result.output);
-
-  // Second install (idempotent).
-  result = await install([], { ACE_INSTALL_PREFIX: prefix });
-  assertEquals(result.code, 0, result.output);
-  assertStringIncludes(result.output, 'already points to this checkout');
-
-  // The symlink still works.
-  const link = join(prefix, 'ace');
-  assert(await isSymlink(link));
-
-  await Deno.remove(base, { recursive: true });
-});
-
-// ── Test: invocation through installed symlink from another directory ──────
-Deno.test('[installer] installed symlink works when invoked from a different cwd', async () => {
-  const base = await fresh('invoke');
-  await copyCheckout(base);
-  const prefix = join(base, 'local', 'bin');
-
-  await install([], { ACE_INSTALL_PREFIX: prefix });
-
-  const link = join(prefix, 'ace');
-  // Run from a completely different directory.
-  const elsewhere = join(base, 'somewhere/else');
-  await Deno.mkdir(elsewhere, { recursive: true });
-
-  const result = await sh(
-    [link, 'doctor', '--json'],
-    {
-      HOME: join(base, 'home'),
-      PATH: `${DENO_DIR}:/bin:/usr/bin`,
-    },
-    elsewhere,
-  );
-
-  assertEquals(result.code, 0, result.output);
-  assertStringIncludes(result.output, '"operation":"Diagnostics.Doctor"');
-
-  await Deno.remove(base, { recursive: true });
-});
-
-// ── Test: checkout path with spaces is handled correctly ───────────────────
-Deno.test('[installer] checkout path containing spaces installs correctly', async () => {
-  const base = await fresh('space path');
-  await copyCheckout(base);
-  const prefix = join(base, 'local', 'bin');
-
-  const result = await install([], { ACE_INSTALL_PREFIX: prefix });
-  assertEquals(result.code, 0, result.output);
-
-  const link = join(prefix, 'ace');
-  assert(await isSymlink(link));
-
-  // Verify it works.
-  await Deno.mkdir(join(base, 'elsewhere'), { recursive: true });
-
-  const result2 = await sh(
-    [link, '--help'],
-    {
-      HOME: join(base, 'home'),
-      PATH: `${DENO_DIR}:/bin:/usr/bin`,
-    },
-    join(base, 'elsewhere'),
-  );
-
-  assertEquals(result2.code, 0, result2.output);
-
-  await Deno.remove(base, { recursive: true });
-});
-
-// ── Test: refuses to overwrite an existing non-symlink file ───────────────
-Deno.test('[installer] refuses to overwrite an existing non-symlink file', async () => {
-  const base = await fresh('conflict-file');
-  await copyCheckout(base);
-  const prefix = join(base, 'local', 'bin');
-
-  // Pre-create a regular file at the destination.
-  const link = join(prefix, 'ace');
-  await Deno.mkdir(prefix, { recursive: true });
-  await Deno.writeTextFile(link, 'this is not a symlink');
-
-  const result = await install([], { ACE_INSTALL_PREFIX: prefix });
-  assertEquals(result.code, 2);
-  assertStringIncludes(result.output, 'already exists and is not a symlink');
-
-  // The file should be untouched.
-  const content = await Deno.readTextFile(link);
-  assertEquals(content, 'this is not a symlink');
-
-  await Deno.remove(base, { recursive: true });
-});
-
-// ── Test: refuses when symlink points to another checkout ──────────────────
-Deno.test('[installer] refuses when destination is a symlink to another checkout', async () => {
-  const base = await fresh('conflict-symlink');
-  await copyCheckout(base);
-  const copy2 = await copyCheckout(join(base, 'other'));
-  const prefix = join(base, 'local', 'bin');
-
-  // Create a symlink pointing to the OTHER checkout.
-  const link = join(prefix, 'ace');
-  await Deno.mkdir(prefix, { recursive: true });
-  // Use /bin/ln (already allowed via --allow-run) to avoid Deno's symlink permission check.
-  const otherBin = join(copy2, 'bin', 'ace');
-  await Deno.mkdir(join(copy2, 'bin'), { recursive: true });
-  await Deno.writeTextFile(otherBin, '#!/bin/sh\necho fake');
-  // Create the symlink via shell (avoids Deno's NotCapable on symlink).
-  await new Deno.Command('/bin/sh', {
-    args: ['-c', 'ln -s "$1" "$2"', 'ln', otherBin, link],
+async function symlink(target: string, path: string): Promise<void> {
+  const ln = await new Deno.Command('/bin/sh', {
+    args: ['-c', 'ln -s "$1" "$2"', 'ln', target, path],
   }).output();
 
-  const result = await install([], { ACE_INSTALL_PREFIX: prefix });
-  assertEquals(result.code, 2);
-  assertStringIncludes(result.output, 'owned by another Ace checkout');
+  assert(ln.success);
+}
 
-  await Deno.remove(base, { recursive: true });
-});
+async function missing(path: string): Promise<boolean> {
+  return (await Deno.lstat(path).catch(() => null)) === null;
+}
 
-// ── Test: PATH warning when prefix is not on PATH ─────────────────────────
-Deno.test('[installer] warns when destination directory is not on PATH', async () => {
-  const base = await fresh('path-warn');
-  await copyCheckout(base);
-  const prefix = join(base, 'local', 'bin');
+// Compiling takes seconds, so one checkout is installed once and every step reuses it.
+Deno.test(
+  '[installer] compiles the checkout into one executable and replaces earlier installs',
+  async (t) => {
+    const base = await fresh('install');
+    const checkout = await copyCheckout(base);
+    const prefix = join(base, 'local', 'bin');
+    const installed = join(prefix, 'ace');
+    const elsewhere = join(base, 'somewhere', 'else');
 
-  // Use a custom PATH that does NOT include the prefix.
-  const result = await install([], {
-    ACE_INSTALL_PREFIX: prefix,
-    PATH: `${DENO_DIR}:/bin:/usr/bin`,
-  });
+    await Deno.mkdir(elsewhere, { recursive: true });
 
-  assertEquals(result.code, 0, result.output);
-  assertStringIncludes(result.output, 'WARNING');
-  assertStringIncludes(result.output, 'is not on PATH');
+    try {
+      await t.step('a fresh install copies the compiled binary into the destination', async () => {
+        const result = await install(checkout, [], { ACE_INSTALL_PREFIX: prefix });
 
-  await Deno.remove(base, { recursive: true });
-});
+        assertEquals(result.code, 0, result.output);
+        assertStringIncludes(result.output, `installed ${installed}`);
+        // The destination is not on PATH, so the installer says how to add it.
+        assertStringIncludes(result.output, 'WARNING');
+        assertStringIncludes(result.output, 'is not on PATH');
 
-// ── Test: PATH is clean when prefix IS on PATH ────────────────────────────
-Deno.test('[installer] does not warn when prefix is already on PATH', async () => {
-  const base = await fresh('path-ok');
-  await copyCheckout(base);
-  const prefix = join(base, 'local', 'bin');
+        const info = await Deno.lstat(installed);
 
-  // Include the prefix in PATH.
-  const result = await install([], {
-    ACE_INSTALL_PREFIX: prefix,
-    PATH: `${prefix}:${DENO_DIR}:/bin:/usr/bin`,
-  });
+        assert(info.isFile, 'the install is a regular file, not a link');
+        assertEquals(
+          await Deno.readFile(installed),
+          await Deno.readFile(join(checkout, 'dist', 'ace')),
+        );
 
-  assertEquals(result.code, 0, result.output);
-  assert(!result.output.includes('WARNING'));
+        // Nothing is left behind next to it.
+        assertEquals(
+          [...Deno.readDirSync(prefix)].map((entry) => entry.name),
+          ['ace'],
+        );
+      });
 
-  await Deno.remove(base, { recursive: true });
-});
+      await t.step('the installed binary runs from another directory without Deno', async () => {
+        const help = await runInstalled(installed, ['--help'], elsewhere);
 
-// ── Test: --prefix flag works ─────────────────────────────────────────────
-Deno.test('[installer] --prefix flag overrides ACE_INSTALL_PREFIX', async () => {
-  const base = await fresh('flag-prefix');
-  await copyCheckout(base);
-  const prefixA = join(base, 'local', 'bin');
-  const prefixB = join(base, 'alt', 'bin');
+        assertEquals(help.code, 0, help.output);
+        assertStringIncludes(help.output, MARKER);
+        assertStringIncludes(help.output, 'workspace create <name>');
 
-  // Install with --prefix.
-  const result = await install(['--prefix', prefixB], { ACE_INSTALL_PREFIX: prefixA });
+        const doctor = await runInstalled(installed, ['doctor', '--json'], elsewhere);
 
-  assertEquals(result.code, 0, result.output);
-  assertStringIncludes(result.output, 'installed symlink');
+        assertEquals(doctor.code, 0, doctor.output);
+        assertStringIncludes(doctor.output, '"operation":"Diagnostics.Doctor"');
+      });
 
-  // The symlink should be in prefixB, not prefixA.
-  const linkB = join(prefixB, 'ace');
-  assert(await isSymlink(linkB));
+      await t.step('running it again replaces the earlier binary', async () => {
+        const result = await install(checkout, [], {
+          ACE_INSTALL_PREFIX: prefix,
+          PATH: `${prefix}:${PATH}`,
+        });
 
-  // prefixA should NOT have the symlink.
-  const linkA = join(prefixA, 'ace');
+        assertEquals(result.code, 0, result.output);
+        assertStringIncludes(result.output, `installed ${installed}`);
+        // The destination is on PATH now: no warning.
+        assert(!result.output.includes('WARNING'), result.output);
+        assert((await Deno.lstat(installed)).isFile);
+        assertEquals((await runInstalled(installed, ['--help'], elsewhere)).code, 0);
+      });
 
-  try {
-    await Deno.lstat(linkA);
-    throw new Error('prefixA should not have the symlink');
-  } catch (e) {
-    if (!(e instanceof Deno.errors.NotFound)) {
-      throw e;
+      await t.step(
+        '--prefix wins over ACE_INSTALL_PREFIX and replaces a link to an Ace checkout',
+        async () => {
+          const other = join(base, 'alt', 'bin');
+          const launcher = join(checkout, 'bin', 'ace');
+          const launcherBefore = await Deno.readFile(launcher);
+
+          await Deno.mkdir(other, { recursive: true });
+          await Deno.remove(installed);
+          await symlink(launcher, join(other, 'ace'));
+
+          const result = await install(checkout, ['--prefix', other], {
+            ACE_INSTALL_PREFIX: prefix,
+          });
+
+          assertEquals(result.code, 0, result.output);
+          assert(await missing(installed), 'ACE_INSTALL_PREFIX was not used');
+
+          const replaced = await Deno.lstat(join(other, 'ace'));
+
+          assert(replaced.isFile, 'the link was replaced by the binary');
+          // Replacing the link leaves the checkout it pointed to alone.
+          assertEquals(await Deno.readFile(launcher), launcherBefore);
+          assertEquals((await runInstalled(join(other, 'ace'), ['--help'], elsewhere)).code, 0);
+        },
+      );
+    } finally {
+      await Deno.remove(base, { recursive: true });
     }
-  }
+  },
+);
+
+// ── Refusals: they happen before anything is compiled ─────────────────────
+
+Deno.test('[installer] refuses to overwrite a file that is not Ace', async () => {
+  const base = await fresh('conflict-file');
+  const checkout = await copyCheckout(base);
+  const prefix = join(base, 'local', 'bin');
+  const target = join(prefix, 'ace');
+
+  await Deno.mkdir(prefix, { recursive: true });
+  await Deno.writeTextFile(target, '#!/bin/sh\necho another tool called ace\n');
+
+  const result = await install(checkout, [], { ACE_INSTALL_PREFIX: prefix });
+
+  assertEquals(result.code, 2, result.output);
+  assertStringIncludes(result.output, 'already exists and is not Ace');
+  assertEquals(await Deno.readTextFile(target), '#!/bin/sh\necho another tool called ace\n');
+  assert(await missing(join(checkout, 'dist')), 'nothing was compiled');
 
   await Deno.remove(base, { recursive: true });
 });
 
-// ── Test: missing deno fails with exit 1 ───────────────────────────────────
+Deno.test('[installer] refuses a link to something other than an Ace checkout', async () => {
+  const base = await fresh('conflict-symlink');
+  const checkout = await copyCheckout(base);
+  const prefix = join(base, 'local', 'bin');
+  const target = join(prefix, 'ace');
+
+  // A launcher named ace whose folder is not an Ace checkout (no src/cli.ts beside bin/).
+  const foreign = join(base, 'other', 'bin', 'ace');
+
+  await Deno.mkdir(join(base, 'other', 'bin'), { recursive: true });
+  await Deno.writeTextFile(foreign, '#!/bin/sh\necho fake\n');
+  await Deno.mkdir(prefix, { recursive: true });
+  await symlink(foreign, target);
+
+  const result = await install(checkout, [], { ACE_INSTALL_PREFIX: prefix });
+
+  assertEquals(result.code, 2, result.output);
+  assertStringIncludes(result.output, 'is a link to something other than an Ace checkout');
+  assertEquals(await Deno.readLink(target), foreign);
+  assertEquals(await Deno.readTextFile(foreign), '#!/bin/sh\necho fake\n');
+  assert(await missing(join(checkout, 'dist')), 'nothing was compiled');
+
+  await Deno.remove(base, { recursive: true });
+});
+
+// ── Preconditions ─────────────────────────────────────────────────────────
+
 Deno.test('[installer] missing deno fails with exit 1', async () => {
   const base = await fresh('no-deno');
-  await copyCheckout(base);
+  const checkout = await copyCheckout(base);
   const prefix = join(base, 'local', 'bin');
 
-  // Use a PATH with no deno.
-  const result = await install([], { ACE_INSTALL_PREFIX: prefix, PATH: '/nonexistent' });
+  // A PATH with no deno.
+  const result = await install(checkout, [], { ACE_INSTALL_PREFIX: prefix, PATH: '/nonexistent' });
 
   assertEquals(result.code, 1);
   assertStringIncludes(result.output, 'deno');
+  assert(await missing(prefix));
 
   await Deno.remove(base, { recursive: true });
 });
 
-// ── Test: unsupported deno version fails with exit 1 ───────────────────────
 Deno.test('[installer] unsupported deno version fails with exit 1', async () => {
   const base = await fresh('bad-version');
-  await copyCheckout(base);
+  const checkout = await copyCheckout(base);
   const prefix = join(base, 'local', 'bin');
 
-  // Create a fake deno that reports an unsupported version.
+  // A fake deno that reports an unsupported version.
   const fakeDeno = join(base, 'fake-deno');
-  await Deno.mkdir(join(base, 'bin'));
-  const fakeScript = '#!/bin/sh\necho "deno 3.0.0"\nexit 0';
-  await Deno.writeTextFile(fakeDeno, fakeScript);
+  await Deno.writeTextFile(fakeDeno, '#!/bin/sh\necho "deno 3.0.0"\nexit 0');
   await Deno.chmod(fakeDeno, 0o755);
 
-  const result = await install([], {
+  const result = await install(checkout, [], {
     ACE_INSTALL_PREFIX: prefix,
     ACE_DENO: fakeDeno,
   });
 
   assertEquals(result.code, 1);
   assertStringIncludes(result.output, 'unsupported Deno version');
+  assert(await missing(prefix));
+
+  await Deno.remove(base, { recursive: true });
+});
+
+Deno.test('[installer] a relative destination fails with exit 1', async () => {
+  const base = await fresh('relative-prefix');
+  const checkout = await copyCheckout(base);
+
+  const result = await install(checkout, ['--prefix', 'relative/bin'], {});
+
+  assertEquals(result.code, 1);
+  assertStringIncludes(result.output, 'must be an absolute path');
 
   await Deno.remove(base, { recursive: true });
 });

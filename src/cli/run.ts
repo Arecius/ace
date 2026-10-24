@@ -7,7 +7,6 @@ import { createPlan } from '@/stacks/operations/plan.ts';
 import { createPlan as createTaskPlan } from '@/tasks/operations/plan.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
-import { createSetup } from '@/projects/operations/setup.ts';
 import { createWorkspace, listWorkspaces, removeWorkspace, workspacePath } from './workspaces.ts';
 import {
   deriveContext,
@@ -41,30 +40,26 @@ type RunOptions = {
 // Grouped by what people reach for; each entry is [usage after `ace `, what it does].
 const helpSections: Array<[string, Array<[string, string]>]> = [
   [
-    'Start and work',
+    'Stack',
     [
-      ['up [service ...] [--branch repo:branch]', 'Set up, start the stack, run startup tasks'],
+      [
+        'up [service ...] [--branch repo:branch]',
+        'Clone what is missing, start, run startup tasks',
+      ],
       ['open [endpoint] [--print]', 'Open an endpoint in the browser, or print its URL'],
       ['restart [service ...]', 'Restart containers'],
       ['start [service ...]', 'Start in the foreground (no --json)'],
+      ['stop [service ...]', 'Stop containers'],
+      ['down', 'Remove containers and networks, keep data volumes'],
+      ['status', 'Show the state of each service'],
+      ['logs [service] [--tail <count>] [--follow]', 'Show logs'],
     ],
   ],
   [
     'Tasks',
     [
       ['run [task] [-- args...]', 'List the tasks, or run one'],
-      ['task <task> [-- args...]', 'Run a task (same as ace run <task>)'],
       ['exec <service> -- command [args...]', 'Run a command in a running service'],
-    ],
-  ],
-  [
-    'Stack',
-    [
-      ['stack up [service ...]', 'Start containers (the stack part of ace up)'],
-      ['stack stop [service ...]', 'Stop containers'],
-      ['stack down', 'Remove containers and networks, keep data volumes'],
-      ['stack status', 'Show the state of each service'],
-      ['stack logs [service] [--tail <count>] [--follow]', 'Show logs'],
     ],
   ],
   [
@@ -83,11 +78,9 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     ],
   ],
   [
-    'Setup and preview',
+    'Preview',
     [
-      ['setup [--offline]', 'Clone missing repositories, copy missing env files'],
-      ['plan up [service ...]', 'Show what ace up would start, with the ports'],
-      ['plan setup [--offline]', 'Show what ace setup would do'],
+      ['plan up [service ...]', 'Show what ace up would clone, copy and start, with the ports'],
       ['plan task <task>', 'Show what a task would run'],
     ],
   ],
@@ -95,7 +88,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     'Tools',
     [
       ['doctor', 'Report tools, workspaces, orphan stacks and bad markers'],
-      ['skill install', 'Link the Ace skill into Claude Code and Codex'],
+      ['skill install', 'Install the Ace skill for Claude Code and Codex'],
     ],
   ],
 ];
@@ -251,15 +244,15 @@ async function dispatch({
   const [command, action, ...operands] = input.command;
 
   const planningTask = command === 'plan' && action === 'task';
-  // `ace run <action>` is `ace task <action>` under the unified action syntax.
-  const runningTask = (command === 'task' || command === 'run') && action !== undefined;
+  const planningUp = command === 'plan' && action === 'up';
+  const runningTask = command === 'run' && action !== undefined;
   const listingActions = command === 'run' && action === undefined;
   const executing = command === 'exec';
-  const planningSetup = command === 'plan' && action === 'setup';
   const creating = command === 'workspace' && action === 'create';
-  const settingUp = command === 'setup';
   const opening = command === 'open';
-  const readingLogs = command === 'stack' && action === 'logs';
+  // `ace stop`, `down`, `status` and `logs`: the stack commands, each a top-level command.
+  const stacking = Object.hasOwn(stackOperations, command);
+  const readingLogs = command === 'logs';
   const removing = command === 'workspace' && action === 'remove';
   const diagnosing = command === 'doctor';
   const upping = command === 'up';
@@ -271,17 +264,16 @@ async function dispatch({
     input.root ||
     input.services.length ||
     Object.keys(input.branches).length ||
-    input.profiles.length ||
-    input.offline;
+    input.profiles.length;
 
-  if (creationOptions && !creating && !settingUp && !planningSetup && !upping) {
+  if (creationOptions && !creating && !upping) {
     return complete(fail('arguments_invalid'));
   }
 
   const forwarding = planningTask || runningTask || executing;
 
   const standalone =
-    settingUp || opening || diagnosing || upping || restarting || starting || installingSkill;
+    stacking || opening || diagnosing || upping || restarting || starting || installingSkill;
 
   if ((input.forwarded.length && !forwarding) || (!action && !standalone && !listingActions)) {
     return complete(fail('arguments_invalid'));
@@ -308,8 +300,8 @@ async function dispatch({
   }
 
   if (
-    ((settingUp || diagnosing) && action !== undefined) ||
-    (planningSetup && operands.length !== 0)
+    (diagnosing && action !== undefined) ||
+    (command === 'plan' && !planningUp && !planningTask)
   ) {
     return complete(fail('arguments_invalid'));
   }
@@ -319,15 +311,14 @@ async function dispatch({
     return complete(fail('arguments_invalid'));
   }
 
-  const stacking = command === 'stack' && Object.hasOwn(stackOperations, action);
-
-  if (command === 'stack' && !stacking) {
-    return complete(fail('arguments_invalid'));
-  }
-
   // The stack commands run on a context derived from the directory.
   if (upping || stacking || opening || restarting || starting) {
-    if ((stacking && !stackArgumentsValid(action, operands)) || (opening && operands.length)) {
+    const stackOperands = input.command.slice(1);
+
+    if (
+      (stacking && !stackArgumentsValid(command, stackOperands)) ||
+      (opening && operands.length)
+    ) {
       return complete(fail('arguments_invalid'));
     }
 
@@ -373,7 +364,7 @@ async function dispatch({
     };
 
     if (stacking) {
-      operationName = stackOperations[action];
+      operationName = stackOperations[command];
 
       return complete(await runStack(stack));
     }
@@ -396,25 +387,18 @@ async function dispatch({
     return complete(await runStart(stack));
   }
 
-  // Tasks, setup and their plans also run on the derived context.
+  // Tasks and their plans also run on the derived context.
   const planningTaskNow = planningTask && operands.length === 1;
-  const settingUpNow = (settingUp || planningSetup) && operands.length === 0;
 
-  if (planningTaskNow || runningTask || executing || listingActions || settingUpNow) {
+  if (planningTaskNow || runningTask || executing || listingActions) {
     const onSelected = (selected: { manifest: Manifest; workspaceName: string }) => {
       projectId = selected.manifest.project.id;
       workspaceName = selected.workspaceName;
     };
 
-    // Reading the manifest needs no Docker: listing actions and setting up only select the workspace.
-    if (listingActions || settingUpNow) {
-      operationName = 'Projects.Setup.Plan';
-
-      if (listingActions) {
-        operationName = 'Tasks.List';
-      } else if (settingUp) {
-        operationName = 'Projects.Setup';
-      }
+    // Reading the manifest needs no Docker: listing actions only selects the workspace.
+    if (listingActions) {
+      operationName = 'Tasks.List';
 
       const selected = await createSelect({ trace }).execute({
         directory: cwd,
@@ -427,29 +411,16 @@ async function dispatch({
 
       onSelected(selected.data);
 
-      if (listingActions) {
-        const actions = Object.entries(selected.data.manifest.tasks)
-          .map(([name, { mode, interactive, script }]) => ({
-            name,
-            mode,
-            interactive,
-            ...(script === undefined ? {} : { script }),
-          }))
-          .sort((left, right) => (left.name < right.name ? -1 : 1));
+      const actions = Object.entries(selected.data.manifest.tasks)
+        .map(([name, { mode, interactive, script }]) => ({
+          name,
+          mode,
+          interactive,
+          ...(script === undefined ? {} : { script }),
+        }))
+        .sort((left, right) => (left.name < right.name ? -1 : 1));
 
-        return complete(succeed(actions));
-      }
-
-      const setupTrace = { ...trace, projectId: selected.data.manifest.project.id };
-      const setupInput = { project: selected.data.project, offline: input.offline };
-
-      return complete(
-        await (
-          settingUp
-            ? createSetup({ trace: setupTrace, runner, signal })
-            : createPlanSetup({ trace: setupTrace })
-        ).execute(setupInput),
-      );
+      return complete(succeed(actions));
     }
 
     const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
@@ -498,8 +469,6 @@ async function dispatch({
       await runSkillInstall({
         home: Deno.env.get('HOME'),
         codexHome: Deno.env.get('CODEX_HOME'),
-        runner,
-        signal,
         output: trace.output,
       }),
     );
@@ -538,7 +507,7 @@ async function dispatch({
     );
   }
 
-  if (command === 'plan' && action === 'up') {
+  if (planningUp) {
     operationName = 'Stacks.Plan';
 
     const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
@@ -550,12 +519,21 @@ async function dispatch({
     projectId = derived.data.manifest.project.id;
     workspaceName = derived.data.workspaceName;
 
-    return complete(
-      await createPlan({ compose: createCompose({ runner, signal, trace }), trace }).execute({
-        context: derived.data,
-        services: operands,
-      }),
-    );
+    const planned = await createPlan({
+      compose: createCompose({ runner, signal, trace }),
+      trace,
+    }).execute({ context: derived.data, services: operands });
+
+    if (!planned.success) {
+      return complete(planned);
+    }
+
+    // What `ace up` would clone and copy before Compose reads the files.
+    const setup = await createPlanSetup({ trace }).execute({
+      project: derived.data.project,
+    });
+
+    return complete(setup.success ? succeed({ ...planned.data, setup: setup.data }) : setup);
   }
 
   return complete(fail('arguments_invalid'));

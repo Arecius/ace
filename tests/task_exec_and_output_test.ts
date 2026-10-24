@@ -155,7 +155,7 @@ Deno.test(
 
 // ── -w selection for tasks ────────────────────────────────────────────────
 
-Deno.test('run, task and exec take -w and name that workspace in the envelope', async () => {
+Deno.test('run and the task listing take -w and name that workspace in the envelope', async () => {
   const { project } = await createProject('restored-task', [tasks]);
 
   assertEquals(
@@ -183,12 +183,6 @@ Deno.test('run, task and exec take -w and name that workspace in the envelope', 
     runner: stack.runner,
   });
 
-  const alias = await runAce({
-    args: ['task', 'migrate', '-w', 'blue', '--json'],
-    cwd: project,
-    runner: stack.runner,
-  });
-
   const listing = await runAce({
     args: ['run', '-w', 'blue', '--json'],
     cwd: project,
@@ -197,17 +191,15 @@ Deno.test('run, task and exec take -w and name that workspace in the envelope', 
 
   assertEquals(envelope(base.stdout).workspace, 'default');
   assertEquals(envelope(blue.stdout).workspace, 'blue');
-  assertEquals(envelope(alias.stdout).workspace, 'blue');
   assertEquals(envelope(listing.stdout).workspace, 'blue');
 
   const names = stack.requests
     .filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] === 'run')
     .map((r) => r.argv[r.argv.indexOf('--project-name') + 1]);
 
-  assertEquals(names.length, 3);
+  assertEquals(names.length, 2);
   assertEquals(names[0].startsWith('ace-shop-default-'), true);
   assertEquals(names[1].startsWith('ace-shop-blue-'), true);
-  assertEquals(names[2], names[1]);
 });
 
 Deno.test('exec takes -w and runs in the stack of that workspace', async () => {

@@ -38,78 +38,64 @@ async function fixture(extra: string[] = []) {
   return createProject('restored-stack', extra);
 }
 
-// ── ace stack up, readiness ───────────────────────────────────────────────
+// ── ace up, readiness ─────────────────────────────────────────────────────
 
-Deno.test(
-  'stack up --json starts the named root and reports readiness in one envelope',
-  async () => {
-    const { project } = await fixture();
-    const stack = fakeStack();
+// The services `ace up --json` started, with their containers and readiness.
+async function startStack(project: string, runner: ProcessRunner, services: string[] = []) {
+  const { stdout } = await runAce({ args: ['up', ...services, '--json'], cwd: project, runner });
 
-    const { code, stdout } = await runAce({
-      args: ['stack', 'up', 'web', '--json'],
-      cwd: project,
-      runner: stack.runner,
-    });
+  return (envelope(stdout).result.data as { services: unknown }).services;
+}
 
-    assertEquals(code, 0, stdout);
-    assertEquals(stdout.trim().split('\n').length, 1);
-
-    const parsed = JSON.parse(stdout);
-
-    assertEquals(parsed.schemaVersion, 1);
-    assertEquals(typeof parsed.invocationId, 'string');
-    assertEquals(parsed.operation, 'Stacks.Up');
-    assertEquals(parsed.result.data, {
-      roots: ['web'],
-      runtime: ['web'],
-      builds: [],
-      services: [
-        { service: 'web', containerId: `cid-${composeProject}-web-1`, state: 'unverified' },
-      ],
-      readinessUnverified: true,
-    });
-
-    assertEquals(parsed.report.readinessUnverified, true);
-
-    const [up] = lifecycle(stack.requests);
-
-    assertEquals(composeTail(up.argv), ['up', '-d', 'web']);
-    assertEquals(up.timeoutMs, 120000);
-  },
-);
-
-Deno.test('a container with a healthcheck is ready, one without is unverified', async () => {
+Deno.test('up --json starts the named root and reports readiness in one envelope', async () => {
   const { project } = await fixture();
-  const stack = fakeStack({ health: { web: 'healthy' } });
+  const stack = fakeStack();
 
-  const { stdout } = await runAce({
-    args: ['stack', 'up', '--json'],
+  const { code, stdout } = await runAce({
+    args: ['up', 'web', '--json'],
     cwd: project,
     runner: stack.runner,
   });
 
-  const data = envelope(stdout).result.data as { services: unknown; readinessUnverified: boolean };
+  assertEquals(code, 0, stdout);
+  assertEquals(stdout.trim().split('\n').length, 1);
 
-  assertEquals(data.services, [
+  const parsed = JSON.parse(stdout);
+
+  assertEquals(parsed.schemaVersion, 1);
+  assertEquals(typeof parsed.invocationId, 'string');
+  assertEquals(parsed.operation, 'CLI.Up');
+  assertEquals(parsed.result.success, true);
+  assertEquals(parsed.report.readinessUnverified, true);
+
+  const [up] = lifecycle(stack.requests);
+
+  assertEquals(composeTail(up.argv), ['up', '-d', 'web']);
+  assertEquals(up.timeoutMs, 120000);
+
+  assertEquals(parsed.result.data.services, [
+    { service: 'web', containerId: `cid-${composeProject}-web-1`, state: 'unverified' },
+  ]);
+});
+
+Deno.test('a container with a healthcheck is ready, one without is unverified', async () => {
+  const { project } = await fixture();
+  const started = await startStack(project, fakeStack({ health: { web: 'healthy' } }).runner);
+
+  assertEquals(started, [
     { service: 'web', containerId: `cid-${composeProject}-web-1`, state: 'ready' },
     { service: 'store', containerId: `cid-${composeProject}-store-1`, state: 'unverified' },
   ]);
 
-  assertEquals(data.readinessUnverified, true);
-
   const allHealthy = fakeStack({ health: { web: 'healthy', store: 'healthy' } });
 
   const second = await runAce({
-    args: ['stack', 'up', '--json'],
+    args: ['up', '--json'],
     cwd: project,
     runner: allHealthy.runner,
   });
 
-  assertEquals(
-    (envelope(second.stdout).result.data as { readinessUnverified: boolean }).readinessUnverified,
-    false,
-  );
+  assertEquals(JSON.parse(second.stdout).report.readinessUnverified, false);
 });
 
 Deno.test('an unhealthy container fails up with readiness_unhealthy', async () => {
@@ -117,7 +103,7 @@ Deno.test('an unhealthy container fails up with readiness_unhealthy', async () =
   const stack = fakeStack({ health: { web: 'unhealthy' } });
 
   const { code, stdout } = await runAce({
-    args: ['stack', 'up', '--json'],
+    args: ['up', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -130,16 +116,9 @@ Deno.test(
   'a service others wait on with service_completed_successfully is a one-shot',
   async () => {
     const { project } = await fixture();
-    const stack = fakeStack({ oneShots: { store: 0 } });
+    const started = await startStack(project, fakeStack({ oneShots: { store: 0 } }).runner);
 
-    const { code, stdout } = await runAce({
-      args: ['stack', 'up', '--json'],
-      cwd: project,
-      runner: stack.runner,
-    });
-
-    assertEquals(code, 0, stdout);
-    assertEquals((envelope(stdout).result.data as { services: unknown }).services, [
+    assertEquals(started, [
       // The one-shot is a dependency, so it comes first.
       { service: 'store', containerId: `cid-${composeProject}-store-1`, state: 'exited' },
       { service: 'web', containerId: `cid-${composeProject}-web-1`, state: 'unverified' },
@@ -148,7 +127,7 @@ Deno.test(
     const failing = fakeStack({ oneShots: { store: 3 } });
 
     const run = await runAce({
-      args: ['stack', 'up', '--json'],
+      args: ['up', '--json'],
       cwd: project,
       runner: failing.runner,
     });
@@ -235,7 +214,7 @@ Deno.test('a container whose healthcheck fails is reported unhealthy', async () 
   });
 
   const { stdout } = await runAce({
-    args: ['stack', 'status', '--json'],
+    args: ['status', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -251,13 +230,13 @@ Deno.test('logs passes a custom --tail and follows with a deadline no wait can r
   const stack = fakeStack();
 
   await runAce({
-    args: ['stack', 'logs', 'web', '--tail', '5'],
+    args: ['logs', 'web', '--tail', '5'],
     cwd: project,
     runner: stack.runner,
   });
 
   await runAce({
-    args: ['stack', 'logs', '--follow', '--json'],
+    args: ['logs', '--follow', '--json'],
     cwd: project,
     runner: stack.runner,
   });
@@ -277,7 +256,7 @@ Deno.test("following logs ends on the caller's AbortSignal with operation_cancel
   const runner = answering(stack.runner, 'logs', untilAborted);
 
   const pending = runAce({
-    args: ['stack', 'logs', '--follow', '--tail', '20', '--json'],
+    args: ['logs', '--follow', '--tail', '20', '--json'],
     cwd: project,
     runner,
     signal: controller.signal,

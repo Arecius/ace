@@ -51,9 +51,9 @@ Deno.test('[launcher] source grants no all-permissions and no ps or hostname', a
   const source = await Deno.readTextFile(LAUNCHER);
 
   assert(!source.includes('--allow-all') && !/\s-A\s/.test(source));
-  // Exact run grant: the browser openers only by absolute path, never a PATH name or a shell.
+  // Exact run grant: git and docker, the browser openers only by absolute path; no deno, no ln.
   assertEquals(source.match(/--allow-run=[^\s\\]+/g), [
-    '--allow-run=deno,git,docker,/bin/ln,/usr/bin/open,/usr/bin/xdg-open',
+    '--allow-run=git,docker,/usr/bin/open,/usr/bin/xdg-open',
   ]);
 
   assertEquals(source.includes('--allow-sys'), false);
@@ -63,6 +63,13 @@ Deno.test('[launcher] source grants no all-permissions and no ps or hostname', a
   assertEquals(/ACE_STATE_DIR|ACE_WRITE_ROOTS|ACE_READ_ROOTS/.test(source), false);
   assertEquals(source.match(/--allow-(read|write)\b[^=]/g)?.length, 2);
   assertStringIncludes(source, '--no-prompt');
+
+  // The installed binary is compiled with the same run grant (the `compile` task in deno.json).
+  const { compile } = JSON.parse(await Deno.readTextFile(join(PROJECT, 'deno.json'))).tasks;
+
+  assertEquals(compile.match(/--allow-run=[^\s\\]+/g), [
+    '--allow-run=git,docker,/usr/bin/open,/usr/bin/xdg-open',
+  ]);
 });
 
 Deno.test('[launcher] help works by direct path from outside the checkout', async () => {

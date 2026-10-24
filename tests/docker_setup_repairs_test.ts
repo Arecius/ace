@@ -114,28 +114,40 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
     await Deno.writeTextFile(join(project, 'first.example'), 'FIRST=example\n');
     await Deno.writeTextFile(join(project, 'second.example'), 'SECOND=example\n');
 
-    const harness = createHarness({ project, respond: () => outcome() });
+    const loaded = await loadProject(join(project, 'ace.yaml'));
+    assert(loaded.success);
+
+    const requests: ProcessRequest[] = [];
+    const report: Record<string, unknown> = {};
     const controller = new AbortController();
 
-    const exit = await runCli({
-      ...harness.options,
-      args: ['setup', '--json'],
-      signal: controller.signal,
-      stderr: (output: string) => {
-        if (JSON.parse(output).event === 'planned') {
-          controller.abort();
-        }
+    const result = await createSetup({
+      trace: {
+        invocationId: crypto.randomUUID(),
+        projectId: 'docker-setup-repairs',
+        workspaceId: null,
+        report,
+        emit: (entry) => {
+          if (entry.event === 'planned') {
+            controller.abort();
+          }
+        },
       },
-    });
+      runner: {
+        run: async (request) => {
+          requests.push(request);
 
-    const envelope = JSON.parse(harness.stdout.pop()!);
+          return succeed(outcome());
+        },
+      },
+      signal: controller.signal,
+    }).execute({ project: loaded.data });
 
-    assertEquals(exit, 130);
-    assertEquals(envelope.result, { success: false, errors: ['operation_cancelled'] });
-    assertEquals(envelope.report.setup, { cloned: [], environmentFiles: [] });
+    assertEquals(result, { success: false, errors: ['operation_cancelled'] });
+    assertEquals(report.setup, { cloned: [], environmentFiles: [] });
     assertEquals(await pathMissing(join(project, 'first.env')), true);
     assertEquals(await pathMissing(join(project, 'second.env')), true);
-    assertEquals(harness.requests, []);
+    assertEquals(requests, []);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -170,7 +182,7 @@ function runSetup({
       run: async () => fail('process_unavailable'),
     },
     signal,
-  }).execute({ project: loaded, offline: true });
+  }).execute({ project: loaded });
 
   return { result, report };
 }

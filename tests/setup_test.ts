@@ -1,11 +1,11 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { runCli } from '@/cli/run.ts';
 import {
   createProcessRunner,
   type ProcessRequest,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
+import { planSetup, setup } from './helpers/setup.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 async function git(cwd: string, args: string[]): Promise<void> {
@@ -17,7 +17,7 @@ async function git(cwd: string, args: string[]): Promise<void> {
 }
 
 Deno.test(
-  'explicit setup clones only declared missing remotes and creates declared environment files',
+  'setup clones only declared missing remotes and creates declared environment files',
   async () => {
     await Deno.mkdir(testRoot, { recursive: true });
 
@@ -25,8 +25,6 @@ Deno.test(
     const remoteSource = join(root, 'remote-source');
     const remote = join(root, 'backend.git');
     const project = join(root, 'project');
-    const outputs: string[] = [];
-    const events: string[] = [];
     const requests: ProcessRequest[] = [];
     const process = createProcessRunner();
 
@@ -69,44 +67,25 @@ Deno.test(
         ].join('\n'),
       );
 
-      const options = {
-        cwd: project,
-        environment: {},
-        runner,
-        stdout: (output: string) => {
-          outputs.push(output);
-        },
-        stderr: (output: string) => {
-          events.push(output);
-        },
-      };
-
-      assertEquals(
-        await runCli({
-          ...options,
-          args: ['plan', 'setup', '--json'],
-        }),
-        0,
-      );
-
-      const planned = JSON.parse(outputs.pop()!);
-      assertEquals(planned.operation, 'Projects.Setup.Plan');
-      assertEquals(planned.result.data.repositories, ['backend']);
+      const planned = await planSetup(project);
+      assert(planned.result.success);
+      assertEquals(planned.events.at(-1)?.operation, 'Projects.Setup.Plan');
+      assertEquals((planned.result.data as { repositories: string[] }).repositories, ['backend']);
       assertEquals(requests, []);
 
-      assertEquals(
-        await runCli({
-          ...options,
-          args: ['setup', '--json'],
-        }),
-        0,
-      );
+      const done = await setup(project, runner);
+      assert(done.result.success, JSON.stringify(done.result));
 
-      const setup = JSON.parse(outputs.pop()!);
-      assertEquals(setup.operation, 'Projects.Setup');
-      assertEquals(setup.result.data.plan.repositories, ['backend']);
-      assertEquals(setup.result.data.cloned, ['backend']);
-      assertEquals(setup.result.data.environmentFiles, [join(project, 'backend', '.env')]);
+      const data = done.result.data as {
+        plan: { repositories: string[] };
+        cloned: string[];
+        environmentFiles: string[];
+      };
+
+      assertEquals(done.events.at(-1)?.operation, 'Projects.Setup');
+      assertEquals(data.plan.repositories, ['backend']);
+      assertEquals(data.cloned, ['backend']);
+      assertEquals(data.environmentFiles, [join(project, 'backend', '.env')]);
       assertEquals(await Deno.readTextFile(join(project, 'backend', '.env')), 'VALUE=fixture\n');
 
       const cloneRequests = requests.filter(
@@ -120,23 +99,20 @@ Deno.test(
 
       assert(requests.every((request) => request.executable === 'git'));
       assertEquals(
-        events.some((entry) => JSON.parse(entry).event === 'planned'),
+        done.events.some((entry) => entry.event === 'planned'),
         true,
       );
 
       await Deno.writeTextFile(join(project, 'backend', '.env'), 'VALUE=user\n');
 
-      assertEquals(
-        await runCli({
-          ...options,
-          args: ['setup', '--json'],
-        }),
-        0,
-      );
+      const repeated = await setup(project, runner);
+      assert(repeated.result.success);
+      assertEquals(repeated.result.data, {
+        plan: { repositories: [], environmentFiles: [] },
+        cloned: [],
+        environmentFiles: [],
+      });
 
-      const repeated = JSON.parse(outputs.pop()!);
-      assertEquals(repeated.result.data.cloned, []);
-      assertEquals(repeated.result.data.environmentFiles, []);
       assertEquals(await Deno.readTextFile(join(project, 'backend', '.env')), 'VALUE=user\n');
     } finally {
       await Deno.remove(root, { recursive: true });

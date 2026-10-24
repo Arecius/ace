@@ -23,20 +23,20 @@ On top of Compose, Ace adds:
   works out the workspace, so you do not pass `-f` or `-p`.
 - **Removal that refuses to delete your work.** `ace workspace remove` stops when the workspace has
   uncommitted or unpublished changes, or data volumes, unless you say otherwise.
-- **For scripts and agents.** Commands take `--json`, and `ace skill install` links an Ace skill
-  into Claude Code and Codex.
+- **For scripts and agents.** Commands take `--json`, and `ace skill install` installs an Ace
+  skill for Claude Code and Codex.
 
-The cost is a second file, `ace.yaml`, and Deno on your machine. Ace reads your Compose files; it
-never writes or rewrites them.
+The cost is a second file, `ace.yaml`, and one executable on your machine. Ace reads your Compose
+files; it never writes or rewrites them, and it keeps no state of its own between runs.
 
 ## What you need
 
-| You need                                                                     | Why                                                                   |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| **Deno 2.4.5**                                                               | Ace is a Deno program. Install it from <https://deno.com>.            |
-| **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**     |
-| **Git**                                                                      | Only for projects that declare `repositories` (clones and worktrees). |
-| macOS or Linux                                                               | Native Windows is not supported.                                      |
+| You need                                                                     | Why                                                                                                         |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Deno 2.4.5**, to install                                                   | The installer compiles Ace with it. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
+| **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                           |
+| **Git**                                                                      | Only for projects that declare `repositories` (clones and worktrees).                                       |
+| macOS or Linux                                                               | Native Windows is not supported.                                                                            |
 
 **Docker is required.** Ace has no mode without it. Everything that starts, stops, inspects or runs
 something in a stack needs Docker. These commands work with `docker` missing from `PATH` (checked by
@@ -44,13 +44,12 @@ running them that way):
 
 - `ace --help`
 - `ace run` (without a task name: lists the tasks)
-- `ace setup` and `ace plan setup`
 - `ace workspace create`, `ace workspace path`
 - `ace workspace list` (it shows the stack of each workspace as `unknown`)
 - `ace doctor` (it reports that Docker is missing)
 - `ace skill install`
 
-Every other command fails with `process_unavailable`. Deno itself first prints
+Every other command fails with `process_unavailable`. The Deno runtime inside Ace first prints
 `Failed to resolve 'docker' for allow-run: cannot find binary path` on standard error; that line
 comes before Ace's own message and is not an Ace error.
 
@@ -58,18 +57,22 @@ comes before Ace's own message and is not an Ace error.
 
 ```sh
 git clone <this repository> ace
-ace/scripts/install.sh        # links ace into ~/.local/bin (pass --prefix <dir> to choose another)
+ace/scripts/install.sh        # builds ace and puts it in ~/.local/bin (pass --prefix <dir> to choose another)
 export PATH="$HOME/.local/bin:$PATH"   # only if that folder is not on your PATH yet; add it to your shell profile too
 ace --help
 ```
 
-The folder the link goes into (`~/.local/bin`, or your `--prefix`) must be on your `PATH`. The
-installer warns when it is not and prints the line to add.
+`scripts/install.sh` compiles the checkout with `deno compile` into one executable, `ace`, and
+copies it into `~/.local/bin` (or your `--prefix`). That executable holds the Deno runtime, Ace and
+the Ace skill; nothing else is installed, and it runs without Deno. It is large (about 150 MB). To
+update, `git pull` and run the installer again. The installer replaces an earlier `ace` it
+installed (a compiled `ace`, or the link to a checkout's `bin/ace` that older versions made); it
+refuses anything else at that path. The folder must be on your `PATH`; the installer warns when it
+is not and prints the line to add.
 
-`scripts/install.sh` only creates a symlink to `bin/ace`. If you prefer, put the `bin/` folder on
-your `PATH` yourself. The launcher finds Deno on `PATH` and reads and writes files like any other
-command-line tool; the only programs it may start are `deno`, `git`, `docker`, `ln` and the browser
-openers (`/usr/bin/open`, `/usr/bin/xdg-open`).
+Ace reads and writes files like any other command-line tool; the only programs it may start are
+`git`, `docker` and the browser openers (`/usr/bin/open`, `/usr/bin/xdg-open`). These grants are
+compiled in.
 
 To give your coding agents the Ace skill:
 
@@ -77,17 +80,17 @@ To give your coding agents the Ace skill:
 ace skill install
 ```
 
-This creates two symbolic links in your home folder, `~/.claude/skills/ace` (Claude Code) and
-`$CODEX_HOME/skills/ace`, or `~/.codex/skills/ace` when `CODEX_HOME` is not set (Codex). Both point
-to `skills/ace` in your Ace checkout, so `git pull` updates the skill. Running it again changes
-nothing. If something else already sits at one of those paths, Ace leaves it alone, names it
-(`skill_install_conflict:<agent>:<path>`) and still installs the other link; remove the conflict
-yourself and run it again. To remove the skill, delete the two links.
+This writes the skill built into Ace to `~/.claude/skills/ace` (Claude Code) and
+`$CODEX_HOME/skills/ace`, or `~/.codex/skills/ace` when `CODEX_HOME` is not set (Codex). Running it
+again changes nothing; after you update Ace, run it again to refresh the copies (it reports them as
+`updated`). It replaces a copy it wrote before, or a link to an Ace skill made by older versions,
+and nothing else: if something else sits at one of those paths, Ace leaves it alone, names it
+(`skill_install_conflict:<agent>:<path>`) and still installs the other one; remove the conflict
+yourself and run it again. To remove the skill, delete the two `ace` folders.
 
 Every command prints its result on standard output. Progress events and the output of the programs
 Ace starts go to standard error (that includes Docker Compose's `Container … Creating` progress
-lines); add `--quiet` to any command to silence the events. Deno may also print a "new release"
-notice on standard error; ignore it.
+lines); add `--quiet` to any command to silence the events.
 
 ## What `ace.yaml` is
 
@@ -199,13 +202,17 @@ $ ace up
   "created": false,
   "workspaceName": "default",
   "projectId": "hello",
-  "stackResult": {
-    "success": true
-  }
+  "services": [
+    {
+      "service": "web",
+      "containerId": "3f1c…",
+      "state": "unverified"
+    }
+  ]
 }
 $ ace open --print
 http://127.0.0.1:8080/
-$ ace stack down
+$ ace down
 {
   "preservedVolumes": [],
   "missingVolumes": []
@@ -334,9 +341,18 @@ seeding
   "created": false,
   "workspaceName": "default",
   "projectId": "shop",
-  "stackResult": {
-    "success": true
-  }
+  "services": [
+    {
+      "service": "web",
+      "containerId": "8a2d…",
+      "state": "unverified"
+    },
+    {
+      "service": "tools",
+      "containerId": "c47e…",
+      "state": "unverified"
+    }
+  ]
 }
 $ ace open --print
 http://127.0.0.1:8080/
@@ -405,7 +421,7 @@ rejected (`manifest_invalid`).
 | `compose.profiles`                    |              | `[]`                         | Compose profiles to enable.                                                                                                                                                                                                                                    |
 | `compose.definitionRepository`        |              | none                         | The repository (a key of `repositories`) that holds `ace.yaml` and the Compose files, when they live in a repository of their own.                                                                                                                             |
 | `repositories.<key>.path`             | **required** |                              | Folder of the repository, relative to the project directory. `.` means the project folder itself. Keys follow the same pattern as `project.id`.                                                                                                                |
-| `repositories.<key>.remote`           |              | none                         | Where `ace up` and `ace setup` clone it from when the folder is missing.                                                                                                                                                                                       |
+| `repositories.<key>.remote`           |              | none                         | Where `ace up` clones it from when the folder is missing.                                                                                                                                                                                                      |
 | `repositories.<key>.baseRef`          |              | none                         | The branch a new workspace branch starts from. Without it Ace uses the remote's default branch, and fails (`base_ref_unresolved`) when there is none.                                                                                                          |
 | `repositories.<key>.requires`         |              | `[]`                         | Other repositories this one needs.                                                                                                                                                                                                                             |
 | `repositories.<key>.environmentFiles` |              | `[]`                         | Files Ace copies when missing: `source`, `destination` (both relative to the repository) and `workspaceSource`: `example` (default, the source is read in the new workspace) or `primary` (read from the main checkout). Existing files are never overwritten. |
@@ -471,37 +487,41 @@ Run these from any folder inside the project.
 
 ```sh
 ace up                    # start the default services (and run the startup tasks)
-ace stack status          # the state of each service
-ace stack logs web        # last 200 lines (--tail 50, --follow)
+ace status                # the state of each service
+ace logs web              # last 200 lines (--tail 50, --follow)
 ace open                  # open the default endpoint in a browser (--print: only print the URL)
-ace run test              # run a task            (ace task test does the same)
+ace run test              # run a task            (ace run alone lists them)
 ace run test -- --fast    # words after -- go to tasks that accept them
 ace exec web -- ls /app   # a command in a running service
 ace restart web           # restart containers
 ace start                 # start in the foreground, attached, until you press Ctrl-C
-ace stack stop            # stop containers, keep them
-ace stack down            # remove containers and networks, keep data volumes
+ace stop                  # stop containers, keep them
+ace down                  # remove containers and networks, keep data volumes
 ```
 
 `ace up` clones missing repositories that have a `remote`, copies missing environment files, starts
 `defaults.services` (or the services you name: `ace up web`), waits until they are ready and runs
 `startup.tasks`. It always starts `defaults.services`; Ace does not remember what you started last.
+It prints each service it started with its container id (shortened in the examples above) and its
+state: `ready` (its healthcheck passed), `unverified` (it has no healthcheck) or `exited` (a
+one-shot service that finished).
 
-Before it does any of that, `ace up` (and `ace stack up`) looks at the workspace's containers. When
+Before it does any of that, `ace up` looks at the workspace's containers. When
 every service it would start already has a running container, it starts nothing, sets nothing up and
 runs no startup task; it fails with `stack_already_running` (exit 3):
 
 ```console
 $ ace up
-stack_already_running: Workspace default is already running (services: web, tools), so nothing was started and no setup or startup task ran. Use ace stack status to see it, ace restart to restart it or ace open to open it.
+stack_already_running: Workspace default is already running (services: web, tools), so nothing was started and no setup or startup task ran. Use ace status to see it, ace restart to restart it or ace open to open it.
 ```
 
 When only some of those services are running, or their containers exist but are stopped (after
-`ace stack stop` or an interrupted run), `ace up` starts what is missing. The services listed are
+`ace stop` or an interrupted run), `ace up` starts what is missing. The services listed are
 the ones the command would start, with the services they depend on.
 
-`ace plan up`, `ace plan task <task>` and `ace plan setup` show what a command would do without
-doing it.
+`ace plan up` shows what `ace up` would do without doing it: the repositories it would clone, the
+environment files it would copy (under `setup`), the services it would start and their ports.
+`ace plan task <task>` shows what a task would run.
 
 ### Working on another branch: named workspaces
 
@@ -558,8 +578,8 @@ Everything Ace writes:
   edit it.
 - **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository.
 - **Copied files**: environment files declared under `repositories`, and in a named workspace
-  `ace.yaml` and the Compose files where no worktree provides them. `ace up` and `ace setup` also
-  create a missing environment file in the main checkout; it appears as an untracked file in
+  `ace.yaml` and the Compose files where no worktree provides them. `ace up` also
+  creates a missing environment file in the main checkout; it appears as an untracked file in
   `git status`, so add it to your `.gitignore`.
 - **Docker objects**, one Compose project per workspace, named
   `ace-<project>-<workspace>-<8 hex digits>`. The digits come from the workspace folder's path. Ace
@@ -570,8 +590,8 @@ in the project root** except what is listed above, and no state or log files any
 
 What follows from that:
 
-- Ports are kept while a workspace's containers exist, also after `ace stack stop`. After
-  `ace stack down` they are chosen again, and may differ.
+- Ports are kept while a workspace's containers exist, also after `ace stop`. After
+  `ace down` they are chosen again, and may differ.
 - Moving or renaming a project folder changes its Compose project names (the hash comes from the
   path). The stack started from the old path keeps running under the old name and is not listed by
   `ace doctor`; remove it with `docker compose --project-name <old name> down` (`docker ps` shows
@@ -618,7 +638,7 @@ What follows from that:
   Docker keeps no folder or project id on a volume, only the Compose project name, so Ace can only
   go by the name: a project `shop-admin` can have volumes named like those of `shop`. Ace skips any
   name that still has containers and any workspace of this project that exists (its data volumes
-  after `ace stack down` are never listed), but check the names before you run the command.
+  after `ace down` are never listed), but check the names before you run the command.
   `deleteDataCommand` **deletes the data**.
 
 ## Removing
@@ -655,7 +675,7 @@ again after an interruption finishes the job.
 
 ### Ace from a project
 
-1. `ace stack down` in the default workspace and in every named workspace (`-w <name>`).
+1. `ace down` in the default workspace and in every named workspace (`-w <name>`).
 2. `ace workspace remove <name> --yes` for each named workspace (add `--delete-data` to delete its
    volumes, `--discard-source` to drop unsaved work). `ace workspace list` shows them.
 3. Delete the data volumes of the default workspace if you want them gone (`docker volume ls`,
@@ -663,8 +683,8 @@ again after an interruption finishes the job.
 4. Delete the leftover `ace/*` branches and the empty `../<project id>-workspaces` folder.
 5. Delete `ace.yaml`, and the `.env` files Ace copied if you do not want them.
 
-To remove Ace itself, delete the `ace` link that `scripts/install.sh` made, the two skill links and
-the checkout.
+To remove Ace itself, delete the `ace` executable that `scripts/install.sh` installed, the two
+`ace` skill folders and the checkout. Ace keeps nothing else on your machine.
 
 ## When something fails
 
@@ -690,30 +710,26 @@ the checkout.
 
 ## Commands
 
-| Command                                                                          | What it does                                                                     |
-| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `ace setup [--offline] [--json]`                                                 | Clone missing repositories that have a `remote`, copy missing environment files. |
-| `ace workspace create <name> [--branch repo:branch] [--json]`                    | Create a named workspace without starting it.                                    |
-| `ace workspace list [--json]`                                                    | List `default` and the named workspaces and the state of their stacks.           |
-| `ace workspace path <name>`                                                      | Print a workspace's folder.                                                      |
-| `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`         | Remove a named workspace.                                                        |
-| `ace doctor [--json]`                                                            | Report tools, workspaces, orphan stacks and bad markers.                         |
-| `ace plan setup [--offline] [--json]`                                            | Show what `ace setup` would do.                                                  |
-| `ace plan up [service ...] [--json]`                                             | Show what `ace up` would start, with the ports.                                  |
-| `ace plan task <task> [--json]`                                                  | Show what a task would run.                                                      |
-| `ace run [action] [-w <workspace>] [--json] [-- args...]`                        | List the tasks, or run one.                                                      |
-| `ace task <task> [-w <workspace>] [--json] [-- args...]`                         | Run a task.                                                                      |
-| `ace exec <service> [-w <workspace>] [--json] -- command [args...]`              | Run a command in a running service.                                              |
-| `ace stack up [service ...] [-w <workspace>] [--json]`                           | Start the stack (same as the stack part of `ace up`).                            |
-| `ace stack stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                 |
-| `ace stack down [-w <workspace>] [--json]`                                       | Remove containers and networks, keep data volumes.                               |
-| `ace stack status [-w <workspace>] [--json]`                                     | Show the state of each service.                                                  |
-| `ace stack logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]` | Show logs.                                                                       |
-| `ace open [endpoint] [--print] [-w <workspace>] [--json]`                        | Open an endpoint, or print its URL.                                              |
-| `ace restart [service ...] [-w <workspace>] [--json]`                            | Restart containers.                                                              |
-| `ace start [service ...] [-w <workspace>]`                                       | Start in the foreground.                                                         |
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`          | Create the workspace if needed, set up, start, run startup tasks.                |
-| `ace skill install [--json]`                                                     | Link the Ace skill into Claude Code and Codex.                                   |
+| Command                                                                    | What it does                                                                              |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. |
+| `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
+| `ace down [-w <workspace>] [--json]`                                       | Remove containers and networks, keep data volumes.                                        |
+| `ace status [-w <workspace>] [--json]`                                     | Show the state of each service.                                                           |
+| `ace logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]` | Show logs.                                                                                |
+| `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |
+| `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground.                                                                  |
+| `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open an endpoint, or print its URL.                                                       |
+| `ace run [task] [-w <workspace>] [--json] [-- args...]`                    | List the tasks, or run one.                                                               |
+| `ace exec <service> [-w <workspace>] [--json] -- command [args...]`        | Run a command in a running service.                                                       |
+| `ace workspace create <name> [--branch repo:branch] [--json]`              | Create a named workspace without starting it.                                             |
+| `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks.                    |
+| `ace workspace path <name>`                                                | Print a workspace's folder.                                                               |
+| `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace.                                                                 |
+| `ace plan up [service ...] [--json]`                                       | Show what `ace up` would clone, copy and start, with the ports.                           |
+| `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
+| `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers.                                  |
+| `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 
 `--quiet` works on every command. `--json` prints one envelope (`schemaVersion`, `invocationId`,
 `operation`, `projectId`, `workspace`, `result`, `report`) instead of readable output.
@@ -724,6 +740,8 @@ the checkout.
 export PATH=/path/to/deno-2.4.5:$PATH
 deno task test          # the whole suite; it needs no Docker
 deno task check         # type-check src and tests
+deno task compile       # build the single executable into dist/ace (what install.sh installs)
+bin/ace --help          # run straight from the checkout, without compiling
 npm install && npm run lint && npm run format:check
 ```
 
@@ -731,7 +749,7 @@ The tests write only under `ace-tests` in the system temp folder (`$TMPDIR` or `
 fake Docker plus real Git. They run the same on Linux and macOS.
 
 ```
-bin/ace                    launcher (shell script)
+bin/ace                    launcher for running from the checkout (shell script)
 scripts/                   install.sh, install-smoke.sh, test.sh
 skills/ace/SKILL.md        the skill `ace skill install` links
 src/cli.ts                 entry point

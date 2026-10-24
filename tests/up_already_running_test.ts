@@ -67,7 +67,7 @@ Deno.test(
     assertEquals(
       stdout,
       'stack_already_running: Workspace default is already running (services: web, store), so ' +
-        'nothing was started and no setup or startup task ran. Use ace stack status to see it, ' +
+        'nothing was started and no setup or startup task ran. Use ace status to see it, ' +
         'ace restart to restart it or ace open to open it.\n',
     );
   },
@@ -104,7 +104,7 @@ Deno.test('ace up of a running stack runs neither setup nor startup tasks', asyn
   assertEquals(await Deno.stat(join(project, '.env')).catch(() => null), null);
 });
 
-Deno.test('ace stack up of a running stack is refused the same way', async () => {
+Deno.test('the removed ace stack up is invalid input and starts nothing', async () => {
   const { project, stack } = await runningStack('running');
 
   const { code, stdout } = await runAce({
@@ -113,8 +113,8 @@ Deno.test('ace stack up of a running stack is refused the same way', async () =>
     runner: stack.runner,
   });
 
-  assertEquals(code, 3);
-  assertEquals(refusal(stdout).errors, [alreadyRunning]);
+  assertEquals(code, 2);
+  assertEquals(refusal(stdout).errors, ['arguments_invalid']);
   assertEquals(verbs(stack, 'up').length, 1);
 });
 

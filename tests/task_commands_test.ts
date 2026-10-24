@@ -102,22 +102,17 @@ Deno.test(
   },
 );
 
-Deno.test('ace task and ace run <task> issue the same compose calls', async () => {
+Deno.test('ace run <task> starts the stack, then runs the dependency and the task', async () => {
   const { project } = await fixture();
-  const first = fakeStack();
-  const second = fakeStack();
+  const stack = fakeStack();
 
-  await runAce({ args: ['task', 'seed'], cwd: project, runner: first.runner });
-  await runAce({ args: ['run', 'seed'], cwd: project, runner: second.runner });
-
-  const normalise = (requests: ProcessRequest[]) =>
-    lifecycle(requests).map((r) =>
-      r.argv.filter((entry) => !entry.startsWith('dev.ace.operation=')),
-    );
-
-  assertEquals(normalise(first.requests), normalise(second.requests));
   assertEquals(
-    normalise(first.requests).map((argv) => composeTail(argv).slice(0, 3)),
+    (await runAce({ args: ['run', 'seed'], cwd: project, runner: stack.runner })).code,
+    0,
+  );
+
+  assertEquals(
+    lifecycle(stack.requests).map((r) => composeTail(r.argv).slice(0, 3)),
     [
       ['up', '-d', '--wait'],
       ['run', '--rm', '--no-deps'],
@@ -126,12 +121,27 @@ Deno.test('ace task and ace run <task> issue the same compose calls', async () =
   );
 });
 
+Deno.test('ace task is no longer a command: it is invalid input and runs nothing', async () => {
+  const { project } = await fixture();
+  const stack = fakeStack();
+
+  const { code, stdout } = await runAce({
+    args: ['task', 'seed', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 2);
+  assertEquals(envelope(stdout).result.errors, ['arguments_invalid']);
+  assertEquals(stack.requests, []);
+});
+
 Deno.test('a dependency runs once, first, and its failure halts the dependent', async () => {
   const { project } = await fixture();
   const stack = fakeStack({ runOutcome: { exitCode: 7 } });
 
   const { code, stdout } = await runAce({
-    args: ['task', 'seed', '--json'],
+    args: ['run', 'seed', '--json'],
     cwd: project,
     runner: stack.runner,
   });

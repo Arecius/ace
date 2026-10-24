@@ -474,7 +474,7 @@ Deno.test('the registry-era commands and --allow-destructive are gone', async ()
 });
 
 Deno.test(
-  'plan up shows the roots, closure and resolved ports of the derived workspace',
+  'plan up shows the roots, closure, resolved ports and setup of the derived workspace',
   async () => {
     const { project } = await createProject('wsplan');
     const stack = fakeStack();
@@ -493,6 +493,7 @@ Deno.test(
       builds: [],
       repositories: [],
       ports: [{ key: 'web', port: 38080 }],
+      setup: { repositories: [], environmentFiles: [] },
     });
 
     assertEquals(lifecycle(stack.requests), []);

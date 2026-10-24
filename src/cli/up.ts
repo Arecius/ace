@@ -4,7 +4,11 @@ import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
-import { createUp as createStackUp, createUpCheck } from '@/stacks/operations/up.ts';
+import {
+  createUp as createStackUp,
+  createUpCheck,
+  type ServiceReadiness,
+} from '@/stacks/operations/up.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
@@ -14,7 +18,9 @@ type UpResult = {
   created: boolean;
   workspaceName: string;
   projectId: string;
-  stackResult: { success: boolean };
+  // Each started service with its container and readiness: ready, unverified (no healthcheck) or
+  // exited (a one-shot that finished).
+  services: ServiceReadiness[];
 };
 
 type UpDependencies = {
@@ -114,7 +120,6 @@ export async function runUp({
   // Clone what is missing and copy the env files that do not exist yet, before Compose reads them.
   const setup = await createSetup({ trace, runner, signal }).execute({
     project: context.project,
-    offline: false,
   });
 
   if (!setup.success) {
@@ -138,6 +143,6 @@ export async function runUp({
     created,
     workspaceName: context.workspaceName,
     projectId: context.manifest.project.id,
-    stackResult: { success: true },
+    services: started.data.services,
   });
 }

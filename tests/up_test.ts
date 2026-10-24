@@ -14,6 +14,7 @@ import {
 } from './helpers/derived-project.ts';
 
 const defaultProject = await fixtureProjectName('up');
+const featureProject = await fixtureProjectName('up', 'feature');
 
 function lifecycle(requests: ProcessRequest[]) {
   return requests.filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] !== 'config');
@@ -43,7 +44,10 @@ Deno.test(
       created: false,
       workspaceName: 'default',
       projectId: 'shop',
-      stackResult: { success: true },
+      services: [
+        { service: 'web', containerId: `cid-${defaultProject}-web-1`, state: 'unverified' },
+        { service: 'store', containerId: `cid-${defaultProject}-store-1`, state: 'unverified' },
+      ],
     });
 
     const [up] = lifecycle(stack.requests);
@@ -179,7 +183,10 @@ Deno.test('ace up -w feature creates the workspace folder and marker, then start
     created: true,
     workspaceName: 'feature',
     projectId: 'shop',
-    stackResult: { success: true },
+    services: [
+      { service: 'web', containerId: `cid-${featureProject}-web-1`, state: 'unverified' },
+      { service: 'store', containerId: `cid-${featureProject}-store-1`, state: 'unverified' },
+    ],
   });
 
   assertEquals(JSON.parse(await Deno.readTextFile(join(workspace, '.ace', 'workspace.json'))), {
@@ -204,7 +211,7 @@ Deno.test('ace up -w feature creates the workspace folder and marker, then start
     '--project-directory',
     workspace,
     '--project-name',
-    await fixtureProjectName('up', 'feature'),
+    featureProject,
   ]);
 
   assertEquals(up.cwd, workspace);
@@ -499,7 +506,7 @@ Deno.test(
   },
 );
 
-Deno.test('a failing stack up never reaches the startup tasks', async () => {
+Deno.test('a failing compose up never reaches the startup tasks', async () => {
   const { project } = await createProject('taskup', startupTasks);
   const stack = fakeStack({ failCompose: { verb: 'up', exitCode: 1, stderr: 'boom' } });
   const { code } = await runAce({ args: ['up', '--json'], cwd: project, runner: stack.runner });
@@ -596,32 +603,32 @@ Deno.test('a second ace up clones nothing and leaves an existing env file alone'
   assertEquals(await Deno.readTextFile(join(project, 'app', '.env')), 'KEY=mine\n');
 });
 
-Deno.test('ace plan setup and ace setup run from the directory without a registry', async () => {
+Deno.test('ace plan up and ace up set up from the directory without a registry', async () => {
   const { base, project } = await createProject('setupup');
   const remote = await sourceRepository(base);
 
   await Deno.writeTextFile(join(project, 'ace.yaml'), manifestText(setupManifest(remote)));
 
   const planned = await runAce({
-    args: ['plan', 'setup', '--json'],
+    args: ['plan', 'up', '--json'],
     cwd: project,
     runner: withRealGit(fakeStack().runner),
   });
 
   assertEquals(planned.code, 0, planned.stdout);
-  assertEquals(envelope(planned.stdout).result.data, {
+  assertEquals((envelope(planned.stdout).result.data as { setup: unknown }).setup, {
     repositories: ['app'],
     environmentFiles: [join(project, 'app', '.env')],
   });
 
   const done = await runAce({
-    args: ['setup', '--json'],
+    args: ['up', '--json'],
     cwd: project,
     runner: withRealGit(fakeStack().runner),
   });
 
   assertEquals(done.code, 0, done.stdout);
-  assertEquals((envelope(done.stdout).result.data as { cloned: string[] }).cloned, ['app']);
+  assertEquals(JSON.parse(done.stdout).report.setup.cloned, ['app']);
   assertEquals(await Deno.readTextFile(join(project, 'app', '.env')), 'KEY=example\n');
   assertEquals(await Deno.stat(done.stateDirectory).catch(() => null), null);
 });
