@@ -88,9 +88,18 @@ and nothing else: if something else sits at one of those paths, Ace leaves it al
 (`skill_install_conflict:<agent>:<path>`) and still installs the other one; remove the conflict
 yourself and run it again. To remove the skill, delete the two `ace` folders.
 
-Every command prints its result on standard output. Progress events and the output of the programs
-Ace starts go to standard error (that includes Docker Compose's `Container … Creating` progress
-lines); add `--quiet` to any command to silence the events.
+Every command prints its result on standard output as a few plain lines (a table for `ace status`).
+On a terminal, colour carries meaning only: green is up or done, yellow is on its way or needs a
+look, red failed, dim is detail; `NO_COLOR` turns it off, and it is off when the output is not a
+terminal. After `ace logs`, `ace run <task>`, `ace exec` and `ace start` Ace adds nothing, so their
+output can be piped as is: what the program writes on standard output stays on standard output,
+its standard error on standard error. Compose's progress lines are shortened to the service and
+the step (`✓ web  started`). `ace logs` and `ace start` pretty-print each log line: a JSON line
+becomes `time  LEVEL  message  key=value …` in local time, other lines stay as written with level
+words such as `ERROR` coloured. `--raw` shows everything exactly as the programs wrote it. With
+`--json` the result is one envelope on standard output, the programs' output goes to standard error
+untouched, and Ace's progress events go to standard error as JSON lines; add `--quiet` to silence
+the events.
 
 ## What `ace.yaml` is
 
@@ -198,25 +207,12 @@ services:
 
 ```console
 $ ace up
-{
-  "created": false,
-  "workspaceName": "default",
-  "projectId": "hello",
-  "services": [
-    {
-      "service": "web",
-      "containerId": "3f1c…",
-      "state": "unverified"
-    }
-  ]
-}
+hello · default is up
+  web  running (no health check)
 $ ace open --print
 http://127.0.0.1:8080/
 $ ace down
-{
-  "preservedVolumes": [],
-  "missingVolumes": []
-}
+hello · default is down
 ```
 
 ### A fuller project
@@ -329,81 +325,44 @@ echo seeded > /data/seeded
 ```
 
 Make the script executable before you commit it: `chmod +x bin/seed.sh`. Running it (the examples
-show what each command prints on standard output; the task's own output, such as `seeding`, and the
-Compose progress lines go to standard error and are shown where they appear in a terminal):
+show what a terminal shows; the Compose progress lines go to standard error, the rest to standard
+output):
 
 ```console
 $ ace up
- Container ace-shop-default-967c678d-tools-run-bd60b282c186 Creating
- Container ace-shop-default-967c678d-tools-run-bd60b282c186 Created
+  … tools (task)  creating
+  ✓ tools (task)  created
 seeding
-{
-  "created": false,
-  "workspaceName": "default",
-  "projectId": "shop",
-  "services": [
-    {
-      "service": "web",
-      "containerId": "8a2d…",
-      "state": "unverified"
-    },
-    {
-      "service": "tools",
-      "containerId": "c47e…",
-      "state": "unverified"
-    }
-  ]
-}
+shop · default is up
+  web    running (no health check)
+  tools  running (no health check)
+Copied: /home/me/shop/.env
+Startup tasks: seed
 $ ace open --print
 http://127.0.0.1:8080/
 $ curl -s http://127.0.0.1:8080/
 <p>shop home</p>
 $ ace run
-[
-  {
-    "name": "check",
-    "mode": "run",
-    "interactive": false
-  },
-  {
-    "name": "seed",
-    "mode": "run",
-    "interactive": false,
-    "script": "bin/seed.sh"
-  },
-  {
-    "name": "shell",
-    "mode": "exec",
-    "interactive": true
-  }
-]
+Tasks (ace run <task>):
+  check
+  seed   script bin/seed.sh
+  shell  exec, interactive
 $ ace run check
- Container ace-shop-default-967c678d-tools-run-ab514c0d580f Creating
- Container ace-shop-default-967c678d-tools-run-ab514c0d580f Created
+  … tools (task)  creating
+  ✓ tools (task)  created
 seeded
-{
-  "task": "check",
-  "completed": [
-    "check"
-  ]
-}
 $ ace run seed -- extra args
- Container ace-shop-default-967c678d-tools-run-f97ffc070ef6 Creating
- Container ace-shop-default-967c678d-tools-run-f97ffc070ef6 Created
+  … tools (task)  creating
+  ✓ tools (task)  created
 seeding extra args
-{
-  "task": "seed",
-  "completed": [
-    "seed"
-  ]
-}
+$ ace down
+shop · default is down
+Kept volumes: ace-shop-default-967c678d_records
 ```
 
-The container names differ on every run (the last part is random, and the `967c678d` part depends on
-the folder path).
-
 (`seeding` comes from the startup task that `ace up` runs after the stack is up.) The first `ace up`
-also copied `.env.example` to `.env` because `.env` did not exist.
+also copied `.env.example` to `.env` because `.env` did not exist. `--json` gives the same results as
+one JSON envelope.
 
 ## `ace.yaml` reference
 
@@ -716,7 +675,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
 | `ace down [-w <workspace>] [--json]`                                       | Remove containers and networks, keep data volumes.                                        |
 | `ace status [-w <workspace>] [--json]`                                     | Show the state of each service.                                                           |
-| `ace logs [service] [--tail <count>] [--follow] [-w <workspace>] [--json]` | Show logs.                                                                                |
+| `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Show logs, pretty-printed; `--raw` as written. |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |
 | `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground.                                                                  |
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open an endpoint, or print its URL.                                                       |

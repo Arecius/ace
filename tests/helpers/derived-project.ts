@@ -121,8 +121,9 @@ export async function runAce({
   runner: ProcessRunner;
   busy?: number[];
   signal?: AbortSignal;
-}): Promise<{ code: number; stdout: string; stateDirectory: string }> {
+}): Promise<{ code: number; stdout: string; stderr: string; stateDirectory: string }> {
   let stdout = '';
+  let stderr = '';
   const stateDirectory = join(testRoot, 'derived-state-must-stay-absent');
   const probe: Probe = (port) => Promise.resolve(!busy.includes(port));
 
@@ -133,13 +134,15 @@ export async function runAce({
     stdout: (text) => {
       stdout += text;
     },
-    stderr: () => {},
+    stderr: (text) => {
+      stderr += text;
+    },
     runner,
     signal,
     probe,
   });
 
-  return { code, stdout, stateDirectory };
+  return { code, stdout, stderr, stateDirectory };
 }
 
 export function envelope(stdout: string): {

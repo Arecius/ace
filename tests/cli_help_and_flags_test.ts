@@ -362,3 +362,45 @@ Deno.test(
     });
   },
 );
+
+// ── human output ──────────────────────────────────────────────────────────
+
+Deno.test('without --json a command prints readable lines and no trace events', async () => {
+  const { project } = await createProject('restored-cli');
+  const stack = fakeStack();
+
+  await runAce({ args: ['up', '--json'], cwd: project, runner: stack.runner });
+
+  const { code, stdout, stderr } = await runAce({
+    args: ['status'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 0);
+  assertEquals(stdout.split('\n')[0], 'shop · default');
+  assert(/^ {2}web +running$/m.test(stdout), stdout);
+  assert(!stdout.includes('{'), stdout);
+  assertEquals(stderr, '');
+});
+
+Deno.test('with --json the trace events go to stderr unless --quiet', async () => {
+  const { project } = await createProject('restored-cli');
+  const stack = fakeStack();
+
+  const loud = await runAce({ args: ['status', '--json'], cwd: project, runner: stack.runner });
+
+  const quiet = await runAce({
+    args: ['status', '--json', '--quiet'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  const events = loud.stderr
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+
+  assert(events.some((event) => event.operation === 'Stacks.Status'));
+  assertEquals(quiet.stderr, '');
+});

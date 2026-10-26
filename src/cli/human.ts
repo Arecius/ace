@@ -1,0 +1,383 @@
+import type { Envelope } from '@/cli/output.ts';
+import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
+
+// What a person reads when they run a command without --json: a few plain lines per command.
+// The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
+// fields that only matter to a program.
+
+type Data = Record<string, unknown>;
+type Service = { service: string; state: string; exitCode?: number | null };
+
+type Doctor = {
+  tools: Record<string, { available: boolean; version: string | null; message: string | null }>;
+  project: null | {
+    id: string | null;
+    manifest: { valid: boolean; error: string | null };
+    workspaces: { name: string; path: string; isolation: 'ok' | string[] }[];
+    orphans: {
+      composeProject: string;
+      containers: number;
+      command: string;
+      volumes: string[];
+      deleteDataCommand: string | null;
+    }[];
+    leftoverVolumes: {
+      composeProject: string;
+      volumes: string[];
+      deleteDataCommand: string;
+      note: string;
+    }[];
+    invalidMarkers: { folder: string; error: string }[];
+  };
+};
+
+// Columns padded to the widest cell as the terminal shows it; each row starts with two spaces.
+function table(rows: string[][]): string[] {
+  const widths = rows[0]?.map((_, column) =>
+    Math.max(...rows.map((row) => visibleLength(row[column]))),
+  );
+
+  const padded = (cell: string, column: number) =>
+    cell + ' '.repeat(widths![column] - visibleLength(cell));
+
+  return rows.map((row) => `  ${row.map(padded).join('  ')}`.trimEnd());
+}
+
+function list(items: string[]): string {
+  return items.length ? items.join(', ') : 'none';
+}
+
+function quote(word: string): string {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+const stateLabels: Record<string, string> = {
+  absent: 'not created',
+  unverified: 'running (no health check)',
+};
+
+// Up and well: green. On its way or unknown: yellow. Failed: red. Not there or stopped cleanly:
+// dim.
+function paintState(state: string, exitCode: number | null | undefined, style: Style): string {
+  if (state === 'exited' && exitCode) {
+    return style.bad(`exited (code ${exitCode})`);
+  }
+
+  const label = stateLabels[state] ?? state;
+
+  if (['running', 'healthy', 'ready'].includes(state)) {
+    return style.good(label);
+  }
+
+  if (['unhealthy', 'dead'].includes(state)) {
+    return style.bad(label);
+  }
+
+  if (['exited', 'absent', 'stopped', 'none'].includes(state)) {
+    return style.dim(label);
+  }
+
+  return style.pending(label);
+}
+
+function createViews(envelope: Envelope, style: Style) {
+  const data = (envelope.result.success ? envelope.result.data : {}) as Data;
+
+  const title = () =>
+    style.bold([envelope.projectId, envelope.workspace].filter(Boolean).join(' · '));
+
+  const services = (entries: Service[]) =>
+    entries.length
+      ? table(
+          entries.map(({ service, state, exitCode }) => [
+            service,
+            paintState(state, exitCode, style),
+          ]),
+        )
+      : [];
+
+  const names = (items: string[]) => (items.length ? items.join(', ') : style.dim('none'));
+
+  function up(): string[] {
+    const report = envelope.report as {
+      setup?: { cloned: string[]; environmentFiles: string[] };
+      startupTasks?: string[];
+    };
+
+    const lines = [`${title()} is ${style.good('up')}`, ...services(data.services as Service[])];
+
+    if (data.created) {
+      lines.unshift(`Created workspace ${style.bold(String(data.workspaceName))}.`);
+    }
+
+    if (report.setup?.cloned.length) {
+      lines.push(`Cloned: ${list(report.setup.cloned)}`);
+    }
+
+    if (report.setup?.environmentFiles.length) {
+      lines.push(`Copied: ${style.dim(list(report.setup.environmentFiles))}`);
+    }
+
+    if (report.startupTasks?.length) {
+      lines.push(`Startup tasks: ${list(report.startupTasks)}`);
+    }
+
+    return lines;
+  }
+
+  function planUp(): string[] {
+    const ports = data.ports as { key: string; port: number }[];
+    const setup = data.setup as { repositories: string[]; environmentFiles: string[] };
+
+    return [
+      `ace up would start: ${style.bold(list(data.runtime as string[]))}`,
+      ...table([
+        [style.dim('ports'), names(ports.map(({ key, port }) => `${key} → ${port}`))],
+        [style.dim('builds'), names(data.builds as string[])],
+        [style.dim('clone'), names(setup.repositories)],
+        [style.dim('copy'), names(setup.environmentFiles)],
+      ]),
+    ];
+  }
+
+  function planTask(): string[] {
+    const planned = data.tasks as { id: string; service: string; mode: string; argv: string[] }[];
+
+    const lines = planned.map(({ id, service, mode, argv }) => {
+      const where = `${mode === 'exec' ? 'exec in' : 'run in'} ${service}`;
+
+      return `${style.bold(id)}: ${where}: ${style.action(argv.map(quote).join(' '))}`;
+    });
+
+    if ((data.builds as string[]).length) {
+      lines.push(`Builds first: ${list(data.builds as string[])}`);
+    }
+
+    return lines;
+  }
+
+  function tasks(): string[] {
+    const entries = data as unknown as Data[];
+
+    if (!entries.length) {
+      return ['No tasks declared in ace.yaml.'];
+    }
+
+    const details = ({ mode, interactive, script }: Data) =>
+      [
+        script ? `script ${script}` : '',
+        mode === 'exec' ? 'exec' : '',
+        interactive ? 'interactive' : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+    return [
+      `Tasks (${style.action('ace run <task>')}):`,
+      ...table(
+        entries.map((entry) => [style.action(String(entry.name)), style.dim(details(entry))]),
+      ),
+    ];
+  }
+
+  function workspaces(): string[] {
+    return table(
+      (data as unknown as Data[]).map(({ name, stack, path }) => [
+        style.bold(String(name)),
+        paintState(String(stack), null, style),
+        style.dim(String(path)),
+      ]),
+    );
+  }
+
+  function remove(): string[] {
+    const branches = data.branchesLeft as { repository: string; branch: string }[];
+    const volumes = data.volumes as string[];
+
+    const lines = [`Removed workspace ${style.bold(String(data.name))}.`];
+
+    if (volumes.length) {
+      lines.push(`Deleted volumes: ${list(volumes)}`);
+    }
+
+    for (const { repository, branch } of branches) {
+      lines.push(`Kept branch ${style.bold(branch)} in ${repository}.`);
+    }
+
+    return lines;
+  }
+
+  function down(): string[] {
+    const preserved = data.preservedVolumes as string[];
+    const missing = data.missingVolumes as string[];
+
+    const lines = [`${title()} is ${style.dim('down')}`];
+
+    if (preserved.length) {
+      lines.push(`Kept volumes: ${style.dim(list(preserved))}`);
+    }
+
+    if (missing.length) {
+      lines.push(`${style.pending('Volumes not found:')} ${list(missing)}`);
+    }
+
+    return lines;
+  }
+
+  function doctor(): string[] {
+    const { tools, project } = data as unknown as Doctor;
+
+    const lines = [
+      style.bold('Tools'),
+      ...table(
+        Object.entries(tools).map(([name, tool]) => [
+          name,
+          tool.available
+            ? style.good(tool.version?.replace(/^git version /, '') ?? 'available')
+            : style.bad(`missing: ${tool.message ?? ''}`.trim()),
+        ]),
+      ),
+    ];
+
+    if (!project) {
+      return [...lines, style.dim('Not inside a project.')];
+    }
+
+    const manifest = project.manifest.valid
+      ? style.good('valid')
+      : style.bad(`invalid: ${project.manifest.error}`);
+
+    lines.push(style.bold(`Project ${project.id ?? '(unknown)'}`), `  ace.yaml: ${manifest}`);
+
+    if (project.workspaces.length) {
+      lines.push(
+        style.bold('Workspaces'),
+        ...table(
+          project.workspaces.map(({ name, isolation, path }) => [
+            name,
+            isolation === 'ok' ? style.good('ok') : style.bad(isolation.join(', ')),
+            style.dim(path),
+          ]),
+        ),
+      );
+    }
+
+    for (const orphan of project.orphans) {
+      const heading = style.pending('Stack without a workspace folder:');
+
+      lines.push(
+        `${heading} ${orphan.composeProject} (${orphan.containers} containers)`,
+        `  remove it: ${style.action(orphan.command)}`,
+      );
+
+      if (orphan.volumes.length) {
+        lines.push(`  its volumes: ${list(orphan.volumes)}`);
+      }
+
+      if (orphan.deleteDataCommand) {
+        lines.push(`  delete their data: ${style.bad(orphan.deleteDataCommand)}`);
+      }
+    }
+
+    for (const leftover of project.leftoverVolumes) {
+      const heading = style.pending('Leftover volumes of');
+
+      lines.push(
+        `${heading} ${leftover.composeProject}: ${list(leftover.volumes)}`,
+        `  ${style.dim(leftover.note)}`,
+        `  delete their data: ${style.bad(leftover.deleteDataCommand)}`,
+      );
+    }
+
+    for (const marker of project.invalidMarkers) {
+      lines.push(`${style.bad('Bad workspace marker')} in ${marker.folder}: ${marker.error}`);
+    }
+
+    return lines;
+  }
+
+  function skill(): string[] {
+    const destinations = data.destinations as { agent: string; path: string; status: string }[];
+
+    return [
+      style.bold('Ace skill'),
+      ...table(
+        destinations.map(({ agent, path, status }) => [
+          agent,
+          status === 'unchanged' ? style.dim(status) : style.good(status),
+          style.dim(path),
+        ]),
+      ),
+    ];
+  }
+
+  function created(): string[] {
+    const name = style.bold(String(data.name));
+    const folder = style.dim(String(data.workspaceRoot));
+
+    return [
+      data.created
+        ? `Created workspace ${name} at ${folder}`
+        : `Workspace ${name} already exists at ${folder}`,
+    ];
+  }
+
+  // Commands whose own output is the result (task, exec, logs, a foreground start) print nothing
+  // more on success, so their output can be piped as is.
+  const views: Record<string, () => string[]> = {
+    'CLI.Up': up,
+    'Stacks.Status': () => [title(), ...services(data.services as Service[])],
+    'Stacks.Plan': planUp,
+    'Stacks.Restart': () => [`Restarted ${list(data.services as string[])}.`],
+    'Stacks.Stop': () => [`Stopped ${list(data.services as string[])}.`],
+    'Stacks.Down': down,
+    'Stacks.Open': () => [`Opened ${style.action(String(data.url))}`],
+    'Stacks.Logs': () => (data.truncated ? [style.pending('(output cut at the size limit)')] : []),
+    'Stacks.Start': () => [],
+    'Tasks.Run': () => [],
+    'Tasks.Exec': () => [],
+    'Tasks.List': tasks,
+    'Tasks.Plan': planTask,
+    'Workspaces.List': workspaces,
+    'Workspaces.Create': created,
+    'Workspaces.Remove': remove,
+    'Diagnostics.Doctor': doctor,
+    'Skills.Install': skill,
+  };
+
+  return { data, views };
+}
+
+// Fallback for a result without its own view: indented `key: value` lines.
+function plain(value: unknown, style: Style, indent = ''): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) =>
+      item !== null && typeof item === 'object'
+        ? plain(item, style, `${indent}  `).map((line, index) =>
+            index === 0 ? `${indent}- ${line.trimStart()}` : line,
+          )
+        : [`${indent}- ${item}`],
+    );
+  }
+
+  if (value !== null && typeof value === 'object') {
+    return Object.entries(value).flatMap(([key, item]) =>
+      item !== null && typeof item === 'object'
+        ? [`${indent}${style.dim(`${key}:`)}`, ...plain(item, style, `${indent}  `)]
+        : [`${indent}${style.dim(`${key}:`)} ${item}`],
+    );
+  }
+
+  return [`${indent}${value}`];
+}
+
+export function renderHuman(envelope: Envelope, style: Style = plainStyle): string {
+  if (!envelope.result.success) {
+    return '';
+  }
+
+  const { data, views } = createViews(envelope, style);
+  const lines = views[envelope.operation]?.() ?? plain(data, style);
+
+  return lines.length ? `${lines.join('\n')}\n` : '';
+}

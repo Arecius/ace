@@ -1,4 +1,5 @@
 import { runCli } from '@/cli/run.ts';
+import { colorWanted } from '@/cli/style.ts';
 
 if (import.meta.main) {
   const controller = new AbortController();
@@ -16,6 +17,10 @@ if (import.meta.main) {
       cwd: Deno.cwd(),
       environment: {},
       signal: controller.signal,
+      color: {
+        stdout: colorWanted(Deno.stdout.isTerminal(), (key) => Deno.env.get(key)),
+        stderr: colorWanted(Deno.stderr.isTerminal(), (key) => Deno.env.get(key)),
+      },
       stdout: (output) => {
         Deno.stdout.writeSync(new TextEncoder().encode(output));
       },

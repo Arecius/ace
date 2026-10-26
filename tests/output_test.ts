@@ -31,7 +31,7 @@ Deno.test('renderEnvelope plain-text includes failure details (stderr and exitCo
   );
 
   assertEquals(
-    output.includes('exitCode: 1'),
+    output.includes('Exited with code 1'),
     true,
     'exit code must appear in plain-text error output',
   );
@@ -86,7 +86,7 @@ Deno.test('renderEnvelope plain-text for failure without details omits detail se
   );
 });
 
-Deno.test('renderEnvelope plain-text success path is unchanged', () => {
+Deno.test('renderEnvelope plain-text success prints the data as text, not JSON', () => {
   const result = succeed({ key: 'value' });
 
   const envelope: Parameters<typeof renderEnvelope>[0] = {
@@ -101,8 +101,7 @@ Deno.test('renderEnvelope plain-text success path is unchanged', () => {
 
   const output = renderEnvelope(envelope, false);
 
-  assertEquals(output.includes('"key"'), true);
-  assertEquals(output.includes('"value"'), true);
+  assertEquals(output, 'key: value\n');
 });
 
 Deno.test("identifiers of the derive-don't-remember units have a message and an exit code", () => {
@@ -219,3 +218,71 @@ async function readTree(directory: URL): Promise<string> {
 
   return text;
 }
+
+function succeeded(operation: string, data: unknown, report: Record<string, unknown> = {}) {
+  return renderEnvelope(
+    {
+      schemaVersion: 1,
+      invocationId: 'test-invocation',
+      projectId: 'shop',
+      workspace: 'feature',
+      operation,
+      result: succeed(data),
+      report,
+    },
+    false,
+  );
+}
+
+Deno.test('plain-text up names the stack, each service state and what setup did', () => {
+  const output = succeeded(
+    'CLI.Up',
+    {
+      created: true,
+      workspaceName: 'feature',
+      projectId: 'shop',
+      services: [
+        { service: 'web', containerId: 'abc', state: 'unverified' },
+        { service: 'db', containerId: 'def', state: 'healthy' },
+      ],
+    },
+    { setup: { cloned: ['app'], environmentFiles: [] }, startupTasks: ['migrate'] },
+  );
+
+  assertEquals(
+    output,
+    [
+      'Created workspace feature.',
+      'shop · feature is up',
+      '  web  running (no health check)',
+      '  db   healthy',
+      'Cloned: app',
+      'Startup tasks: migrate',
+      '',
+    ].join('\n'),
+  );
+});
+
+Deno.test('plain-text status shows an exit code and an absent service in words', () => {
+  const output = succeeded('Stacks.Status', {
+    services: [
+      { service: 'worker', containerId: 'abc', state: 'exited', exitCode: 2 },
+      { service: 'web', containerId: null, state: 'absent', exitCode: null },
+    ],
+  });
+
+  assertEquals(output, 'shop · feature\n  worker  exited (code 2)\n  web     not created\n');
+});
+
+Deno.test('plain-text output adds nothing after logs, a task or exec', () => {
+  for (const operation of ['Stacks.Logs', 'Tasks.Run', 'Tasks.Exec', 'Stacks.Start']) {
+    assertEquals(succeeded(operation, { truncated: false, exitCode: 0 }), '', operation);
+  }
+});
+
+Deno.test('plain-text output of an operation without a view is key: value lines, not JSON', () => {
+  assertEquals(
+    succeeded('Unknown.Operation', { name: 'x', items: [{ id: 1 }, 'two'] }),
+    'name: x\nitems:\n  - id: 1\n  - two\n',
+  );
+});

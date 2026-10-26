@@ -104,7 +104,7 @@ Deno.test('a permission error from git is permission_denied, never git_failed', 
   const plain = await runAce({ args: ['workspace', 'create', 'feature'], cwd: project, runner });
 
   assertEquals(plain.stdout.includes('permission_denied:'), true);
-  assertEquals(plain.stdout.includes('tool: git'), true);
+  assertEquals(plain.stdout.includes('\n  git exited with code'), true);
   assertEquals(plain.stdout.includes('Permission denied'), true);
   assertEquals(plain.stdout.includes('git_failed'), false);
 });
@@ -123,8 +123,8 @@ Deno.test('a taken port on compose up names the tool and keeps its message', asy
   const plain = await runAce({ args: ['up'], cwd: project, runner: stack.runner });
 
   assertEquals(plain.stdout.includes(`compose_failed:`), true);
-  assertEquals(plain.stdout.includes('tool: docker compose'), true);
-  assertEquals(plain.stdout.includes(`stderr: ${stderr}`), true);
+  assertEquals(plain.stdout.includes('\n  docker compose exited with code'), true);
+  assertEquals(plain.stdout.includes(`\n    ${stderr}`), true);
 });
 
 Deno.test('a permission error from Docker is permission_denied with its message', async () => {

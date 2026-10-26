@@ -22,8 +22,10 @@ import { runUp } from './up.ts';
 import { runExec, runTask } from './tasks.ts';
 import { runDoctor } from './doctor.ts';
 import { runSkillInstall } from './skill.ts';
-import { parseArguments, type Arguments } from './arguments.ts';
-import { exitCode, renderEnvelope, type Envelope } from './output.ts';
+import { type Arguments, parseArguments } from './arguments.ts';
+import { type Envelope, exitCode, renderEnvelope } from './output.ts';
+import { createPresenter } from './present.ts';
+import { createStyle, plainStyle, type Style } from './style.ts';
 
 type RunOptions = {
   args: string[];
@@ -31,6 +33,8 @@ type RunOptions = {
   environment: Record<string, never>;
   stdout: (output: string) => void;
   stderr: (output: string) => void;
+  // Whether each stream goes to a terminal that wants colour (cli.ts checks NO_COLOR).
+  color?: { stdout: boolean; stderr: boolean };
   runner?: ProcessRunner;
   signal?: AbortSignal;
   // Host port probe; tests inject one so port choice does not depend on the machine.
@@ -96,48 +100,49 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
 const helpOptions: Array<[string, string]> = [
   ['-w, --workspace <name>', 'Use a named workspace instead of the default one'],
   ['--json', 'Print one JSON envelope instead of readable output'],
-  ['--quiet', 'Do not print progress on stderr'],
+  ['--raw', 'Show logs and tool output exactly as written'],
+  ['--quiet', 'With --json, do not print progress events on stderr'],
   ['-h, --help', 'Show this help'],
 ];
 
-function renderHelp(): string {
+function renderHelp(style: Style): string {
   // Usages longer than the column go on their own line, with the description below them.
   const column = 44;
 
   const entry = (usage: string, text: string) =>
     usage.length <= column - 5
-      ? `  ${usage.padEnd(column - 2)}${text}`
-      : `  ${usage}\n${' '.repeat(column)}${text}`;
+      ? `  ${style.action(usage)}${' '.repeat(column - 2 - usage.length)}${text}`
+      : `  ${style.action(usage)}\n${' '.repeat(column)}${text}`;
 
   return [
-    'Ace — isolated Docker Compose workspaces',
+    style.bold('Ace — isolated Docker Compose workspaces'),
     '',
-    'Usage: ace <command> [options]',
+    `Usage: ${style.action('ace <command> [options]')}`,
     ...helpSections.flatMap(([title, commands]) => [
       '',
-      `${title}:`,
+      style.bold(`${title}:`),
       ...commands.map(([usage, text]) => entry(usage, text)),
     ]),
     '',
-    'Options:',
+    style.bold('Options:'),
     ...helpOptions.map(([usage, text]) => entry(usage, text)),
     '',
     'Ace finds the project from the current folder (the nearest ace.yaml).',
   ].join('\n');
 }
 
-const help = renderHelp();
-
 export async function runCli({
   args,
   cwd,
   stdout,
   stderr,
-  runner = createProcessRunner(),
+  color = { stdout: false, stderr: false },
+  runner: givenRunner,
   signal = new AbortController().signal,
   probe,
 }: RunOptions): Promise<number> {
   const parsed = parseArguments(args);
+  const style = createStyle(color.stdout && !args.includes('--json'));
   const invocationId = crypto.randomUUID();
 
   const envelope: Envelope = {
@@ -152,7 +157,7 @@ export async function runCli({
 
   if (!parsed.success) {
     envelope.result = parsed;
-    stdout(renderEnvelope(envelope, args.includes('--json')));
+    stdout(renderEnvelope(envelope, args.includes('--json'), style));
 
     return exitCode(parsed);
   }
@@ -160,6 +165,8 @@ export async function runCli({
   const input = parsed.data;
 
   if (input.help || input.command.length === 0 || input.command[0] === 'help') {
+    const help = renderHelp(input.json ? plainStyle : style);
+
     stdout(
       input.json ? renderEnvelope({ ...envelope, result: succeed({ help }) }, true) : `${help}\n`,
     );
@@ -167,19 +174,30 @@ export async function runCli({
     return 0;
   }
 
+  // Logs and a foreground start are shown as log lines; other tool output passes through.
+  const runner =
+    givenRunner ??
+    createProcessRunner({
+      sink: createPresenter({
+        json: input.json,
+        raw: input.raw,
+        logs: input.command[0] === 'logs' || input.command[0] === 'start',
+        styles: { stdout: createStyle(color.stdout), stderr: createStyle(color.stderr) },
+        stdout,
+        stderr,
+      }),
+    });
+
   const trace: Trace = {
     invocationId,
     projectId: null,
     workspaceId: null,
     report: envelope.report,
+    // Trace events are for programs reading --json; a person sees the result and the output of
+    // the tools Ace runs.
     emit: (event) => {
-      if (!input.quiet) {
+      if (input.json && !input.quiet) {
         stderr(`${JSON.stringify(event)}\n`);
-      }
-    },
-    output: (text) => {
-      if (!input.quiet) {
-        stderr(text);
       }
     },
   };
@@ -205,7 +223,7 @@ export async function runCli({
   } else if (printsURL && envelope.result.success && !input.json) {
     stdout(`${(envelope.result.data as { url: string }).url}\n`);
   } else {
-    stdout(renderEnvelope(envelope, input.json));
+    stdout(renderEnvelope(envelope, input.json, style));
   }
 
   return exitCode(envelope.result);
@@ -469,7 +487,6 @@ async function dispatch({
       await runSkillInstall({
         home: Deno.env.get('HOME'),
         codexHome: Deno.env.get('CODEX_HOME'),
-        output: trace.output,
       }),
     );
   }

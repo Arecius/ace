@@ -1,4 +1,6 @@
 import type { OperationResult } from '@/core/operation.ts';
+import { renderHuman } from '@/cli/human.ts';
+import { plainStyle, type Style } from '@/cli/style.ts';
 
 export type Envelope = {
   schemaVersion: 1;
@@ -168,13 +170,17 @@ export function exitCode(result: OperationResult<unknown>): number {
   return 3;
 }
 
-export function renderEnvelope(envelope: Envelope, json: boolean): string {
+export function renderEnvelope(
+  envelope: Envelope,
+  json: boolean,
+  style: Style = plainStyle,
+): string {
   if (json) {
     return `${JSON.stringify(envelope)}\n`;
   }
 
   if (envelope.result.success) {
-    return `${JSON.stringify(envelope.result.data, null, 2)}\n`;
+    return renderHuman(envelope, style);
   }
 
   const lines = envelope.result.errors.map((error) => {
@@ -189,6 +195,7 @@ export function renderEnvelope(envelope: Envelope, json: boolean): string {
     );
 
     const label = filled ? id : error;
+    const heading = `${style.bad(style.bold(label))}: ${message}`;
 
     if (
       !envelope.result.success &&
@@ -196,14 +203,22 @@ export function renderEnvelope(envelope: Envelope, json: boolean): string {
       envelope.result.details !== undefined
     ) {
       const { stderr, exitCode: childExitCode, tool } = envelope.result.details;
-      const refusedBy = tool ? `\n  tool: ${tool}` : '';
+      const exited = childExitCode === null ? 'stopped' : `exited with code ${childExitCode}`;
 
-      const output = stderr ? `\n  stderr: ${stderr}` : '';
+      // The tool's own words, indented under the line that names it.
+      const said = (stderr ?? '')
+        .trimEnd()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => `\n    ${style.dim(line)}`)
+        .join('');
 
-      return `${label}: ${message}${refusedBy}${output}\n  exitCode: ${childExitCode}`;
+      const who = tool ? `${tool} ${exited}` : exited.charAt(0).toUpperCase() + exited.slice(1);
+
+      return `${heading}\n  ${who}${said ? ':' : '.'}${said}`;
     }
 
-    return `${label}: ${message}`;
+    return heading;
   });
 
   return `${lines.join('\n')}\n`;

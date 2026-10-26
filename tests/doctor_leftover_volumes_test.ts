@@ -77,7 +77,11 @@ Deno.test('plain output carries the leftover section and its honest wording', as
     runner: fakeStack({ objects: volume('ace-shop-gone-12345678') }).runner,
   });
 
-  assert(stdout.includes('"leftoverVolumes"'), stdout);
+  assert(
+    stdout.includes('Leftover volumes of ace-shop-gone-12345678: ace-shop-gone-12345678_records'),
+    stdout,
+  );
+
   assert(stdout.includes('docker volume rm ace-shop-gone-12345678_records'), stdout);
   assert(stdout.includes('with no stack and no workspace folder'), stdout);
 });

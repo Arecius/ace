@@ -32,7 +32,7 @@ async function link(target: string, destination: string): Promise<void> {
 }
 
 function install(home: string | undefined, codexHome?: string) {
-  return runSkillInstall({ home, codexHome, output: () => undefined });
+  return runSkillInstall({ home, codexHome });
 }
 
 const SKILL_TEXT = await Deno.readTextFile(join(SKILL_SOURCE, 'SKILL.md'));

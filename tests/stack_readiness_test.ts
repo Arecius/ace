@@ -371,7 +371,7 @@ Deno.test('open without --print renders the result, not a bare URL', async () =>
   const stack = fakeStack();
   const { stdout } = await runAce({ args: ['open'], cwd: project, runner: stack.runner });
 
-  assertEquals(stdout, '{\n  "endpoint": "web",\n  "url": "http://127.0.0.1:38080/"\n}\n');
+  assertEquals(stdout, 'Opened http://127.0.0.1:38080/\n');
   assertEquals(stack.requests.filter(isOpener).length, 1);
 });
 

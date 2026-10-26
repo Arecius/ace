@@ -6,7 +6,6 @@ export type Trace = {
   workspaceId: string | null;
   report: Record<string, unknown>;
   emit: (entry: Record<string, unknown>) => void;
-  output?: (text: string) => void;
 };
 
 export function operation<I, O>(

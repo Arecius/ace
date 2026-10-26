@@ -14,7 +14,6 @@ export type SkillInstallOutput = { destinations: SkillDestination[] };
 type SkillInstall = {
   home: string | undefined;
   codexHome: string | undefined;
-  output?: (text: string) => void;
 };
 
 // The skill ships inside Ace: `deno compile --include skills/ace/SKILL.md` puts it in the binary,
@@ -69,12 +68,10 @@ async function installInto({
   agent,
   path,
   skill,
-  output,
 }: {
   agent: Agent;
   path: string;
   skill: string;
-  output?: (text: string) => void;
 }): Promise<SkillDestination | string> {
   const root = join(path, '..');
   const existing = await inspect(path);
@@ -89,24 +86,18 @@ async function installInto({
     ));
 
   if (!rootUsable) {
-    output?.(`skill install: refusing ${root}: it is not a usable folder\n`);
-
     return `skill_install_root_unusable:${agent}:${root}`;
   }
 
   const ours = existing !== 'absent' && existing !== 'other' && (await isAceSkill(path));
 
   if (existing !== 'absent' && !ours) {
-    output?.(`skill install: refusing ${path}: it exists and is not the Ace skill\n`);
-
     return `skill_install_conflict:${agent}:${path}`;
   }
 
   const file = join(path, 'SKILL.md');
 
   if (existing === 'directory' && (await Deno.readTextFile(file)) === skill) {
-    output?.(`skill install: ${path} is up to date\n`);
-
     return { agent, path, status: 'unchanged' };
   }
 
@@ -118,10 +109,7 @@ async function installInto({
   await Deno.mkdir(path, { recursive: true });
   await Deno.writeTextFile(file, skill);
 
-  const status = existing === 'directory' ? 'updated' : 'installed';
-  output?.(`skill install: ${status} ${path}\n`);
-
-  return { agent, path, status };
+  return { agent, path, status: existing === 'directory' ? 'updated' : 'installed' };
 }
 
 // `ace skill install [--json]`: writes the built-in skill into the Claude Code and Codex skill
@@ -131,7 +119,6 @@ async function installInto({
 export async function runSkillInstall({
   home,
   codexHome,
-  output,
 }: SkillInstall): Promise<OperationResult<SkillInstallOutput>> {
   if (!home) {
     return fail('skill_install_home_required');
@@ -158,7 +145,7 @@ export async function runSkillInstall({
   const conflicts: string[] = [];
 
   for (const { agent, path } of targets) {
-    const installed = await installInto({ agent, path, skill, output });
+    const installed = await installInto({ agent, path, skill });
 
     if (typeof installed === 'string') {
       conflicts.push(installed);

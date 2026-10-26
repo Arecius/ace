@@ -65,7 +65,7 @@ Deno.test('a Docker daemon that is not running reaches the user with its message
   const text = await runAce({ args: ['up'], cwd: project, runner: stack.runner });
 
   assert(text.stdout.includes('Cannot connect to the Docker daemon'), text.stdout);
-  assert(text.stdout.includes('tool: docker'), text.stdout);
+  assert(text.stdout.includes('\n  docker exited with code 1:\n    Cannot'), text.stdout);
 });
 
 Deno.test('a failed docker inspect of one object carries the tool and its message', async () => {
@@ -124,7 +124,7 @@ Deno.test('a failed task shows the exit code of its child in plain output', asyn
 
   assertEquals(code, 5);
   assert(stdout.includes('task_failed'), stdout);
-  assert(stdout.includes('exitCode: 7'), stdout);
+  assert(stdout.includes('\n  Exited with code 7.'), stdout);
 });
 
 Deno.test('restart fails with the tool and its message when Compose fails', async () => {

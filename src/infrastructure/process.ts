@@ -30,10 +30,18 @@ export function processSucceeded(outcome: ProcessOutcome): boolean {
   return outcome.exitCode === 0 && !outcome.signal && !outcome.cancelled && !outcome.timedOut;
 }
 
+export type OutputSource = 'stdout' | 'stderr';
+
+// Where the output of a `stream` request goes; `close` follows the last chunk of a source.
+export type OutputSink = {
+  write(bytes: Uint8Array, source: OutputSource): Promise<unknown>;
+  close?(source: OutputSource): Promise<unknown>;
+};
+
 export function createProcessRunner({
-  stream = (bytes: Uint8Array) => Deno.stderr.write(bytes),
+  sink = { write: (bytes: Uint8Array) => Deno.stderr.write(bytes) },
 }: {
-  stream?: (bytes: Uint8Array) => Promise<unknown>;
+  sink?: OutputSink;
 } = {}): ProcessRunner {
   return {
     async run({ executable, argv, cwd, env, stdin, output, timeoutMs, signal }) {
@@ -96,12 +104,15 @@ export function createProcessRunner({
                 terminate();
               }, timeoutMs);
 
-        const read = async (readable: ReadableStream<Uint8Array>): Promise<string> => {
+        const read = async (
+          readable: ReadableStream<Uint8Array>,
+          source: OutputSource,
+        ): Promise<string> => {
           let tail = new Uint8Array();
 
           for await (const chunk of readable) {
             if (output === 'stream') {
-              await stream(chunk);
+              await sink.write(chunk, source);
             }
 
             const combined = new Uint8Array(tail.length + chunk.length);
@@ -111,12 +122,16 @@ export function createProcessRunner({
             tail = combined.slice(-65536);
           }
 
+          if (output === 'stream') {
+            await sink.close?.(source);
+          }
+
           return new TextDecoder().decode(tail);
         };
 
         try {
-          const stdout = output === 'inherit' ? Promise.resolve('') : read(child.stdout);
-          const stderr = output === 'inherit' ? Promise.resolve('') : read(child.stderr);
+          const stdout = output === 'inherit' ? Promise.resolve('') : read(child.stdout, 'stdout');
+          const stderr = output === 'inherit' ? Promise.resolve('') : read(child.stderr, 'stderr');
 
           if (stdin instanceof Uint8Array) {
             const writer = child.stdin.getWriter();

@@ -490,7 +490,7 @@ Deno.test('an interactive run returns the exit status of its child as task_faile
   assertEquals(code, 5);
   assertEquals(
     stdout,
-    'task_failed: The task exited unsuccessfully. See the child exit code and output above.\n  exitCode: 3\n',
+    'task_failed: The task exited unsuccessfully. See the child exit code and output above.\n  Exited with code 3.\n',
   );
 
   assertEquals(lifecycle(stack.requests).filter((r) => composeTail(r.argv)[0] === 'run').length, 1);

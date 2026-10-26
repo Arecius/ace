@@ -325,12 +325,14 @@ Deno.test(
 
     assertEquals(
       stdout,
-      'stack_start_conflict: Another command was starting the same stack at the same time and ' +
-        "Docker refused a name the other command had just taken. Docker's own message is below. " +
-        'Run the command again.\n' +
-        '  tool: docker compose\n' +
-        `  stderr: ${conflict}\n` +
-        '  exitCode: 1\n',
+      `stack_start_conflict: Another command was starting the same stack at the same time and ` +
+        `Docker refused a name the other command had just taken. Docker's own message is below. ` +
+        `Run the command again.\n` +
+        `  docker compose exited with code 1:\n${conflict
+          .trimEnd()
+          .split('\n')
+          .map((line) => `    ${line}\n`)
+          .join('')}`,
     );
   },
 );

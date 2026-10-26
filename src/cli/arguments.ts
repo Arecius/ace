@@ -16,6 +16,7 @@ const ArgumentsSchema = z.object({
     .optional(),
   print: z.boolean(),
   follow: z.boolean(),
+  raw: z.boolean(),
   json: z.boolean(),
   quiet: z.boolean(),
   help: z.boolean(),
@@ -36,6 +37,7 @@ export type Arguments = {
   tail?: number;
   print: boolean;
   follow: boolean;
+  raw: boolean;
   json: boolean;
   quiet: boolean;
   help: boolean;
@@ -50,7 +52,17 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
   const parsed = parseArgs(args, {
     string: ['workspace', 'root', 'services', 'branch', 'profile', 'tail'],
     collect: ['services', 'branch', 'profile'],
-    boolean: ['json', 'quiet', 'help', 'print', 'follow', 'delete-data', 'discard-source', 'yes'],
+    boolean: [
+      'json',
+      'quiet',
+      'help',
+      'print',
+      'follow',
+      'raw',
+      'delete-data',
+      'discard-source',
+      'yes',
+    ],
     alias: { w: 'workspace', h: 'help' },
     '--': true,
     unknown: (argument) => {
@@ -79,6 +91,7 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     tail,
     print,
     follow,
+    raw,
     json,
     quiet,
     help,
@@ -112,6 +125,7 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     tail: tail === undefined ? undefined : Number(tail),
     print,
     follow,
+    raw,
     json,
     quiet,
     help,
