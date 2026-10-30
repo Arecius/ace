@@ -1783,7 +1783,7 @@ Deno.test('a task environment file that is a folder is an identifier, not a cras
 Deno.test('cleanup_incomplete names the worktree left behind', () => {
   const path = '/state/ace/shop/worktrees/one';
 
-  const envelope: Envelope = {
+  const failedDeploy: Envelope = {
     schemaVersion: 1,
     invocationId: 'one',
     projectId: 'shop',
@@ -1793,5 +1793,5 @@ Deno.test('cleanup_incomplete names the worktree left behind', () => {
     report: { cleanupComplete: false, worktree: path },
   };
 
-  assertStringIncludes(renderEnvelope(envelope, false), path);
+  assertStringIncludes(renderEnvelope(failedDeploy, false), path);
 });
