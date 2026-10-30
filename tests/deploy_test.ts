@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
-import { join } from '@std/path';
+import { dirname, fromFileUrl, join } from '@std/path';
 import { resolveRef } from '@/deploys/checks.ts';
+import { appendLine } from '@/deploys/record.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
@@ -1092,4 +1093,321 @@ Deno.test('help names the deploy commands', async () => {
   assertStringIncludes(stdout, 'deploy <environment> <version|branch> [-- args...]');
   assertStringIncludes(stdout, 'plan deploy <environment> <version|branch>');
   assertStringIncludes(stdout, 'deploys [environment]');
+});
+
+// ── repairs: each test holds one reported failure ─────────────────────────
+
+Deno.test('a loader variable in any case is refused by name, before the started line', async () => {
+  const { project, state } = await deployProject('deploy-loader-case');
+
+  for (const name of ['ld_foo', 'Ld_Foo', 'dyld_library_path']) {
+    Deno.env.set(name, sentinel);
+
+    try {
+      const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
+      const planned = await withState(state, () => plan(project, 'homelab', 'main', '--json'));
+
+      assertEquals(refused.code, 3);
+      assertEquals(errorsOf(refused.stdout), [`deploy_environment_refused:${name}`]);
+      assertEquals(refused.stdout.includes(sentinel), false);
+      assertEquals(planned.code, 3);
+      assertEquals(errorsOf(planned.stdout), [`deploy_environment_refused:${name}`]);
+      assertEquals(planned.stdout.includes(sentinel), false);
+    } finally {
+      Deno.env.delete(name);
+    }
+  }
+
+  assertEquals(await recordLinesOrNone(state), null);
+  assertEquals(await worktreesLeft(state), []);
+});
+
+Deno.test('only what the runtime refuses is refused: a blank value passes', async () => {
+  const { project, state } = await deployProject('deploy-loader-blank');
+
+  await Deno.writeTextFile(join(project, '.env.deploy'), 'ld_blank="  "\nLDFOO=x\n');
+
+  const done = await withState(state, () => deploy(project, 'homelab', 'main'));
+
+  assertEquals(done.code, 0, done.stdout);
+});
+
+Deno.test('cleanup leaves the registration of a worktree Ace does not own', async () => {
+  const { base, project, state } = await deployProject('deploy-other-worktree');
+  const mine = join(base, 'mine');
+
+  await executable(
+    join(project, 'scripts', 'fails.sh'),
+    '#!/bin/sh\nmkdir ro\ntouch ro/f\nchmod a-w ro',
+  );
+
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'read-only folder');
+  await git(project, 'push', '-q', 'origin', 'main');
+  await git(project, 'worktree', 'add', '-q', mine, '-b', 'mine');
+  await Deno.rename(mine, `${mine}.away`);
+
+  const done = await withState(state, () => deploy(project, 'fails', 'main'));
+
+  assertEquals(done.code, 0, done.stdout);
+  assertEquals(await worktreesLeft(state), []);
+  assertEquals(await worktreeCount(project), 2);
+
+  await Deno.rename(`${mine}.away`, mine);
+
+  assertEquals(await git(mine, 'status', '--porcelain'), '');
+});
+
+Deno.test('plan deploy reports a missing file as well as an unresolved ref', async () => {
+  const { project, state } = await deployProject('deploy-plan-no-commit');
+
+  await Deno.remove(join(project, '.env.deploy'));
+
+  const planned = await withState(state, () => plan(project, 'homelab', 'nosuch', '--json'));
+
+  assertEquals(planned.code, 3);
+
+  assertEquals(errorsOf(planned.stdout), [
+    'deploy_ref_unresolved',
+    'deploy_environment_file_missing:.env.deploy',
+  ]);
+});
+
+Deno.test('a worktree the script locked is still removed', async () => {
+  const { project, state } = await deployProject('deploy-locked');
+
+  await executable(
+    join(project, 'scripts', 'fails.sh'),
+    '#!/bin/sh\ngit worktree lock "$PWD" --reason busy',
+  );
+
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'locks');
+  await git(project, 'push', '-q', 'origin', 'main');
+
+  const done = await withState(state, () => deploy(project, 'fails', 'main'));
+
+  assertEquals(done.code, 0, done.stdout);
+  assertEquals(await worktreesLeft(state), []);
+  assertEquals(await worktreeCount(project), 1);
+});
+
+Deno.test('a cut-off last line does not swallow the next started line', async () => {
+  const { project, state } = await deployProject('deploy-cut-off');
+  const file = join(state, 'ace', 'shop', 'deploys.jsonl');
+
+  await Deno.mkdir(join(state, 'ace', 'shop'), { recursive: true });
+  await Deno.writeTextFile(file, '{"id":"cut');
+  await appendLine(join(state, 'ace', 'shop'), { ...row('1', 'homelab'), event: 'started' });
+
+  assertEquals((await Deno.readTextFile(file)).split('\n')[0], '{"id":"cut');
+
+  const listed = await withState(state, () =>
+    runAce({ args: ['deploys', '--json'], cwd: project, runner }),
+  );
+
+  assertEquals(listed.code, 0, listed.stdout);
+
+  assertEquals(
+    (envelope(listed.stdout).result.data as { version: string; result: string }[]).map(
+      ({ version, result }) => [version, result],
+    ),
+    [['v-1', 'unknown']],
+  );
+});
+
+Deno.test('a working folder missing at the commit is refused in plan and deploy', async () => {
+  const { project, state } = await deployProject('deploy-folder');
+  const folder = join(project, 'app');
+
+  await Deno.mkdir(folder);
+  await git(project, 'mv', 'ace.yaml', 'compose.yaml', 'app');
+  await git(project, 'commit', '-q', '-m', 'moved');
+  await git(project, 'push', '-q', 'origin', 'main');
+
+  const planned = await withState(state, () => plan(folder, 'plain', 'v1.0', '--json'));
+  const refused = await withState(state, () => deploy(folder, 'plain', 'v1.0'));
+
+  assertEquals(planned.code, 3);
+  assertEquals(errorsOf(planned.stdout), ['deploy_folder_missing:app']);
+  assertEquals(refused.code, 3);
+  assertEquals(errorsOf(refused.stdout), ['deploy_folder_missing:app']);
+  assertEquals(await recordLinesOrNone(state), null);
+  assertEquals(await worktreesLeft(state), []);
+});
+
+Deno.test('a repository path that is not itself a Git root is refused', async () => {
+  const { project, state } = await deployProject('deploy-enclosing');
+  const inner = join(project, 'vendor', 'other');
+
+  await Deno.mkdir(inner, { recursive: true });
+  await Deno.writeTextFile(join(inner, 'tracked.txt'), 'x\n');
+
+  await Deno.writeTextFile(
+    join(project, 'ace.yaml'),
+    `${await Deno.readTextFile(join(project, 'ace.yaml'))}
+repositories: { other: { path: vendor/other } }
+`.replace('  fails: {', '  other: { argv: [pwd], repository: other }\n  fails: {'),
+  );
+
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'vendored');
+  await git(project, 'push', '-q', 'origin', 'main');
+
+  const refused = await withState(state, () => deploy(project, 'other', 'main'));
+  const planned = await withState(state, () => plan(project, 'other', 'main', '--json'));
+
+  assertEquals(refused.code, 3);
+  assertEquals(errorsOf(refused.stdout), ['deploy_repository_missing']);
+  assertEquals(errorsOf(planned.stdout), ['deploy_repository_missing']);
+  assertEquals(await recordLinesOrNone(state), null);
+});
+
+const readOnlyRecord = 'chmod a-w "$XDG_STATE_HOME/ace/shop/deploys.jsonl"';
+
+Deno.test('a record that cannot be finished keeps the result of a failed script', async () => {
+  const { project, state } = await deployProject('deploy-record-failed');
+
+  await executable(join(project, 'scripts', 'fails.sh'), `#!/bin/sh\n${readOnlyRecord}\nexit 7`);
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'read-only record');
+  await git(project, 'push', '-q', 'origin', 'main');
+
+  const failed = await withState(state, () => deploy(project, 'fails', 'main'));
+
+  const parsed = envelope(failed.stdout) as ReturnType<typeof envelope> & {
+    report: { childExitCode: number };
+  };
+
+  assertEquals(failed.code, 5);
+  assertEquals(parsed.result.errors, ['deploy_failed', 'deploy_record_failed']);
+  assertEquals(parsed.report.childExitCode, 7);
+  assertEquals(await worktreesLeft(state), []);
+});
+
+Deno.test('a record that cannot be finished keeps the result of a good script', async () => {
+  const { project, state } = await deployProject('deploy-record-failed-ok');
+
+  await executable(join(project, 'scripts', 'fails.sh'), `#!/bin/sh\n${readOnlyRecord}`);
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'read-only record');
+  await git(project, 'push', '-q', 'origin', 'main');
+
+  const done = await withState(state, () => deploy(project, 'fails', 'main'));
+  const data = envelope(done.stdout).result.data as { result: string; recorded: boolean };
+
+  assertEquals(done.code, 0, done.stdout);
+  assertEquals([data.result, data.recorded], ['succeeded', false]);
+
+  await Deno.chmod(join(state, 'ace', 'shop', 'deploys.jsonl'), 0o644);
+
+  const human = await withState(state, () =>
+    runAce({ args: ['deploy', 'fails', 'main'], cwd: project, runner }),
+  );
+
+  assertEquals(human.code, 0, human.stdout);
+  assertStringIncludes(human.stdout, 'deploy_record_failed');
+});
+
+Deno.test('a record that cannot be read has its own identifier and says what to do', async () => {
+  const { project, state } = await deployProject('deploy-record-unreadable');
+  const file = join(state, 'ace', 'shop', 'deploys.jsonl');
+
+  await Deno.mkdir(file, { recursive: true });
+
+  const listed = await withState(state, () =>
+    runAce({ args: ['deploys', '--json'], cwd: project, runner }),
+  );
+
+  assertEquals(listed.code, 3);
+  assertEquals(errorsOf(listed.stdout), [`deploy_record_unreadable:${file}`]);
+
+  const human = await withState(state, () => runAce({ args: ['deploys'], cwd: project, runner }));
+
+  assertStringIncludes(human.stdout, `${file} cannot be read`);
+});
+
+// The real entry point, because signal listeners live outside `runCli`.
+function spawnAce(cwd: string, args: string[], env: Record<string, string>) {
+  const source = dirname(dirname(fromFileUrl(import.meta.url)));
+
+  return new Deno.Command(Deno.execPath(), {
+    args: [
+      'run',
+      '--no-prompt',
+      '--allow-all',
+      '--config',
+      join(source, 'deno.json'),
+      join(source, 'src', 'cli.ts'),
+      ...args,
+    ],
+    cwd,
+    env,
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'piped',
+  }).spawn();
+}
+
+async function waitForText(file: string): Promise<string> {
+  const deadline = Date.now() + 60000;
+  let text = '';
+
+  while (Date.now() < deadline && !text.trim()) {
+    await delay(20);
+    text = await Deno.readTextFile(file).catch(() => '');
+  }
+
+  assert(text.trim(), `nothing was written to ${file}`);
+
+  return text.trim();
+}
+
+Deno.test('a closed terminal cancels a deploy', async () => {
+  const { base, project, state } = await deployProject('deploy-hangup');
+  const mark = join(base, 'running');
+
+  await executable(
+    join(project, 'scripts', 'fails.sh'),
+    `#!/bin/sh\necho "$$" > ${mark}\nsleep 30 &\necho "$!" >> ${mark}\nwait`,
+  );
+
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'long');
+  await git(project, 'push', '-q', 'origin', 'main');
+
+  const child = spawnAce(project, ['deploy', 'fails', 'main'], { XDG_STATE_HOME: state });
+
+  await waitForText(mark);
+  child.kill('SIGHUP');
+
+  const { code } = await child.output();
+
+  assertEquals(code, 130);
+  assertEquals((await recordLines(state))[1].result, 'cancelled');
+  assertEquals(await worktreesLeft(state), []);
+  assertEquals(await alive(mark), []);
+});
+
+Deno.test('a closed terminal ends any other command the way the system does', async () => {
+  const { base, project } = await deployProject('deploy-hangup-other');
+  const tools = join(base, 'tools');
+  const mark = join(base, 'docker-running');
+
+  await Deno.mkdir(tools);
+  await executable(join(tools, 'docker'), `#!/bin/sh\necho "$$" > ${mark}\nexec sleep 30`);
+
+  const child = spawnAce(project, ['status'], {
+    PATH: `${tools}:${Deno.env.get('PATH')}`,
+  });
+
+  const docker = await waitForText(mark);
+
+  child.kill('SIGHUP');
+
+  const status = await child.output();
+
+  await new Deno.Command('/bin/sh', { args: ['-c', 'kill "$0"', docker] }).output();
+
+  assertEquals([status.code, status.signal], [129, 'SIGHUP']);
 });

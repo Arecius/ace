@@ -108,15 +108,20 @@ deploy:
   ignored ones do not), `deploy_fetch_failed`, `deploy_ref_unresolved`, `deploy_commit_unpublished`
   (push it). A branch means `origin/<branch>`, and a local branch that differs from it is
   `deploy_branch_differs` (push or pull). A name that is both a tag and a branch is
-  `deploy_ref_ambiguous`: write `refs/tags/<name>` or `origin/<name>`.
+  `deploy_ref_ambiguous`: write `refs/tags/<name>` or `origin/<name>`. A declared `repository` path
+  must be a Git root of its own (`deploy_repository_missing`), and the folder the deploy runs from
+  must exist at the commit (`deploy_folder_missing`).
 - The script runs on the host, from a temporary detached worktree of the commit, so an old version
   uses its own script. Its stdin is closed. It gets the host environment, then the environment files,
   then `ACE_DEPLOY_ENV`, `ACE_DEPLOY_REF`, `ACE_DEPLOY_COMMIT`, `ACE_DEPLOY_VERSION` and
-  `ACE_PROJECT_ROOT`. A variable named `LD_*` or `DYLD_*` is refused (`deploy_environment_refused`).
+  `ACE_PROJECT_ROOT`. A variable starting with `LD_` or `DYLD_`, in any case, with a value is refused
+  (`deploy_environment_refused`).
 - Values from environment files never appear in plan output, `--json`, trace events or the record.
 - The record is `deploys.jsonl` under `${XDG_STATE_HOME:-~/.local/state}/ace/<project id>/`, the one
   file Ace keeps. `ace deploys` shows `unknown` for a deploy with no final line: a crash, not a
   failure. Exit `5` with `deploy_failed` is a failed script; `124` a timeout; `130` Ctrl-C.
+  `deploy_record_failed` after the script ran never replaces its result. A record that cannot be read
+  is `deploy_record_unreadable`.
 
 ## Named workspaces
 

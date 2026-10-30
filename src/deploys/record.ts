@@ -36,14 +36,51 @@ export type DeployEntry = Omit<StartedLine, 'event'> & {
   exitCode: number | null;
 };
 
-const recordFile = (directory: string) => join(directory, 'deploys.jsonl');
+export const recordFile = (directory: string) => join(directory, 'deploys.jsonl');
+
+const newline = 10;
+
+// Whether a crash cut the last line short, which the next line must not continue.
+async function endsMidLine(file: string): Promise<boolean> {
+  let record: Deno.FsFile;
+
+  try {
+    record = await Deno.open(file);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return false;
+    }
+
+    throw error;
+  }
+
+  try {
+    if ((await record.stat()).size === 0) {
+      return false;
+    }
+
+    const last = new Uint8Array(1);
+
+    await record.seek(-1, Deno.SeekMode.End);
+    await record.read(last);
+
+    return last[0] !== newline;
+  } finally {
+    record.close();
+  }
+}
 
 export async function appendLine(
   directory: string,
   line: StartedLine | FinishedLine,
 ): Promise<void> {
+  const file = recordFile(directory);
+
   await Deno.mkdir(directory, { recursive: true });
-  await Deno.writeTextFile(recordFile(directory), `${JSON.stringify(line)}\n`, { append: true });
+
+  const start = (await endsMidLine(file)) ? '\n' : '';
+
+  await Deno.writeTextFile(file, `${start}${JSON.stringify(line)}\n`, { append: true });
 }
 
 function parseLine(text: string): StartedLine | FinishedLine | null {

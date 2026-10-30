@@ -59,7 +59,9 @@ const messages: Record<string, string> = {
     'A deploy needs exactly one of argv or script; a script is a relative path without ..',
   deploy_environment_path_invalid: 'A deploy environment file path escapes its folder.',
   deploy_repository_missing:
-    'The deploy repository is not a Git checkout. Clone it, or set repository on the environment.',
+    'The deploy repository is not a Git checkout of its own. Clone it there, or set repository on the environment.',
+  deploy_folder_missing:
+    '{1} does not exist at that commit, so the deploy has no folder to run from. Deploy a commit that has it.',
   deploy_tree_dirty:
     'The working tree has changes. Commit, stash or ignore them, then deploy again.',
   deploy_fetch_failed:
@@ -85,7 +87,9 @@ const messages: Record<string, string> = {
   deploy_state_unavailable:
     'Ace has nowhere to keep the deploy record. Set HOME or an absolute XDG_STATE_HOME.',
   deploy_record_failed:
-    'The deploy record could not be written under the state folder. Check its permissions.',
+    'The deploy record could not be written under the state folder, so ace deploys may not show this deploy. Check its permissions.',
+  deploy_record_unreadable:
+    '{1} cannot be read. Make it a readable file, or move it aside to start a new record.',
   deploy_worktree_failed:
     "Git could not create the temporary worktree. Git's own message is below.",
   deploy_failed:

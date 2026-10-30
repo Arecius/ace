@@ -1,5 +1,5 @@
 import { fail, succeed } from '@/core/operation.ts';
-import { type DeployEntry, readEntries } from '@/deploys/record.ts';
+import { type DeployEntry, readEntries, recordFile } from '@/deploys/record.ts';
 import { stateDirectory } from '@/infrastructure/paths.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 
@@ -16,11 +16,15 @@ export function createList({ trace }: { trace: Trace }) {
         return fail('deploy_state_unavailable');
       }
 
-      const entries = await readEntries(directory);
+      try {
+        const entries = await readEntries(directory);
 
-      return succeed(
-        environment ? entries.filter((entry) => entry.environment === environment) : entries,
-      );
+        return succeed(
+          environment ? entries.filter((entry) => entry.environment === environment) : entries,
+        );
+      } catch {
+        return fail(`deploy_record_unreadable:${recordFile(directory)}`);
+      }
     },
   );
 }

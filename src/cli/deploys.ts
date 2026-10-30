@@ -16,7 +16,7 @@ type DeployCommand = {
 
 type DeployTarget = DeployCommand & { environment: string; ref: string; forwarded: string[] };
 
-export function runDeploy({
+export async function runDeploy({
   context,
   trace,
   runner,
@@ -25,16 +25,30 @@ export function runDeploy({
   ref,
   forwarded,
 }: DeployTarget): Promise<OperationResult<unknown>> {
-  const git = createGit({ runner, signal });
+  // A deploy script has its own session, so a closed terminal reaches it only through Ace.
+  const hangup = new AbortController();
+  const cancelled = AbortSignal.any([signal, hangup.signal]);
+
+  const abort = () => {
+    hangup.abort();
+  };
+
+  const git = createGit({ runner, signal: cancelled });
   // Cleanup must still run after the caller's signal aborts the deploy.
   const cleanupGit = createGit({ runner, signal: new AbortController().signal });
 
-  return createDeploy({ git, cleanupGit, runner, signal, trace }).execute({
-    context,
-    environment,
-    ref,
-    forwarded,
-  });
+  Deno.addSignalListener('SIGHUP', abort);
+
+  try {
+    return await createDeploy({ git, cleanupGit, runner, signal: cancelled, trace }).execute({
+      context,
+      environment,
+      ref,
+      forwarded,
+    });
+  } finally {
+    Deno.removeSignalListener('SIGHUP', abort);
+  }
 }
 
 export function planDeploy({

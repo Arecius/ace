@@ -47,8 +47,10 @@ type Definition = Manifest['deploy'][string];
 
 type ResolvedRef = { commit: string | null; error: string | null };
 
-// Deno refuses to start a program with one of these under a scoped --allow-run, unless it is empty.
-const loaderVariable = /^\s*(LD_|DYLD_)/;
+// Deno refuses to start a program with one of these under a scoped --allow-run, in any case and
+// with white space around the name, unless its value is blank.
+const loaderVariable = /^\p{White_Space}*(LD_|DYLD_)/iu;
+const notBlank = /\P{White_Space}/u;
 
 const refused = (error: string): ResolvedRef => ({ commit: null, error });
 
@@ -176,12 +178,12 @@ function commandOf(definition: Definition, forwarded: string[]): string[] {
 // failure names the file or the variable, never a value, and no parser message is carried over.
 async function readEnvironment(
   folder: string,
-  definition: Definition,
+  files: string[],
   record: (name: string, error: string | null) => void,
 ): Promise<Record<string, string>> {
   const values: Record<string, string> = {};
 
-  for (const file of definition.environmentFiles) {
+  for (const file of files) {
     const loaded = await loadEnvironmentFiles([resolve(folder, file)]);
 
     if (!loaded.success) {
@@ -191,21 +193,179 @@ async function readEnvironment(
           : 'deploy_environment_file_malformed';
 
       record(`environment file ${file}`, `${error}:${file}`);
-
-      return values;
+    } else {
+      Object.assign(values, ...loaded.data);
+      record(`environment file ${file}`, null);
     }
-
-    Object.assign(values, ...loaded.data);
-    record(`environment file ${file}`, null);
   }
 
   const blocked = Object.entries({ ...Deno.env.toObject(), ...values }).find(
-    ([key, value]) => loaderVariable.test(key) && value.trim(),
+    ([key, value]) => loaderVariable.test(key) && notBlank.test(value),
   );
 
   record('variables can be passed on', blocked ? `deploy_environment_refused:${blocked[0]}` : null);
 
   return values;
+}
+
+// The top of the checkout a deploy works on. A declared repository is a checkout of its own, so a
+// folder that only sits inside another one is no repository, even though Git would answer for it.
+async function checkoutOf(
+  git: Git,
+  folder: string,
+  declared: boolean,
+): Promise<OperationResult<string | null>> {
+  if (!(await exists(folder))) {
+    return succeed(null);
+  }
+
+  const top = await git.checkoutTop(folder);
+
+  if (!top.success || !declared || top.data === null) {
+    return top;
+  }
+
+  return succeed(top.data === (await Deno.realPath(folder)) ? top.data : null);
+}
+
+type Recorder = (name: string, error: string | null, refusal?: Failure) => void;
+
+type CommitChecks = {
+  git: Git;
+  root: string;
+  ref: string;
+  definition: Definition | undefined;
+  inspection: Inspection;
+  record: Recorder;
+};
+
+// What a commit has to hold for the deploy to run from it.
+async function checkContents({
+  git,
+  root,
+  definition,
+  inspection,
+  record,
+  commit,
+}: CommitChecks & { definition: Definition; commit: string }): Promise<OperationResult<void>> {
+  const { folder } = inspection;
+
+  if (folder) {
+    const present = await git.folderExists(root, commit, folder);
+
+    if (!present.success) {
+      return present;
+    }
+
+    record('folder exists at the commit', present.data ? null : `deploy_folder_missing:${folder}`);
+
+    if (!present.data) {
+      return succeed(undefined);
+    }
+  }
+
+  if (definition.script === undefined) {
+    return succeed(undefined);
+  }
+
+  const script = definition.script.replace(/^\.\//, '');
+  const mode = await git.fileMode(root, commit, join(folder, script));
+
+  if (!mode.success) {
+    return mode;
+  }
+
+  if (mode.data === null) {
+    record('script exists at the commit', `deploy_script_missing:${script}`);
+  } else {
+    record(
+      'script is executable at the commit',
+      mode.data === '100644' ? `deploy_script_not_executable:${script}` : null,
+    );
+  }
+
+  return succeed(undefined);
+}
+
+// Every check that looks at the checkout or the commit, stopping as `stopped` says.
+async function checkCommit(
+  checks: CommitChecks,
+  fetching: boolean,
+  stopped: () => boolean,
+): Promise<OperationResult<void>> {
+  const { git, root, ref, definition, inspection, record } = checks;
+  const dirty = await git.status(root);
+
+  if (!dirty.success) {
+    return dirty;
+  }
+
+  inspection.changes = dirty.data;
+
+  record(
+    'working tree is clean',
+    dirty.data.length ? 'deploy_tree_dirty' : null,
+    failWithDetails('deploy_tree_dirty', { stderr: dirty.data.join('\n'), exitCode: null }),
+  );
+
+  if (stopped()) {
+    return succeed(undefined);
+  }
+
+  if (fetching) {
+    const fetched = await git.fetchOrigin(root);
+
+    if (!fetched.success && fetched.errors[0] === 'operation_cancelled') {
+      return fetched;
+    }
+
+    record(
+      'origin was fetched',
+      fetched.success ? null : 'deploy_fetch_failed',
+      fetched.success ? undefined : renameFailure(fetched, 'deploy_fetch_failed'),
+    );
+
+    if (stopped()) {
+      return succeed(undefined);
+    }
+  }
+
+  const resolved = await resolveRef({ git, root, ref });
+
+  if ('success' in resolved) {
+    return resolved;
+  }
+
+  const { commit, error } = resolved;
+
+  record('ref resolves to a commit', error);
+
+  if (stopped() || !commit) {
+    return succeed(undefined);
+  }
+
+  const published = await git.onOrigin(root, commit);
+
+  if (!published.success) {
+    return published;
+  }
+
+  record('commit is on origin', published.data ? null : 'deploy_commit_unpublished');
+
+  if (stopped()) {
+    return succeed(undefined);
+  }
+
+  const version = await git.describe(root, commit);
+
+  if (!version.success) {
+    return version;
+  }
+
+  inspection.commit = commit;
+  inspection.version = version.data;
+
+  return definition ? checkContents({ ...checks, definition, commit }) : succeed(undefined);
 }
 
 export async function inspect({
@@ -236,7 +396,7 @@ export async function inspect({
     refusal: null,
   };
 
-  const record = (name: string, error: string | null, refusal?: Failure) => {
+  const record: Recorder = (name, error, refusal) => {
     inspection.checks.push({ name, error });
 
     if (error) {
@@ -252,7 +412,7 @@ export async function inspect({
     return succeed(inspection);
   }
 
-  const root = (await exists(folder)) ? await git.checkoutTop(folder) : succeed(null);
+  const root = await checkoutOf(git, folder, Boolean(definition?.repository));
 
   if (!root.success) {
     return root;
@@ -260,111 +420,26 @@ export async function inspect({
 
   if (root.data === null) {
     record('folder is a Git checkout', 'deploy_repository_missing');
+  } else {
+    inspection.repository = root.data;
+    inspection.folder = relative(root.data, folder);
 
-    return succeed(inspection);
-  }
-
-  inspection.repository = root.data;
-  inspection.folder = relative(root.data, folder);
-
-  const dirty = await git.status(root.data);
-
-  if (!dirty.success) {
-    return dirty;
-  }
-
-  inspection.changes = dirty.data;
-
-  record(
-    'working tree is clean',
-    dirty.data.length ? 'deploy_tree_dirty' : null,
-    failWithDetails('deploy_tree_dirty', { stderr: dirty.data.join('\n'), exitCode: null }),
-  );
-
-  if (stopped()) {
-    return succeed(inspection);
-  }
-
-  if (fetching) {
-    const fetched = await git.fetchOrigin(root.data);
-
-    if (!fetched.success && fetched.errors[0] === 'operation_cancelled') {
-      return fetched;
-    }
-
-    record(
-      'origin was fetched',
-      fetched.success ? null : 'deploy_fetch_failed',
-      fetched.success ? undefined : renameFailure(fetched, 'deploy_fetch_failed'),
+    const checked = await checkCommit(
+      { git, root: root.data, ref, definition, inspection, record },
+      fetching,
+      stopped,
     );
 
-    if (stopped()) {
-      return succeed(inspection);
+    if (!checked.success) {
+      return checked;
     }
   }
-
-  const resolved = await resolveRef({ git, root: root.data, ref });
-
-  if ('success' in resolved) {
-    return resolved;
-  }
-
-  const { commit, error } = resolved;
-
-  record('ref resolves to a commit', error);
-
-  if (stopped() || !commit) {
-    return succeed(inspection);
-  }
-
-  const published = await git.onOrigin(root.data, commit);
-
-  if (!published.success) {
-    return published;
-  }
-
-  record('commit is on origin', published.data ? null : 'deploy_commit_unpublished');
 
   if (stopped()) {
     return succeed(inspection);
   }
 
-  const version = await git.describe(root.data, commit);
-
-  if (!version.success) {
-    return version;
-  }
-
-  inspection.commit = commit;
-  inspection.version = version.data;
-
-  if (!definition) {
-    return succeed(inspection);
-  }
-
-  if (definition.script !== undefined) {
-    const script = definition.script.replace(/^\.\//, '');
-    const mode = await git.fileMode(root.data, commit, join(inspection.folder, script));
-
-    if (!mode.success) {
-      return mode;
-    }
-
-    if (mode.data === null) {
-      record('script exists at the commit', `deploy_script_missing:${script}`);
-    } else {
-      record(
-        'script is executable at the commit',
-        mode.data === '100644' ? `deploy_script_not_executable:${script}` : null,
-      );
-    }
-
-    if (stopped()) {
-      return succeed(inspection);
-    }
-  }
-
-  inspection.values = await readEnvironment(folder, definition, record);
+  inspection.values = await readEnvironment(folder, inspection.environmentFiles, record);
 
   return succeed(inspection);
 }

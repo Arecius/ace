@@ -1,6 +1,7 @@
 import { join } from '@std/path';
 import {
   fail,
+  type Failure,
   failWithDetails,
   type OperationResult,
   renameFailure,
@@ -24,6 +25,8 @@ type DeployOutput = {
   version: string;
   result: DeployResult;
   exitCode: number | null;
+  // False when the final line could not be written, which changes nothing about the result.
+  recorded: boolean;
 };
 
 type Prepared = Inspection & { commit: string; version: string; command: string[] };
@@ -58,12 +61,13 @@ export function createDeploy({
 }) {
   const { report } = trace;
 
-  // A script may leave folders Git cannot empty or remove the worktree itself, and an interrupted
-  // `git worktree add` leaves a folder Git no longer knows.
+  // A script may lock the worktree, leave folders Git cannot empty or remove the worktree itself,
+  // and an interrupted `git worktree add` leaves a folder Git no longer knows. Removing by path
+  // leaves every other worktree of the repository alone, as a prune would not.
   async function removeWorktree(repository: string, path: string): Promise<boolean> {
-    const removed = await cleanupGit.removeWorktree(repository, path, { force: true });
+    const remove = () => cleanupGit.removeWorktree(repository, path, { force: true, locked: true });
 
-    if (removed.success) {
+    if ((await remove()).success) {
       return true;
     }
 
@@ -80,10 +84,11 @@ export function createDeploy({
 
     await Deno.remove(path, { recursive: true }).catch(() => undefined);
 
-    const pruned = await cleanupGit.pruneWorktrees(repository);
+    await remove();
+
     const left = await cleanupGit.worktrees(repository);
 
-    return pruned.success && left.success && !left.data.includes(path) && !(await exists(path));
+    return left.success && !left.data.includes(path) && !(await exists(path));
   }
 
   // Removes the worktree, and turns a removal that failed into part of the result.
@@ -161,25 +166,29 @@ export function createDeploy({
     report.childExitCode = exitCode;
     report.deploy = { environment, ref, commit, version, result, exitCode };
 
+    let recorded = true;
+
     try {
       await appendLine(directory, { ...line, event: 'finished', finishedAt, result, exitCode });
     } catch {
-      return fail('deploy_record_failed');
+      recorded = false;
     }
+
+    if (result === 'succeeded') {
+      return succeed({ environment, ref, commit, version, result, exitCode, recorded });
+    }
+
+    let failure: Failure;
 
     if (!outcome.success) {
-      return outcome;
+      failure = outcome;
+    } else if (result === 'failed') {
+      failure = failWithDetails('deploy_failed', { stderr: '', exitCode });
+    } else {
+      failure = fail(interruptions[result]);
     }
 
-    if (result === 'failed') {
-      return failWithDetails('deploy_failed', { stderr: '', exitCode });
-    }
-
-    if (result !== 'succeeded') {
-      return fail(interruptions[result]);
-    }
-
-    return succeed({ environment, ref, commit, version, result, exitCode });
+    return recorded ? failure : { ...failure, errors: [...failure.errors, 'deploy_record_failed'] };
   }
 
   return operation<InspectInput, DeployOutput>('Deploys.Run', trace, async (input) => {

@@ -320,11 +320,12 @@ export function createGit({ runner, signal }: GitDependencies) {
     return refine(cloned, 'source_missing');
   }
 
-  // Git refuses a worktree with modified or untracked files unless force is passed explicitly.
+  // Git refuses a worktree with modified or untracked files unless force is passed explicitly, and
+  // a locked one unless it is passed twice.
   async function removeWorktree(
     repository: string,
     path: string,
-    { force = false }: { force?: boolean } = {},
+    { force = false, locked = false }: { force?: boolean; locked?: boolean } = {},
   ): Promise<OperationResult<void>> {
     if (!isAbsolute(repository) || !isAbsolute(path)) {
       return fail('repository_path_invalid');
@@ -336,6 +337,7 @@ export function createGit({ runner, signal }: GitDependencies) {
       'worktree',
       'remove',
       ...(force ? ['--force'] : []),
+      ...(locked ? ['--force'] : []),
       path,
     ]);
 
@@ -496,6 +498,23 @@ export function createGit({ runner, signal }: GitDependencies) {
     return succeed(type === 'blob' ? mode : null);
   }
 
+  // Whether a commit has a folder, or a link standing for one.
+  async function folderExists(
+    path: string,
+    commit: string,
+    folder: string,
+  ): Promise<OperationResult<boolean>> {
+    const listed = await execute(path, ['-C', path, 'ls-tree', commit, '--', folder]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    const [mode, type] = listed.data.split(/\s+/);
+
+    return succeed(type === 'tree' || mode === '120000');
+  }
+
   // `worktree add` checks out in a child process, which would outlive it and go on writing the
   // folder; its own process group ends them together.
   async function detachedWorktree(
@@ -511,12 +530,6 @@ export function createGit({ runner, signal }: GitDependencies) {
     );
 
     return added.success ? succeed(undefined) : added;
-  }
-
-  async function pruneWorktrees(primaryPath: string): Promise<OperationResult<void>> {
-    const pruned = await execute(primaryPath, ['-C', primaryPath, 'worktree', 'prune']);
-
-    return pruned.success ? succeed(undefined) : pruned;
   }
 
   return {
@@ -535,7 +548,7 @@ export function createGit({ runner, signal }: GitDependencies) {
     onOrigin,
     describe,
     fileMode,
+    folderExists,
     detachedWorktree,
-    pruneWorktrees,
   };
 }

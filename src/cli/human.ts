@@ -407,7 +407,12 @@ function createViews(envelope: Envelope, style: Style) {
     'Tasks.Exec': () => [],
     'Tasks.List': tasks,
     'Tasks.Plan': planTask,
-    'Deploys.Run': () => [],
+    'Deploys.Run': () =>
+      data.recorded === false
+        ? [
+            `${style.bad('deploy_record_failed')}: The deploy succeeded, but the record could not be written, so ace deploys may not show it. Check the permissions of the state folder.`,
+          ]
+        : [],
     'Deploys.Plan': () => renderDeployPlan(data as unknown as DeployPlan, style),
     'Deploys.List': deploys,
     'Workspaces.List': workspaces,

@@ -482,17 +482,20 @@ Ace checks, in this order, and stops at the first failure:
 | Check                                                                              | Refused with                 |
 | ---------------------------------------------------------------------------------- | ---------------------------- |
 | The environment is declared.                                                       | `deploy_environment_unknown` |
+| A declared `repository` path is a Git root of its own, not a folder inside one.    | `deploy_repository_missing`  |
 | The working tree is clean: untracked files count, ignored ones do not.             | `deploy_tree_dirty`          |
 | `git fetch origin` works.                                                          | `deploy_fetch_failed`        |
 | The ref names a commit.                                                            | `deploy_ref_unresolved`      |
 | The commit is on a branch of `origin`, so it is published.                         | `deploy_commit_unpublished`  |
 | A branch name means `origin/<branch>`; a local branch that differs from it fails.  | `deploy_branch_differs`      |
+| The folder the deploy runs from exists at the commit.                              | `deploy_folder_missing`      |
 | The script exists at the commit and is executable.                                 | `deploy_script_missing`, `deploy_script_not_executable` |
-| The environment files exist and parse, and no variable is `LD_*` or `DYLD_*`.      | `deploy_environment_file_missing`, `deploy_environment_file_malformed`, `deploy_environment_refused` |
+| The environment files exist and parse, and no variable starts with `LD_` or `DYLD_`, in any case, with a value. | `deploy_environment_file_missing`, `deploy_environment_file_malformed`, `deploy_environment_refused` |
 
 A name that is both a tag and a branch is refused with `deploy_ref_ambiguous`: write
 `refs/tags/<name>` or `origin/<name>`. `ace plan deploy` makes the same checks without fetching, so
-its answer is as of the last fetch, and it reports every failed check instead of the first one.
+its answer is as of the last fetch, and it reports every failed check instead of the first one,
+including the environment files and variables when the ref does not resolve.
 
 The script runs on the host, not in a container, from a temporary detached Git worktree of the commit
 under the state folder (see [What Ace writes](#what-ace-writes)). An old version therefore deploys
@@ -512,6 +515,9 @@ events or the record; only file and variable names do.
 
 The script's standard output and error pass through unchanged, and `--json` puts them on standard
 error, as for a task. A failed script exits `5` with `deploy_failed`, a timeout `124`, Ctrl-C `130`.
+If the final line cannot be written to the record the exit stays the script's and
+`deploy_record_failed` is reported as well: as a second error, or as a line and `recorded: false` when
+the script succeeded. A record `ace deploys` cannot read at all is `deploy_record_unreadable`.
 On a timeout or Ctrl-C Ace sends `SIGTERM` to the script and everything it started, then `SIGKILL`
 after five seconds. A process the script leaves running on success keeps running, but it does not
 hold `ace deploy` up. `ace deploy` needs no Docker unless your script does.
