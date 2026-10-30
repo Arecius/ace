@@ -23,7 +23,8 @@ export type InspectInput = {
   forwarded: string[];
 };
 
-type Check = { name: string; error: string | null };
+// `note` is what a passing check could not settle.
+export type Check = { name: string; error: string | null; note?: string };
 
 export type Inspection = {
   checks: Check[];
@@ -45,7 +46,8 @@ export type Inspection = {
 
 type Definition = Manifest['deploy'][string];
 
-type ResolvedRef = { commit: string | null; error: string | null };
+// `tag` is the tag's plain name, when the ref named a tag.
+type ResolvedRef = { commit: string | null; error: string | null; tag?: string };
 
 // Deno refuses to start a program with one of these under a scoped --allow-run, in any case and
 // with white space around the name, unless its value is blank.
@@ -53,6 +55,9 @@ const loaderVariable = /^\p{White_Space}*(LD_|DYLD_)/iu;
 const notBlank = /\P{White_Space}/u;
 
 const refused = (error: string): ResolvedRef => ({ commit: null, error });
+
+const unconfirmedTag =
+  'only a local tag reaches it, and that cannot be confirmed without the network; ace deploy will confirm it against origin';
 
 function sourceFolder({ manifest, project }: ResolveOutput, definition?: Definition): string {
   return definition?.repository
@@ -100,6 +105,20 @@ async function resolveBranch(
   };
 }
 
+async function resolveCommit(
+  git: Git,
+  root: string,
+  revision: string,
+): Promise<Failure | ResolvedRef> {
+  const commit = await git.commitOf(root, revision);
+
+  if (!commit.success) {
+    return commit;
+  }
+
+  return { commit: commit.data, error: commit.data ? null : 'deploy_ref_unresolved' };
+}
+
 // The commit a ref means. A name that is both a tag and a branch is refused, because either guess
 // could deploy the wrong thing; `refs/tags/<name>` and `origin/<name>` say which one.
 export async function resolveRef({
@@ -121,12 +140,14 @@ export async function resolveRef({
     return valid;
   }
 
+  // Revision syntax such as `HEAD~1` is no name: like a sha, it means a commit.
   if (!valid.data) {
-    return refused('deploy_ref_invalid');
+    return resolveCommit(git, root, ref);
   }
 
   const branch = ref.replace(/^(refs\/)?heads\//, '');
-  const tag = await git.refExists(root, `refs/tags/${ref}`);
+  const tagName = ref.replace(/^(refs\/)?tags\//, '');
+  const tag = await git.refExists(root, `refs/tags/${tagName}`);
 
   if (!tag.success) {
     return tag;
@@ -138,7 +159,7 @@ export async function resolveRef({
     return local;
   }
 
-  const remote = await git.refExists(root, `refs/remotes/origin/${branch}`);
+  const remote = await git.branchOnOrigin(root, branch);
 
   if (!remote.success) {
     return remote;
@@ -156,13 +177,9 @@ export async function resolveRef({
     return refused('deploy_commit_unpublished');
   }
 
-  const commit = await git.commitOf(root, ref);
+  const resolved = await resolveCommit(git, root, ref);
 
-  if (!commit.success) {
-    return commit;
-  }
-
-  return { commit: commit.data, error: commit.data ? null : 'deploy_ref_unresolved' };
+  return tag.data && !('success' in resolved) ? { ...resolved, tag: tagName } : resolved;
 }
 
 function commandOf(definition: Definition, forwarded: string[]): string[] {
@@ -173,6 +190,11 @@ function commandOf(definition: Definition, forwarded: string[]): string[] {
 
   return [...command, ...forwarded];
 }
+
+const fileRefusals: Record<string, string> = {
+  environment_file_missing: 'deploy_environment_file_missing',
+  dotenv_malformed: 'deploy_environment_file_malformed',
+};
 
 // The environment files in order, then whether those variables and the host's can be passed on. A
 // failure names the file or the variable, never a value, and no parser message is carried over.
@@ -187,10 +209,7 @@ async function readEnvironment(
     const loaded = await loadEnvironmentFiles([resolve(folder, file)]);
 
     if (!loaded.success) {
-      const error =
-        loaded.errors[0] === 'environment_file_missing'
-          ? 'deploy_environment_file_missing'
-          : 'deploy_environment_file_malformed';
+      const error = fileRefusals[loaded.errors[0]] ?? 'deploy_environment_file_unreadable';
 
       record(`environment file ${file}`, `${error}:${file}`);
     } else {
@@ -199,11 +218,20 @@ async function readEnvironment(
     }
   }
 
-  const blocked = Object.entries({ ...Deno.env.toObject(), ...values }).find(
+  const variables = Object.entries({ ...Deno.env.toObject(), ...values });
+
+  const blocked = variables.find(
     ([key, value]) => loaderVariable.test(key) && notBlank.test(value),
   );
 
+  const unusable = variables.find(([, value]) => value.includes('\0'));
+
   record('variables can be passed on', blocked ? `deploy_environment_refused:${blocked[0]}` : null);
+
+  record(
+    'values can be passed on',
+    unusable ? `deploy_environment_value_refused:${unusable[0]}` : null,
+  );
 
   return values;
 }
@@ -287,6 +315,68 @@ async function checkContents({
   return succeed(undefined);
 }
 
+// The fetch and origin's tags, read once. Either failing is the same refusal: what is published
+// cannot be told. Null when it failed.
+async function readOrigin(
+  git: Git,
+  root: string,
+  record: Recorder,
+): Promise<OperationResult<Map<string, string> | null>> {
+  const fetched = await git.fetchOrigin(root);
+  const tags = fetched.success ? await git.originTags(root) : fetched;
+
+  if (tags.success) {
+    record('origin was fetched', null);
+
+    return tags;
+  }
+
+  if (tags.errors[0] === 'operation_cancelled') {
+    return tags;
+  }
+
+  record('origin was fetched', 'deploy_fetch_failed', renameFailure(tags, 'deploy_fetch_failed'));
+
+  return succeed(null);
+}
+
+// Published means a branch or a tag of origin reaches the commit. Without `originTags` this is a
+// plan, which has only the local tags to go by and says what it could not confirm.
+async function checkPublished(
+  { git, root, inspection, record }: CommitChecks,
+  commit: string,
+  originTags: Map<string, string> | null,
+): Promise<OperationResult<void>> {
+  const name = 'commit is on origin';
+  const onBranch = await git.onOrigin(root, commit);
+
+  if (!onBranch.success) {
+    return onBranch;
+  }
+
+  if (onBranch.data) {
+    record(name, null);
+
+    return succeed(undefined);
+  }
+
+  const tagged = originTags
+    ? await git.reachableFrom(root, commit, [...originTags.values()])
+    : await git.onLocalTag(root, commit);
+
+  if (!tagged.success) {
+    return tagged;
+  }
+
+  if (tagged.data && !originTags) {
+    inspection.checks.push({ name, error: null, note: unconfirmedTag });
+  } else {
+    record(name, tagged.data ? null : 'deploy_commit_unpublished');
+  }
+
+  return succeed(undefined);
+}
+
 // Every check that looks at the checkout or the commit, stopping as `stopped` says.
 async function checkCommit(
   checks: CommitChecks,
@@ -312,18 +402,16 @@ async function checkCommit(
     return succeed(undefined);
   }
 
-  if (fetching) {
-    const fetched = await git.fetchOrigin(root);
+  let originTags: Map<string, string> | null = null;
 
-    if (!fetched.success && fetched.errors[0] === 'operation_cancelled') {
-      return fetched;
+  if (fetching) {
+    const read = await readOrigin(git, root, record);
+
+    if (!read.success) {
+      return read;
     }
 
-    record(
-      'origin was fetched',
-      fetched.success ? null : 'deploy_fetch_failed',
-      fetched.success ? undefined : renameFailure(fetched, 'deploy_fetch_failed'),
-    );
+    originTags = read.data;
 
     if (stopped()) {
       return succeed(undefined);
@@ -336,7 +424,7 @@ async function checkCommit(
     return resolved;
   }
 
-  const { commit, error } = resolved;
+  const { commit, error, tag } = resolved;
 
   record('ref resolves to a commit', error);
 
@@ -344,13 +432,21 @@ async function checkCommit(
     return succeed(undefined);
   }
 
-  const published = await git.onOrigin(root, commit);
+  if (tag && originTags) {
+    const held = originTags.get(tag);
+
+    record('tag is the same on origin', held && held !== commit ? 'deploy_tag_differs' : null);
+
+    if (stopped()) {
+      return succeed(undefined);
+    }
+  }
+
+  const published = await checkPublished(checks, commit, originTags);
 
   if (!published.success) {
     return published;
   }
-
-  record('commit is on origin', published.data ? null : 'deploy_commit_unpublished');
 
   if (stopped()) {
     return succeed(undefined);

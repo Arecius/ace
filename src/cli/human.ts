@@ -40,7 +40,7 @@ export type DeployPlan = {
   environmentFiles: string[];
   environmentVariables: string[];
   timeoutSeconds: number | null;
-  checks: { name: string; error: string | null }[];
+  checks: { name: string; error: string | null; note?: string }[];
   changes: string[];
 };
 
@@ -113,9 +113,13 @@ export function renderDeployPlan(plan: DeployPlan, style: Style): string[] {
     ...table(rows),
     `Checks, ${style.pending('as of the last fetch')} (a plan fetches nothing):`,
     ...table(
-      plan.checks.map(({ name, error }) =>
-        error ? [style.bad('✗'), style.bad(name)] : [style.good('✓'), name],
-      ),
+      plan.checks.map(({ name, error, note }) => {
+        if (note) {
+          return [style.pending('?'), `${name}: ${style.pending(note)}`];
+        }
+
+        return error ? [style.bad('✗'), style.bad(name)] : [style.good('✓'), name];
+      }),
     ),
     ...plan.changes.map((change) => `    ${style.dim(change)}`),
   ];

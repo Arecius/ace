@@ -471,7 +471,7 @@ must be committed executable.
 
 ```sh
 ace plan deploy homelab v1.2   # what would happen; nothing runs
-ace deploy homelab v1.2        # a tag, a commit, or a branch name
+ace deploy homelab v1.2        # a tag, a commit, a branch name, or a revision such as HEAD~1
 ace deploy homelab main -- --fast
 ace deploys                    # what was deployed, newest first
 ace deploys homelab
@@ -484,23 +484,36 @@ Ace checks, in this order, and stops at the first failure:
 | The environment is declared.                                                       | `deploy_environment_unknown` |
 | A declared `repository` path is a Git root of its own, not a folder inside one.    | `deploy_repository_missing`  |
 | The working tree is clean: untracked files count, ignored ones do not.             | `deploy_tree_dirty`          |
-| `git fetch origin` works.                                                          | `deploy_fetch_failed`        |
+| `git fetch --prune origin` and `git ls-remote --tags origin` work.                  | `deploy_fetch_failed`        |
 | The ref names a commit.                                                            | `deploy_ref_unresolved`      |
-| The commit is on a branch of `origin`, so it is published.                         | `deploy_commit_unpublished`  |
+| A tag the ref names is at the same commit on `origin`, if `origin` has it.         | `deploy_tag_differs`         |
+| A branch or a tag of `origin` reaches the commit, so it is published.              | `deploy_commit_unpublished`  |
 | A branch name means `origin/<branch>`; a local branch that differs from it fails.  | `deploy_branch_differs`      |
 | The folder the deploy runs from exists at the commit.                              | `deploy_folder_missing`      |
 | The script exists at the commit and is executable.                                 | `deploy_script_missing`, `deploy_script_not_executable` |
-| The environment files exist and parse, and no variable starts with `LD_` or `DYLD_`, in any case, with a value. | `deploy_environment_file_missing`, `deploy_environment_file_malformed`, `deploy_environment_refused` |
+| The environment files exist, can be read and parse, no variable starts with `LD_` or `DYLD_`, in any case, with a value, and no value holds a NUL. | `deploy_environment_file_missing`, `deploy_environment_file_unreadable`, `deploy_environment_file_malformed`, `deploy_environment_refused`, `deploy_environment_value_refused` |
 
 A name that is both a tag and a branch is refused with `deploy_ref_ambiguous`: write
-`refs/tags/<name>` or `origin/<name>`. `ace plan deploy` makes the same checks without fetching, so
-its answer is as of the last fetch, and it reports every failed check instead of the first one,
-including the environment files and variables when the ref does not resolve.
+`refs/tags/<name>` or `origin/<name>`.
+
+`ace deploy` reads refs as `origin` has them right now. It fetches with prune, so a branch deleted on
+`origin` no longer counts, and it reads `origin`'s tags once, comparing each by the commit it holds:
+a tag at another commit there is refused, and a tag at the same commit publishes a commit that is on
+no branch. A tag on `origin` you never fetched does not resolve: run `git fetch origin tag <name>`
+first. `HEAD` is the commit you have checked out, never `origin`'s default branch, and revisions such
+as `HEAD~1` resolve like a sha, through the same published check.
+
+`ace plan deploy` makes the same checks without touching the network, so its answer is as of the last
+fetch: it sees neither a deleted branch nor a moved tag. It reports every failed check instead of the
+first one, including the environment files and variables when the ref does not resolve. A commit
+that only a local tag reaches passes with a `note` on the check, also in `--json`, saying that it
+cannot be confirmed without the network and that `ace deploy` will confirm it.
 
 The script runs on the host, not in a container, from a temporary detached Git worktree of the commit
 under the state folder (see [What Ace writes](#what-ace-writes)). An old version therefore deploys
 with its own script and code. The worktree is removed afterwards, also after a failure or Ctrl-C.
-Standard input is closed. The script gets the host environment, then the environment files, then:
+Submodules are not populated in the worktree; a script that needs them runs
+`git submodule update --init` itself. Standard input is closed. The script gets the host environment, then the environment files, then:
 
 | Variable             | Value                                         |
 | -------------------- | --------------------------------------------- |
@@ -734,7 +747,9 @@ again after an interruption finishes the job.
 5. Delete `ace.yaml`, and the `.env` files Ace copied if you do not want them.
 
 To remove Ace itself, delete the `ace` executable that `scripts/install.sh` installed, the two
-`ace` skill folders and the checkout. Ace keeps nothing else on your machine.
+`ace` skill folders and the checkout. The only other thing Ace keeps on your machine is the state
+folder, `${XDG_STATE_HOME:-~/.local/state}/ace`, with each project's `deploys.jsonl`: delete it too
+if you do not want the deploy record.
 
 ## When something fails
 

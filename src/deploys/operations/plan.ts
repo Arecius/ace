@@ -1,5 +1,5 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { inspect, type InspectInput } from '@/deploys/checks.ts';
+import { type Check, inspect, type InspectInput } from '@/deploys/checks.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 
@@ -16,7 +16,7 @@ type DeployPlan = {
   timeoutSeconds: number | null;
   fetched: false;
   ready: boolean;
-  checks: { name: string; error: string | null }[];
+  checks: Check[];
   changes: string[];
 };
 

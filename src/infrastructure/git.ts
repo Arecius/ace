@@ -429,8 +429,35 @@ export function createGit({ runner, signal }: GitDependencies) {
     return succeed(processSucceeded(listed.data) ? listed.data.stdout.trim() : null);
   }
 
+  // Pruning drops the tracking refs of branches origin deleted, so they stop counting as published.
   function fetchOrigin(path: string): Promise<OperationResult<string>> {
-    return execute(path, ['-C', path, 'fetch', 'origin'], slowGitTimeoutMs);
+    return execute(path, ['-C', path, 'fetch', '--prune', 'origin'], slowGitTimeoutMs);
+  }
+
+  // Each tag of `origin` with the commit it holds. An annotated tag is listed twice, the peeled
+  // `^{}` line right after its own, so the commit is what stays.
+  async function originTags(path: string): Promise<OperationResult<Map<string, string>>> {
+    const listed = await execute(
+      path,
+      ['-C', path, 'ls-remote', '--tags', 'origin'],
+      slowGitTimeoutMs,
+    );
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    const lines = listed.data.split('\n').filter(Boolean);
+
+    return succeed(
+      new Map(
+        lines.map((line) => {
+          const [commit, name] = line.split('\t');
+
+          return [name.replace(/^refs\/tags\//, '').replace(/\^\{\}$/, ''), commit];
+        }),
+      ),
+    );
   }
 
   async function refFormatValid(path: string, ref: string): Promise<OperationResult<boolean>> {
@@ -463,18 +490,71 @@ export function createGit({ runner, signal }: GitDependencies) {
     return succeed(processSucceeded(checked.data) ? checked.data.stdout.trim() : null);
   }
 
-  // Whether a branch of `origin` contains the commit, as of the last fetch.
-  async function onOrigin(path: string, commit: string): Promise<OperationResult<boolean>> {
+  // Whether `origin` has this branch as of the last fetch. The symbolic origin/HEAD only points at
+  // one, and a name that merely starts with this one is another branch.
+  async function branchOnOrigin(path: string, branch: string): Promise<OperationResult<boolean>> {
+    const name = `refs/remotes/origin/${branch}`;
+
+    const listed = await execute(path, [
+      '-C',
+      path,
+      'for-each-ref',
+      '--format=%(refname) %(symref)',
+      name,
+    ]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    return succeed(listed.data.split('\n').some((line) => line.trim() === name));
+  }
+
+  async function containedBy(
+    path: string,
+    commit: string,
+    prefix: string,
+  ): Promise<OperationResult<boolean>> {
     const listed = await execute(path, [
       '-C',
       path,
       'for-each-ref',
       '--count=1',
       `--contains=${commit}`,
-      'refs/remotes/origin/',
+      prefix,
     ]);
 
     return listed.success ? succeed(listed.data !== '') : listed;
+  }
+
+  // Whether a branch of `origin` contains the commit, as of the last fetch.
+  function onOrigin(path: string, commit: string): Promise<OperationResult<boolean>> {
+    return containedBy(path, commit, 'refs/remotes/origin/');
+  }
+
+  function onLocalTag(path: string, commit: string): Promise<OperationResult<boolean>> {
+    return containedBy(path, commit, 'refs/tags/');
+  }
+
+  // Whether one of these commits has this one in its history. A tag of origin that was never
+  // fetched has no local objects, and is skipped rather than an error.
+  async function reachableFrom(
+    path: string,
+    commit: string,
+    commits: string[],
+  ): Promise<OperationResult<boolean>> {
+    const counted = await execute(path, [
+      '-C',
+      path,
+      'rev-list',
+      '--count',
+      '--ignore-missing',
+      commit,
+      '--not',
+      ...new Set(commits),
+    ]);
+
+    return counted.success ? succeed(counted.data === '0') : counted;
   }
 
   function describe(path: string, commit: string): Promise<OperationResult<string>> {
@@ -542,10 +622,14 @@ export function createGit({ runner, signal }: GitDependencies) {
     unpublishedCommits,
     checkoutTop,
     fetchOrigin,
+    originTags,
     refFormatValid,
     refExists,
+    branchOnOrigin,
     commitOf,
     onOrigin,
+    onLocalTag,
+    reachableFrom,
     describe,
     fileMode,
     folderExists,

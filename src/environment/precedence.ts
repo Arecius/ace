@@ -23,7 +23,7 @@ export async function loadEnvironmentFiles(
         return fail('permission_required');
       }
 
-      throw error;
+      return fail('environment_file_unreadable');
     }
 
     const values = parseDotenv(text);

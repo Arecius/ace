@@ -105,8 +105,13 @@ deploy:
 - Run `ace plan deploy <environment> <ref>` first. It fetches nothing, runs nothing and reports every
   failed check.
 - Refusals, in order: `deploy_environment_unknown`, `deploy_tree_dirty` (untracked files count,
-  ignored ones do not), `deploy_fetch_failed`, `deploy_ref_unresolved`, `deploy_commit_unpublished`
-  (push it). A branch means `origin/<branch>`, and a local branch that differs from it is
+  ignored ones do not), `deploy_fetch_failed`, `deploy_ref_unresolved`, `deploy_tag_differs` (origin
+  has that tag at another commit: fetch it or use another ref), `deploy_commit_unpublished` (no branch
+  or tag of origin reaches it: push it). `ace deploy` fetches with prune and reads origin's tags;
+  `HEAD` is the checked-out commit, and revisions such as `HEAD~1` work. A plan stays offline: a
+  `note` on the check says a commit only a local tag reaches is left for deploy to confirm. An
+  environment file must be readable (`deploy_environment_file_unreadable`) and hold no NUL
+  (`deploy_environment_value_refused`). A branch means `origin/<branch>`, and a local branch that differs from it is
   `deploy_branch_differs` (push or pull). A name that is both a tag and a branch is
   `deploy_ref_ambiguous`: write `refs/tags/<name>` or `origin/<name>`. A declared `repository` path
   must be a Git root of its own (`deploy_repository_missing`), and the folder the deploy runs from

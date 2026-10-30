@@ -1,7 +1,9 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
+import { type Envelope, renderEnvelope } from '@/cli/output.ts';
 import { resolveRef } from '@/deploys/checks.ts';
 import { appendLine } from '@/deploys/record.ts';
+import { loadEnvironmentFiles } from '@/environment/precedence.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
@@ -212,18 +214,14 @@ Deno.test('a ref that does not resolve is refused', async () => {
 });
 
 Deno.test('a ref that could be read as an option never reaches git', async () => {
-  const { project, state } = await deployProject('deploy-flag');
+  const { project } = await deployProject('deploy-flag');
 
   // The argument parser stops a leading dash first, so the check is asked directly.
-  for (const ref of ['--upload-pack=x', '-x', 'a..b', 'main~1']) {
+  for (const ref of ['--upload-pack=x', '-x', '-', '']) {
     const resolved = await resolveRef({ git: createGit({ runner, signal }), root: project, ref });
 
     assertEquals(resolved, { commit: null, error: 'deploy_ref_invalid' }, ref);
   }
-
-  const refused = await withState(state, () => deploy(project, 'homelab', 'main~1'));
-
-  assertEquals(errorsOf(refused.stdout), ['deploy_ref_invalid']);
 });
 
 Deno.test('a version that reads as a number stays text', async () => {
@@ -1410,4 +1408,390 @@ Deno.test('a closed terminal ends any other command the way the system does', as
   await new Deno.Command('/bin/sh', { args: ['-c', 'kill "$0"', docker] }).output();
 
   assertEquals([status.code, status.signal], [129, 'SIGHUP']);
+});
+
+// ── what a ref means, and what origin has ─────────────────────────────────
+
+// A second commit on `main`, pushed, so `HEAD~1` has somewhere to go, and origin/HEAD set.
+async function pushedHistory(name: string) {
+  const made = await deployProject(name);
+
+  await git(made.project, 'commit', '-q', '--allow-empty', '-m', 'two');
+  await git(made.project, 'push', '-q', 'origin', 'main');
+  await git(made.project, 'remote', 'set-head', 'origin', 'main');
+
+  return made;
+}
+
+// A commit no branch holds, on origin only through the tag; the checkout stays on `main`.
+async function pushTagOnNoBranch(project: string, tag: string, ...tagFlags: string[]) {
+  await git(project, 'checkout', '-q', '--detach');
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'on no branch');
+  await git(project, 'tag', ...tagFlags, tag);
+  await git(project, 'push', '-q', 'origin', `refs/tags/${tag}`);
+
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  await git(project, 'checkout', '-q', 'main');
+
+  return commit;
+}
+
+// Moves a tag on origin only, as someone else's force push would.
+async function retagOnOrigin(base: string, origin: string, tag: string, ...tagFlags: string[]) {
+  const other = join(base, 'other');
+
+  await git(base, 'clone', '-q', origin, other);
+  await git(other, 'commit', '-q', '--allow-empty', '-m', 'retagged');
+  await git(other, 'tag', '-f', ...tagFlags, tag);
+  await git(other, 'push', '-q', '--force', 'origin', `refs/tags/${tag}`);
+}
+
+type PlanData = { ready: boolean; commit: string | null; checks: Record<string, unknown>[] };
+
+const planData = (stdout: string) => envelope(stdout).result.data as PlanData;
+
+async function deployedCommit(state: string): Promise<unknown> {
+  return (await recordLines(state)).at(-1)?.commit;
+}
+
+Deno.test('an unpushed HEAD is refused, not read as the default branch of origin', async () => {
+  const { project, state } = await pushedHistory('deploy-head-local');
+
+  await git(project, 'checkout', '-q', '-b', 'feat');
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'local');
+
+  const refused = await withState(state, () => deploy(project, 'homelab', 'HEAD'));
+
+  assertEquals(refused.code, 3);
+  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+  assertEquals(await recordLinesOrNone(state), null);
+
+  const planned = await withState(state, () => plan(project, 'homelab', 'HEAD', '--json'));
+
+  assertEquals(errorsOf(planned.stdout), ['deploy_commit_unpublished']);
+});
+
+Deno.test('a pushed HEAD deploys that commit, on any branch and detached', async () => {
+  const { project, state } = await pushedHistory('deploy-head-pushed');
+
+  await git(project, 'checkout', '-q', '-b', 'feat');
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'pushed');
+  await git(project, 'push', '-q', 'origin', 'feat');
+
+  const commit = await git(project, 'rev-parse', 'HEAD');
+  const onBranch = await withState(state, () => deploy(project, 'homelab', 'HEAD'));
+
+  assertEquals(onBranch.code, 0, onBranch.stdout);
+  assertEquals(await deployedCommit(state), commit);
+
+  await git(project, 'checkout', '-q', '--detach', 'main~1');
+
+  const older = await git(project, 'rev-parse', 'HEAD');
+  const detached = await withState(state, () => deploy(project, 'homelab', 'HEAD'));
+
+  assertEquals(detached.code, 0, detached.stdout);
+  assertEquals(await deployedCommit(state), older);
+
+  const planned = await withState(state, () => plan(project, 'homelab', 'HEAD', '--json'));
+
+  assertEquals(planData(planned.stdout).commit, older);
+});
+
+Deno.test(
+  'a branch deleted on origin is refused, and the plan stays as of the last fetch',
+  async () => {
+    const { project, origin, state } = await deployProject('deploy-gone');
+
+    await git(project, 'checkout', '-q', '-b', 'gone');
+    await git(project, 'commit', '-q', '--allow-empty', '-m', 'only here');
+    await git(project, 'push', '-q', 'origin', 'gone');
+
+    const commit = await git(project, 'rev-parse', 'HEAD');
+
+    await git(project, 'checkout', '-q', 'main');
+    await git(origin, 'update-ref', '-d', 'refs/heads/gone');
+
+    const planned = await withState(state, () => plan(project, 'homelab', 'gone', '--json'));
+
+    assertEquals(planned.code, 0, planned.stdout);
+
+    const named = await withState(state, () => deploy(project, 'homelab', 'gone'));
+
+    assertEquals(named.code, 3);
+    assertEquals(errorsOf(named.stdout), ['deploy_commit_unpublished']);
+
+    const bySha = await withState(state, () => deploy(project, 'homelab', commit));
+
+    assertEquals(errorsOf(bySha.stdout), ['deploy_commit_unpublished']);
+
+    await git(project, 'branch', '-q', '-D', 'gone');
+
+    const noBranch = await withState(state, () => deploy(project, 'homelab', 'gone'));
+
+    assertEquals(errorsOf(noBranch.stdout), ['deploy_ref_unresolved']);
+    assertEquals(await recordLinesOrNone(state), null);
+  },
+);
+
+Deno.test('a tag origin has at another commit is refused, in either form of the name', async () => {
+  const { base, project, origin, state } = await deployProject('deploy-tag-moved');
+
+  await retagOnOrigin(base, origin, 'v1.0');
+
+  for (const ref of ['v1.0', 'refs/tags/v1.0']) {
+    const refused = await withState(state, () => deploy(project, 'homelab', ref));
+
+    assertEquals(refused.code, 3);
+    assertEquals(errorsOf(refused.stdout), ['deploy_tag_differs']);
+  }
+
+  const human = await withState(state, () =>
+    runAce({ args: ['deploy', 'homelab', 'v1.0'], cwd: project, runner }),
+  );
+
+  assertStringIncludes(human.stdout, 'deploy_tag_differs');
+  assertStringIncludes(human.stdout, 'git fetch origin tag');
+  assertEquals(await recordLinesOrNone(state), null);
+});
+
+Deno.test('an annotated tag is compared by the commit it holds', async () => {
+  const { base, project, origin, state } = await deployProject('deploy-tag-annotated');
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  await git(project, 'tag', '-a', '-m', 'release', 'v2.0');
+  await git(project, 'push', '-q', 'origin', 'refs/tags/v2.0');
+
+  const done = await withState(state, () => deploy(project, 'homelab', 'v2.0'));
+
+  assertEquals(done.code, 0, done.stdout);
+  assertEquals(await deployedCommit(state), commit);
+
+  await retagOnOrigin(base, origin, 'v2.0', '-a', '-m', 'moved');
+
+  const refused = await withState(state, () => deploy(project, 'homelab', 'v2.0'));
+
+  assertEquals(errorsOf(refused.stdout), ['deploy_tag_differs']);
+});
+
+Deno.test('a tag on origin publishes a commit no branch holds', async () => {
+  for (const [name, flags] of [
+    ['light', []],
+    ['annotated', ['-a', '-m', 'release']],
+  ] as const) {
+    const { project, state } = await deployProject(`deploy-tag-only-${name}`);
+    const commit = await pushTagOnNoBranch(project, 'v3.0', ...flags);
+
+    for (const ref of ['v3.0', commit]) {
+      const done = await withState(state, () => deploy(project, 'homelab', ref));
+
+      assertEquals(done.code, 0, `${name} ${ref} ${done.stdout}`);
+      assertEquals(await deployedCommit(state), commit);
+    }
+  }
+});
+
+Deno.test('a commit under a tag of origin is published, by sha and by revision', async () => {
+  const { project, state } = await deployProject('deploy-tag-parent');
+
+  await git(project, 'checkout', '-q', '--detach');
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'first on no branch');
+
+  const parent = await git(project, 'rev-parse', 'HEAD');
+
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'second on no branch');
+  await git(project, 'tag', 'v4.0');
+  await git(project, 'push', '-q', 'origin', 'refs/tags/v4.0');
+  await git(project, 'checkout', '-q', 'main');
+
+  for (const ref of [parent, 'v4.0~1']) {
+    const done = await withState(state, () => deploy(project, 'homelab', ref));
+
+    assertEquals(done.code, 0, `${ref} ${done.stdout}`);
+    assertEquals(await deployedCommit(state), parent);
+  }
+});
+
+Deno.test('a local tag on a pushed commit still deploys', async () => {
+  const { project, state } = await deployProject('deploy-tag-local');
+
+  await git(project, 'tag', 'mine');
+
+  assertEquals((await withState(state, () => deploy(project, 'homelab', 'mine'))).code, 0);
+});
+
+Deno.test('tags that cannot be read from origin refuse like a failed fetch', async () => {
+  const { base, project, state } = await deployProject('deploy-tags-unread');
+  const script = join(base, 'upload-pack.sh');
+  const seen = join(base, 'seen');
+
+  // The fetch is let through and the look at the tags that follows it is not.
+  await executable(
+    script,
+    `#!/bin/sh\nif [ -e "${seen}" ]; then echo "tags refused" >&2; exit 1; fi\n: > "${seen}"\nexec git-upload-pack "$@"`,
+  );
+
+  await git(project, 'config', 'remote.origin.uploadpack', script);
+
+  const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
+
+  assertEquals(refused.code, 3);
+  assertEquals(errorsOf(refused.stdout), ['deploy_fetch_failed']);
+  assertStringIncludes(refused.stdout, 'tags refused');
+  assertEquals(await recordLinesOrNone(state), null);
+});
+
+Deno.test('a plan cannot confirm a local tag: it says so, and deploy decides', async () => {
+  const { base, project, origin, state } = await deployProject('deploy-plan-tag');
+
+  await git(project, 'checkout', '-q', '--detach');
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'on no branch');
+  await git(project, 'tag', 'v5.0');
+
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  await git(project, 'checkout', '-q', 'main');
+
+  // A plan that reached for the network would fail here.
+  await git(project, 'remote', 'set-url', 'origin', join(base, 'gone.git'));
+
+  for (const ref of ['v5.0', commit]) {
+    const planned = await withState(state, () => plan(project, 'homelab', ref, '--json'));
+    const data = planData(planned.stdout);
+    const check = data.checks.find(({ name }) => name === 'commit is on origin');
+
+    assertEquals(planned.code, 0, planned.stdout);
+    assertEquals(data.ready, true);
+    assertEquals(data.commit, commit);
+    assertEquals(check?.error, null);
+    assertStringIncludes(String(check?.note), 'cannot be confirmed without the network');
+    assertStringIncludes(String(check?.note), 'ace deploy');
+  }
+
+  const human = await withState(state, () => plan(project, 'homelab', 'v5.0'));
+
+  assertEquals(human.code, 0);
+  assertStringIncludes(human.stdout, 'cannot be confirmed without the network');
+
+  await git(project, 'remote', 'set-url', 'origin', origin);
+
+  const refused = await withState(state, () => deploy(project, 'homelab', 'v5.0'));
+
+  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+
+  await git(project, 'push', '-q', 'origin', 'refs/tags/v5.0');
+
+  assertEquals((await withState(state, () => deploy(project, 'homelab', 'v5.0'))).code, 0);
+});
+
+Deno.test('a plan of a commit on an origin branch has no note', async () => {
+  const { project, state } = await deployProject('deploy-plan-no-note');
+  const planned = await withState(state, () => plan(project, 'homelab', 'v1.0', '--json'));
+  const check = planData(planned.stdout).checks.find(({ name }) => name === 'commit is on origin');
+
+  assertEquals(check, { name: 'commit is on origin', error: null });
+});
+
+Deno.test('revision syntax resolves as a commit and has to be published', async () => {
+  const { project, state } = await pushedHistory('deploy-revision');
+  const older = await git(project, 'rev-parse', 'HEAD~1');
+
+  for (const ref of ['HEAD~1', 'main~1', 'main^', 'v1.0^0']) {
+    const done = await withState(state, () => deploy(project, 'homelab', ref));
+
+    assertEquals(done.code, 0, `${ref} ${done.stdout}`);
+    assertEquals(await deployedCommit(state), older);
+  }
+
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'local');
+
+  const refused = await withState(state, () => deploy(project, 'homelab', 'HEAD^0'));
+
+  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+
+  for (const ref of ['main~9', 'a..b']) {
+    const missing = await withState(state, () => plan(project, 'homelab', ref, '--json'));
+
+    assertEquals(errorsOf(missing.stdout), ['deploy_ref_unresolved'], ref);
+  }
+});
+
+// Both commands refuse the same way, before anything is recorded.
+async function assertEnvironmentRefused(project: string, state: string, error: string) {
+  const planned = await withState(state, () => plan(project, 'homelab', 'main', '--json'));
+
+  assertEquals(planned.code, 3);
+  assertEquals(errorsOf(planned.stdout), [error]);
+
+  const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
+
+  assertEquals(refused.code, 3);
+  assertEquals(errorsOf(refused.stdout), [error]);
+  assertEquals(await recordLinesOrNone(state), null);
+
+  return refused;
+}
+
+Deno.test('an environment file that is a folder is refused by name', async () => {
+  const { project, state } = await deployProject('deploy-env-folder');
+
+  await Deno.remove(join(project, '.env.deploy'));
+  await Deno.mkdir(join(project, '.env.deploy'));
+
+  await assertEnvironmentRefused(project, state, 'deploy_environment_file_unreadable:.env.deploy');
+});
+
+Deno.test('an unreadable environment file is not called malformed', async () => {
+  const { project, state } = await deployProject('deploy-env-mode');
+
+  await Deno.chmod(join(project, '.env.deploy'), 0o000);
+
+  await assertEnvironmentRefused(project, state, 'deploy_environment_file_unreadable:.env.deploy');
+
+  const human = await withState(state, () =>
+    runAce({ args: ['deploy', 'homelab', 'main'], cwd: project, runner }),
+  );
+
+  assertStringIncludes(human.stdout, '.env.deploy cannot be read');
+  assertEquals(human.stdout.includes('malformed'), false);
+});
+
+Deno.test('a value holding NUL is refused by variable name, without the value', async () => {
+  const { project, state } = await deployProject('deploy-env-nul');
+
+  await Deno.writeTextFile(join(project, '.env.deploy'), `HOLDS_NUL=a\0${sentinel}\n`);
+
+  const refused = await assertEnvironmentRefused(
+    project,
+    state,
+    'deploy_environment_value_refused:HOLDS_NUL',
+  );
+
+  assertEquals(refused.stdout.includes(sentinel), false);
+  assertEquals(refused.stderr.includes(sentinel), false);
+});
+
+Deno.test('a task environment file that is a folder is an identifier, not a crash', async () => {
+  const { base } = await deployProject('deploy-env-loader');
+
+  assertEquals(await loadEnvironmentFiles([base]), {
+    success: false,
+    errors: ['environment_file_unreadable'],
+  });
+});
+
+Deno.test('cleanup_incomplete names the worktree left behind', () => {
+  const path = '/state/ace/shop/worktrees/one';
+
+  const envelope: Envelope = {
+    schemaVersion: 1,
+    invocationId: 'one',
+    projectId: 'shop',
+    workspace: null,
+    operation: 'Deploys.Run',
+    result: { success: false, errors: ['deploy_failed', 'cleanup_incomplete'] },
+    report: { cleanupComplete: false, worktree: path },
+  };
+
+  assertStringIncludes(renderEnvelope(envelope, false), path);
 });
