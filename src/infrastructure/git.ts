@@ -26,6 +26,9 @@ type GitDependencies = {
   signal: AbortSignal;
 };
 
+// A fetch or a full checkout can take far longer than a look at the repository.
+const slowGitTimeoutMs = 600000;
+
 // A refusal by git itself takes the caller's identifier and keeps git's own message; anything else
 // (a permission refusal, a spawn failure) keeps its own identifier.
 function refine(failure: Failure, error: string): Failure {
@@ -44,8 +47,15 @@ async function missingOrEmpty(path: string): Promise<boolean> {
   }
 }
 
+export type Git = ReturnType<typeof createGit>;
+
 export function createGit({ runner, signal }: GitDependencies) {
-  async function run(cwd: string, argv: string[]): Promise<OperationResult<ProcessOutcome>> {
+  async function run(
+    cwd: string,
+    argv: string[],
+    timeoutMs = 30000,
+    group = false,
+  ): Promise<OperationResult<ProcessOutcome>> {
     const result = await runner.run({
       executable: 'git',
       argv,
@@ -53,8 +63,9 @@ export function createGit({ runner, signal }: GitDependencies) {
       env: hostEnvironment(),
       stdin: 'closed',
       output: 'capture',
-      timeoutMs: 30000,
+      timeoutMs,
       signal,
+      group,
     });
 
     if (!result.success) {
@@ -72,8 +83,13 @@ export function createGit({ runner, signal }: GitDependencies) {
     return result;
   }
 
-  async function execute(cwd: string, argv: string[]): Promise<OperationResult<string>> {
-    const result = await run(cwd, argv);
+  async function execute(
+    cwd: string,
+    argv: string[],
+    timeoutMs?: number,
+    group?: boolean,
+  ): Promise<OperationResult<string>> {
+    const result = await run(cwd, argv, timeoutMs, group);
 
     if (!result.success) {
       return result;
@@ -400,5 +416,126 @@ export function createGit({ runner, signal }: GitDependencies) {
     return counted.success ? succeed(Number(counted.data)) : counted;
   }
 
-  return { worktree, clone, worktrees, removeWorktree, status, currentBranch, unpublishedCommits };
+  // The top of the checkout holding a folder; null when the folder is in no Git repository.
+  async function checkoutTop(path: string): Promise<OperationResult<string | null>> {
+    const listed = await run(path, ['-C', path, 'rev-parse', '--show-toplevel']);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    return succeed(processSucceeded(listed.data) ? listed.data.stdout.trim() : null);
+  }
+
+  function fetchOrigin(path: string): Promise<OperationResult<string>> {
+    return execute(path, ['-C', path, 'fetch', 'origin'], slowGitTimeoutMs);
+  }
+
+  async function refFormatValid(path: string, ref: string): Promise<OperationResult<boolean>> {
+    const checked = await run(path, ['-C', path, 'check-ref-format', '--allow-onelevel', ref]);
+
+    return checked.success ? succeed(processSucceeded(checked.data)) : checked;
+  }
+
+  async function refExists(path: string, ref: string): Promise<OperationResult<boolean>> {
+    const found = await probe(path, ['-C', path, 'show-ref', '--verify', ref]);
+
+    return found.success ? succeed(found.data !== null) : found;
+  }
+
+  // The full sha a revision names; null when it names no commit.
+  async function commitOf(path: string, revision: string): Promise<OperationResult<string | null>> {
+    const checked = await run(path, [
+      '-C',
+      path,
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `${revision}^{commit}`,
+    ]);
+
+    if (!checked.success) {
+      return checked;
+    }
+
+    return succeed(processSucceeded(checked.data) ? checked.data.stdout.trim() : null);
+  }
+
+  // Whether a branch of `origin` contains the commit, as of the last fetch.
+  async function onOrigin(path: string, commit: string): Promise<OperationResult<boolean>> {
+    const listed = await execute(path, [
+      '-C',
+      path,
+      'for-each-ref',
+      '--count=1',
+      `--contains=${commit}`,
+      'refs/remotes/origin/',
+    ]);
+
+    return listed.success ? succeed(listed.data !== '') : listed;
+  }
+
+  function describe(path: string, commit: string): Promise<OperationResult<string>> {
+    return execute(path, ['-C', path, 'describe', '--tags', '--always', commit]);
+  }
+
+  // The mode of a file at a commit (`100755`), or null when the commit has no such file.
+  async function fileMode(
+    path: string,
+    commit: string,
+    file: string,
+  ): Promise<OperationResult<string | null>> {
+    const listed = await execute(path, ['-C', path, 'ls-tree', commit, '--', file]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    const [mode, type] = listed.data.split(/\s+/);
+
+    return succeed(type === 'blob' ? mode : null);
+  }
+
+  // `worktree add` checks out in a child process, which would outlive it and go on writing the
+  // folder; its own process group ends them together.
+  async function detachedWorktree(
+    primaryPath: string,
+    path: string,
+    commit: string,
+  ): Promise<OperationResult<void>> {
+    const added = await execute(
+      primaryPath,
+      ['-C', primaryPath, 'worktree', 'add', '--detach', path, commit],
+      slowGitTimeoutMs,
+      true,
+    );
+
+    return added.success ? succeed(undefined) : added;
+  }
+
+  async function pruneWorktrees(primaryPath: string): Promise<OperationResult<void>> {
+    const pruned = await execute(primaryPath, ['-C', primaryPath, 'worktree', 'prune']);
+
+    return pruned.success ? succeed(undefined) : pruned;
+  }
+
+  return {
+    worktree,
+    clone,
+    worktrees,
+    removeWorktree,
+    status,
+    currentBranch,
+    unpublishedCommits,
+    checkoutTop,
+    fetchOrigin,
+    refFormatValid,
+    refExists,
+    commitOf,
+    onOrigin,
+    describe,
+    fileMode,
+    detachedWorktree,
+    pruneWorktrees,
+  };
 }

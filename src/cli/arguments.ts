@@ -50,7 +50,8 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
   let unknownOption = false;
 
   const parsed = parseArgs(args, {
-    string: ['workspace', 'root', 'services', 'branch', 'profile', 'tail'],
+    // `_` keeps operands such as a `1.20` tag as text.
+    string: ['_', 'workspace', 'root', 'services', 'branch', 'profile', 'tail'],
     collect: ['services', 'branch', 'profile'],
     boolean: [
       'json',

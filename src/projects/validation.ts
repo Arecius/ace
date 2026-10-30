@@ -27,22 +27,30 @@ function validateRepositoryReferences(manifest: Manifest, errors: string[]): voi
   }
 }
 
-// Exactly one of argv and script; a script is a relative path without `..` segments and goes with
-// no targetedArgv.
-function validTaskCommand(task: Manifest['tasks'][string]): boolean {
-  if ((task.argv === undefined) === (task.script === undefined)) {
+// Exactly one of argv and script; a script is a relative path without `..` segments.
+function validCommand({ argv, script }: { argv?: string[]; script?: string }): boolean {
+  if ((argv === undefined) === (script === undefined)) {
     return false;
   }
 
-  if (task.script === undefined) {
-    return true;
-  }
+  return script === undefined || (!script.startsWith('/') && !script.split('/').includes('..'));
+}
 
-  return (
-    !task.script.startsWith('/') &&
-    !task.script.split('/').includes('..') &&
-    task.targetedArgv === undefined
-  );
+// A task's script also goes with no targetedArgv.
+function validTaskCommand(task: Manifest['tasks'][string]): boolean {
+  return validCommand(task) && (task.script === undefined || task.targetedArgv === undefined);
+}
+
+function validateDeployReferences(manifest: Manifest, errors: string[]): void {
+  for (const deploy of Object.values(manifest.deploy)) {
+    if (!validCommand(deploy)) {
+      errors.push('deploy_command_invalid');
+    }
+
+    if (deploy.repository && !manifest.repositories[deploy.repository]) {
+      errors.push('repository_unknown');
+    }
+  }
 }
 
 function validateTaskReferences(manifest: Manifest, errors: string[]): void {
@@ -151,6 +159,7 @@ export function validateReferences(manifest: Manifest): string[] {
   validateRepositoryReferences(manifest, errors);
   validateTaskReferences(manifest, errors);
   validateManifestReferences(manifest, errors);
+  validateDeployReferences(manifest, errors);
 
   return [...new Set(errors)];
 }

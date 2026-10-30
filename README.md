@@ -27,7 +27,8 @@ On top of Compose, Ace adds:
   skill for Claude Code and Codex.
 
 The cost is a second file, `ace.yaml`, and one executable on your machine. Ace reads your Compose
-files; it never writes or rewrites them, and it keeps no state of its own between runs.
+files; it never writes or rewrites them, and the one thing it keeps between runs is the record of
+your deploys.
 
 ## What you need
 
@@ -35,7 +36,7 @@ files; it never writes or rewrites them, and it keeps no state of its own betwee
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | **Deno 2.4.5**, to install                                                   | The installer compiles Ace with it. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
 | **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                           |
-| **Git**                                                                      | Only for projects that declare `repositories` (clones and worktrees).                                       |
+| **Git**                                                                      | Only for projects that declare `repositories` (clones and worktrees), and for `ace deploy`.                 |
 | macOS or Linux                                                               | Native Windows is not supported.                                                                            |
 
 **Docker is required.** Ace has no mode without it. Everything that starts, stops, inspects or runs
@@ -48,6 +49,7 @@ running them that way):
 - `ace workspace list` (it shows the stack of each workspace as `unknown`)
 - `ace doctor` (it reports that Docker is missing)
 - `ace skill install`
+- `ace deploy`, `ace plan deploy`, `ace deploys` (a deploy script that uses Docker still needs it)
 
 Every other command fails with `process_unavailable`. The Deno runtime inside Ace first prints
 `Failed to resolve 'docker' for allow-run: cannot find binary path` on standard error; that line
@@ -71,8 +73,9 @@ refuses anything else at that path. The folder must be on your `PATH`; the insta
 is not and prints the line to add.
 
 Ace reads and writes files like any other command-line tool; the only programs it may start are
-`git`, `docker` and the browser openers (`/usr/bin/open`, `/usr/bin/xdg-open`). These grants are
-compiled in.
+`git`, `docker`, `/bin/sh` and the browser openers (`/usr/bin/open`, `/usr/bin/xdg-open`). These
+grants are compiled in. `/bin/sh` is what starts a project's deploy script, whose own path cannot be
+listed in a compiled grant.
 
 To give your coding agents the Ace skill:
 
@@ -408,6 +411,7 @@ rejected (`manifest_invalid`).
 | `endpoints.<key>.path`                |              | `/`                          | Starts with `/`.                                                                                                                                                                                                                                               |
 | `tasks.<name>`                        |              | `{}`                         | See below. Names: lower-case, digits, `:` and `-`.                                                                                                                                                                                                             |
 | `startup.tasks`                       |              | `[]`                         | Tasks `ace up` runs, in order, after the stack is up.                                                                                                                                                                                                          |
+| `deploy.<environment>`                |              | `{}`                         | See [Deploys](#deploys). Names are lower-case slugs.                                                                                                                                                                                                           |
 | `routing`                             |              | none                         | Accepted, not used by Ace today.                                                                                                                                                                                                                               |
 
 Endpoint keys match `^[a-z][a-z0-9_-]*$`, and two keys may not give the same `ACE_URL_` variable.
@@ -439,6 +443,78 @@ A task runs one command in a container of one service. Give it **exactly one** o
 | `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                  |
 
 The environment reaches the container with `-e KEY=VALUE`.
+
+### Deploys
+
+`ace deploy` runs **your** deploy script for one exact published commit and keeps a record of it. Like
+`ace run`, Ace gives the verb and the project declares the script. Ace resolves the ref, makes the
+safety checks, starts the script and writes the record. Your script does the build, copy, install,
+health check and rollback; Ace has no notion of any of those, and it is not a deployment system.
+
+```yaml
+deploy:
+  homelab:
+    script: scripts/deploy-homelab.sh
+    environmentFiles: [.env.deploy]
+    timeoutSeconds: 3600
+```
+
+Environment names are lower-case slugs. An environment takes **exactly one** of `argv` or `script`,
+as a task does. A script is relative with no `..` segment, must exist at the deployed commit and
+must be committed executable.
+
+| Key                | Default | Meaning                                                                                                                                                 |
+| ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repository`       | none    | The repository to deploy, when the project declares several. Without it: the Git checkout holding `ace.yaml`.                                           |
+| `environmentFiles` | `[]`    | Files read from your checkout, in order, into the script's environment. They are gitignored, so they are not in the worktree. A missing one is refused. |
+| `timeoutSeconds`   | `3600`  | Longest run, up to 86400.                                                                                                                               |
+
+```sh
+ace plan deploy homelab v1.2   # what would happen; nothing runs
+ace deploy homelab v1.2        # a tag, a commit, or a branch name
+ace deploy homelab main -- --fast
+ace deploys                    # what was deployed, newest first
+ace deploys homelab
+```
+
+Ace checks, in this order, and stops at the first failure:
+
+| Check                                                                              | Refused with                 |
+| ---------------------------------------------------------------------------------- | ---------------------------- |
+| The environment is declared.                                                       | `deploy_environment_unknown` |
+| The working tree is clean: untracked files count, ignored ones do not.             | `deploy_tree_dirty`          |
+| `git fetch origin` works.                                                          | `deploy_fetch_failed`        |
+| The ref names a commit.                                                            | `deploy_ref_unresolved`      |
+| The commit is on a branch of `origin`, so it is published.                         | `deploy_commit_unpublished`  |
+| A branch name means `origin/<branch>`; a local branch that differs from it fails.  | `deploy_branch_differs`      |
+| The script exists at the commit and is executable.                                 | `deploy_script_missing`, `deploy_script_not_executable` |
+| The environment files exist and parse, and no variable is `LD_*` or `DYLD_*`.      | `deploy_environment_file_missing`, `deploy_environment_file_malformed`, `deploy_environment_refused` |
+
+A name that is both a tag and a branch is refused with `deploy_ref_ambiguous`: write
+`refs/tags/<name>` or `origin/<name>`. `ace plan deploy` makes the same checks without fetching, so
+its answer is as of the last fetch, and it reports every failed check instead of the first one.
+
+The script runs on the host, not in a container, from a temporary detached Git worktree of the commit
+under the state folder (see [What Ace writes](#what-ace-writes)). An old version therefore deploys
+with its own script and code. The worktree is removed afterwards, also after a failure or Ctrl-C.
+Standard input is closed. The script gets the host environment, then the environment files, then:
+
+| Variable             | Value                                         |
+| -------------------- | --------------------------------------------- |
+| `ACE_DEPLOY_ENV`     | The environment name.                         |
+| `ACE_DEPLOY_REF`     | The ref as you typed it.                      |
+| `ACE_DEPLOY_COMMIT`  | The full commit sha.                          |
+| `ACE_DEPLOY_VERSION` | `git describe --tags --always` at the commit. |
+| `ACE_PROJECT_ROOT`   | The project's own checkout.                   |
+
+Keep hosts, users and paths in those files. Their values never appear in plan output, `--json`, trace
+events or the record; only file and variable names do.
+
+The script's standard output and error pass through unchanged, and `--json` puts them on standard
+error, as for a task. A failed script exits `5` with `deploy_failed`, a timeout `124`, Ctrl-C `130`.
+On a timeout or Ctrl-C Ace sends `SIGTERM` to the script and everything it started, then `SIGKILL`
+after five seconds. A process the script leaves running on success keeps running, but it does not
+hold `ace deploy` up. `ace deploy` needs no Docker unless your script does.
 
 ## Daily use
 
@@ -528,8 +604,8 @@ ace workspace remove feature
 
 ## What Ace writes
 
-Ace keeps no state between runs. Each command looks at `ace.yaml`, the folders, Git and Docker.
-Everything Ace writes:
+Ace keeps no state between runs, with one exception: the record of your deploys. Each command looks
+at `ace.yaml`, the folders, Git and Docker. Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
 - **A `.ace/` folder inside each named workspace**: `workspace.json` (the project, the workspace
@@ -543,9 +619,18 @@ Everything Ace writes:
 - **Docker objects**, one Compose project per workspace, named
   `ace-<project>-<workspace>-<8 hex digits>`. The digits come from the workspace folder's path. Ace
   finds a workspace's containers, networks and volumes by Compose's own project label.
+- **The deploy record**, `deploys.jsonl` in `${XDG_STATE_HOME:-~/.local/state}/ace/<project id>/`.
+  It is outside the project because a file there would fail the clean-tree check. It is append-only:
+  a `started` line before the script runs and a final line after it, so a crash still leaves a trace,
+  which `ace deploys` shows as `unknown`. Each line has the environment, ref, commit, version, times,
+  result and exit code, and never script output or environment values.
+- **Temporary deploy worktrees**, in `worktrees/` next to that record, removed when the deploy ends.
+  Only a `kill -9` of Ace or a power loss can leave one behind: `git worktree list` shows it, and
+  `git worktree remove --force <path>` clears it.
 
-Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
-in the project root** except what is listed above, and no state or log files anywhere.
+Ace writes **nothing in your home folder** (except the two links of `ace skill install` and the
+deploy record), **nothing in the project root** except what is listed above, and no other state or
+log files anywhere.
 
 What follows from that:
 
@@ -687,6 +772,9 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace.                                                                 |
 | `ace plan up [service ...] [--json]`                                       | Show what `ace up` would clone, copy and start, with the ports.                           |
 | `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
+| `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]` | Run the project's deploy script for that published commit.                                |
+| `ace plan deploy <environment> <version\|branch> [--json] [-- args...]`    | Show what `ace deploy` would do, as of the last fetch.                                    |
+| `ace deploys [environment] [--json]`                                       | List what was deployed, newest first.                                                     |
 | `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers.                                  |
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 

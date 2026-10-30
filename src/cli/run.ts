@@ -19,6 +19,7 @@ import {
   stackOperations,
 } from './stacks.ts';
 import { runUp } from './up.ts';
+import { listDeploys, planDeploy, runDeploy } from './deploys.ts';
 import { runExec, runTask } from './tasks.ts';
 import { runDoctor } from './doctor.ts';
 import { runSkillInstall } from './skill.ts';
@@ -67,6 +68,16 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     ],
   ],
   [
+    'Deploys',
+    [
+      [
+        'deploy <environment> <version|branch> [-- args...]',
+        "Run the project's deploy script for that published commit",
+      ],
+      ['deploys [environment]', 'List what was deployed, newest first'],
+    ],
+  ],
+  [
     'Workspaces',
     [
       [
@@ -86,6 +97,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     [
       ['plan up [service ...]', 'Show what ace up would clone, copy and start, with the ports'],
       ['plan task <task>', 'Show what a task would run'],
+      [
+        'plan deploy <environment> <version|branch> [-- args...]',
+        'Show what ace deploy would do, as of the last fetch',
+      ],
     ],
   ],
   [
@@ -180,7 +195,8 @@ export async function runCli({
     createProcessRunner({
       sink: createPresenter({
         json: input.json,
-        raw: input.raw,
+        // A deploy script's output is its own: nothing tidies it.
+        raw: input.raw || input.command[0] === 'deploy',
         logs: input.command[0] === 'logs' || input.command[0] === 'start',
         styles: { stdout: createStyle(color.stdout), stderr: createStyle(color.stderr) },
         stdout,
@@ -263,6 +279,9 @@ async function dispatch({
 
   const planningTask = command === 'plan' && action === 'task';
   const planningUp = command === 'plan' && action === 'up';
+  const planningDeploy = command === 'plan' && action === 'deploy';
+  const deploying = command === 'deploy';
+  const listingDeploys = command === 'deploys';
   const runningTask = command === 'run' && action !== undefined;
   const listingActions = command === 'run' && action === undefined;
   const executing = command === 'exec';
@@ -288,10 +307,17 @@ async function dispatch({
     return complete(fail('arguments_invalid'));
   }
 
-  const forwarding = planningTask || runningTask || executing;
+  const forwarding = planningTask || planningDeploy || runningTask || executing || deploying;
 
   const standalone =
-    stacking || opening || diagnosing || upping || restarting || starting || installingSkill;
+    stacking ||
+    opening ||
+    diagnosing ||
+    upping ||
+    restarting ||
+    starting ||
+    installingSkill ||
+    listingDeploys;
 
   if ((input.forwarded.length && !forwarding) || (!action && !standalone && !listingActions)) {
     return complete(fail('arguments_invalid'));
@@ -319,7 +345,7 @@ async function dispatch({
 
   if (
     (diagnosing && action !== undefined) ||
-    (command === 'plan' && !planningUp && !planningTask)
+    (command === 'plan' && !planningUp && !planningTask && !planningDeploy)
   ) {
     return complete(fail('arguments_invalid'));
   }
@@ -327,6 +353,48 @@ async function dispatch({
   // The skill roots belong to the user, not to a project or workspace.
   if (command === 'skill' && (!installingSkill || operands.length !== 0 || input.workspace)) {
     return complete(fail('arguments_invalid'));
+  }
+
+  // A deploy is of the project's checkout, whichever workspace it is run from.
+  if (planningDeploy || deploying || listingDeploys) {
+    const [environment, ref, ...rest] = planningDeploy ? operands : input.command.slice(1);
+
+    if (input.workspace || rest.length || (listingDeploys ? ref : !ref)) {
+      return complete(fail('arguments_invalid'));
+    }
+
+    operationName = {
+      plan: 'Deploys.Plan',
+      deploy: 'Deploys.Run',
+      deploys: 'Deploys.List',
+    }[command] as string;
+
+    const selected = await createSelect({ trace }).execute({
+      directory: cwd,
+      workspace: 'default',
+    });
+
+    if (!selected.success) {
+      return complete(selected);
+    }
+
+    projectId = selected.data.manifest.project.id;
+    workspaceName = selected.data.workspaceName;
+
+    const deployCommand = {
+      context: selected.data,
+      trace: { ...trace, projectId },
+      runner,
+      signal,
+    };
+
+    if (listingDeploys) {
+      return complete(await listDeploys({ ...deployCommand, environment }));
+    }
+
+    const target = { ...deployCommand, environment, ref, forwarded: input.forwarded };
+
+    return complete(await (deploying ? runDeploy(target) : planDeploy(target)));
   }
 
   // The stack commands run on a context derived from the directory.

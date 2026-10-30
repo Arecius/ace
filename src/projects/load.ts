@@ -60,6 +60,12 @@ export async function loadProject(
       return fail(...taskFileErrors);
     }
 
+    const deployFileErrors = await validateDeployFiles({ manifest, directory, root });
+
+    if (deployFileErrors.length) {
+      return fail(...deployFileErrors);
+    }
+
     const contents = [raw];
     const unresolvedDefinitions: string[] = [];
 
@@ -118,6 +124,29 @@ async function validateTaskFiles({
     for (const file of task.environmentFiles) {
       if (isAbsolute(file) || !(await containedPath(ownerRoot, file))) {
         return ['task_environment_path_invalid'];
+      }
+    }
+  }
+
+  return [];
+}
+
+async function validateDeployFiles({
+  manifest,
+  directory,
+  root,
+}: {
+  manifest: Manifest;
+  directory: string;
+  root: string;
+}): Promise<string[]> {
+  for (const deploy of Object.values(manifest.deploy)) {
+    const repository = deploy.repository ? manifest.repositories[deploy.repository] : undefined;
+    const ownerRoot = repository ? resolve(root, repository.path) : directory;
+
+    for (const file of deploy.environmentFiles) {
+      if (isAbsolute(file) || !(await containedPath(ownerRoot, file))) {
+        return ['deploy_environment_path_invalid'];
       }
     }
   }

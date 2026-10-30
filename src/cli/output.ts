@@ -1,5 +1,5 @@
 import type { OperationResult } from '@/core/operation.ts';
-import { renderHuman } from '@/cli/human.ts';
+import { type DeployPlan, renderDeployPlan, renderHuman } from '@/cli/human.ts';
 import { plainStyle, type Style } from '@/cli/style.ts';
 
 export type Envelope = {
@@ -53,6 +53,43 @@ const messages: Record<string, string> = {
   task_arguments_not_allowed: 'This task does not accept arguments after --.',
   target_not_running: 'The target service is not running. Start it with ace up.',
   environment_file_missing: 'A declared task environment file does not exist.',
+  deploy_environment_unknown:
+    'The environment is not declared under deploy in ace.yaml. Add it or pick a declared one.',
+  deploy_command_invalid:
+    'A deploy needs exactly one of argv or script; a script is a relative path without ..',
+  deploy_environment_path_invalid: 'A deploy environment file path escapes its folder.',
+  deploy_repository_missing:
+    'The deploy repository is not a Git checkout. Clone it, or set repository on the environment.',
+  deploy_tree_dirty:
+    'The working tree has changes. Commit, stash or ignore them, then deploy again.',
+  deploy_fetch_failed:
+    "git fetch origin failed, so Ace cannot tell what is published. Fix the remote and deploy again; Git's own message is below.",
+  deploy_ref_invalid: 'That is not a tag, a branch or a commit. Pass a plain name or a commit sha.',
+  deploy_ref_ambiguous:
+    'That name is both a tag and a branch. Say which one: refs/tags/<name> or origin/<name>.',
+  deploy_ref_unresolved:
+    'No tag, branch or commit has that name. Check the name, or push it and deploy again.',
+  deploy_branch_differs:
+    'The local branch differs from origin. Push or pull so both match, or deploy origin/<branch> to mean what origin has.',
+  deploy_commit_unpublished: 'The commit is on no branch of origin. Push it, then deploy again.',
+  deploy_script_missing:
+    '{1} does not exist at that commit. Deploy a commit that has it, or fix the path in ace.yaml.',
+  deploy_script_not_executable:
+    '{1} is not executable at that commit. Run git update-index --chmod=+x on it and commit.',
+  deploy_environment_file_missing:
+    '{1} does not exist in the checkout. Create it, then deploy again.',
+  deploy_environment_file_malformed:
+    '{1} has a malformed assignment. Use KEY=value lines. The line is not shown; it may hold a secret.',
+  deploy_environment_refused:
+    '{1} cannot reach a deploy script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
+  deploy_state_unavailable:
+    'Ace has nowhere to keep the deploy record. Set HOME or an absolute XDG_STATE_HOME.',
+  deploy_record_failed:
+    'The deploy record could not be written under the state folder. Check its permissions.',
+  deploy_worktree_failed:
+    "Git could not create the temporary worktree. Git's own message is below.",
+  deploy_failed:
+    'The deploy script exited unsuccessfully. See the exit code and output above; ace deploys has the record.',
   dotenv_malformed: 'A task environment file has a malformed assignment.',
   data_deletion_not_authorized:
     'The workspace has data volumes. Pass --delete-data to delete them with the workspace.',
@@ -144,7 +181,7 @@ export function exitCode(result: OperationResult<unknown>): number {
     return 124;
   }
 
-  if (errors.includes('task_failed')) {
+  if (errors.includes('task_failed') || errors.includes('deploy_failed')) {
     return 5;
   }
 
@@ -221,5 +258,10 @@ export function renderEnvelope(
     return heading;
   });
 
-  return `${lines.join('\n')}\n`;
+  // A plan that would be refused still shows the whole plan above the reasons.
+  const { plan } = envelope.report;
+  const planned = envelope.operation === 'Deploys.Plan' && plan ? plan : null;
+  const lead = planned ? renderDeployPlan(planned as DeployPlan, style) : [];
+
+  return `${[...lead, ...lines].join('\n')}\n`;
 }

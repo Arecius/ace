@@ -19,11 +19,16 @@ type TaskPlan = {
   startupRoots: string[];
 };
 
-// The command a task runs: its argv, or its script path as written, made explicitly relative when
-// it has no directory part so the container runs the file instead of looking it up on PATH.
+// A script path as written, made explicitly relative when it has no directory part so the file
+// runs instead of a program of that name on PATH.
+export function scriptCommand(script: string): string {
+  return script.includes('/') ? script : `./${script}`;
+}
+
+// The command a task runs: its argv, or its script.
 function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string[] {
   if (task.script !== undefined) {
-    return [task.script.includes('/') ? task.script : `./${task.script}`];
+    return [scriptCommand(task.script)];
   }
 
   const argv = task.argv as string[];

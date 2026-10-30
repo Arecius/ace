@@ -44,6 +44,16 @@ export const TaskSchema = z
     forwardArgs: task.forwardArgs ?? (task.script === undefined ? 'none' : 'append'),
   }));
 
+// A deploy environment runs the project's own `argv` or `script` on the host, from a worktree of
+// the commit being deployed. `repository` picks the repository; otherwise the project's Git root.
+export const DeploySchema = z.strictObject({
+  repository: text.optional(),
+  argv: z.array(text).min(1).optional(),
+  script: text.optional(),
+  environmentFiles: strings,
+  timeoutSeconds: z.number().int().positive().max(86400).default(3600),
+});
+
 const ServiceSchema = z.strictObject({
   repositories: strings,
   buildOwner: text.optional(),
@@ -95,6 +105,7 @@ export const ManifestSchema = z.strictObject({
     .default({ branchPrefix: 'ace/' }),
   tasks: z.record(z.string().regex(/^[a-z][a-z0-9:-]{0,63}$/), TaskSchema).default({}),
   startup: z.strictObject({ tasks: strings }).default({ tasks: [] }),
+  deploy: z.record(slug, DeploySchema).default({}),
   resources: z
     .strictObject({
       volumes: z

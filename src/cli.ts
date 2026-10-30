@@ -10,6 +10,8 @@ if (import.meta.main) {
 
   Deno.addSignalListener('SIGINT', abort);
   Deno.addSignalListener('SIGTERM', abort);
+  // A deploy script has its own session, so a closed terminal reaches it only through Ace.
+  Deno.addSignalListener('SIGHUP', abort);
 
   try {
     const code = await runCli({
@@ -33,5 +35,6 @@ if (import.meta.main) {
   } finally {
     Deno.removeSignalListener('SIGINT', abort);
     Deno.removeSignalListener('SIGTERM', abort);
+    Deno.removeSignalListener('SIGHUP', abort);
   }
 }

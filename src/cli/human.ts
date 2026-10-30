@@ -31,6 +31,19 @@ type Doctor = {
   };
 };
 
+export type DeployPlan = {
+  environment: string;
+  ref: string;
+  commit: string | null;
+  version: string | null;
+  command: string[] | null;
+  environmentFiles: string[];
+  environmentVariables: string[];
+  timeoutSeconds: number | null;
+  checks: { name: string; error: string | null }[];
+  changes: string[];
+};
+
 // Columns padded to the widest cell as the terminal shows it; each row starts with two spaces.
 function table(rows: string[][]): string[] {
   const widths = rows[0]?.map((_, column) =>
@@ -79,6 +92,42 @@ function paintState(state: string, exitCode: number | null | undefined, style: S
 
   return style.pending(label);
 }
+
+// What `ace plan deploy` would do. The variables are names only: their values are never shown.
+export function renderDeployPlan(plan: DeployPlan, style: Style): string[] {
+  const { command, commit, version, environment, ref, environmentFiles } = plan;
+  const none = style.dim('none');
+  const names = (items: string[]) => (items.length ? items.join(', ') : none);
+
+  const rows = [
+    [style.dim('commit'), commit ? `${commit.slice(0, 12)} (${version})` : style.bad('unresolved')],
+    [style.dim('files'), names(environmentFiles)],
+    [style.dim('variables'), names(plan.environmentVariables)],
+    [style.dim('timeout'), plan.timeoutSeconds === null ? none : `${plan.timeoutSeconds}s`],
+  ];
+
+  return [
+    `ace deploy ${style.bold(environment)} ${style.bold(ref)} would run: ${
+      command ? style.action(command.map(quote).join(' ')) : none
+    }`,
+    ...table(rows),
+    `Checks, ${style.pending('as of the last fetch')} (a plan fetches nothing):`,
+    ...table(
+      plan.checks.map(({ name, error }) =>
+        error ? [style.bad('✗'), style.bad(name)] : [style.good('✓'), name],
+      ),
+    ),
+    ...plan.changes.map((change) => `    ${style.dim(change)}`),
+  ];
+}
+
+const deployResultStyles: Record<string, 'good' | 'bad' | 'pending'> = {
+  succeeded: 'good',
+  failed: 'bad',
+  timed_out: 'bad',
+  cancelled: 'pending',
+  unknown: 'pending',
+};
 
 function createViews(envelope: Envelope, style: Style) {
   const data = (envelope.result.success ? envelope.result.data : {}) as Data;
@@ -178,6 +227,26 @@ function createViews(envelope: Envelope, style: Style) {
         entries.map((entry) => [style.action(String(entry.name)), style.dim(details(entry))]),
       ),
     ];
+  }
+
+  function deploys(): string[] {
+    const entries = data as unknown as Data[];
+
+    if (!entries.length) {
+      return ['No deploys recorded.'];
+    }
+
+    return table(
+      entries.map(({ startedAt, environment, ref, version, commit, result, exitCode }) => [
+        style.dim(`${String(startedAt).replace('T', ' ').slice(0, 19)}Z`),
+        style.bold(String(environment)),
+        String(ref),
+        String(version),
+        style.dim(String(commit).slice(0, 12)),
+        style[deployResultStyles[String(result)]](String(result)),
+        exitCode === null ? '' : style.dim(`exit ${exitCode}`),
+      ]),
+    );
   }
 
   function workspaces(): string[] {
@@ -338,6 +407,9 @@ function createViews(envelope: Envelope, style: Style) {
     'Tasks.Exec': () => [],
     'Tasks.List': tasks,
     'Tasks.Plan': planTask,
+    'Deploys.Run': () => [],
+    'Deploys.Plan': () => renderDeployPlan(data as unknown as DeployPlan, style),
+    'Deploys.List': deploys,
     'Workspaces.List': workspaces,
     'Workspaces.Create': created,
     'Workspaces.Remove': remove,
