@@ -1,5 +1,6 @@
 import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
+import { shellQuote } from '@/infrastructure/process.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -40,6 +41,7 @@ export type DeployPlan = {
   environmentFiles: string[];
   environmentVariables: string[];
   timeoutSeconds: number | null;
+  tagPrefix: string;
   checks: { name: string; error: string | null; note?: string }[];
   changes: string[];
 };
@@ -58,10 +60,6 @@ function table(rows: string[][]): string[] {
 
 function list(items: string[]): string {
   return items.length ? items.join(', ') : 'none';
-}
-
-function quote(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
 const stateLabels: Record<string, string> = {
@@ -104,11 +102,12 @@ export function renderDeployPlan(plan: DeployPlan, style: Style): string[] {
     [style.dim('files'), names(environmentFiles)],
     [style.dim('variables'), names(plan.environmentVariables)],
     [style.dim('timeout'), plan.timeoutSeconds === null ? none : `${plan.timeoutSeconds}s`],
+    [style.dim('tag'), `${plan.tagPrefix}<start time>-<result>, pushed to origin`],
   ];
 
   return [
     `ace deploy ${style.bold(environment)} ${style.bold(ref)} would run: ${
-      command ? style.action(command.map(quote).join(' ')) : none
+      command ? style.action(command.map(shellQuote).join(' ')) : none
     }`,
     ...table(rows),
     `Checks, ${style.pending('as of the last fetch')} (a plan fetches nothing):`,
@@ -130,8 +129,40 @@ const deployResultStyles: Record<string, 'good' | 'bad' | 'pending'> = {
   failed: 'bad',
   timed_out: 'bad',
   cancelled: 'pending',
-  unknown: 'pending',
 };
+
+type DeployHistory = {
+  deploys: {
+    startedAt: string;
+    environment: string;
+    result: string;
+    commit: string;
+    version: string | null;
+  }[];
+  skipped: number;
+};
+
+// What `ace deploys` shows, read from origin.
+export function renderDeployHistory({ deploys, skipped }: DeployHistory, style: Style): string[] {
+  const tags = skipped === 1 ? 'tag' : 'tags';
+
+  const rows = table(
+    deploys.map(({ startedAt, environment, result, commit, version }) => [
+      style.dim(startedAt.replace('T', ' ')),
+      style.bold(environment),
+      style[deployResultStyles[result]](result),
+      style.dim(commit.slice(0, 12)),
+      version ?? '',
+    ]),
+  );
+
+  return [
+    ...(deploys.length ? rows : ['No deploys on origin.']),
+    ...(skipped
+      ? [style.pending(`Skipped ${skipped} ${tags} under deploy/ Ace cannot read.`)]
+      : []),
+  ];
+}
 
 function createViews(envelope: Envelope, style: Style) {
   const data = (envelope.result.success ? envelope.result.data : {}) as Data;
@@ -199,7 +230,7 @@ function createViews(envelope: Envelope, style: Style) {
     const lines = planned.map(({ id, service, mode, argv }) => {
       const where = `${mode === 'exec' ? 'exec in' : 'run in'} ${service}`;
 
-      return `${style.bold(id)}: ${where}: ${style.action(argv.map(quote).join(' '))}`;
+      return `${style.bold(id)}: ${where}: ${style.action(argv.map(shellQuote).join(' '))}`;
     });
 
     if ((data.builds as string[]).length) {
@@ -231,26 +262,6 @@ function createViews(envelope: Envelope, style: Style) {
         entries.map((entry) => [style.action(String(entry.name)), style.dim(details(entry))]),
       ),
     ];
-  }
-
-  function deploys(): string[] {
-    const entries = data as unknown as Data[];
-
-    if (!entries.length) {
-      return ['No deploys recorded.'];
-    }
-
-    return table(
-      entries.map(({ startedAt, environment, ref, version, commit, result, exitCode }) => [
-        style.dim(`${String(startedAt).replace('T', ' ').slice(0, 19)}Z`),
-        style.bold(String(environment)),
-        String(ref),
-        String(version),
-        style.dim(String(commit).slice(0, 12)),
-        style[deployResultStyles[String(result)]](String(result)),
-        exitCode === null ? '' : style.dim(`exit ${exitCode}`),
-      ]),
-    );
   }
 
   function workspaces(): string[] {
@@ -411,14 +422,11 @@ function createViews(envelope: Envelope, style: Style) {
     'Tasks.Exec': () => [],
     'Tasks.List': tasks,
     'Tasks.Plan': planTask,
-    'Deploys.Run': () =>
-      data.recorded === false
-        ? [
-            `${style.bad('deploy_record_failed')}: The deploy succeeded, but the record could not be written, so ace deploys may not show it. Check the permissions of the state folder.`,
-          ]
-        : [],
+    'Deploys.Run': () => [],
     'Deploys.Plan': () => renderDeployPlan(data as unknown as DeployPlan, style),
-    'Deploys.List': deploys,
+    // A status script runs after the history, which is printed first for that reason.
+    'Deploys.List': () =>
+      data.status ? [] : renderDeployHistory(data as unknown as DeployHistory, style),
     'Workspaces.List': workspaces,
     'Workspaces.Create': created,
     'Workspaces.Remove': remove,

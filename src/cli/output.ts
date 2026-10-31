@@ -92,16 +92,18 @@ const messages: Record<string, string> = {
     '{1} holds a NUL character, which no program can receive. Remove it from the environment file. The value is not shown.',
   deploy_environment_refused:
     '{1} cannot reach a deploy script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
-  deploy_state_unavailable:
-    'Ace has nowhere to keep the deploy record. Set HOME or an absolute XDG_STATE_HOME.',
-  deploy_record_failed:
-    'The deploy record could not be written under the state folder, so ace deploys may not show this deploy. Check its permissions.',
-  deploy_record_unreadable:
-    '{1} cannot be read. Make it a readable file, or move it aside to start a new record.',
+  deploy_temp_unavailable:
+    'Ace could not make its temporary folder. Point TMPDIR at a writable folder with room for a checkout.',
+  deploy_temp_not_executable:
+    '{1} does not allow running programs, so the script could not start. Point TMPDIR at a folder that does.',
   deploy_worktree_failed:
-    "Git could not create the temporary worktree. Git's own message is below.",
-  deploy_failed:
-    'The deploy script exited unsuccessfully. See the exit code and output above; ace deploys has the record.',
+    "Git could not create the temporary worktree. If the temporary folder is full, point TMPDIR at one with room. Git's own message is below.",
+  deploy_failed: 'The deploy script exited unsuccessfully. See the exit code and output above.',
+  deploy_tag_push_failed:
+    'The deploy ran, but Ace could not push its tag to origin, so ace deploys may not show it. To push it by hand:',
+  deploy_history_unreachable:
+    "Ace could not read the deploy tags from origin, and it keeps no other copy. Fix the remote and try again; Git's own message is below.",
+  deploy_status_invalid: 'A deploy status script is a relative path without ..',
   dotenv_malformed: 'A task environment file has a malformed assignment.',
   data_deletion_not_authorized:
     'The workspace has data volumes. Pass --delete-data to delete them with the workspace.',
@@ -197,6 +199,10 @@ export function exitCode(result: OperationResult<unknown>): number {
     return 5;
   }
 
+  if (errors.includes('deploy_tag_push_failed')) {
+    return 7;
+  }
+
   if (errors.includes('internal_error')) {
     return 1;
   }
@@ -232,6 +238,15 @@ export function renderEnvelope(
     return renderHuman(envelope, style);
   }
 
+  // A tool's own words, indented under the line that names it.
+  const toolWords = (stderr: string) =>
+    stderr
+      .trimEnd()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => `\n    ${style.dim(line)}`)
+      .join('');
+
   const lines = envelope.result.errors.map((error) => {
     // Some ids carry a ':kind:name' detail suffix; the prose is keyed by the bare id. A message
     // with {1}, {2} placeholders is filled from the suffix parts and is shown under the bare id.
@@ -246,6 +261,13 @@ export function renderEnvelope(
     const label = filled ? id : error;
     const heading = `${style.bad(style.bold(label))}: ${message}`;
 
+    // The details of a failure are the script's: this error has Git's, and the way to finish it.
+    if (id === 'deploy_tag_push_failed' && envelope.report.tagPush) {
+      const { command, stderr } = envelope.report.tagPush as { command: string; stderr: string };
+
+      return `${heading}\n  ${style.action(command)}${toolWords(stderr)}`;
+    }
+
     if (
       !envelope.result.success &&
       'details' in envelope.result &&
@@ -254,13 +276,7 @@ export function renderEnvelope(
       const { stderr, exitCode: childExitCode, tool } = envelope.result.details;
       const exited = childExitCode === null ? 'stopped' : `exited with code ${childExitCode}`;
 
-      // The tool's own words, indented under the line that names it.
-      const said = (stderr ?? '')
-        .trimEnd()
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => `\n    ${style.dim(line)}`)
-        .join('');
+      const said = toolWords(stderr ?? '');
 
       const who = tool ? `${tool} ${exited}` : exited.charAt(0).toUpperCase() + exited.slice(1);
 

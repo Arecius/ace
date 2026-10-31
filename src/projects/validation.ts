@@ -27,13 +27,16 @@ function validateRepositoryReferences(manifest: Manifest, errors: string[]): voi
   }
 }
 
+const relativeScript = (script: string) =>
+  !script.startsWith('/') && !script.split('/').includes('..');
+
 // Exactly one of argv and script; a script is a relative path without `..` segments.
 function validCommand({ argv, script }: { argv?: string[]; script?: string }): boolean {
   if ((argv === undefined) === (script === undefined)) {
     return false;
   }
 
-  return script === undefined || (!script.startsWith('/') && !script.split('/').includes('..'));
+  return script === undefined || relativeScript(script);
 }
 
 // A task's script also goes with no targetedArgv.
@@ -45,6 +48,10 @@ function validateDeployReferences(manifest: Manifest, errors: string[]): void {
   for (const deploy of Object.values(manifest.deploy)) {
     if (!validCommand(deploy)) {
       errors.push('deploy_command_invalid');
+    }
+
+    if (deploy.status !== undefined && !relativeScript(deploy.status)) {
+      errors.push('deploy_status_invalid');
     }
 
     if (deploy.repository && !manifest.repositories[deploy.repository]) {

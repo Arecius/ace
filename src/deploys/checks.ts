@@ -7,6 +7,7 @@ import {
   renameFailure,
   succeed,
 } from '@/core/operation.ts';
+import { isDeployTag } from '@/deploys/tags.ts';
 import { loadEnvironmentFiles } from '@/environment/precedence.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -38,7 +39,7 @@ export type Inspection = {
   folder: string;
   timeoutSeconds: number | null;
   environmentFiles: string[];
-  // Never shown, recorded or traced: only `ace deploy` reads this, to hand it to the script.
+  // Never shown, stored or traced: only `ace deploy` reads this, to hand it to the script.
   values: Record<string, string>;
   // The first failed check, with the tool's own words or the files in the way.
   refusal: Failure | null;
@@ -59,7 +60,16 @@ const refused = (error: string): ResolvedRef => ({ commit: null, error });
 const unconfirmedTag =
   'only a local tag reaches it, and that cannot be confirmed without the network; ace deploy will confirm it against origin';
 
-function sourceFolder({ manifest, project }: ResolveOutput, definition?: Definition): string {
+// The shell replaces itself with the target, which keeps the script's own shebang. The run grants
+// are compiled in, so a project's script could never be listed in them.
+export function shellStart([target, ...rest]: string[]): string[] {
+  return ['-c', 'exec "$0" "$@"', target, ...rest];
+}
+
+export function sourceFolder(
+  { manifest, project }: ResolveOutput,
+  definition?: Definition,
+): string {
   return definition?.repository
     ? resolve(project.root, manifest.repositories[definition.repository].path)
     : project.directory;
@@ -198,7 +208,7 @@ const fileRefusals: Record<string, string> = {
 
 // The environment files in order, then whether those variables and the host's can be passed on. A
 // failure names the file or the variable, never a value, and no parser message is carried over.
-async function readEnvironment(
+export async function readEnvironment(
   folder: string,
   files: string[],
   record: (name: string, error: string | null) => void,
@@ -238,7 +248,7 @@ async function readEnvironment(
 
 // The top of the checkout a deploy works on. A declared repository is a checkout of its own, so a
 // folder that only sits inside another one is no repository, even though Git would answer for it.
-async function checkoutOf(
+export async function checkoutOf(
   git: Git,
   folder: string,
   declared: boolean,
@@ -340,8 +350,29 @@ async function readOrigin(
   return succeed(null);
 }
 
-// Published means a branch or a tag of origin reaches the commit. Without `originTags` this is a
-// plan, which has only the local tags to go by and says what it could not confirm.
+// A commit from a deleted branch would stay deployable for as long as a deploy tag names it.
+async function publishedByTag(
+  git: Git,
+  root: string,
+  commit: string,
+  originTags: Map<string, string> | null,
+): Promise<OperationResult<boolean>> {
+  if (originTags) {
+    const commits = [...originTags].flatMap(([name, tagged]) =>
+      isDeployTag(name) ? [] : [tagged],
+    );
+
+    return git.reachableFrom(root, commit, commits);
+  }
+
+  const held = await git.localTagsHolding(root, commit);
+
+  return held.success ? succeed(held.data.some((name) => !isDeployTag(name))) : held;
+}
+
+// Published means a branch or a tag of origin reaches the commit, and a deploy tag does not count.
+// Without `originTags` this is a plan, which has only the local tags to go by and says what it
+// could not confirm.
 async function checkPublished(
   { git, root, inspection, record }: CommitChecks,
   commit: string,
@@ -360,9 +391,7 @@ async function checkPublished(
     return succeed(undefined);
   }
 
-  const tagged = originTags
-    ? await git.reachableFrom(root, commit, [...originTags.values()])
-    : await git.onLocalTag(root, commit);
+  const tagged = await publishedByTag(git, root, commit, originTags);
 
   if (!tagged.success) {
     return tagged;

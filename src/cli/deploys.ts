@@ -1,7 +1,8 @@
-import type { OperationResult } from '@/core/operation.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
 import { createDeploy } from '@/deploys/operations/deploy.ts';
-import { createList } from '@/deploys/operations/list.ts';
+import { createList, type DeployHistory } from '@/deploys/operations/list.ts';
 import { createPlan } from '@/deploys/operations/plan.ts';
+import { createStatus } from '@/deploys/operations/status.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
@@ -16,7 +17,27 @@ type DeployCommand = {
 
 type DeployTarget = DeployCommand & { environment: string; ref: string; forwarded: string[] };
 
-export async function runDeploy({
+// A deploy or status script has its own session, so a closed terminal reaches it only through Ace.
+async function untilHangup<T>(
+  signal: AbortSignal,
+  body: (cancelled: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const hangup = new AbortController();
+
+  const abort = () => {
+    hangup.abort();
+  };
+
+  Deno.addSignalListener('SIGHUP', abort);
+
+  try {
+    return await body(AbortSignal.any([signal, hangup.signal]));
+  } finally {
+    Deno.removeSignalListener('SIGHUP', abort);
+  }
+}
+
+export function runDeploy({
   context,
   trace,
   runner,
@@ -24,31 +45,20 @@ export async function runDeploy({
   environment,
   ref,
   forwarded,
-}: DeployTarget): Promise<OperationResult<unknown>> {
-  // A deploy script has its own session, so a closed terminal reaches it only through Ace.
-  const hangup = new AbortController();
-  const cancelled = AbortSignal.any([signal, hangup.signal]);
+  abandon,
+  now,
+}: DeployTarget & { abandon: AbortSignal; now: () => Date }): Promise<OperationResult<unknown>> {
+  return untilHangup(signal, (cancelled) => {
+    const git = createGit({ runner, signal: cancelled });
+    // Cleanup must still run after the caller's signal aborts the deploy.
+    const cleanupGit = createGit({ runner, signal: new AbortController().signal });
+    // So must the tag push, until the caller gives that up too.
+    const tagGit = createGit({ runner, signal: abandon });
 
-  const abort = () => {
-    hangup.abort();
-  };
-
-  const git = createGit({ runner, signal: cancelled });
-  // Cleanup must still run after the caller's signal aborts the deploy.
-  const cleanupGit = createGit({ runner, signal: new AbortController().signal });
-
-  Deno.addSignalListener('SIGHUP', abort);
-
-  try {
-    return await createDeploy({ git, cleanupGit, runner, signal: cancelled, trace }).execute({
-      context,
-      environment,
-      ref,
-      forwarded,
-    });
-  } finally {
-    Deno.removeSignalListener('SIGHUP', abort);
-  }
+    return createDeploy({ git, cleanupGit, tagGit, runner, signal: cancelled, trace, now }).execute(
+      { context, environment, ref, forwarded },
+    );
+  });
 }
 
 export function planDeploy({
@@ -68,10 +78,51 @@ export function planDeploy({
   });
 }
 
+// The history, then the environment's status script. The history is handed to `show` first when a
+// script is about to run, so its output follows the history and the result is never held up by it.
 export function listDeploys({
   context,
   trace,
+  runner,
+  signal,
   environment,
-}: DeployCommand & { environment?: string }): Promise<OperationResult<unknown>> {
-  return createList({ trace }).execute({ projectId: context.manifest.project.id, environment });
+  show,
+  warn,
+}: DeployCommand & {
+  environment?: string;
+  show: (history: DeployHistory) => void;
+  warn: (warning: string) => void;
+}): Promise<OperationResult<unknown>> {
+  return untilHangup(signal, async (cancelled) => {
+    const git = createGit({ runner, signal: cancelled });
+    const history = await createList({ git, trace }).execute({ context, environment });
+
+    if (!history.success) {
+      return history;
+    }
+
+    const status = environment ? context.manifest.deploy[environment].status : undefined;
+
+    if (!environment || status === undefined) {
+      return succeed({ ...history.data, status: null });
+    }
+
+    show(history.data);
+
+    const ran = await createStatus({ runner, signal: cancelled, trace }).execute({
+      context,
+      environment,
+      status,
+    });
+
+    if (!ran.success) {
+      return ran;
+    }
+
+    if (ran.data.warning) {
+      warn(ran.data.warning);
+    }
+
+    return succeed({ ...history.data, status: ran.data });
+  });
 }

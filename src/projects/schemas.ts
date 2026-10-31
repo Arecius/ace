@@ -46,10 +46,12 @@ export const TaskSchema = z
 
 // A deploy environment runs the project's own `argv` or `script` on the host, from a worktree of
 // the commit being deployed. `repository` picks the repository; otherwise the project's Git root.
+// `status` is a script `ace deploys <environment>` runs from the checkout as it is now.
 export const DeploySchema = z.strictObject({
   repository: text.optional(),
   argv: z.array(text).min(1).optional(),
   script: text.optional(),
+  status: text.optional(),
   environmentFiles: strings,
   timeoutSeconds: z.number().int().positive().max(86400).default(3600),
 });

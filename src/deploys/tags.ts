@@ -1,0 +1,43 @@
+// A deploy's history is one lightweight tag on origin, `deploy/<env>/<start time>-<result>`,
+// pointing at the commit that was deployed. The name holds everything but the commit.
+
+export type DeployResult = 'succeeded' | 'failed' | 'timed_out' | 'cancelled';
+
+export type DeployTag = { environment: string; startedAt: string; result: DeployResult };
+
+const shape =
+  /^deploy\/([a-z][a-z0-9-]{0,39})\/(\d{8}T\d{6}Z)-(succeeded|failed|timed_out|cancelled)$/;
+
+// `20261031T050817Z`: a tag name holds no colon, and these sort by time.
+const stamp = (date: Date) => date.toISOString().replace(/[-:]|\.\d{3}/g, '');
+
+export const tagPrefix = (environment: string) => `deploy/${environment}/`;
+
+export const isDeployTag = (name: string) => name.startsWith('deploy/');
+
+export function deployTagName(environment: string, started: Date, result: DeployResult): string {
+  return `${tagPrefix(environment)}${stamp(started)}-${result}`;
+}
+
+// Null for anything Ace did not write, such as a tag made by hand or a date that does not exist.
+export function parseDeployTag(name: string): DeployTag | null {
+  const [, environment, written, result] = shape.exec(name) ?? [];
+
+  if (!written) {
+    return null;
+  }
+
+  const startedAt = written.replace(
+    /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/,
+    '$1-$2-$3T$4:$5:$6Z',
+  );
+
+  const date = new Date(startedAt);
+
+  // The second check is for days such as 31 February, which roll over instead of failing.
+  if (Number.isNaN(date.getTime()) || stamp(date) !== written) {
+    return null;
+  }
+
+  return { environment, startedAt, result: result as DeployResult };
+}

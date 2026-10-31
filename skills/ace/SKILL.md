@@ -8,8 +8,7 @@ description: "Work in repositories managed by Ace (a single-binary CLI that runs
 Ace is a command-line tool for Docker Compose projects. One command, `ace up`, starts a project's
 stack. `ace up -w <name>` starts a second copy of the project, on its own Git branch, with its own
 containers and ports. Ace needs **Docker with Compose**; without it only a few read-only commands
-work. Ace keeps no state between runs, apart from the record of deploys: every command reads
-`ace.yaml`, the folders, Git and Docker.
+work. Ace keeps no state between runs: every command reads `ace.yaml`, the folders, Git and Docker.
 
 ## When to use it
 
@@ -77,26 +76,27 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | `ace run [task] [-w <workspace>] [--json] [-- args...]`                    | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`).                                                                                                                                                                                                                                  |
 | `ace exec <service> [-w <workspace>] [--json] -- command [args...]`        | A command in a running service.                                                                                                                                                                                                                                                                                                                                                   |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`      | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                              |
-| `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the record, newest first. See below. |
+| `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below. |
 | `ace doctor [--json]`                                                      | Read-only report (see below).                                                                                                                                                                                                                                                                                                                                                     |
 | `ace skill install [--json]`                                               | Write this skill into the Claude Code and Codex folders in the home directory (the copy built into Ace).                                                                                                                                                                                                                                                                          |
 
 Use `--json` when you parse the result (one envelope on standard output); add `--quiet` to silence
 progress events. Interactive tasks cannot be used with `--json`. Exit codes: `0` ok, `2` invalid
 command or project files, `3` something refused, `4` Docker/Compose/program could not run, `5` a
-task failed, `6` cleanup incomplete, `124` timeout, `130` cancelled.
+task failed, `6` cleanup incomplete, `7` deploy tag not pushed, `124` timeout, `130` cancelled.
 
 ## Deploys
 
 `ace deploy` runs the project's own script for one exact published commit. Ace resolves the ref,
-makes the checks, starts the script and keeps a record; the script owns build, copy, install, health
-check and rollback. Ace is not a deployment system: no rollback command, no locks between deploys, no
+makes the checks, starts the script and pushes one `deploy/` tag to origin; the script owns build,
+copy, install, health check and rollback. Ace is not a deployment system: no rollback command, no locks between deploys, no
 remote execution. A deploy needs no Docker unless its script does.
 
 ```yaml
 deploy:
   homelab:
     script: scripts/deploy-homelab.sh # or argv: [...]; exactly one
+    status: scripts/deploy-status.sh # optional; run by ace deploys <environment>
     environmentFiles: [.env.deploy] # read from the checkout; gitignored; missing is a refusal
     timeoutSeconds: 3600 # default 3600, at most 86400
     # repository: api             # picks the repository when the project declares several
@@ -115,18 +115,29 @@ deploy:
   `deploy_branch_differs` (push or pull). A name that is both a tag and a branch is
   `deploy_ref_ambiguous`: write `refs/tags/<name>` or `origin/<name>`. A declared `repository` path
   must be a Git root of its own (`deploy_repository_missing`), and the folder the deploy runs from
-  must exist at the commit (`deploy_folder_missing`).
-- The script runs on the host, from a temporary detached worktree of the commit, so an old version
-  uses its own script. Its stdin is closed. It gets the host environment, then the environment files,
+  must exist at the commit (`deploy_folder_missing`). Tags under `deploy/` never publish a commit.
+- The script runs on the host, from a temporary detached worktree of the commit in an `ace-deploy-*`
+  folder of the temporary folder, so an old version uses its own script; `TMPDIR` moves it
+  (`deploy_temp_unavailable`, `deploy_temp_not_executable`). Its stdin is closed. It gets the host environment, then the environment files,
   then `ACE_DEPLOY_ENV`, `ACE_DEPLOY_REF`, `ACE_DEPLOY_COMMIT`, `ACE_DEPLOY_VERSION` and
   `ACE_PROJECT_ROOT`. A variable starting with `LD_` or `DYLD_`, in any case, with a value is refused
   (`deploy_environment_refused`).
-- Values from environment files never appear in plan output, `--json`, trace events or the record.
-- The record is `deploys.jsonl` under `${XDG_STATE_HOME:-~/.local/state}/ace/<project id>/`, the one
-  file Ace keeps. `ace deploys` shows `unknown` for a deploy with no final line: a crash, not a
-  failure. Exit `5` with `deploy_failed` is a failed script; `124` a timeout; `130` Ctrl-C.
-  `deploy_record_failed` after the script ran never replaces its result. A record that cannot be read
-  is `deploy_record_unreadable`.
+- Values from environment files never appear in plan output, `--json`, trace events or warnings.
+- Exit `5` with `deploy_failed` is a failed script; `124` a timeout; `130` Ctrl-C.
+- When the script has run to an end, on every result, Ace pushes
+  `deploy/<environment>/<yyyymmddThhmmssZ, the start time>-<result>` to origin: lightweight, at the
+  deployed commit, unforced. This is the only thing Ace pushes, and running `ace deploy` is the
+  consent to it; a refusal pushes nothing, and `ace plan deploy` shows the prefix and pushes nothing.
+  No local tag is made, but `git fetch` brings these tags into `git tag` lists. The push still runs
+  after Ctrl-C or a timeout, for 30 seconds; a second Ctrl-C abandons it. A failed push is
+  `deploy_tag_push_failed`, exit `7`, with the command to run by hand; a script's own failure keeps
+  its exit code, with this added. A crash pushes no tag.
+- `ace deploys [environment]` reads `git ls-remote --tags origin 'refs/tags/deploy/*'`, never local
+  tags, so every machine sees the same history; `deploy_history_unreachable` means origin could not
+  be read, with no fallback. Unreadable tag names are skipped and counted.
+- `ace deploys <environment>` then runs the `status` script from the checkout as it is now, for at
+  most 60 seconds; plain `ace deploys` never does. A failure is a warning on stderr and exit `0`.
+  `--json` has `status: { exitCode }`, or null when none is declared.
 
 ## Named workspaces
 

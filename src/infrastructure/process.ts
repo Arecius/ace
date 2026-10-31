@@ -218,6 +218,11 @@ export function createProcessRunner({
   };
 }
 
+// A word as a POSIX shell reads it: as it is when it is safe, quoted when it is not.
+export function shellQuote(word: string): string {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
 export function hostEnvironment(): Record<string, string> {
   const allowed = [
     'PATH',

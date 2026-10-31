@@ -27,8 +27,7 @@ On top of Compose, Ace adds:
   skill for Claude Code and Codex.
 
 The cost is a second file, `ace.yaml`, and one executable on your machine. Ace reads your Compose
-files; it never writes or rewrites them, and the one thing it keeps between runs is the record of
-your deploys.
+files; it never writes or rewrites them, and it keeps no state of its own between runs.
 
 ## What you need
 
@@ -74,8 +73,8 @@ is not and prints the line to add.
 
 Ace reads and writes files like any other command-line tool; the only programs it may start are
 `git`, `docker`, `/bin/sh` and the browser openers (`/usr/bin/open`, `/usr/bin/xdg-open`). These
-grants are compiled in. `/bin/sh` is what starts a project's deploy script, whose own path cannot be
-listed in a compiled grant.
+grants are compiled in. `/bin/sh` is what starts a project's deploy and status scripts, whose own
+paths cannot be listed in a compiled grant.
 
 To give your coding agents the Ace skill:
 
@@ -446,15 +445,17 @@ The environment reaches the container with `-e KEY=VALUE`.
 
 ### Deploys
 
-`ace deploy` runs **your** deploy script for one exact published commit and keeps a record of it. Like
-`ace run`, Ace gives the verb and the project declares the script. Ace resolves the ref, makes the
-safety checks, starts the script and writes the record. Your script does the build, copy, install,
-health check and rollback; Ace has no notion of any of those, and it is not a deployment system.
+`ace deploy` runs **your** deploy script for one exact published commit and notes the outcome as a
+Git tag on `origin`. Like `ace run`, Ace gives the verb and the project declares the script. Ace
+resolves the ref, makes the safety checks, starts the script and pushes the tag. Your script does the
+build, copy, install, health check and rollback; Ace has no notion of any of those, and it is not a
+deployment system.
 
 ```yaml
 deploy:
   homelab:
     script: scripts/deploy-homelab.sh
+    status: scripts/deploy-status.sh
     environmentFiles: [.env.deploy]
     timeoutSeconds: 3600
 ```
@@ -466,6 +467,7 @@ must be committed executable.
 | Key                | Default | Meaning                                                                                                                                                 |
 | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `repository`       | none    | The repository to deploy, when the project declares several. Without it: the Git checkout holding `ace.yaml`.                                           |
+| `status`           | none    | A script `ace deploys <environment>` runs after the history, to show what is deployed now. Relative, with no `..` segment. See [the history](#the-deploy-history-and-the-status-script). |
 | `environmentFiles` | `[]`    | Files read from your checkout, in order, into the script's environment. They are gitignored, so they are not in the worktree. A missing one is refused. |
 | `timeoutSeconds`   | `3600`  | Longest run, up to 86400.                                                                                                                               |
 
@@ -473,8 +475,8 @@ must be committed executable.
 ace plan deploy homelab v1.2   # what would happen; nothing runs
 ace deploy homelab v1.2        # a tag, a commit, a branch name, or a revision such as HEAD~1
 ace deploy homelab main -- --fast
-ace deploys                    # what was deployed, newest first
-ace deploys homelab
+ace deploys                    # what was deployed, newest first; asks origin
+ace deploys homelab            # that environment, then its status script
 ```
 
 Ace checks, in this order, and stops at the first failure:
@@ -492,6 +494,7 @@ Ace checks, in this order, and stops at the first failure:
 | The folder the deploy runs from exists at the commit.                              | `deploy_folder_missing`      |
 | The script exists at the commit and is executable.                                 | `deploy_script_missing`, `deploy_script_not_executable` |
 | The environment files exist, can be read and parse, no variable starts with `LD_` or `DYLD_`, in any case, with a value, and no value holds a NUL. | `deploy_environment_file_missing`, `deploy_environment_file_unreadable`, `deploy_environment_file_malformed`, `deploy_environment_refused`, `deploy_environment_value_refused` |
+| A temporary folder can be made and, for a script, can run programs.                | `deploy_temp_unavailable`, `deploy_temp_not_executable` |
 
 A name that is both a tag and a branch is refused with `deploy_ref_ambiguous`: write
 `refs/tags/<name>` or `origin/<name>`.
@@ -499,8 +502,10 @@ A name that is both a tag and a branch is refused with `deploy_ref_ambiguous`: w
 `ace deploy` reads refs as `origin` has them right now. It fetches with prune, so a branch deleted on
 `origin` no longer counts, and it reads `origin`'s tags once, comparing each by the commit it holds:
 a tag at another commit there is refused, and a tag at the same commit publishes a commit that is on
-no branch. A tag on `origin` you never fetched does not resolve: run `git fetch origin tag <name>`
-first. `HEAD` is the commit you have checked out, never `origin`'s default branch, and revisions such
+no branch. Tags under `deploy/` never publish anything, so a commit from a deleted branch does not
+stay deployable because it was deployed once; a `deploy/` tag given as the ref is refused unless a
+branch of `origin` holds its commit. A tag on `origin` you never fetched does not resolve: run
+`git fetch origin tag <name>` first. `HEAD` is the commit you have checked out, never `origin`'s default branch, and revisions such
 as `HEAD~1` resolve like a sha, through the same published check.
 
 `ace plan deploy` makes the same checks without touching the network, so its answer is as of the last
@@ -510,30 +515,83 @@ that only a local tag reaches passes with a `note` on the check, also in `--json
 cannot be confirmed without the network and that `ace deploy` will confirm it.
 
 The script runs on the host, not in a container, from a temporary detached Git worktree of the commit
-under the state folder (see [What Ace writes](#what-ace-writes)). An old version therefore deploys
-with its own script and code. The worktree is removed afterwards, also after a failure or Ctrl-C.
+in a new `ace-deploy-*` folder of the system's temporary folder. An old version therefore deploys
+with its own script and code. The folder is removed afterwards, also after a failure or Ctrl-C.
+`TMPDIR` moves it: set it when the temporary folder is a small `tmpfs`, which a build can fill, or a
+mount that forbids running programs, where a script cannot start.
 Submodules are not populated in the worktree; a script that needs them runs
 `git submodule update --init` itself. Standard input is closed. The script gets the host environment, then the environment files, then:
 
-| Variable             | Value                                         |
-| -------------------- | --------------------------------------------- |
-| `ACE_DEPLOY_ENV`     | The environment name.                         |
-| `ACE_DEPLOY_REF`     | The ref as you typed it.                      |
-| `ACE_DEPLOY_COMMIT`  | The full commit sha.                          |
-| `ACE_DEPLOY_VERSION` | `git describe --tags --always` at the commit. |
-| `ACE_PROJECT_ROOT`   | The project's own checkout.                   |
+| Variable             | Value                                                                |
+| -------------------- | -------------------------------------------------------------------- |
+| `ACE_DEPLOY_ENV`     | The environment name.                                                |
+| `ACE_DEPLOY_REF`     | The ref as you typed it.                                             |
+| `ACE_DEPLOY_COMMIT`  | The full commit sha.                                                 |
+| `ACE_DEPLOY_VERSION` | `git describe --tags --always --exclude 'deploy/*'` at the commit.   |
+| `ACE_PROJECT_ROOT`   | The project's own checkout.                                          |
 
 Keep hosts, users and paths in those files. Their values never appear in plan output, `--json`, trace
-events or the record; only file and variable names do.
+events or warnings; only file and variable names do.
 
 The script's standard output and error pass through unchanged, and `--json` puts them on standard
 error, as for a task. A failed script exits `5` with `deploy_failed`, a timeout `124`, Ctrl-C `130`.
-If the final line cannot be written to the record the exit stays the script's and
-`deploy_record_failed` is reported as well: as a second error, or as a line and `recorded: false` when
-the script succeeded. A record `ace deploys` cannot read at all is `deploy_record_unreadable`.
 On a timeout or Ctrl-C Ace sends `SIGTERM` to the script and everything it started, then `SIGKILL`
 after five seconds. A process the script leaves running on success keeps running, but it does not
 hold `ace deploy` up. `ace deploy` needs no Docker unless your script does.
+
+#### The deploy tag
+
+When the script has run to an end, whatever the result, `ace deploy` pushes **one tag** to `origin` of
+the repository it deployed:
+
+```text
+deploy/<environment>/<start time, UTC, yyyymmddThhmmssZ>-<result>
+deploy/homelab/20261031T050817Z-succeeded
+```
+
+The result is `succeeded`, `failed`, `timed_out` or `cancelled`. The tag is lightweight, points at the
+deployed commit, is pushed with `git push origin <sha>:refs/tags/<tag>` from your checkout and is
+never forced. **This is the only thing Ace ever pushes**, and running `ace deploy` is your consent to
+that one push. `ace plan deploy` shows the prefix and pushes nothing.
+
+- No local tag is created, but `git fetch` brings these tags in like any others, so they appear in
+  your local `git tag` lists. Ace's own version and published checks ignore them.
+- A refused deploy pushes nothing, and neither does a cancel before the script starts.
+- The push has its own 30 second deadline and never prompts. It still runs after Ctrl-C and after a
+  timeout; a second Ctrl-C abandons it.
+- If the push fails, the deploy has still happened. Alone that is `deploy_tag_push_failed`, exit `7`,
+  with the exact command to push the tag by hand. After a failed, cancelled or timed-out script, the
+  script's identifier and exit code stay, and `deploy_tag_push_failed` is added.
+- Two deploys of one environment that start in the same second and end with the same result want the
+  same tag. The second is `deploy_tag_push_failed`, of the same commit or another: Ace adds no suffix
+  and forces nothing, so `origin` shows one deploy. The message says when the tag was already there.
+- A `pre-push` hook of the repository runs on this push too, within the 30 seconds.
+- A crash pushes no tag: after a `kill -9` of Ace or a power loss, `ace deploys` does not show that
+  deploy. Nothing else remembers it.
+
+#### The deploy history and the status script
+
+`ace deploys [environment]` reads `git ls-remote --tags origin 'refs/tags/deploy/*'` and nothing else,
+so every machine sees the same history and a local tag never counts. It lists the time, environment,
+result, short commit and, when the commit is in your checkout, its `git describe` version, newest
+first. Without an environment it reads every repository a deploy environment uses and merges them.
+Tag names Ace cannot read are skipped and counted. If `origin` cannot be reached within 30 seconds the
+command stops with `deploy_history_unreachable` (exit `3`): there is no local copy to fall back to.
+The history has no typed ref and no exit code: only the tag's name and commit.
+
+`ace deploys <environment>` then runs that environment's `status` script, if it declares one, to show
+what is running now. Plain `ace deploys` never runs one, so it contacts no servers.
+
+- It runs from your checkout as it is now, not a worktree, with no clean-tree check, and started the
+  same way as a deploy script. A script of a declared `repository` runs in that checkout.
+- It gets the host environment, the environment files, `ACE_DEPLOY_ENV` and `ACE_PROJECT_ROOT`, and
+  has 60 seconds.
+- Its output passes through as for a task, after the history. `--json` puts it on standard error and
+  carries `status: { exitCode }`, or `null` when none is declared.
+- A non-zero exit, the deadline, a missing or non-executable script, a missing environment file or a
+  refused variable is a warning on standard error, also in `--json` as `status.warning`, and the
+  command still exits `0`, because the history was shown. A warning names the file or the variable,
+  never a value.
 
 ## Daily use
 
@@ -623,8 +681,8 @@ ace workspace remove feature
 
 ## What Ace writes
 
-Ace keeps no state between runs, with one exception: the record of your deploys. Each command looks
-at `ace.yaml`, the folders, Git and Docker. Everything Ace writes:
+Ace keeps no state between runs. Each command looks at `ace.yaml`, the folders, Git and Docker.
+Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
 - **A `.ace/` folder inside each named workspace**: `workspace.json` (the project, the workspace
@@ -638,18 +696,14 @@ at `ace.yaml`, the folders, Git and Docker. Everything Ace writes:
 - **Docker objects**, one Compose project per workspace, named
   `ace-<project>-<workspace>-<8 hex digits>`. The digits come from the workspace folder's path. Ace
   finds a workspace's containers, networks and volumes by Compose's own project label.
-- **The deploy record**, `deploys.jsonl` in `${XDG_STATE_HOME:-~/.local/state}/ace/<project id>/`.
-  It is outside the project because a file there would fail the clean-tree check. It is append-only:
-  a `started` line before the script runs and a final line after it, so a crash still leaves a trace,
-  which `ace deploys` shows as `unknown`. Each line has the environment, ref, commit, version, times,
-  result and exit code, and never script output or environment values.
-- **Temporary deploy worktrees**, in `worktrees/` next to that record, removed when the deploy ends.
-  Only a `kill -9` of Ace or a power loss can leave one behind: `git worktree list` shows it, and
-  `git worktree remove --force <path>` clears it.
+- **Temporary deploy worktrees**, in an `ace-deploy-*` folder of the temporary folder, removed when
+  the deploy ends. Only a `kill -9` of Ace or a power loss can leave one behind: `git worktree list`
+  shows it, and `git worktree remove --force <path>` clears it.
+- **One Git tag per deploy on `origin`**, the only thing Ace pushes (see
+  [the deploy tag](#the-deploy-tag)). It lives in your remote, not on your machine.
 
-Ace writes **nothing in your home folder** (except the two links of `ace skill install` and the
-deploy record), **nothing in the project root** except what is listed above, and no other state or
-log files anywhere.
+Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
+in the project root** except what is listed above, and no state or log files anywhere.
 
 What follows from that:
 
@@ -747,9 +801,7 @@ again after an interruption finishes the job.
 5. Delete `ace.yaml`, and the `.env` files Ace copied if you do not want them.
 
 To remove Ace itself, delete the `ace` executable that `scripts/install.sh` installed, the two
-`ace` skill folders and the checkout. The only other thing Ace keeps on your machine is the state
-folder, `${XDG_STATE_HOME:-~/.local/state}/ace`, with each project's `deploys.jsonl`: delete it too
-if you do not want the deploy record.
+`ace` skill folders and the checkout. Ace keeps nothing else on your machine.
 
 ## When something fails
 
@@ -757,7 +809,8 @@ if you do not want the deploy record.
   own message. Read that message first.
 - Exit codes: `0` success; `2` the command or the project files are invalid; `3` something else
   refused (a workspace is dirty, a port is taken...); `4` Docker, Compose or a program could not
-  run; `5` a task failed; `6` cleanup did not finish; `124` timed out; `130` cancelled.
+  run; `5` a task or deploy script failed; `6` cleanup did not finish; `7` a deploy ran but its tag
+  did not reach `origin`; `124` timed out; `130` cancelled.
 - Every command is safe to run again after an interruption (Ctrl-C, a closed terminal, a crash). It
   continues from what exists.
 - `ace up` on a stack that is already running fails with `stack_already_running` and changes nothing
@@ -795,7 +848,7 @@ if you do not want the deploy record.
 | `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]` | Run the project's deploy script for that published commit.                                |
 | `ace plan deploy <environment> <version\|branch> [--json] [-- args...]`    | Show what `ace deploy` would do, as of the last fetch.                                    |
-| `ace deploys [environment] [--json]`                                       | List what was deployed, newest first.                                                     |
+| `ace deploys [environment] [--json]`                                       | List what was deployed, newest first, from `origin`; with an environment, run its status script. |
 | `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers.                                  |
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 

@@ -3,9 +3,8 @@ import { join } from '@std/path';
 import { fakeStack } from './helpers/fake-docker.ts';
 import { createProject, runAce, withRealGit } from './helpers/derived-project.ts';
 
-// Every command family but `ace deploy`, whose record is the one exception, run with HOME and
-// ACE_STATE_DIR pointing at empty folders: nothing may be written to either of them, because Ace
-// no longer keeps a registry, locks, journals or overlays.
+// Every command family, run with HOME and ACE_STATE_DIR pointing at empty folders: nothing may be
+// written to either of them, because Ace no longer keeps a registry, locks, journals or overlays.
 Deno.test('no command family reads or writes HOME or ACE_STATE_DIR', async () => {
   const { base, project } = await createProject('nostate', [
     'tasks: { migrate: { service: web, argv: [migrate] } }',
@@ -43,7 +42,6 @@ Deno.test('no command family reads or writes HOME or ACE_STATE_DIR', async () =>
       ['workspace', 'path', 'other'],
       ['workspace', 'remove', 'other', '--yes', '--delete-data'],
       ['doctor'],
-      ['deploys'],
       ['down'],
     ];
 

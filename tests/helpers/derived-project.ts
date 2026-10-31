@@ -115,12 +115,14 @@ export async function runAce({
   runner,
   busy = [],
   signal = new AbortController().signal,
+  now,
 }: {
   args: string[];
   cwd: string;
   runner: ProcessRunner;
   busy?: number[];
   signal?: AbortSignal;
+  now?: () => Date;
 }): Promise<{ code: number; stdout: string; stderr: string; stateDirectory: string }> {
   let stdout = '';
   let stderr = '';
@@ -140,6 +142,7 @@ export async function runAce({
     runner,
     signal,
     probe,
+    now,
   });
 
   return { code, stdout, stderr, stateDirectory };

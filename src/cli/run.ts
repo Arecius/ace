@@ -24,6 +24,7 @@ import { runExec, runTask } from './tasks.ts';
 import { runDoctor } from './doctor.ts';
 import { runSkillInstall } from './skill.ts';
 import { type Arguments, parseArguments } from './arguments.ts';
+import { renderDeployHistory } from './human.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
 import { createPresenter } from './present.ts';
 import { createStyle, plainStyle, type Style } from './style.ts';
@@ -38,8 +39,12 @@ type RunOptions = {
   color?: { stdout: boolean; stderr: boolean };
   runner?: ProcessRunner;
   signal?: AbortSignal;
+  // Aborted by a second signal, which gives up the push a cancelled deploy still makes.
+  abandon?: AbortSignal;
   // Host port probe; tests inject one so port choice does not depend on the machine.
   probe?: Probe;
+  // The start time of a deploy names its tag; tests inject a clock so two never share a second.
+  now?: () => Date;
 };
 
 // Grouped by what people reach for; each entry is [usage after `ace `, what it does].
@@ -74,7 +79,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'deploy <environment> <version|branch> [-- args...]',
         "Run the project's deploy script for that published commit",
       ],
-      ['deploys [environment]', 'List what was deployed, newest first'],
+      ['deploys [environment]', 'List what was deployed, then run its status script'],
     ],
   ],
   [
@@ -154,7 +159,9 @@ export async function runCli({
   color = { stdout: false, stderr: false },
   runner: givenRunner,
   signal = new AbortController().signal,
+  abandon = new AbortController().signal,
   probe,
+  now = () => new Date(),
 }: RunOptions): Promise<number> {
   const parsed = parseArguments(args);
   const style = createStyle(color.stdout && !args.includes('--json'));
@@ -219,7 +226,29 @@ export async function runCli({
   };
 
   try {
-    Object.assign(envelope, await dispatch({ input, cwd, trace, runner, signal, probe }));
+    const showHistory = (history: Parameters<typeof renderDeployHistory>[0]) => {
+      if (!input.json) {
+        stdout(`${renderDeployHistory(history, style).join('\n')}\n`);
+      }
+    };
+
+    const warn = (warning: string) => stderr(`Warning: ${warning}\n`);
+
+    Object.assign(
+      envelope,
+      await dispatch({
+        input,
+        cwd,
+        trace,
+        runner,
+        signal,
+        abandon,
+        probe,
+        now,
+        showHistory,
+        warn,
+      }),
+    );
   } catch (error) {
     const permissionDenied =
       error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied;
@@ -251,7 +280,11 @@ type DispatchOptions = {
   trace: Trace;
   runner: ProcessRunner;
   signal: AbortSignal;
+  abandon: AbortSignal;
   probe?: Probe;
+  now: () => Date;
+  showHistory: (history: Parameters<typeof renderDeployHistory>[0]) => void;
+  warn: (warning: string) => void;
 };
 
 async function dispatch({
@@ -260,7 +293,11 @@ async function dispatch({
   trace,
   runner,
   signal,
+  abandon,
   probe,
+  now,
+  showHistory,
+  warn,
 }: DispatchOptions): Promise<Pick<Envelope, 'operation' | 'result' | 'projectId' | 'workspace'>> {
   let operationName = 'CLI.Execute';
   let projectId: string | null = null;
@@ -389,12 +426,16 @@ async function dispatch({
     };
 
     if (listingDeploys) {
-      return complete(await listDeploys({ ...deployCommand, environment }));
+      return complete(
+        await listDeploys({ ...deployCommand, environment, show: showHistory, warn }),
+      );
     }
 
     const target = { ...deployCommand, environment, ref, forwarded: input.forwarded };
 
-    return complete(await (deploying ? runDeploy(target) : planDeploy(target)));
+    return complete(
+      await (deploying ? runDeploy({ ...target, abandon, now }) : planDeploy(target)),
+    );
   }
 
   // The stack commands run on a context derived from the directory.

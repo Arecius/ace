@@ -1,6 +1,7 @@
 import {
   fail,
   type Failure,
+  failWithDetails,
   type OperationResult,
   renameFailure,
   succeed,
@@ -29,6 +30,9 @@ type GitDependencies = {
 // A fetch or a full checkout can take far longer than a look at the repository.
 const slowGitTimeoutMs = 600000;
 
+// A push of a deploy tag or a read of them must not hold the command up for long.
+const tagTimeoutMs = 30000;
+
 // A refusal by git itself takes the caller's identifier and keeps git's own message; anything else
 // (a permission refusal, a spawn failure) keeps its own identifier.
 function refine(failure: Failure, error: string): Failure {
@@ -47,6 +51,23 @@ async function missingOrEmpty(path: string): Promise<boolean> {
   }
 }
 
+// Each tag with the commit it holds. An annotated tag is listed twice, the peeled `^{}` line right
+// after its own, so the commit is what stays.
+function parseRemoteTags(listing: string): Map<string, string> {
+  const lines = listing.split('\n').filter(Boolean);
+
+  return new Map(
+    lines.map((line) => {
+      const [commit, name] = line.split('\t');
+
+      return [name.replace(/^refs\/tags\//, '').replace(/\^\{\}$/, ''), commit];
+    }),
+  );
+}
+
+// Nobody is there to answer a prompt, and a deadline must not be spent waiting for one.
+const withoutPrompts = () => ({ ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' });
+
 export type Git = ReturnType<typeof createGit>;
 
 export function createGit({ runner, signal }: GitDependencies) {
@@ -55,12 +76,13 @@ export function createGit({ runner, signal }: GitDependencies) {
     argv: string[],
     timeoutMs = 30000,
     group = false,
+    env = hostEnvironment(),
   ): Promise<OperationResult<ProcessOutcome>> {
     const result = await runner.run({
       executable: 'git',
       argv,
       cwd,
-      env: hostEnvironment(),
+      env,
       stdin: 'closed',
       output: 'capture',
       timeoutMs,
@@ -88,8 +110,9 @@ export function createGit({ runner, signal }: GitDependencies) {
     argv: string[],
     timeoutMs?: number,
     group?: boolean,
+    env?: Record<string, string>,
   ): Promise<OperationResult<string>> {
-    const result = await run(cwd, argv, timeoutMs, group);
+    const result = await run(cwd, argv, timeoutMs, group, env);
 
     if (!result.success) {
       return result;
@@ -434,8 +457,7 @@ export function createGit({ runner, signal }: GitDependencies) {
     return execute(path, ['-C', path, 'fetch', '--prune', 'origin'], slowGitTimeoutMs);
   }
 
-  // Each tag of `origin` with the commit it holds. An annotated tag is listed twice, the peeled
-  // `^{}` line right after its own, so the commit is what stays.
+  // Each tag of `origin` with the commit it holds.
   async function originTags(path: string): Promise<OperationResult<Map<string, string>>> {
     const listed = await execute(
       path,
@@ -443,21 +465,73 @@ export function createGit({ runner, signal }: GitDependencies) {
       slowGitTimeoutMs,
     );
 
-    if (!listed.success) {
-      return listed;
+    return listed.success ? succeed(parseRemoteTags(listed.data)) : listed;
+  }
+
+  // The deploy tags `origin` holds, read from origin itself. In its own group, as `pushTag` is, so
+  // SSH has no terminal to prompt on.
+  async function deployTags(path: string): Promise<OperationResult<Map<string, string>>> {
+    const listed = await execute(
+      path,
+      ['-C', path, 'ls-remote', '--tags', 'origin', 'refs/tags/deploy/*'],
+      tagTimeoutMs,
+      true,
+      withoutPrompts(),
+    );
+
+    return listed.success ? succeed(parseRemoteTags(listed.data)) : listed;
+  }
+
+  // The one thing Ace pushes. The refspec makes no local tag and nothing forces it. Git refuses a
+  // tag that exists at another commit, but calls one at this commit up to date and exits 0, which
+  // only the porcelain `=` line tells apart from a push; that form also puts the refusal on stdout.
+  // The two other options keep `push.followTags` and `push.recurseSubmodules` from adding to it.
+  // In its own group, so a Ctrl-C at the terminal stays with Ace, which decides.
+  async function pushTag(
+    path: string,
+    commit: string,
+    tag: string,
+  ): Promise<OperationResult<void>> {
+    const pushed = await run(
+      path,
+      [
+        '-C',
+        path,
+        'push',
+        '--porcelain',
+        '--no-follow-tags',
+        '--recurse-submodules=no',
+        'origin',
+        `${commit}:refs/tags/${tag}`,
+      ],
+      tagTimeoutMs,
+      true,
+      withoutPrompts(),
+    );
+
+    if (!pushed.success) {
+      return pushed;
     }
 
-    const lines = listed.data.split('\n').filter(Boolean);
+    const lines = pushed.data.stdout.split('\n');
 
-    return succeed(
-      new Map(
-        lines.map((line) => {
-          const [commit, name] = line.split('\t');
+    if (!processSucceeded(pushed.data)) {
+      const refusals = lines.filter((line) => line.startsWith('!'));
+      const stderr = [...refusals, pushed.data.stderr].join('\n');
 
-          return [name.replace(/^refs\/tags\//, '').replace(/\^\{\}$/, ''), commit];
-        }),
-      ),
-    );
+      return toolFailure('git', 'git_failed', { ...pushed.data, stderr });
+    }
+
+    return lines.some((line) => line.startsWith('='))
+      ? failWithDetails(
+          'git_failed',
+          {
+            stderr: `origin already has ${tag} at this commit, so nothing was pushed.`,
+            exitCode: 0,
+          },
+          'git',
+        )
+      : succeed(undefined);
   }
 
   async function refFormatValid(path: string, ref: string): Promise<OperationResult<boolean>> {
@@ -532,8 +606,21 @@ export function createGit({ runner, signal }: GitDependencies) {
     return containedBy(path, commit, 'refs/remotes/origin/');
   }
 
-  function onLocalTag(path: string, commit: string): Promise<OperationResult<boolean>> {
-    return containedBy(path, commit, 'refs/tags/');
+  // The plain names of the local tags whose history holds the commit.
+  async function localTagsHolding(
+    path: string,
+    commit: string,
+  ): Promise<OperationResult<string[]>> {
+    const listed = await execute(path, [
+      '-C',
+      path,
+      'for-each-ref',
+      '--format=%(refname:strip=2)',
+      `--contains=${commit}`,
+      'refs/tags/',
+    ]);
+
+    return listed.success ? succeed(listed.data.split('\n').filter(Boolean)) : listed;
   }
 
   // Whether one of these commits has this one in its history. A tag of origin that was never
@@ -558,7 +645,16 @@ export function createGit({ runner, signal }: GitDependencies) {
   }
 
   function describe(path: string, commit: string): Promise<OperationResult<string>> {
-    return execute(path, ['-C', path, 'describe', '--tags', '--always', commit]);
+    return execute(path, [
+      '-C',
+      path,
+      'describe',
+      '--tags',
+      '--always',
+      '--exclude',
+      'deploy/*',
+      commit,
+    ]);
   }
 
   // The mode of a file at a commit (`100755`), or null when the commit has no such file.
@@ -623,12 +719,14 @@ export function createGit({ runner, signal }: GitDependencies) {
     checkoutTop,
     fetchOrigin,
     originTags,
+    deployTags,
+    pushTag,
     refFormatValid,
     refExists,
     branchOnOrigin,
     commitOf,
     onOrigin,
-    onLocalTag,
+    localTagsHolding,
     reachableFrom,
     describe,
     fileMode,

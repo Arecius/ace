@@ -1,4 +1,4 @@
-import { join } from '@std/path';
+import { dirname, isAbsolute, join } from '@std/path';
 import {
   fail,
   type Failure,
@@ -7,14 +7,20 @@ import {
   renameFailure,
   succeed,
 } from '@/core/operation.ts';
-import { exists, inspect, type Inspection, type InspectInput } from '@/deploys/checks.ts';
-import { appendLine, type DeployResult, type StartedLine } from '@/deploys/record.ts';
+import {
+  exists,
+  inspect,
+  type Inspection,
+  type InspectInput,
+  shellStart,
+} from '@/deploys/checks.ts';
+import { type DeployResult, deployTagName } from '@/deploys/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import { stateDirectory } from '@/infrastructure/paths.ts';
 import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
+  shellQuote,
 } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 
@@ -25,8 +31,7 @@ type DeployOutput = {
   version: string;
   result: DeployResult;
   exitCode: number | null;
-  // False when the final line could not be written, which changes nothing about the result.
-  recorded: boolean;
+  tag: string;
 };
 
 type Prepared = Inspection & { commit: string; version: string; command: string[] };
@@ -48,73 +53,134 @@ function resultOf(outcome: ProcessOutcome): DeployResult {
 export function createDeploy({
   git,
   cleanupGit,
+  tagGit,
   runner,
   signal,
   trace,
+  now,
 }: {
   git: Git;
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
   cleanupGit: Git;
+  // Built on a signal of its own: the tag is still pushed after the deploy was cancelled.
+  tagGit: Git;
   runner: ProcessRunner;
   signal: AbortSignal;
   trace: Trace;
+  now: () => Date;
 }) {
   const { report } = trace;
 
-  // A script may lock the worktree, leave folders Git cannot empty or remove the worktree itself,
-  // and an interrupted `git worktree add` leaves a folder Git no longer knows. Removing by path
-  // leaves every other worktree of the repository alone, as a prune would not.
-  async function removeWorktree(repository: string, path: string): Promise<boolean> {
-    const remove = () => cleanupGit.removeWorktree(repository, path, { force: true, locked: true });
+  // The worktree sits in a folder made for this one deploy, which nothing else can name: removing
+  // by that path leaves every other worktree of the repository alone, as a prune would not, and
+  // every other folder of the temporary folder. A script may lock the worktree, leave folders that
+  // cannot be emptied or remove the worktree itself, and an interrupted `git worktree add` leaves
+  // a folder Git no longer knows.
+  async function removeOwnFolder(repository: string, folder: string): Promise<boolean> {
+    const worktree = join(folder, trace.invocationId);
 
-    if ((await remove()).success) {
-      return true;
+    const remove = () =>
+      cleanupGit.removeWorktree(repository, worktree, { force: true, locked: true });
+
+    const clear = () => Deno.remove(folder, { recursive: true }).catch(() => undefined);
+    const removed = (await remove()).success;
+
+    await clear();
+
+    if (!removed || (await exists(folder))) {
+      await runner.run({
+        executable: '/bin/sh',
+        argv: ['-c', 'chmod -R u+rwx "$0"', folder],
+        cwd: repository,
+        env: { PATH: '/usr/bin:/bin' },
+        stdin: 'closed',
+        output: 'capture',
+        timeoutMs: 60000,
+        signal: new AbortController().signal,
+      });
+
+      await clear();
+      await remove();
     }
-
-    await runner.run({
-      executable: '/bin/sh',
-      argv: ['-c', 'chmod -R u+rwx "$0"', path],
-      cwd: repository,
-      env: { PATH: '/usr/bin:/bin' },
-      stdin: 'closed',
-      output: 'capture',
-      timeoutMs: 60000,
-      signal: new AbortController().signal,
-    });
-
-    await Deno.remove(path, { recursive: true }).catch(() => undefined);
-
-    await remove();
 
     const left = await cleanupGit.worktrees(repository);
 
-    return left.success && !left.data.includes(path) && !(await exists(path));
+    return left.success && !left.data.includes(worktree) && !(await exists(folder));
   }
 
-  // Removes the worktree, and turns a removal that failed into part of the result.
+  // Removes the temporary folder, and turns a removal that failed into part of the result.
   async function afterRemoval<T>(
     repository: string,
-    worktree: string,
+    folder: string,
     result: OperationResult<T>,
   ): Promise<OperationResult<T>> {
-    if (await removeWorktree(repository, worktree)) {
+    if (await removeOwnFolder(repository, folder)) {
       return result;
     }
 
     report.cleanupComplete = false;
-    report.worktree = worktree;
+    report.worktree = folder;
 
     return fail(...result.errors, 'cleanup_incomplete');
   }
 
-  function runScript(input: InspectInput, prepared: Prepared, worktree: string) {
-    const [target, ...rest] = prepared.command;
+  async function makeFolder(): Promise<OperationResult<string>> {
+    try {
+      // Git lists worktrees by their real path, and a temporary folder is often behind a link.
+      return succeed(await Deno.realPath(await Deno.makeTempDir({ prefix: 'ace-deploy-' })));
+    } catch {
+      return fail('deploy_temp_unavailable');
+    }
+  }
 
+  // On a mount that forbids running programs a script stops at the shell's bare refusal, and a
+  // deploy that never started would be tagged as failed. A program found on PATH is not affected.
+  async function checkFolderRuns(
+    [target]: string[],
+    folder: string,
+  ): Promise<OperationResult<void>> {
+    if (isAbsolute(target) || !target.includes('/')) {
+      return succeed(undefined);
+    }
+
+    const probe = join(folder, 'probe');
+
+    try {
+      await Deno.writeTextFile(probe, '#!/bin/sh\n', { mode: 0o700 });
+    } catch {
+      return fail('deploy_temp_unavailable');
+    }
+
+    const ran = await runner.run({
+      executable: '/bin/sh',
+      argv: shellStart([probe]),
+      cwd: folder,
+      env: { PATH: '/usr/bin:/bin' },
+      stdin: 'closed',
+      output: 'capture',
+      timeoutMs: 10000,
+      signal,
+    });
+
+    await Deno.remove(probe).catch(() => undefined);
+
+    if (!ran.success) {
+      return ran;
+    }
+
+    if (ran.data.cancelled) {
+      return fail('operation_cancelled');
+    }
+
+    return processSucceeded(ran.data)
+      ? succeed(undefined)
+      : fail(`deploy_temp_not_executable:${dirname(folder)}`);
+  }
+
+  function runScript(input: InspectInput, prepared: Prepared, worktree: string) {
     return runner.run({
       executable: '/bin/sh',
-      // The shell replaces itself with the target, which keeps the script's own shebang. The run
-      // grants are compiled in, so a project's script could never be listed in them.
-      argv: ['-c', 'exec "$0" "$@"', target, ...rest],
+      argv: shellStart(prepared.command),
       cwd: join(worktree, prepared.folder),
       env: {
         ...Deno.env.toObject(),
@@ -133,62 +199,65 @@ export function createDeploy({
     });
   }
 
-  async function runRecorded(
+  // Pushed from the primary repository, so no local tag is ever made. The deploy happened whatever
+  // comes of this, so a failure here only adds to the result.
+  async function pushTag(prepared: Prepared, tag: string): Promise<boolean> {
+    const { repository, commit } = prepared;
+    const pushed = await tagGit.pushTag(repository, commit, tag);
+
+    if (pushed.success) {
+      return true;
+    }
+
+    report.tagPush = {
+      tag,
+      command: `git -C ${shellQuote(repository)} push origin ${commit}:refs/tags/${tag}`,
+      stderr: pushed.details?.stderr ?? '',
+    };
+
+    return false;
+  }
+
+  async function runThenTag(
     input: InspectInput,
     prepared: Prepared,
-    directory: string,
     worktree: string,
   ): Promise<OperationResult<DeployOutput>> {
     const { environment, ref } = input;
     const { commit, version } = prepared;
 
-    const line: StartedLine = {
-      id: trace.invocationId,
-      event: 'started',
-      environment,
-      ref,
-      commit,
-      version,
-      startedAt: new Date().toISOString(),
-    };
-
-    try {
-      await appendLine(directory, line);
-    } catch {
-      return fail('deploy_record_failed');
+    // A script that never starts has no result to tag.
+    if (signal.aborted) {
+      return fail('operation_cancelled');
     }
 
+    const started = now();
     const outcome = await runScript(input, prepared, worktree);
-    const result = outcome.success ? resultOf(outcome.data) : 'failed';
-    const exitCode = outcome.success ? outcome.data.exitCode : null;
-    const finishedAt = new Date().toISOString();
-
-    report.childExitCode = exitCode;
-    report.deploy = { environment, ref, commit, version, result, exitCode };
-
-    let recorded = true;
-
-    try {
-      await appendLine(directory, { ...line, event: 'finished', finishedAt, result, exitCode });
-    } catch {
-      recorded = false;
-    }
-
-    if (result === 'succeeded') {
-      return succeed({ environment, ref, commit, version, result, exitCode, recorded });
-    }
-
-    let failure: Failure;
 
     if (!outcome.success) {
-      failure = outcome;
-    } else if (result === 'failed') {
-      failure = failWithDetails('deploy_failed', { stderr: '', exitCode });
-    } else {
-      failure = fail(interruptions[result]);
+      return outcome;
     }
 
-    return recorded ? failure : { ...failure, errors: [...failure.errors, 'deploy_record_failed'] };
+    const result = resultOf(outcome.data);
+    const { exitCode } = outcome.data;
+    const tag = deployTagName(environment, started, result);
+    const output = { environment, ref, commit, version, result, exitCode, tag };
+
+    report.childExitCode = exitCode;
+    report.deploy = output;
+
+    const pushed = await pushTag(prepared, tag);
+
+    if (result === 'succeeded') {
+      return pushed ? succeed(output) : fail('deploy_tag_push_failed');
+    }
+
+    const failure: Failure =
+      result === 'failed'
+        ? failWithDetails('deploy_failed', { stderr: '', exitCode })
+        : fail(interruptions[result]);
+
+    return pushed ? failure : { ...failure, errors: [...failure.errors, 'deploy_tag_push_failed'] };
   }
 
   return operation<InspectInput, DeployOutput>('Deploys.Run', trace, async (input) => {
@@ -209,26 +278,26 @@ export function createDeploy({
     }
 
     const prepared = { ...inspected.data, commit, version, command };
-    const directory = stateDirectory(input.context.manifest.project.id);
+    const { repository } = prepared;
+    const folder = await makeFolder();
 
-    if (!directory) {
-      return fail('deploy_state_unavailable');
+    if (!folder.success) {
+      return folder;
     }
 
-    const worktree = join(directory, 'worktrees', trace.invocationId);
+    const runnable = await checkFolderRuns(command, folder.data);
 
-    try {
-      await Deno.mkdir(join(directory, 'worktrees'), { recursive: true });
-    } catch {
-      return fail('deploy_record_failed');
+    if (!runnable.success) {
+      return afterRemoval(repository, folder.data, runnable);
     }
 
-    const added = await git.detachedWorktree(prepared.repository, worktree, commit);
+    const worktree = join(folder.data, trace.invocationId);
+    const added = await git.detachedWorktree(repository, worktree, commit);
 
     if (!added.success) {
       return afterRemoval(
-        prepared.repository,
-        worktree,
+        repository,
+        folder.data,
         added.errors[0] === 'git_failed' ? renameFailure(added, 'deploy_worktree_failed') : added,
       );
     }
@@ -236,9 +305,9 @@ export function createDeploy({
     let result: OperationResult<DeployOutput> = fail('internal_error');
 
     try {
-      result = await runRecorded(input, prepared, directory, worktree);
+      result = await runThenTag(input, prepared, worktree);
     } finally {
-      result = await afterRemoval(prepared.repository, worktree, result);
+      result = await afterRemoval(repository, folder.data, result);
     }
 
     return result;

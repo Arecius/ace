@@ -3,8 +3,14 @@ import { colorWanted } from '@/cli/style.ts';
 
 if (import.meta.main) {
   const controller = new AbortController();
+  const abandon = new AbortController();
 
+  // The first signal cancels; the second also gives up what a cancel leaves running.
   const abort = () => {
+    if (controller.signal.aborted) {
+      abandon.abort();
+    }
+
     controller.abort();
   };
 
@@ -17,6 +23,7 @@ if (import.meta.main) {
       cwd: Deno.cwd(),
       environment: {},
       signal: controller.signal,
+      abandon: abandon.signal,
       color: {
         stdout: colorWanted(Deno.stdout.isTerminal(), (key) => Deno.env.get(key)),
         stderr: colorWanted(Deno.stderr.isTerminal(), (key) => Deno.env.get(key)),

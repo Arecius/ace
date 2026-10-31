@@ -1,30 +1,133 @@
-import { fail, succeed } from '@/core/operation.ts';
-import { type DeployEntry, readEntries, recordFile } from '@/deploys/record.ts';
-import { stateDirectory } from '@/infrastructure/paths.ts';
+import { fail, type OperationResult, renameFailure, succeed } from '@/core/operation.ts';
+import { checkoutOf, sourceFolder } from '@/deploys/checks.ts';
+import { type DeployResult, parseDeployTag } from '@/deploys/tags.ts';
+import type { Git } from '@/infrastructure/git.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
+import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
 
-type ListInput = { projectId: string; environment?: string };
+type ListInput = { context: ResolveOutput; environment?: string };
 
-export function createList({ trace }: { trace: Trace }) {
-  return operation<ListInput, DeployEntry[]>(
+type DeployEntry = {
+  startedAt: string;
+  environment: string;
+  result: DeployResult;
+  commit: string;
+  // Null when the commit is not in this checkout.
+  version: string | null;
+  tag: string;
+};
+
+export type DeployHistory = {
+  deploys: DeployEntry[];
+  // Tags under `deploy/` whose names Ace cannot read.
+  skipped: number;
+};
+
+// The checkouts behind these environments, each once.
+async function repositoriesOf(
+  git: Git,
+  context: ResolveOutput,
+  environments: string[],
+): Promise<OperationResult<string[]>> {
+  const repositories = new Set<string>();
+
+  for (const environment of environments) {
+    const definition = context.manifest.deploy[environment];
+
+    const root = await checkoutOf(
+      git,
+      sourceFolder(context, definition),
+      Boolean(definition.repository),
+    );
+
+    if (!root.success) {
+      return root;
+    }
+
+    if (root.data === null) {
+      return fail('deploy_repository_missing');
+    }
+
+    repositories.add(root.data);
+  }
+
+  return succeed([...repositories]);
+}
+
+async function readRepository(
+  git: Git,
+  repository: string,
+): Promise<OperationResult<DeployHistory>> {
+  const tags = await git.deployTags(repository);
+
+  if (!tags.success) {
+    return tags.errors[0] === 'operation_cancelled'
+      ? tags
+      : renameFailure(tags, 'deploy_history_unreachable');
+  }
+
+  const history: DeployHistory = { deploys: [], skipped: 0 };
+  const versions = new Map<string, string | null>();
+
+  for (const [tag, commit] of tags.data) {
+    const parsed = parseDeployTag(tag);
+
+    if (parsed) {
+      if (!versions.has(commit)) {
+        const version = await git.describe(repository, commit);
+
+        if (!version.success && version.errors[0] === 'operation_cancelled') {
+          return version;
+        }
+
+        versions.set(commit, version.success ? version.data : null);
+      }
+
+      history.deploys.push({ ...parsed, commit, version: versions.get(commit) ?? null, tag });
+    } else {
+      history.skipped += 1;
+    }
+  }
+
+  return succeed(history);
+}
+
+// Origin is the only source: every machine sees the same history, and a failure to reach it stops
+// here rather than fall back to the local tags.
+export function createList({ git, trace }: { git: Git; trace: Trace }) {
+  return operation<ListInput, DeployHistory>(
     'Deploys.List',
     trace,
-    async ({ projectId, environment }) => {
-      const directory = stateDirectory(projectId);
-
-      if (!directory) {
-        return fail('deploy_state_unavailable');
+    async ({ context, environment }) => {
+      if (environment && !context.manifest.deploy[environment]) {
+        return fail('deploy_environment_unknown');
       }
 
-      try {
-        const entries = await readEntries(directory);
+      const environments = environment ? [environment] : Object.keys(context.manifest.deploy);
+      const repositories = await repositoriesOf(git, context, environments);
 
-        return succeed(
-          environment ? entries.filter((entry) => entry.environment === environment) : entries,
-        );
-      } catch {
-        return fail(`deploy_record_unreadable:${recordFile(directory)}`);
+      if (!repositories.success) {
+        return repositories;
       }
+
+      const merged: DeployHistory = { deploys: [], skipped: 0 };
+
+      for (const repository of repositories.data) {
+        const history = await readRepository(git, repository);
+
+        if (!history.success) {
+          return history;
+        }
+
+        merged.deploys.push(...history.data.deploys);
+        merged.skipped += history.data.skipped;
+      }
+
+      const deploys = merged.deploys
+        .filter((entry) => !environment || entry.environment === environment)
+        .sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+
+      return succeed({ deploys, skipped: merged.skipped });
     },
   );
 }

@@ -1,5 +1,6 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { type Check, inspect, type InspectInput } from '@/deploys/checks.ts';
+import { tagPrefix } from '@/deploys/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 
@@ -14,13 +15,15 @@ type DeployPlan = {
   // Names only: the values stay out of plan output, --json and trace events.
   environmentVariables: string[];
   timeoutSeconds: number | null;
+  // Where `ace deploy` would push its one tag; the plan pushes nothing.
+  tagPrefix: string;
   fetched: false;
   ready: boolean;
   checks: Check[];
   changes: string[];
 };
 
-// Runs the checks of `ace deploy` as of the last fetch: no fetch, no worktree, no script, no record.
+// Runs the checks of `ace deploy` as of the last fetch: no fetch, no worktree, no script, no push.
 export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
   const { report } = trace;
 
@@ -57,6 +60,7 @@ export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
         environmentFiles,
         environmentVariables: Object.keys(inspected.data.values).sort(),
         timeoutSeconds,
+        tagPrefix: tagPrefix(input.environment),
         fetched: false,
         ready: errors.length === 0,
         checks,
