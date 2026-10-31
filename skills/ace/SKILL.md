@@ -184,9 +184,10 @@ deploy:
   `ops_environment_value_refused`, then `ops_confirmation_required`.
 - Exit `5` with `ops_failed` is a failed script; `124` a timeout; `130` Ctrl-C. Each ends the script
   and what it left running in its process group. A script that succeeds may leave a process running.
-- On a terminal the script is the foreground job, so `read` and programs prompting on `/dev/tty`
-  (`ssh`, `sudo`) work. Without a terminal, which is an agent's case, `/dev/tty` cannot be opened: use
-  an SSH agent or keys.
+- With stdin, stdout and stderr all on a terminal and no `--json`, the script is the foreground job,
+  so `read` and programs prompting on `/dev/tty` (`ssh`, `sudo`) work. With `--json`, either stream
+  redirected, or no terminal, which is an agent's case, `/dev/tty` cannot be opened: use an SSH agent
+  or keys.
 
 A script's help is the first comment block after the shebang:
 

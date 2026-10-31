@@ -656,16 +656,19 @@ The script gets the host environment, the environment files, `ACE_DEPLOY_ENV`, `
 `ACE_PROJECT_ROOT`. Arguments after `--` are appended. Values from environment files never appear in
 Ace's own output; what your script prints is its own.
 
-Its standard input is your terminal. On a terminal the script takes Ace's place as the foreground job,
-exactly as if you had typed it: it can `read` an answer, follow a log, or run a program that prompts
-on `/dev/tty`, such as `ssh` or `sudo` asking for a password, and it sees a terminal on its output.
+Its standard input is your terminal. When standard input, standard output and standard error are all
+the terminal, and there is no `--json`, the script takes Ace's place as the foreground job, exactly as
+if you had typed it: it can `read` an answer, follow a log, or run a program that prompts on
+`/dev/tty`, such as `ssh` or `sudo` asking for a password, and it sees a terminal on its output.
 Ctrl-C goes straight to the script and its children, and Ace exits `130` whatever the script does
-about it. With `--json`, or when you redirect its output, the prompts still work and the output
-passes through Ace untouched: on standard error with `--json`, with standard output carrying the
-envelope alone. If Ace's own output goes away, the rest of it is dropped and the task runs to its end.
+about it.
 
-Without a terminal, or when Ace itself was started in the background, the script runs in a session of
-its own instead, and a program that needs `/dev/tty` cannot open it.
+With `--json`, or when you redirect either stream, the output passes through Ace untouched: on
+standard error with `--json`, with standard output carrying the envelope alone. If Ace's own output
+goes away, the rest of it is dropped and the task runs to its end. The script then runs in a session
+of its own: it can still `read` standard input, but `/dev/tty` does not open, so a program that
+prompts there fails. Use keys or an SSH agent for such a run. The same holds without a terminal, or
+when Ace itself was started in the background.
 
 **Confirmation.** A task that is not `readOnly` asks `Run backup on homelab? [y/N]` on a terminal.
 `y` or `yes`, in any case, runs it; anything else stops it with `ops_declined` and runs nothing.

@@ -1,20 +1,12 @@
 import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
 import { checkoutRun } from '@/deploys/checks.ts';
-import {
-  foregroundStart,
-  type ProcessRequest,
-  type ProcessRunner,
-  processSucceeded,
-} from '@/infrastructure/process.ts';
+import { foregroundStart, type ProcessRunner, processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { inspectTask, type TaskInput } from '@/ops/checks.ts';
 
-// How a task meets the terminal. `foreground`: it takes Ace's place as the terminal's foreground job,
-// with `output` saying whether it writes to the terminal itself. Null: there is no terminal for it
-// to take, so it runs in a session of its own.
-type TerminalUse = { output: ProcessRequest['output'] } | null;
-
-type RunInput = TaskInput & { yes: boolean; terminal: TerminalUse };
+// `foreground`: the task takes Ace's place as the terminal's foreground job and writes to the
+// terminal itself. Otherwise it runs in a session of its own and its output passes through Ace.
+type RunInput = TaskInput & { yes: boolean; foreground: boolean };
 
 type OpsRun = { environment: string; task: string; exitCode: number | null };
 
@@ -37,7 +29,7 @@ export function createRun({
   const { report } = trace;
 
   return operation<RunInput, OpsRun>('Ops.Run', trace, async (input) => {
-    const { context, environment, task, yes, terminal } = input;
+    const { context, environment, task, yes, foreground } = input;
     const inspected = await inspectTask(input);
 
     if (!inspected.success) {
@@ -73,13 +65,13 @@ export function createRun({
       stdin: 'inherit',
       timeoutMs: definition.timeoutSeconds * 1000,
       signal,
-      start: terminal ? foregroundStart : undefined,
+      start: foreground ? foregroundStart : undefined,
     });
 
     const outcome = await runner.run({
       ...request,
       endGroup: true,
-      ...(terminal ? { group: false, foreground: true, output: terminal.output } : {}),
+      ...(foreground ? { group: false, foreground: true, output: 'inherit' as const } : {}),
     });
 
     if (!outcome.success) {
@@ -91,7 +83,7 @@ export function createRun({
     report.childExitCode = exitCode;
 
     // On a terminal, Ctrl-C and a closed terminal reach the job and not Ace.
-    if (cancelled || (terminal && (exitCode === 130 || exitCode === 129))) {
+    if (cancelled || (foreground && (exitCode === 130 || exitCode === 129))) {
       return fail('operation_cancelled');
     }
 

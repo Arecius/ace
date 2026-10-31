@@ -87,11 +87,23 @@ async function endGroupOf(leader: number): Promise<void> {
   }).output();
 }
 
+// Prints the group of the shell running this and the terminal's foreground group, from /proc where
+// there is one, because `ps` is missing from slim Linux images, and from `ps` on macOS.
+export const terminalGroups = [
+  'if [ -r "/proc/$$/stat" ]; then',
+  '  read -r pid name state parent group session tty foreground rest < "/proc/$$/stat"',
+  '  echo "$group $foreground"',
+  'else',
+  '  echo $(PATH=/usr/bin:/bin ps -o pgid= -o tpgid= -p "$$")',
+  'fi',
+].join('\n');
+
 // Starts a program as the terminal's foreground job, the way an interactive shell does, because
 // only a shell can hand the terminal over here: Deno has no tcsetpgrp, and a program in a session of
 // its own has no terminal to open. The job has a group of its own, and Ctrl-C goes to it and not to
 // Ace. Details each of which was found on a real terminal:
 // - The job holds until it has the terminal, because `fg` loses the status of a job already gone.
+//   It holds for five seconds at most, so a shell that never hands it over fails with a reason.
 // - Under `set -m`, bash reaches the terminal through descriptor 2 for as long as it needs it, so
 //   that stays on the terminal and the job gets the real one back.
 // - The job's leader outlives the program and exits by itself, because a foreground job that dies
@@ -100,7 +112,15 @@ async function endGroupOf(leader: number): Promise<void> {
 export function foregroundStart(command: string[]): string[] {
   const job = [
     'trap "cut=1" INT',
-    'until [ "$(PATH=/usr/bin:/bin ps -o tpgid= -p "$$")" -eq "$$" ]; do :; done',
+    'tries=0',
+    `until [ "$(${terminalGroups})" = "$$ $$" ]; do`,
+    '  tries=$((tries + 1))',
+    '  if [ "$tries" -ge 250 ]; then',
+    '    echo "ace: the task never got the terminal" >&2',
+    '    exit 125',
+    '  fi',
+    '  PATH=/usr/bin:/bin sleep 0.02',
+    'done',
     '(exec "$@")',
     'status=$?',
     '[ -z "$cut" ] || status=130',
@@ -131,7 +151,15 @@ export function foregroundStart(command: string[]): string[] {
 // the rest of the group whatever the job's own exit says.
 async function signalJob(shell: number, name: 'TERM' | 'KILL'): Promise<void> {
   const script = [
-    `job=$(ps -A -o ppid= -o pgid= | awk -v shell="$0" '$1 == shell { print $2; exit }')`,
+    'job=',
+    'if [ -r "/proc/$$/stat" ]; then',
+    '  for stat in /proc/[0-9]*/stat; do',
+    '    read -r pid name state parent group rest < "$stat"',
+    '    [ "$parent" != "$0" ] || { job=$group; break; }',
+    '  done',
+    'else',
+    `  job=$(ps -A -o ppid= -o pgid= | awk -v shell="$0" '$1 == shell { print $2; exit }')`,
+    'fi',
     'if [ -n "$job" ]; then',
     '  kill -s "$1" -- "-$job" 2>/dev/null',
     '  kill -s CONT -- "-$job" 2>/dev/null',

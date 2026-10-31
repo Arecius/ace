@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { shellQuote } from '@/infrastructure/process.ts';
+import { foregroundStart, shellQuote } from '@/infrastructure/process.ts';
 import { createProject } from './helpers/derived-project.ts';
 
 // These drive Ace on a real terminal, a pty from util-linux `script`, because a script in a group
@@ -31,10 +31,12 @@ const manifest = [
   '      plain: { script: scripts/plain.sh, readOnly: true }',
   '      slow: { script: scripts/slow.sh, readOnly: true, timeoutSeconds: 1 }',
   '      catches: { script: scripts/catches.sh, readOnly: true }',
+  '      output: { script: scripts/output.sh, readOnly: true }',
 ];
 
 async function terminalProject(name: string) {
   const { base, project } = await createProject(name, manifest);
+  const written = join(base, 'written');
   const mark = join(base, 'ran');
   const signals = join(base, 'signals');
   const pids = join(base, 'pids');
@@ -57,6 +59,7 @@ async function terminalProject(name: string) {
     'plain.sh': `#!/bin/sh\nsleep 77 &\necho "$!" > ${pids}\necho following\nwait`,
     'slow.sh': `#!/bin/sh\nsleep 77 &\nprintf '%s\\n%s\\n' "$$" "$!" > ${pids}\nwait`,
     'catches.sh': `#!/bin/sh\ntrap 'exit 7' INT\necho following\nsleep 77 &\nwait`,
+    'output.sh': '#!/bin/sh\necho to-stdout\necho to-stderr >&2\nsleep 1',
     'follow.sh': [
       '#!/bin/sh',
       '# ace: Follows output.',
@@ -77,13 +80,13 @@ async function terminalProject(name: string) {
     await Deno.chmod(join(project, 'scripts', file), 0o755);
   }
 
-  return { project, mark, signals, pids };
+  return { project, mark, signals, pids, written };
 }
 
 // Ace on a pty: what it prints arrives through `seen`, what is written to `type` is what a person
 // would type, and `end` gives the exit code it printed last. The shell around Ace shares its group,
-// so it traps Ctrl-C to live to print that code.
-function onTerminal(project: string, args: string[], before = '') {
+// so it traps Ctrl-C to live to print that code. `after` follows Ace's command, for a redirection.
+function onTerminal(project: string, args: string[], before = '', after = '') {
   const ace = [
     Deno.execPath(),
     'run',
@@ -101,7 +104,7 @@ function onTerminal(project: string, args: string[], before = '') {
     args: [
       '-c',
       'exec script -qfc "$0" /dev/null',
-      `trap : INT; ${before}${ace}; echo "ace-exit=$?"`,
+      `trap : INT; ${before}${ace}${after}; echo "ace-exit=$?"`,
     ],
     cwd: project,
     env: { SHELL: '/bin/sh' },
@@ -386,20 +389,178 @@ Deno.test({
 });
 
 Deno.test({
-  name: 'with --json a program can still prompt on /dev/tty',
+  name: 'with --json there is no /dev/tty, and the task still reaches its end',
   ignore: !pty,
   fn: async () => {
     const { project } = await terminalProject('ops-terminal-device-json');
     const ace = onTerminal(project, ['ops', 'homelab', 'device', '--json', '--quiet']);
 
-    await ace.seen('Password: ');
-    await ace.type('hunter2\n');
-
     const { code, output } = await ace.end();
 
     assertEquals(code, 0, output);
-    assertStringIncludes(output, 'read 7 characters');
+    assertStringIncludes(output, 'read 0 characters');
     assertStringIncludes(output, '"operation":"Ops.Run"');
+  },
+});
+
+// With `tostop`, a process writing to the terminal from outside its foreground job is stopped. Any
+// of these has Ace relay output, so Ace must stay in the foreground.
+const relays: { name: string; args: string[]; after: (file: string) => string; shown: string[] }[] =
+  [
+    {
+      name: '--json',
+      args: ['--json'],
+      after: () => '',
+      shown: ['to-stdout', 'to-stderr', '"operation":"Ops.Run"'],
+    },
+    {
+      name: 'stdout redirected',
+      args: [],
+      after: (file) => ` > ${file}`,
+      shown: ['to-stderr'],
+    },
+    {
+      name: 'stderr redirected',
+      args: [],
+      after: (file) => ` 2> ${file}`,
+      shown: ['to-stdout'],
+    },
+  ];
+
+for (const { name, args, after, shown } of relays) {
+  Deno.test({
+    name: `with tostop and ${name} a task reaches its end`,
+    ignore: !pty,
+    fn: async () => {
+      const { project, written } = await terminalProject('ops-terminal-relay');
+
+      const { code, output } = await onTerminal(
+        project,
+        ['ops', 'homelab', 'output', ...args],
+        'stty tostop; ',
+        after(written),
+      ).end();
+
+      assertEquals(code, 0, output);
+      assertFalse(output.includes('Stopped'), output);
+      shown.forEach((text) => assertStringIncludes(output, text));
+
+      if (after(written)) {
+        const file = await Deno.readTextFile(written);
+
+        assertStringIncludes(file, name.startsWith('stdout') ? 'to-stdout' : 'to-stderr');
+      }
+    },
+  });
+
+  Deno.test({
+    name: `with tostop and ${name} a failing task exits 5`,
+    ignore: !pty,
+    fn: async () => {
+      const { project, written } = await terminalProject('ops-terminal-relay-failing');
+
+      const { code, output } = await onTerminal(
+        project,
+        ['ops', 'homelab', 'failing', ...args],
+        'stty tostop; ',
+        after(written),
+      ).end();
+
+      assertEquals(code, 5, output);
+    },
+  });
+
+  Deno.test({
+    name: `with tostop and ${name} a script still reads stdin`,
+    ignore: !pty,
+    fn: async () => {
+      const { project, written } = await terminalProject('ops-terminal-relay-read');
+
+      const ace = onTerminal(
+        project,
+        ['ops', 'homelab', 'answer', ...args],
+        'stty tostop; ',
+        after(written),
+      );
+
+      await ace.type('typed by hand\n');
+
+      const { code, output } = await ace.end();
+
+      assertEquals(code, 0, output);
+
+      const file = await Deno.readTextFile(written).catch(() => '');
+
+      assertStringIncludes(output + file, 'got typed by hand');
+    },
+  });
+}
+
+Deno.test({
+  name: 'with tostop on a plain terminal a task writes both streams itself',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-relay-none');
+
+    const { code, output } = await onTerminal(
+      project,
+      ['ops', 'homelab', 'output'],
+      'stty tostop; ',
+    ).end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, 'to-stdout');
+    assertStringIncludes(output, 'to-stderr');
+  },
+});
+
+Deno.test({
+  name: 'ctrl-c with --json ends the script and its children and exits 130',
+  ignore: !pty,
+  fn: async () => {
+    const { project, pids } = await terminalProject('ops-terminal-relay-interrupt');
+    const ace = onTerminal(project, ['ops', 'homelab', 'follow', '--json'], 'stty tostop; ');
+
+    await ace.seen('following');
+    await ace.type('\u0003');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 130, output);
+    assertFalse(await running(pids));
+  },
+});
+
+// Whatever a shell does at `fg`, a job left without the terminal must not wait out its deadline.
+Deno.test({
+  name: 'a job that never gets the terminal gives up and says so',
+  ignore: !pty,
+  fn: async () => {
+    const { project, mark } = await terminalProject('ops-terminal-never-foreground');
+    const task = join(project, 'scripts', 'backup.sh');
+    const held = join(project, 'held.sh');
+    const shell = foregroundStart([task])[1];
+
+    assertStringIncludes(shell, 'fg >/dev/null');
+    await Deno.writeTextFile(held, shell.replace('fg >/dev/null', 'wait "$job"'));
+
+    const child = new Deno.Command('/bin/sh', {
+      args: ['-c', 'exec script -qfc "$0" /dev/null', `/bin/sh ${held} ${task}; echo "held=$?"`],
+      env: { SHELL: '/bin/sh' },
+      stdin: 'piped',
+      stdout: 'piped',
+      stderr: 'null',
+    }).spawn();
+
+    const stall = setTimeout(() => child.kill('SIGKILL'), 20000);
+    const output = decoder.decode((await child.output()).stdout);
+
+    clearTimeout(stall);
+    await child.stdin.close();
+
+    assertStringIncludes(output, 'held=125');
+    assertStringIncludes(output, 'never got the terminal');
+    assertEquals(await ran(mark), '');
   },
 });
 

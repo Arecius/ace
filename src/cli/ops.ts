@@ -1,5 +1,5 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { type ProcessRunner, terminalGroups } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlan } from '@/ops/operations/plan.ts';
 import { type Confirm, createRun } from '@/ops/operations/run.ts';
@@ -67,7 +67,7 @@ export async function foregroundOnTerminal(): Promise<boolean> {
   }
 
   const { success, stdout } = await new Deno.Command('/bin/sh', {
-    args: ['-c', 'ps -o pgid= -o tpgid= -p "$$"'],
+    args: ['-c', terminalGroups],
     clearEnv: true,
     env: { PATH: '/usr/bin:/bin' },
     stdin: 'null',
@@ -94,11 +94,11 @@ export async function runOps({
   ask: (question: string) => void;
   holdsTerminal: () => Promise<boolean>;
 }): Promise<OperationResult<unknown>> {
-  // Written by the program itself when both streams are the terminal, so it sees one and Ace, by
-  // then out of the foreground, has nothing to write. Otherwise they pass through Ace as ever.
-  const direct = !input.json && Deno.stdout.isTerminal() && Deno.stderr.isTerminal();
-  const held = await holdsTerminal();
-  const terminal = held ? { output: direct ? ('inherit' as const) : ('stream' as const) } : null;
+  // The task takes the terminal only when both streams are the terminal and it writes them itself.
+  // Output that passes through Ace keeps Ace in the foreground, because with `stty tostop` it would
+  // be stopped on its first write from outside it. /dev/tty does not open for such a task.
+  const relays = input.json || !Deno.stdout.isTerminal() || !Deno.stderr.isTerminal();
+  const foreground = !relays && (await holdsTerminal());
 
   return untilHangup(signal, (cancelled) =>
     createRun({
@@ -112,7 +112,7 @@ export async function runOps({
       task,
       forwarded: input.forwarded,
       yes: input.yes === true,
-      terminal,
+      foreground,
     }),
   );
 }
