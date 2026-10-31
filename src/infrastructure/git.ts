@@ -482,6 +482,26 @@ export function createGit({ runner, signal }: GitDependencies) {
     return listed.success ? succeed(parseRemoteTags(listed.data)) : listed;
   }
 
+  // Git's own status lines for this tag in `push --porcelain`: `To <url>`, then flag, tab,
+  // `<from>:<to>`, tab, summary. A pre-push hook writes to the same stdout before Git does and can
+  // print anything, so only what follows the last `To` line counts.
+  function tagStatusLines(stdout: string, tag: string): string[] {
+    const lines = stdout.split('\n');
+    const start = lines.findLastIndex((line) => line.startsWith('To '));
+
+    if (start === -1) {
+      return [];
+    }
+
+    return lines.slice(start + 1).filter((line) => {
+      const fields = line.split('\t');
+
+      return (
+        fields.length === 3 && fields[0].length === 1 && fields[1].endsWith(`:refs/tags/${tag}`)
+      );
+    });
+  }
+
   // The one thing Ace pushes. The refspec makes no local tag and nothing forces it. Git refuses a
   // tag that exists at another commit, but calls one at this commit up to date and exits 0, which
   // only the porcelain `=` line tells apart from a push; that form also puts the refusal on stdout.
@@ -513,16 +533,16 @@ export function createGit({ runner, signal }: GitDependencies) {
       return pushed;
     }
 
-    const lines = pushed.data.stdout.split('\n');
+    const lines = tagStatusLines(pushed.data.stdout, tag);
 
     if (!processSucceeded(pushed.data)) {
-      const refusals = lines.filter((line) => line.startsWith('!'));
+      const refusals = lines.filter((line) => line.startsWith('!\t'));
       const stderr = [...refusals, pushed.data.stderr].join('\n');
 
       return toolFailure('git', 'git_failed', { ...pushed.data, stderr });
     }
 
-    return lines.some((line) => line.startsWith('='))
+    return lines.some((line) => line.startsWith('=\t'))
       ? failWithDetails(
           'git_failed',
           {

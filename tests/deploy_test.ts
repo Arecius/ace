@@ -1833,6 +1833,80 @@ Deno.test('the push failure has an exit code of its own, below every other failu
   assertEquals(exitCode(failure('deploy_tag_push_failed', 'cleanup_incomplete')), 6);
 });
 
+// A hook's stdout reaches `git push --porcelain` stdout, ahead of Git's own lines.
+const hookBanner = (project: string, text: string) =>
+  executable(join(project, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n${text}`);
+
+Deno.test('a hook banner starting with = gives a normal deploy and the tag on origin', async () => {
+  const { project, state } = await deployProject('deploy-hook-banner');
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  await hookBanner(project, 'echo "=== pre-push checks ok ==="');
+
+  const done = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner, now: atSecond(5) }),
+  );
+
+  assertEquals(done.code, 0, done.stdout);
+  assertEquals(errorsOf(done.stdout), []);
+
+  assertEquals(await deployTags(state), [
+    { tag: 'deploy/homelab/20261031T050805Z-succeeded', commit, result: 'succeeded' },
+  ]);
+});
+
+Deno.test('a hook printing a ref line of its own is not read as a collision', async () => {
+  const { project, state } = await deployProject('deploy-hook-forged');
+
+  await hookBanner(
+    project,
+    [
+      'read -r local commit remote rest',
+      'echo "To nowhere"',
+      `printf '=\\t%s:%s\\t[up to date]\\n' "$commit" "$remote"`,
+    ].join('\n'),
+  );
+
+  const done = await withState(state, () => deploy(project, 'homelab', 'main'));
+
+  assertEquals(done.code, 0, done.stdout);
+  assertEquals((await deployTags(state)).length, 1);
+});
+
+Deno.test('the same commit in the same second still fails behind a hook banner', async () => {
+  const { project, state } = await deployProject('deploy-hook-collision');
+
+  await hookBanner(project, 'echo "=== pre-push checks ok ==="');
+
+  const twice = () =>
+    withState(state, () =>
+      ace({ args: ['deploy', 'homelab', 'main'], cwd: project, runner, now: atSecond(5) }),
+    );
+
+  const first = await twice();
+  const second = await twice();
+
+  assertEquals(first.code, 0, first.stdout);
+  assertEquals(second.code, 7);
+  assertStringIncludes(second.stdout, 'already has');
+  assertEquals((await deployTags(state)).length, 1);
+});
+
+Deno.test('a refused push reports the refusal of Git, not a hook line like one', async () => {
+  const { project, origin, state } = await deployProject('deploy-hook-refusal');
+
+  await refusePushes(origin);
+  await hookBanner(project, 'echo "! pre-push banner"');
+
+  const done = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main'], cwd: project, runner }),
+  );
+
+  assertEquals(done.code, 7);
+  assertStringIncludes(done.stdout, '[remote rejected]');
+  assertEquals(done.stdout.includes('pre-push banner'), false);
+});
+
 Deno.test('a second deploy of the same commit in the same second is a failed push', async () => {
   const { project, state } = await deployProject('deploy-tag-collision-same');
 
@@ -2300,6 +2374,22 @@ Deno.test('deploys filters by environment and refuses an unknown one', async () 
 
   assertEquals(errorsOf(refused.stdout), ['deploy_environment_unknown']);
 });
+
+for (const name of ['constructor', 'toString', '__proto__']) {
+  Deno.test(`${name} is no environment, whatever object it inherits`, async () => {
+    const { project, state } = await deployProject(`deploy-inherited-${name}`);
+
+    const listed = await withState(state, () => deploys(project, name, '--json'));
+    const planned = await withState(state, () => plan(project, name, 'main', '--json'));
+    const refused = await withState(state, () => deploy(project, name, 'main'));
+
+    assertEquals(listed.code, 2, listed.stdout);
+    assertEquals(errorsOf(listed.stdout), ['deploy_environment_unknown']);
+    assertEquals(errorsOf(planned.stdout), ['deploy_environment_unknown']);
+    assertEquals(refused.code, 2, refused.stdout);
+    assertEquals(errorsOf(refused.stdout), ['deploy_environment_unknown']);
+  });
+}
 
 Deno.test('deploys reads origin only, never local tags', async () => {
   const { base, project, origin, state } = await deployProject('deploy-history-remote');

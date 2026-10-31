@@ -99,7 +99,7 @@ export function createList({ git, trace }: { git: Git; trace: Trace }) {
     'Deploys.List',
     trace,
     async ({ context, environment }) => {
-      if (environment && !context.manifest.deploy[environment]) {
+      if (environment && !Object.hasOwn(context.manifest.deploy, environment)) {
         return fail('deploy_environment_unknown');
       }
 

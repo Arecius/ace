@@ -504,7 +504,10 @@ export async function inspect({
   fetching: boolean;
 }): Promise<OperationResult<Inspection>> {
   const { context, environment, ref, forwarded } = input;
-  const definition = context.manifest.deploy[environment];
+  const definition = Object.hasOwn(context.manifest.deploy, environment)
+    ? context.manifest.deploy[environment]
+    : undefined;
+
   const folder = sourceFolder(context, definition);
 
   const inspection: Inspection = {
