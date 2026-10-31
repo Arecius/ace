@@ -680,7 +680,7 @@ Refusals come before the question, so nobody confirms a task that cannot start, 
 | Refused when                                                                 | Identifier                                                                                                                                                              |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The environment or the task is not declared.                                 | `ops_environment_unknown`, `ops_task_unknown`                                                                                                                           |
-| The script is missing or not executable.                                     | `ops_script_missing`, `ops_script_not_executable`                                                                                                                       |
+| The script is missing, no regular file, or you cannot read and run it.       | `ops_script_missing`, `ops_script_not_executable`                                                                                                                       |
 | An environment file or a variable cannot be used, by the rules of a deploy.  | `ops_environment_file_missing`, `ops_environment_file_unreadable`, `ops_environment_file_malformed`, `ops_environment_refused`, `ops_environment_value_refused`          |
 | The task is not read-only and nobody can confirm it.                         | `ops_confirmation_required`                                                                                                                                             |
 
@@ -691,8 +691,11 @@ script's process group, such as a daemon, is its own. A script that succeeds may
 process running on purpose. `Ctrl-Z` on a task stops it for good: it ends as a failure.
 
 `ace plan ops <environment> <task> [-- args]` shows the command, the summary, whether it is
-read-only, the environment file names and variable names, the timeout and whether it would ask. It
-runs nothing, and a plan that would be refused shows every reason. Listings and plans take `--json`.
+read-only, the environment file names and variable names, the timeout and what this very command
+would do about the question: ask, not ask, or, with `--json` or no terminal and no `--yes`, be refused
+with `ops_confirmation_required`. That last one is reported and the plan still exits `0`. A plan runs
+nothing, and a plan that would be refused by a check shows every reason. Listings and plans take
+`--json`.
 Listings need no Docker, no network and no environment files.
 
 #### Help in a script's header
@@ -832,7 +835,8 @@ Everything Ace writes:
 Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
 in the project root** except what is listed above, and no state or log files anywhere. `ace ops`
 adds nothing to this list: Ace is a tool, not a record, so a task leaves no file, no tag and no push
-of Ace's own.
+of Ace's own. While a task holds the terminal, Ace keeps its process group in a temporary file in
+`TMPDIR`, which it removes when the task ends.
 
 What follows from that:
 

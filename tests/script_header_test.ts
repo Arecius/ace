@@ -210,3 +210,21 @@ Deno.test('a link to a script reads the script', async () => {
     assertEquals(await readHeader(join(folder, 'link')), help('Through a link.'));
   });
 });
+
+Deno.test(
+  'a carriage return or a line separator in a summary is dropped like any control',
+  async () => {
+    assertEquals(await headerOf(encoded('#!/bin/sh\n# ace: Back\rup.\necho\n')), help('Backup.'));
+    assertEquals(await headerOf(encoded('#!/bin/sh\n# ace: Back\u2028up.\n')), help('Backup.'));
+    assertEquals(await headerOf(encoded('#!/bin/sh\n# ace: Back\u2029up.\n')), help('Backup.'));
+
+    assertEquals(
+      await headerOf(encoded('#!/bin/sh\n# ace: Back up.\n# Then\u2028rest.\n')),
+      help('Back up.', 'Back up.\nThenrest.'),
+    );
+  },
+);
+
+Deno.test('a summary of nothing but controls is no help', async () => {
+  assertEquals(await headerOf(encoded('#!/bin/sh\n# ace: \r\u2028\u0007\n')), noHelp);
+});

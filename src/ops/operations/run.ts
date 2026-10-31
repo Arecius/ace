@@ -82,8 +82,7 @@ export function createRun({
 
     report.childExitCode = exitCode;
 
-    // On a terminal, Ctrl-C and a closed terminal reach the job and not Ace.
-    if (cancelled || (foreground && (exitCode === 130 || exitCode === 129))) {
+    if (cancelled) {
       return fail('operation_cancelled');
     }
 

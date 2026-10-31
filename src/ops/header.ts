@@ -11,9 +11,10 @@ const newline = 0x0a;
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
-// What a terminal would act on: the C0 and C1 controls and DEL, but for the tab.
+// What a terminal would act on, or take for a new line: the C0 and C1 controls and DEL, but for the
+// tab, and the Unicode line and paragraph separators.
 export function printable(text: string): string {
-  return text.replace(/[^\P{Cc}\t]/gu, '');
+  return text.replace(/[^\P{Cc}\t]|[\u2028\u2029]/gu, '');
 }
 
 // Null for anything but a regular file: reading a FIFO would wait for a writer.
@@ -102,7 +103,7 @@ function decodeBlock(lines: Generator<Uint8Array>): string[] | null {
 }
 
 function parseBlock(block: string[]): ScriptHelp | null {
-  const [, written] = /^# ace: (.*)$/.exec(block[0] ?? '') ?? [];
+  const [, written] = /^# ace: (.*)$/su.exec(block[0] ?? '') ?? [];
   const summary = printable(written ?? '').trim();
 
   if (!summary) {

@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { commandOf, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
+import { commandOf, readEnvironment, sourceFolder } from '@/deploys/checks.ts';
 import { printable, readHeader } from '@/ops/header.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
@@ -26,11 +26,6 @@ export type Inspection = {
   values: Record<string, string>;
   // What stops the task from starting, in the order a run meets it.
   refusals: string[];
-};
-
-const scriptRefusals = {
-  missing: 'ops_script_missing',
-  not_executable: 'ops_script_not_executable',
 };
 
 // The refusals of a deploy's environment, which say what to do next in terms of an ops task.
@@ -74,6 +69,30 @@ export function findTask(
     : fail('ops_task_unknown');
 }
 
+// Decided as the caller, by the shell that will start it, and a script is read as well as executed.
+// Nothing here opens the path: a FIFO would wait for a writer.
+async function scriptRefusal(folder: string, script: string): Promise<string | null> {
+  const path = resolve(folder, script);
+
+  try {
+    if (!(await Deno.stat(path)).isFile) {
+      return `ops_script_not_executable:${script}:not_regular`;
+    }
+  } catch {
+    return `ops_script_missing:${script}`;
+  }
+
+  const { success } = await new Deno.Command('/bin/sh', {
+    args: ['-c', 'test -r "$0" && test -x "$0"', path],
+    clearEnv: true,
+    stdin: 'null',
+    stdout: 'null',
+    stderr: 'null',
+  }).output();
+
+  return success ? null : `ops_script_not_executable:${script}`;
+}
+
 export async function summaryOf(folder: string, task: OpsTask): Promise<string | null> {
   if (task.script === undefined) {
     return task.summary === undefined ? null : printable(task.summary);
@@ -102,10 +121,10 @@ export async function inspectTask({
   const refusals: string[] = [];
 
   if (definition.script !== undefined) {
-    const problem = await scriptProblem(resolve(folder, definition.script));
+    const refusal = await scriptRefusal(folder, definition.script);
 
-    if (problem) {
-      refusals.push(`${scriptRefusals[problem]}:${definition.script}`);
+    if (refusal) {
+      refusals.push(refusal);
     }
   }
 

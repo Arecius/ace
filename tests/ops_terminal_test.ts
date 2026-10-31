@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { foregroundStart, shellQuote } from '@/infrastructure/process.ts';
+import { foregroundStart, jobSignal, shellQuote } from '@/infrastructure/process.ts';
 import { createProject } from './helpers/derived-project.ts';
 
 // These drive Ace on a real terminal, a pty from util-linux `script`, because a script in a group
@@ -32,7 +32,15 @@ const manifest = [
   '      slow: { script: scripts/slow.sh, readOnly: true, timeoutSeconds: 1 }',
   '      catches: { script: scripts/catches.sh, readOnly: true }',
   '      output: { script: scripts/output.sh, readOnly: true }',
+  '      ignores: { script: scripts/ignores.sh, readOnly: true, timeoutSeconds: 1 }',
+  '      leaves: { script: scripts/leaves.sh, readOnly: true, timeoutSeconds: 2 }',
+  '      own129: { script: scripts/own129.sh, readOnly: true }',
+  '      own130: { script: scripts/own130.sh, readOnly: true }',
+  '      shows: { script: scripts/shows.sh, readOnly: true }',
 ];
+
+// Names the shells around a task use, or might, set as a project's own variables.
+const inherited = ['cut', 'tries', 'status', 'stopped', 'job', 'name', 'group', 'foreground'];
 
 async function terminalProject(name: string) {
   const { base, project } = await createProject(name, manifest);
@@ -60,6 +68,19 @@ async function terminalProject(name: string) {
     'slow.sh': `#!/bin/sh\nsleep 77 &\nprintf '%s\\n%s\\n' "$$" "$!" > ${pids}\nwait`,
     'catches.sh': `#!/bin/sh\ntrap 'exit 7' INT\necho following\nsleep 77 &\nwait`,
     'output.sh': '#!/bin/sh\necho to-stdout\necho to-stderr >&2\nsleep 1',
+    // Both outlast a TERM. They are bounded, so a run that fails here leaves nothing behind.
+    'ignores.sh': [
+      '#!/bin/sh',
+      'trap "" TERM',
+      'sleep 41 &',
+      `printf '%s\\n%s\\n' "$$" "$!" > ${pids}`,
+      'turns=0',
+      'while [ "$turns" -lt 40 ]; do sleep 1; turns=$((turns + 1)); done',
+    ].join('\n'),
+    'leaves.sh': `#!/bin/sh\ntrap "" TERM\nsleep 43 &\necho "$!" > ${pids}\nexit 4`,
+    'own129.sh': '#!/bin/sh\nexit 129',
+    'own130.sh': '#!/bin/sh\nexit 130',
+    'shows.sh': `#!/bin/sh\necho "seen ${inherited.map((key) => `${key}=$${key}`).join(' ')}"`,
     'follow.sh': [
       '#!/bin/sh',
       '# ace: Follows output.',
@@ -281,6 +302,23 @@ Deno.test({
     assertEquals(code, 2, output);
     assertStringIncludes(output, 'ops_confirmation_required');
     assertEquals(await ran(mark), '');
+  },
+});
+
+Deno.test({
+  name: 'a plan on a terminal says it would ask, and with --json that it would be refused',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-plan');
+    const plain = await onTerminal(project, ['plan', 'ops', 'homelab', 'backup']).end();
+
+    assertEquals(plain.code, 0, plain.output);
+    assertStringIncludes(plain.output, 'asks first');
+
+    const json = await onTerminal(project, ['plan', 'ops', 'homelab', 'backup', '--json']).end();
+
+    assertEquals(json.code, 0, json.output);
+    assertStringIncludes(json.output, '"wouldRefuse":"ops_confirmation_required"');
   },
 });
 
@@ -542,7 +580,7 @@ Deno.test({
     const shell = foregroundStart([task])[1];
 
     assertStringIncludes(shell, 'fg >/dev/null');
-    await Deno.writeTextFile(held, shell.replace('fg >/dev/null', 'wait "$job"'));
+    await Deno.writeTextFile(held, shell.replace('fg >/dev/null', 'wait "$ace_job"'));
 
     const child = new Deno.Command('/bin/sh', {
       args: ['-c', 'exec script -qfc "$0" /dev/null', `/bin/sh ${held} ${task}; echo "held=$?"`],
@@ -636,5 +674,195 @@ Deno.test({
 
     assertEquals(code, 5, output);
     assertStringIncludes(output, 'ops_failed');
+  },
+});
+
+// Each of these once had Ace signal its own group from the shell's `sleep`, which took about half
+// of the runs, so several run at once.
+const raced = [0, 1, 2, 3];
+
+Deno.test({
+  name: 'a timeout ends a script that ignores TERM after its leader has gone',
+  ignore: !pty,
+  fn: async () => {
+    await Promise.all(
+      raced.map(async (run) => {
+        const { project, pids } = await terminalProject(`ops-terminal-ignores-${run}`);
+        const { code, output } = await onTerminal(project, ['ops', 'homelab', 'ignores']).end();
+
+        assertEquals(code, 124, output);
+        assertStringIncludes(output, 'operation_timeout');
+        assertFalse(await running(pids));
+      }),
+    );
+  },
+});
+
+Deno.test({
+  name: 'a timeout ends a child left by a script that failed',
+  ignore: !pty,
+  fn: async () => {
+    await Promise.all(
+      raced.map(async (run) => {
+        const { project, pids } = await terminalProject(`ops-terminal-leaves-${run}`);
+        const { code, output } = await onTerminal(project, ['ops', 'homelab', 'leaves']).end();
+
+        assertEquals(code, 124, output);
+        assertStringIncludes(output, 'operation_timeout');
+        assertFalse(await running(pids));
+      }),
+    );
+  },
+});
+
+const idle = (command: string) =>
+  new Deno.Command('/bin/sh', {
+    args: ['-c', command],
+    detached: true,
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'null',
+  }).spawn();
+
+// A stand-in for Ace with a group of its own runs the signalling script at a group the test names,
+// which is its own for `own`. It says whether it lived. It tells a process of the test's as the shell.
+async function survives(target: string, given?: Deno.ChildProcess): Promise<boolean> {
+  const shell = given ?? idle('exec sleep 49');
+
+  const standIn = new Deno.Command('/bin/sh', {
+    args: [
+      '-c',
+      [
+        'trap "echo ended" TERM',
+        'case "$1" in own) target=$$ ;; *) target=$1 ;; esac',
+        '/bin/sh -c "$2" "$3" TERM "$target"',
+        'echo lived',
+      ].join('\n'),
+      'stand-in',
+      target,
+      jobSignal,
+      String(shell.pid),
+    ],
+    clearEnv: true,
+    env: { PATH: '/usr/bin:/bin' },
+    detached: true,
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'null',
+  }).output();
+
+  const { stdout } = await standIn;
+
+  if (!given) {
+    await shell.output();
+  }
+
+  return decoder.decode(stdout) === 'lived\n';
+}
+
+Deno.test('the signal goes to no group but the one recorded', async () => {
+  // Not the group of the program signalling, which is Ace's.
+  assert(await survives('own'));
+
+  const group = idle('sleep 51 &\necho "$!"\nexec sleep 53');
+  let ended = false;
+
+  group.status.then(() => {
+    ended = true;
+  });
+
+  // Nothing that is no group of its own: `kill -1` is every process there is.
+  for (const target of ['', '0', '1', '01', '12 13', '-1', 'x']) {
+    assert(await survives(target));
+  }
+
+  assertFalse(ended);
+
+  // The recorded group is ended.
+  assert(await survives(String(group.pid)));
+  assertEquals((await group.output()).signal, 'SIGTERM');
+});
+
+Deno.test(
+  'the signal is not sent to the group of the shell, when the shell leads one',
+  async () => {
+    const member = [
+      'trap : TERM',
+      'sleep 55 &',
+      'member=$!',
+      'echo ready',
+      'wait',
+      'sleep 0.3',
+      'kill -0 "$member" 2>/dev/null && echo kept',
+      'kill "$member"',
+    ].join('\n');
+
+    const shell = idle(member);
+    const reader = shell.stdout.getReader();
+
+    await reader.read();
+    assert(await survives(String(shell.pid), shell));
+    assertEquals(decoder.decode((await reader.read()).value), 'kept\n');
+    await reader.cancel();
+    await shell.status;
+  },
+);
+
+for (const [task, code] of [
+  ['own129', 129],
+  ['own130', 130],
+] as const) {
+  Deno.test({
+    name: `a script that exits ${code} itself on a terminal failed, and nobody cancelled it`,
+    ignore: !pty,
+    fn: async () => {
+      const { project } = await terminalProject(`ops-terminal-${task}`);
+      const ace = onTerminal(project, ['ops', 'homelab', task]);
+      const ended = await ace.end();
+
+      assertEquals(ended.code, 5, ended.output);
+      assertStringIncludes(ended.output, `Exited with code ${code}.`);
+    },
+  });
+}
+
+Deno.test({
+  name: 'variables of the host or a project neither steer a terminal task nor change for it',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-variables');
+    const given = inherited.map((name) => `${name}=1`);
+
+    const { code, output } = await onTerminal(
+      project,
+      ['ops', 'homelab', 'shows'],
+      `${given.join(' ')} `,
+    ).end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, `seen ${given.join(' ')}`);
+  },
+});
+
+Deno.test({
+  name: 'the record of a job stays out of the task and leaves nothing behind',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-record');
+    const folder = join(project, 'temp');
+    const script = join(project, 'scripts', 'shows.sh');
+
+    await Deno.mkdir(folder);
+    await Deno.writeTextFile(script, '#!/bin/sh\necho "record=[$ACE_JOB_RECORD]"\n');
+
+    const { code, output } = await onTerminal(
+      project,
+      ['ops', 'homelab', 'shows'],
+      `TMPDIR=${folder} `,
+    ).end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, 'record=[]');
+    assertEquals(await Array.fromAsync(Deno.readDir(folder)), []);
   },
 });

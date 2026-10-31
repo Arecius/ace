@@ -22,12 +22,14 @@ type OpsCommand = {
 const readLine = 'IFS= read -r answer && printf %s "$answer"';
 
 // A terminal can answer; a program cannot, so with no terminal, or with --json, the task is refused.
+const canAsk = (input: Arguments) => !input.json && Deno.stdin.isTerminal();
+
 function questionOn(
   { input, runner, signal }: Pick<OpsCommand, 'input' | 'runner' | 'signal'>,
   ask: (question: string) => void,
 ): Confirm {
   return async (question) => {
-    if (input.json || !Deno.stdin.isTerminal()) {
+    if (!canAsk(input)) {
       return fail('ops_confirmation_required');
     }
 
@@ -130,5 +132,6 @@ export function planOps({
     task,
     forwarded: input.forwarded,
     yes: input.yes === true,
+    canAsk: canAsk(input),
   });
 }

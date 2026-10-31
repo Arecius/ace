@@ -2,7 +2,8 @@ import { fail, succeed } from '@/core/operation.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { inspectTask, summaryOf, type TaskInput } from '@/ops/checks.ts';
 
-type PlanInput = TaskInput & { yes: boolean };
+// `canAsk`: this invocation has a terminal to put the question on.
+type PlanInput = TaskInput & { yes: boolean; canAsk: boolean };
 
 type OpsPlan = {
   environment: string;
@@ -17,6 +18,8 @@ type OpsPlan = {
   timeoutSeconds: number;
   // Whether a run would stop at the confirmation question.
   asks: boolean;
+  // The refusal of a run that needs the question and has nowhere to ask it. A plan still succeeds.
+  wouldRefuse: 'ops_confirmation_required' | null;
   ready: boolean;
 };
 
@@ -33,6 +36,9 @@ export function createPlan({ trace }: { trace: Trace }) {
 
     const { definition, folder, command, environmentFiles, values, refusals } = inspected.data;
 
+    const confirms = !definition.readOnly && !input.yes;
+    const unconfirmable = confirms && !input.canAsk;
+
     const plan: OpsPlan = {
       environment: input.environment,
       task: input.task,
@@ -43,8 +49,9 @@ export function createPlan({ trace }: { trace: Trace }) {
       environmentFiles,
       environmentVariables: Object.keys(values).sort(),
       timeoutSeconds: definition.timeoutSeconds,
-      asks: !definition.readOnly && !input.yes,
-      ready: refusals.length === 0,
+      asks: confirms && input.canAsk,
+      wouldRefuse: unconfirmable ? 'ops_confirmation_required' : null,
+      ready: refusals.length === 0 && !unconfirmable,
     };
 
     if (refusals.length) {

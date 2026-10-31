@@ -13,6 +13,11 @@ export async function loadEnvironmentFiles(
     let text: string;
 
     try {
+      // Reading a FIFO would wait for a writer.
+      if (!(await Deno.stat(path)).isFile) {
+        return fail('environment_file_unreadable');
+      }
+
       text = await Deno.readTextFile(path);
     } catch (error) {
       if (error instanceof Deno.errors.NotFound) {

@@ -119,7 +119,9 @@ const messages: Record<string, string> = {
   ops_task_unknown:
     'The task is not declared under ops for that environment. Run ace ops <environment> to see them.',
   ops_script_missing: '{1} does not exist in the checkout. Create it, or fix the path in ace.yaml.',
-  ops_script_not_executable: '{1} is not executable. Run chmod +x on it.',
+  ops_script_not_executable: '{1} is not executable. Run chmod u+rx on it.',
+  'ops_script_not_executable:not_regular':
+    '{1} is not a regular file. Put the script there, or fix the path in ace.yaml.',
   ops_environment_file_missing: '{1} does not exist in the checkout. Create it, then run it again.',
   ops_environment_file_malformed:
     '{1} has a malformed assignment. Use KEY=value lines. The line is not shown; it may hold a secret.',
@@ -296,7 +298,12 @@ export function renderEnvelope(
     // Some ids carry a ':kind:name' detail suffix; the prose is keyed by the bare id. A message
     // with {1}, {2} placeholders is filled from the suffix parts and is shown under the bare id.
     const [id, ...parts] = error.split(':');
-    const template = messages[id] ?? 'Check the project definition and selected operation.';
+
+    const template =
+      messages[`${id}:${parts.at(-1)}`] ??
+      messages[id] ??
+      'Check the project definition and selected operation.';
+
     const filled = /\{\d\}/.test(template);
 
     const message = template.replace(/\{(\d)\}/g, (_, index) =>

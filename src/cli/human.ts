@@ -58,6 +58,7 @@ export type OpsPlan = {
   environmentVariables: string[];
   timeoutSeconds: number;
   asks: boolean;
+  wouldRefuse: string | null;
 };
 
 // Columns padded to the widest cell as the terminal shows it; each row starts with two spaces.
@@ -143,6 +144,11 @@ export function renderOpsPlan(plan: OpsPlan, style: Style): string[] {
   const { command, environment, task, summary, environmentFiles } = plan;
   const none = style.dim('none');
   const names = (items: string[]) => (items.length ? items.join(', ') : none);
+  const asking = plan.asks ? 'asks first' : 'does not ask';
+
+  const confirmation = plan.wouldRefuse
+    ? `would be refused: ${plan.wouldRefuse}, pass --yes`
+    : asking;
 
   return [
     `ace ops ${style.bold(environment)} ${style.bold(task)} would run: ${style.action(
@@ -154,7 +160,7 @@ export function renderOpsPlan(plan: OpsPlan, style: Style): string[] {
       [style.dim('files'), names(environmentFiles)],
       [style.dim('variables'), names(plan.environmentVariables)],
       [style.dim('timeout'), `${plan.timeoutSeconds}s`],
-      [style.dim('confirm'), plan.asks ? 'asks first' : 'does not ask'],
+      [style.dim('confirm'), confirmation],
     ]),
   ];
 }

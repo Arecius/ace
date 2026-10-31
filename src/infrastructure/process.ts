@@ -70,7 +70,7 @@ const endingGroup = (group: string) =>
     `kill -s CONT -- "-${group}" 2>/dev/null`,
     'tries=0',
     `while [ "$tries" -lt 50 ] && kill -s 0 -- "-${group}" 2>/dev/null; do`,
-    '  sleep 0.1',
+    '  PATH=/usr/bin:/bin sleep 0.1',
     '  tries=$((tries + 1))',
     'done',
     `kill -s KILL -- "-${group}" 2>/dev/null`,
@@ -109,66 +109,83 @@ export const terminalGroups = [
 // - The job's leader outlives the program and exits by itself, because a foreground job that dies
 //   of SIGINT makes bash abandon the rest of a `-c` script, trap or no trap. It also knows Ctrl-C
 //   was pressed, whatever the program does about it, and says so with 130.
+// - The shell records the job's group in the file named by ACE_JOB_RECORD before the job can start,
+//   because nothing else knows it for sure once the leader is gone, and the leader adds `finished`
+//   when the program ended by itself, so a program's own 130 is told from a cancelled one.
+// - Their variables are `ace_` ones, unset first: a project's own variable of any other name reaches
+//   the program as it was, and none steers these shells.
 export function foregroundStart(command: string[]): string[] {
   const job = [
-    'trap "cut=1" INT',
-    'tries=0',
+    'trap "ace_cut=1" INT',
+    'ace_tries=0',
     `until [ "$(${terminalGroups})" = "$$ $$" ]; do`,
-    '  tries=$((tries + 1))',
-    '  if [ "$tries" -ge 250 ]; then',
+    '  ace_tries=$((ace_tries + 1))',
+    '  if [ "$ace_tries" -ge 250 ]; then',
     '    echo "ace: the task never got the terminal" >&2',
     '    exit 125',
     '  fi',
     '  PATH=/usr/bin:/bin sleep 0.02',
     'done',
     '(exec "$@")',
-    'status=$?',
-    '[ -z "$cut" ] || status=130',
-    'exit "$status"',
+    'ace_status=$?',
+    '[ -z "$ace_cut" ] || exit 130',
+    'echo finished 2>/dev/null >> "$0"',
+    'exit "$ace_status"',
   ].join('\n');
 
   const shell = [
-    'stopped=',
+    'unset ace_cut ace_tries ace_status ace_stopped ace_job ace_record',
+    'ace_record=/dev/null',
+    '[ -z "$ACE_JOB_RECORD" ] || ace_record=$ACE_JOB_RECORD',
+    'unset ACE_JOB_RECORD',
     'exec 3>&2 2>/dev/tty',
-    "trap 'stopped=1' TERM",
+    "trap 'ace_stopped=1' TERM",
     'set -m',
-    `/bin/sh -c '${job}' ace "$@" 2>&3 3>&- &`,
-    'job=$!',
-    'fg >/dev/null',
-    'status=$?',
+    `/bin/sh -c '${job}' "$ace_record" "$@" 2>&3 3>&- &`,
+    'ace_job=$!',
+    'echo "$ace_job" 2>/dev/null >> "$ace_record"',
+    'ace_status=125',
+    'if [ -z "$ace_stopped" ]; then',
+    '  fg >/dev/null',
+    '  ace_status=$?',
+    'fi',
     'set +m',
     'exec 2>&3 3>&-',
-    'if [ "$status" -ne 0 ] || [ -n "$stopped" ]; then',
-    endingGroup('$job'),
+    'if [ "$ace_status" -ne 0 ] || [ -n "$ace_stopped" ]; then',
+    endingGroup('$ace_job'),
     'fi',
-    'exit "$status"',
+    'exit "$ace_status"',
   ].join('\n');
 
   return ['-c', shell, 'ace', ...command];
 }
 
-// The job of a `foregroundStart` shell is its only child. The shell is told too, so that it ends
-// the rest of the group whatever the job's own exit says.
-async function signalJob(shell: number, name: 'TERM' | 'KILL'): Promise<void> {
-  const script = [
-    'job=',
-    'if [ -r "/proc/$$/stat" ]; then',
-    '  for stat in /proc/[0-9]*/stat; do',
-    '    read -r pid name state parent group rest < "$stat"',
-    '    [ "$parent" != "$0" ] || { job=$group; break; }',
-    '  done',
-    'else',
-    `  job=$(ps -A -o ppid= -o pgid= | awk -v shell="$0" '$1 == shell { print $2; exit }')`,
-    'fi',
-    'if [ -n "$job" ]; then',
-    '  kill -s "$1" -- "-$job" 2>/dev/null',
-    '  kill -s CONT -- "-$job" 2>/dev/null',
-    'fi',
-    'kill -s TERM "$0" 2>/dev/null',
-  ].join('\n');
+// Signals the group recorded in $2 and tells the shell in $0, so that it ends the rest of the group
+// whatever the job's own exit says. Only a real group is signalled: `kill -1` is every process, and
+// this script's group is Ace's, which is also the shell's but for the time it leads one under `set -m`.
+export const jobSignal = [
+  'read -r own terminal <<END',
+  `$(${terminalGroups})`,
+  'END',
+  'case "$2" in',
+  '  ""|0*|1|*[!0-9]*|"$own"|"$0") ;;',
+  '  *)',
+  '    if [ -n "$own" ]; then',
+  '      kill -s "$1" -- "-$2" 2>/dev/null',
+  '      kill -s CONT -- "-$2" 2>/dev/null',
+  '    fi',
+  '    ;;',
+  'esac',
+  'kill -s TERM "$0" 2>/dev/null',
+].join('\n');
+
+const readRecord = (record: string) => Deno.readTextFile(record).catch(() => '');
+
+async function signalJob(shell: number, record: string, name: 'TERM' | 'KILL'): Promise<void> {
+  const [job] = (await readRecord(record)).split('\n');
 
   await new Deno.Command('/bin/sh', {
-    args: ['-c', script, String(shell), name],
+    args: ['-c', jobSignal, String(shell), name, job],
     clearEnv: true,
     env: { PATH: '/usr/bin:/bin' },
     stdin: 'null',
@@ -208,11 +225,16 @@ export function createProcessRunner({
         });
       }
 
+      // Lives as long as the shell: the group it holds is only of use to whoever started the job.
+      let record = '';
+
       try {
+        record = foreground ? await Deno.makeTempFile({ prefix: 'ace-job-' }) : '';
+
         const child = new Deno.Command(executable, {
           args: argv,
           cwd,
-          env,
+          env: foreground ? { ...env, ACE_JOB_RECORD: record } : env,
           clearEnv: true,
           detached: group,
           stdin: resolveStdin(stdin),
@@ -227,7 +249,7 @@ export function createProcessRunner({
 
         const send = async (name: 'TERM' | 'KILL') => {
           if (foreground) {
-            await signalJob(child.pid, name);
+            await signalJob(child.pid, record, name);
 
             return;
           }
@@ -340,6 +362,12 @@ export function createProcessRunner({
             }
           }
 
+          // On a terminal Ctrl-C and a closed terminal reach the job and not Ace: they end it with
+          // one of these, and only a program that ended by itself leaves word that it did.
+          if (foreground && (status.code === 129 || status.code === 130)) {
+            cancelled ||= !(await readRecord(record)).includes('finished');
+          }
+
           const [out, err] = await reading;
 
           return succeed({
@@ -362,6 +390,10 @@ export function createProcessRunner({
             ? 'permission_required'
             : 'process_unavailable',
         );
+      } finally {
+        if (record) {
+          await Deno.remove(record).catch(() => undefined);
+        }
       }
     },
   };

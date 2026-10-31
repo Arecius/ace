@@ -1,3 +1,4 @@
+import { printable } from '@/ops/header.ts';
 import { cyclePath } from '@/workspaces/selection.ts';
 import type { Manifest } from './schemas.ts';
 
@@ -44,9 +45,13 @@ function validTaskCommand(task: Manifest['tasks'][string]): boolean {
   return validCommand(task) && (task.script === undefined || task.targetedArgv === undefined);
 }
 
-// A summary is one line, and only an `argv` task has one: a script's comes from its header.
+// A summary is one line with something to show, and only an `argv` task has one: a script's comes
+// from its header.
 function validSummary({ script, summary }: { script?: string; summary?: string }): boolean {
-  return summary === undefined || (script === undefined && /^.*\S.*$/.test(summary));
+  return (
+    summary === undefined ||
+    (script === undefined && /^.*\S.*$/.test(summary) && printable(summary).trim() !== '')
+  );
 }
 
 function validateDeployReferences(manifest: Manifest, errors: string[]): void {

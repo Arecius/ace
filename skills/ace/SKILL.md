@@ -168,7 +168,7 @@ deploy:
 
 - Before running one, read `ace ops <environment>`, `ace help ops <environment> <task>` and
   `ace plan ops <environment> <task> [-- args]`. None of them runs anything, and the plan reports
-  every refusal at once. Listings and help need no Docker, no network and no environment files.
+  every refusal at once and what that same command would do about the question. Listings and help need no Docker, no network and no environment files.
 - A task that is not `readOnly` asks `Run backup on homelab? [y/N]` on a terminal, and anything but
   `y` or `yes` is `ops_declined`. An agent has no terminal: without `--yes` it gets
   `ops_confirmation_required`. Pass `--yes` only when the user asked for that task to run.

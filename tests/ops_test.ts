@@ -174,6 +174,14 @@ async function waitForText(file: string): Promise<string> {
   return text.trim();
 }
 
+async function mkfifo(path: string): Promise<void> {
+  const { success } = await new Deno.Command('/bin/sh', {
+    args: ['-c', 'mkfifo "$0"', path],
+  }).output();
+
+  assertEquals(success, true);
+}
+
 function spawnAce(cwd: string, args: string[]) {
   const source = dirname(dirname(fromFileUrl(import.meta.url)));
 
@@ -254,6 +262,8 @@ Deno.test('a summary belongs to an argv task, on one line', () => {
   assertEquals(opsErrors({ a: { script: 'a.sh', summary: 'One line.' } }), ['ops_summary_invalid']);
   assertEquals(opsErrors({ a: { argv: ['a'], summary: 'Two\nlines.' } }), ['ops_summary_invalid']);
   assertEquals(opsErrors({ a: { argv: ['a'], summary: '  ' } }), ['ops_summary_invalid']);
+  assertEquals(opsErrors({ a: { argv: ['a'], summary: '\u0007\u0001' } }), ['ops_summary_invalid']);
+  assertEquals(opsErrors({ a: { argv: ['a'], summary: ' \u009b\t' } }), ['ops_summary_invalid']);
 });
 
 Deno.test('a timeout is a positive whole number up to a day', () => {
@@ -456,8 +466,9 @@ Deno.test('ace plan ops shows what would run and runs nothing', async () => {
     environmentFiles: ['.env.deploy'],
     environmentVariables: ['DEPLOY_SECRET'],
     timeoutSeconds: 3600,
-    asks: true,
-    ready: true,
+    asks: false,
+    wouldRefuse: 'ops_confirmation_required',
+    ready: false,
   });
 
   assertEquals(await ran(mark), '');
@@ -470,9 +481,33 @@ Deno.test('a plan shows when the question would not be asked', async () => {
     dataOf((await ace(project, ['plan', 'ops', 'homelab', ...args, '--json'], noProcess)).stdout)
       .asks;
 
-  assertEquals(await asks('backup'), true);
+  // These run on no terminal, and --json has none to ask on either.
+  assertEquals(await asks('backup'), false);
   assertEquals(await asks('backup', '--yes'), false);
   assertEquals(await asks('logs'), false);
+});
+
+Deno.test('a plan says a run would be refused where nobody can answer, and exits 0', async () => {
+  const { project } = await opsProject('ops-plan-would-refuse');
+  const args = ['plan', 'ops', 'homelab', 'backup'];
+
+  const json = await ace(project, [...args, '--json'], noProcess);
+  const data = dataOf(json.stdout);
+
+  assertEquals(json.code, 0);
+  assertEquals(data.wouldRefuse, 'ops_confirmation_required');
+  assertEquals(data.asks, false);
+  assertEquals(data.ready, false);
+
+  const confirmed = dataOf((await ace(project, [...args, '--yes', '--json'], noProcess)).stdout);
+
+  assertEquals(confirmed.wouldRefuse, null);
+  assertEquals(confirmed.ready, true);
+
+  const readOnly = await ace(project, ['plan', 'ops', 'homelab', 'logs', '--json'], noProcess);
+
+  assertEquals(dataOf(readOnly.stdout).wouldRefuse, null);
+  assertEquals(dataOf(readOnly.stdout).ready, true);
 });
 
 Deno.test('a plan reads like the other plans', async () => {
@@ -486,9 +521,73 @@ Deno.test('a plan reads like the other plans', async () => {
     '  files      .env.deploy',
     '  variables  DEPLOY_SECRET',
     '  timeout    3600s',
-    '  confirm    asks first',
+    '  confirm    would be refused: ops_confirmation_required, pass --yes',
     '',
   ]);
+});
+
+for (const [name, mode] of [
+  ['no execute bit for its owner', 0o601],
+  ['no read bit for its owner', 0o111],
+] as const) {
+  Deno.test(`a script with ${name} is refused before the question`, async () => {
+    const { project, mark } = await opsProject(`ops-mode-${mode.toString(8)}`);
+    const script = join(project, 'scripts', 'ops', 'backup.sh');
+
+    await Deno.chmod(script, mode);
+
+    const planned = await ace(project, ['plan', 'ops', 'homelab', 'backup', '--json'], noProcess);
+
+    assertEquals(errorsOf(planned.stdout), ['ops_script_not_executable:scripts/ops/backup.sh']);
+
+    const run = await ace(project, ['ops', 'homelab', 'backup', '--json']);
+
+    assertEquals(errorsOf(run.stdout), ['ops_script_not_executable:scripts/ops/backup.sh']);
+    await Deno.chmod(script, 0o755);
+    assertEquals(await ran(mark), '');
+  });
+}
+
+for (const [name, make] of [
+  ['FIFO', (path: string) => mkfifo(path)],
+  ['folder', (path: string) => Deno.mkdir(path)],
+] as const) {
+  Deno.test(`a ${name} at the script path is no regular file and is never opened`, async () => {
+    const { project } = await opsProject(`ops-script-${name}`);
+    const script = join(project, 'scripts', 'ops', 'backup.sh');
+
+    await Deno.remove(script);
+    await make(script);
+
+    const child = spawnAce(project, ['plan', 'ops', 'homelab', 'backup']);
+    const stall = setTimeout(() => child.kill('SIGKILL'), 20000);
+    const { stdout } = await child.output();
+
+    clearTimeout(stall);
+    assertStringIncludes(
+      new TextDecoder().decode(stdout),
+      'ops_script_not_executable: scripts/ops/backup.sh is not a regular file.',
+    );
+  });
+}
+
+Deno.test('a FIFO as an environment file is refused by name and nothing waits on it', async () => {
+  const { project } = await opsProject('ops-env-fifo');
+  const file = join(project, '.env.deploy');
+
+  await Deno.remove(file);
+  await mkfifo(file);
+
+  const child = spawnAce(project, ['plan', 'ops', 'homelab', 'logs']);
+  const stall = setTimeout(() => child.kill('SIGKILL'), 20000);
+  const { stdout, code } = await child.output();
+
+  clearTimeout(stall);
+  assertEquals(code, 3);
+  assertStringIncludes(
+    new TextDecoder().decode(stdout),
+    'ops_environment_file_unreadable: .env.deploy',
+  );
 });
 
 Deno.test('a plan that would be refused shows the plan and every reason', async () => {
