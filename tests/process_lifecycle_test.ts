@@ -83,7 +83,7 @@ const floodBoth = `
 `;
 
 async function flood(root: string, runner: ReturnType<typeof createProcessRunner>, group: boolean) {
-  return await runner.run({
+  return runner.run({
     executable: Deno.execPath(),
     argv: ['eval', '--no-config', floodBoth],
     cwd: root,

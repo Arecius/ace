@@ -140,9 +140,9 @@ export function createProcessRunner({
 
           // Output that cannot be delivered is dropped. The pipe is still read to its end, so the
           // child never blocks on it and the result is the child's own.
-          const deliver = async (send: () => Promise<unknown> | undefined) => {
+          const deliver = async (write: () => Promise<unknown> | undefined) => {
             try {
-              await (delivering ? send() : undefined);
+              await (delivering ? write() : undefined);
             } catch {
               delivering = false;
             }

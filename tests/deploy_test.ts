@@ -2216,6 +2216,7 @@ for (const [closed, end, code, result] of [
       (await deployTags(state)).map((tag) => tag.result),
       [result],
     );
+
     assertEquals(await worktreesLeft(state), []);
     assertEquals(await worktreeCount(project), 1);
   });
@@ -2666,6 +2667,7 @@ Deno.test('a refused origin still shows the words of Git', async () => {
   await git(project, 'remote', 'set-url', 'origin', join(base, 'gone.git'));
 
   const listed = await withState(state, () => deploys(project));
+
   const refused = await withState(state, () =>
     ace({ args: ['deploy', 'homelab', 'main'], cwd: project, runner }),
   );
