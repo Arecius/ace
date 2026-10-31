@@ -7,6 +7,8 @@ import { createPlan } from '@/stacks/operations/plan.ts';
 import { createPlan as createTaskPlan } from '@/tasks/operations/plan.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
+import { createDeployHelp, createOpsHelp } from '@/ops/operations/help.ts';
+import { createList as createOpsList } from '@/ops/operations/list.ts';
 import { createWorkspace, listWorkspaces, removeWorkspace, workspacePath } from './workspaces.ts';
 import {
   deriveContext,
@@ -20,6 +22,7 @@ import {
 } from './stacks.ts';
 import { runUp } from './up.ts';
 import { listDeploys, planDeploy, runDeploy } from './deploys.ts';
+import { foregroundOnTerminal, planOps, runOps } from './ops.ts';
 import { runExec, runTask } from './tasks.ts';
 import { runDoctor } from './doctor.ts';
 import { runSkillInstall } from './skill.ts';
@@ -45,6 +48,8 @@ type RunOptions = {
   probe?: Probe;
   // The start time of a deploy names its tag; tests inject a clock so two never share a second.
   now?: () => Date;
+  // Whether Ace is the terminal's foreground job, so an ops task can take its place.
+  holdsTerminal?: () => Promise<boolean>;
 };
 
 // Grouped by what people reach for; each entry is [usage after `ace `, what it does].
@@ -83,6 +88,15 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     ],
   ],
   [
+    'Ops',
+    [
+      [
+        'ops [environment] [task] [-- args...]',
+        "List an environment's tasks, or run one of the project's own scripts",
+      ],
+    ],
+  ],
+  [
     'Workspaces',
     [
       [
@@ -106,6 +120,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'plan deploy <environment> <version|branch> [-- args...]',
         'Show what ace deploy would do, as of the last fetch',
       ],
+      ['plan ops <environment> <task> [-- args...]', 'Show what ace ops would run'],
     ],
   ],
   [
@@ -113,6 +128,8 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     [
       ['doctor', 'Report tools, workspaces, orphan stacks and bad markers'],
       ['skill install', 'Install the Ace skill for Claude Code and Codex'],
+      ['help deploy <environment>', "Print the help in the environment's script headers"],
+      ['help ops <environment> <task>', "Print the help in the task's script header"],
     ],
   ],
 ];
@@ -151,6 +168,14 @@ function renderHelp(style: Style): string {
   ].join('\n');
 }
 
+// `ace help deploy <environment>` and `ace help ops <environment> <task>` read a project.
+function readsScriptHelp([command, kind, ...operands]: string[]): boolean {
+  return (
+    command === 'help' &&
+    ((kind === 'deploy' && operands.length === 1) || (kind === 'ops' && operands.length === 2))
+  );
+}
+
 export async function runCli({
   args,
   cwd,
@@ -162,6 +187,7 @@ export async function runCli({
   abandon = new AbortController().signal,
   probe,
   now = () => new Date(),
+  holdsTerminal = foregroundOnTerminal,
 }: RunOptions): Promise<number> {
   const parsed = parseArguments(args);
   const style = createStyle(color.stdout && !args.includes('--json'));
@@ -186,7 +212,9 @@ export async function runCli({
 
   const input = parsed.data;
 
-  if (input.help || input.command.length === 0 || input.command[0] === 'help') {
+  const generalHelp = input.command[0] === 'help' && !readsScriptHelp(input.command);
+
+  if (input.help || input.command.length === 0 || generalHelp) {
     const help = renderHelp(input.json ? plainStyle : style);
 
     stdout(
@@ -202,8 +230,8 @@ export async function runCli({
     createProcessRunner({
       sink: createPresenter({
         json: input.json,
-        // A deploy script's output is its own: nothing tidies it.
-        raw: input.raw || input.command[0] === 'deploy',
+        // A deploy or ops script's output is its own: nothing tidies it.
+        raw: input.raw || input.command[0] === 'deploy' || input.command[0] === 'ops',
         logs: input.command[0] === 'logs' || input.command[0] === 'start',
         styles: { stdout: createStyle(color.stdout), stderr: createStyle(color.stderr) },
         stdout,
@@ -233,6 +261,7 @@ export async function runCli({
     };
 
     const warn = (warning: string) => stderr(`Warning: ${warning}\n`);
+    const ask = (question: string) => stderr(question);
 
     Object.assign(
       envelope,
@@ -247,6 +276,8 @@ export async function runCli({
         now,
         showHistory,
         warn,
+        ask,
+        holdsTerminal,
       }),
     );
   } catch (error) {
@@ -285,6 +316,8 @@ type DispatchOptions = {
   now: () => Date;
   showHistory: (history: Parameters<typeof renderDeployHistory>[0]) => void;
   warn: (warning: string) => void;
+  ask: (question: string) => void;
+  holdsTerminal: () => Promise<boolean>;
 };
 
 async function dispatch({
@@ -298,6 +331,8 @@ async function dispatch({
   now,
   showHistory,
   warn,
+  ask,
+  holdsTerminal,
 }: DispatchOptions): Promise<Pick<Envelope, 'operation' | 'result' | 'projectId' | 'workspace'>> {
   let operationName = 'CLI.Execute';
   let projectId: string | null = null;
@@ -317,8 +352,11 @@ async function dispatch({
   const planningTask = command === 'plan' && action === 'task';
   const planningUp = command === 'plan' && action === 'up';
   const planningDeploy = command === 'plan' && action === 'deploy';
+  const planningOps = command === 'plan' && action === 'ops';
   const deploying = command === 'deploy';
   const listingDeploys = command === 'deploys';
+  const opsing = command === 'ops';
+  const helping = command === 'help';
   const runningTask = command === 'run' && action !== undefined;
   const listingActions = command === 'run' && action === undefined;
   const executing = command === 'exec';
@@ -344,7 +382,14 @@ async function dispatch({
     return complete(fail('arguments_invalid'));
   }
 
-  const forwarding = planningTask || planningDeploy || runningTask || executing || deploying;
+  const forwarding =
+    planningTask ||
+    planningDeploy ||
+    planningOps ||
+    runningTask ||
+    executing ||
+    deploying ||
+    (opsing && operands.length === 1);
 
   const standalone =
     stacking ||
@@ -354,7 +399,8 @@ async function dispatch({
     restarting ||
     starting ||
     installingSkill ||
-    listingDeploys;
+    listingDeploys ||
+    opsing;
 
   if ((input.forwarded.length && !forwarding) || (!action && !standalone && !listingActions)) {
     return complete(fail('arguments_invalid'));
@@ -382,7 +428,7 @@ async function dispatch({
 
   if (
     (diagnosing && action !== undefined) ||
-    (command === 'plan' && !planningUp && !planningTask && !planningDeploy)
+    (command === 'plan' && !planningUp && !planningTask && !planningDeploy && !planningOps)
   ) {
     return complete(fail('arguments_invalid'));
   }
@@ -435,6 +481,77 @@ async function dispatch({
 
     return complete(
       await (deploying ? runDeploy({ ...target, abandon, now }) : planDeploy(target)),
+    );
+  }
+
+  // Ops run from the project's checkout, whichever workspace they are started in, and read what a
+  // run would read.
+  if (planningOps || opsing) {
+    const [environment, task, ...rest] = planningOps ? operands : input.command.slice(1);
+
+    if (input.workspace || rest.length || (planningOps && !task)) {
+      return complete(fail('arguments_invalid'));
+    }
+
+    if (planningOps) {
+      operationName = 'Ops.Plan';
+    } else {
+      operationName = task ? 'Ops.Run' : 'Ops.List';
+    }
+
+    const selected = await createSelect({ trace }).execute({
+      directory: cwd,
+      workspace: 'default',
+    });
+
+    if (!selected.success) {
+      return complete(selected);
+    }
+
+    projectId = selected.data.manifest.project.id;
+    workspaceName = selected.data.workspaceName;
+
+    const context = selected.data;
+    const opsTrace = { ...trace, projectId };
+
+    if (!task) {
+      return complete(await createOpsList({ trace: opsTrace }).execute({ context, environment }));
+    }
+
+    const target = { input, context, trace: opsTrace, environment, task };
+
+    return complete(
+      await (planningOps
+        ? planOps(target)
+        : runOps({ ...target, runner, signal, ask, holdsTerminal })),
+    );
+  }
+
+  // `ace help` reads the checkout the command is run in, which needs nothing but the files.
+  if (helping) {
+    const [environment, task] = operands;
+
+    operationName = task ? 'Ops.Help' : 'Deploys.Help';
+
+    const selected = await createSelect({ trace }).execute({
+      directory: cwd,
+      workspace: input.workspace,
+    });
+
+    if (!selected.success) {
+      return complete(selected);
+    }
+
+    projectId = selected.data.manifest.project.id;
+    workspaceName = selected.data.workspaceName;
+
+    const helpInput = { context: selected.data, environment };
+    const helpTrace = { ...trace, projectId };
+
+    return complete(
+      await (task
+        ? createOpsHelp({ trace: helpTrace }).execute({ ...helpInput, task })
+        : createDeployHelp({ trace: helpTrace }).execute(helpInput)),
     );
   }
 

@@ -17,8 +17,9 @@ type DeployCommand = {
 
 type DeployTarget = DeployCommand & { environment: string; ref: string; forwarded: string[] };
 
-// A deploy or status script has its own session, so a closed terminal reaches it only through Ace.
-async function untilHangup<T>(
+// A deploy, status or ops script has its own session, so a closed terminal reaches it only through
+// Ace.
+export async function untilHangup<T>(
   signal: AbortSignal,
   body: (cancelled: AbortSignal) => Promise<T>,
 ): Promise<T> {

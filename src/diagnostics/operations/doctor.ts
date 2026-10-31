@@ -10,6 +10,7 @@ import {
 } from '@/workspaces/compose-name.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { type HelpWarning, helpWarnings } from '@/ops/checks.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/workspaces/marker.ts';
 import { createDerive, createSelect } from '@/workspaces/operations/derive.ts';
 import type { Probe } from '@/cli/stacks.ts';
@@ -44,6 +45,8 @@ export type DoctorOutput = {
       note: string;
     }[];
     invalidMarkers: { folder: string; error: string }[];
+    // Scripts with no help, for a person to add it. They never fail the check.
+    helpWarnings: HelpWarning[];
   };
 };
 
@@ -118,6 +121,7 @@ export function createDoctor({
           orphans: [],
           leftoverVolumes: [],
           invalidMarkers: [],
+          helpWarnings: [],
         },
       });
     }
@@ -299,6 +303,7 @@ export function createDoctor({
         orphans,
         leftoverVolumes,
         invalidMarkers,
+        helpWarnings: await helpWarnings(selected.data),
       },
     });
   });

@@ -1,5 +1,11 @@
 import type { OperationResult } from '@/core/operation.ts';
-import { type DeployPlan, renderDeployPlan, renderHuman } from '@/cli/human.ts';
+import {
+  type DeployPlan,
+  type OpsPlan,
+  renderDeployPlan,
+  renderHuman,
+  renderOpsPlan,
+} from '@/cli/human.ts';
 import { plainStyle, type Style } from '@/cli/style.ts';
 
 export type Envelope = {
@@ -104,6 +110,29 @@ const messages: Record<string, string> = {
   deploy_history_unreachable:
     'Ace could not read the deploy tags from origin, and it keeps no other copy. Fix the remote and try again.',
   deploy_status_invalid: 'A deploy status script is a relative path without ..',
+  ops_command_invalid:
+    'An ops task needs exactly one of argv or script; a script is a relative path without ..',
+  ops_summary_invalid:
+    'A summary goes on an argv task and is one line. A script says its summary in its header.',
+  ops_environment_unknown:
+    'The environment is not declared under deploy in ace.yaml. Run ace ops to see the declared ones.',
+  ops_task_unknown:
+    'The task is not declared under ops for that environment. Run ace ops <environment> to see them.',
+  ops_script_missing: '{1} does not exist in the checkout. Create it, or fix the path in ace.yaml.',
+  ops_script_not_executable: '{1} is not executable. Run chmod +x on it.',
+  ops_environment_file_missing: '{1} does not exist in the checkout. Create it, then run it again.',
+  ops_environment_file_malformed:
+    '{1} has a malformed assignment. Use KEY=value lines. The line is not shown; it may hold a secret.',
+  ops_environment_file_unreadable:
+    '{1} cannot be read. Make it a readable file, then run it again.',
+  ops_environment_value_refused:
+    '{1} holds a NUL character, which no program can receive. Remove it from the environment file. The value is not shown.',
+  ops_environment_refused:
+    '{1} cannot reach an ops script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
+  ops_confirmation_required:
+    'This task changes things and asks you to confirm, and there is no terminal to ask on. Pass --yes to confirm it.',
+  ops_declined: 'Nothing ran.',
+  ops_failed: 'The ops script exited unsuccessfully. See the exit code and output above.',
   dotenv_malformed: 'A task environment file has a malformed assignment.',
   data_deletion_not_authorized:
     'The workspace has data volumes. Pass --delete-data to delete them with the workspace.',
@@ -211,7 +240,7 @@ export function exitCode(result: OperationResult<unknown>): number {
     return 124;
   }
 
-  if (errors.includes('task_failed') || errors.includes('deploy_failed')) {
+  if (['task_failed', 'deploy_failed', 'ops_failed'].some((error) => errors.includes(error))) {
     return 5;
   }
 
@@ -309,7 +338,12 @@ export function renderEnvelope(
   // A plan that would be refused still shows the whole plan above the reasons.
   const { plan, worktree } = envelope.report;
   const planned = envelope.operation === 'Deploys.Plan' && plan ? plan : null;
-  const lead = planned ? renderDeployPlan(planned as DeployPlan, style) : [];
+  const plannedOps = envelope.operation === 'Ops.Plan' && plan ? plan : null;
+
+  const lead = [
+    ...(planned ? renderDeployPlan(planned as DeployPlan, style) : []),
+    ...(plannedOps ? renderOpsPlan(plannedOps as OpsPlan, style) : []),
+  ];
 
   const left =
     worktree && envelope.result.errors.includes('cleanup_incomplete')

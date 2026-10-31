@@ -1,6 +1,7 @@
 import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
+import type { HelpWarning } from '@/ops/checks.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -29,6 +30,7 @@ type Doctor = {
       note: string;
     }[];
     invalidMarkers: { folder: string; error: string }[];
+    helpWarnings: HelpWarning[];
   };
 };
 
@@ -44,6 +46,18 @@ export type DeployPlan = {
   tagPrefix: string;
   checks: { name: string; error: string | null; note?: string }[];
   changes: string[];
+};
+
+export type OpsPlan = {
+  environment: string;
+  task: string;
+  command: string[];
+  summary: string | null;
+  readOnly: boolean;
+  environmentFiles: string[];
+  environmentVariables: string[];
+  timeoutSeconds: number;
+  asks: boolean;
 };
 
 // Columns padded to the widest cell as the terminal shows it; each row starts with two spaces.
@@ -121,6 +135,27 @@ export function renderDeployPlan(plan: DeployPlan, style: Style): string[] {
       }),
     ),
     ...plan.changes.map((change) => `    ${style.dim(change)}`),
+  ];
+}
+
+// What `ace plan ops` shows. The variables are names only: their values are never shown.
+export function renderOpsPlan(plan: OpsPlan, style: Style): string[] {
+  const { command, environment, task, summary, environmentFiles } = plan;
+  const none = style.dim('none');
+  const names = (items: string[]) => (items.length ? items.join(', ') : none);
+
+  return [
+    `ace ops ${style.bold(environment)} ${style.bold(task)} would run: ${style.action(
+      command.map(shellQuote).join(' '),
+    )}`,
+    ...table([
+      [style.dim('summary'), summary ?? none],
+      [style.dim('read-only'), plan.readOnly ? 'yes' : 'no'],
+      [style.dim('files'), names(environmentFiles)],
+      [style.dim('variables'), names(plan.environmentVariables)],
+      [style.dim('timeout'), `${plan.timeoutSeconds}s`],
+      [style.dim('confirm'), plan.asks ? 'asks first' : 'does not ask'],
+    ]),
   ];
 }
 
@@ -264,6 +299,53 @@ function createViews(envelope: Envelope, style: Style) {
     ];
   }
 
+  function opsList(): string[] {
+    const { environments } = data as unknown as {
+      environments: {
+        name: string;
+        tasks: { name: string; readOnly: boolean; summary: string | null }[];
+      }[];
+    };
+
+    if (!environments.length) {
+      return ['No environments declared under deploy in ace.yaml.'];
+    }
+
+    return environments.flatMap(({ name, tasks: declared }) => [
+      style.bold(name),
+      ...(declared.length
+        ? table(
+            declared.map((task) => [
+              style.action(task.name),
+              style.dim(task.readOnly ? 'read-only' : ''),
+              task.summary ?? '',
+            ]),
+          )
+        : [style.dim('  no ops tasks')]),
+    ]);
+  }
+
+  // One header prints as it is; two need to say whose each one is.
+  function scriptHelp(): string[] {
+    const entries = data.help as { script: string | null; text: string | null }[];
+    const named = entries.length > 1;
+
+    if (!entries.length) {
+      return [`${data.environment} runs an argv command, so it has no script to read.`];
+    }
+
+    return entries.flatMap(({ script, text }, index) => [
+      ...(index ? [''] : []),
+      ...(named ? [style.dim(String(script))] : []),
+      text ??
+        style.dim(
+          script === null
+            ? `${data.task} has no help. Give it a summary: <one line> in ace.yaml.`
+            : `${script} has no help. Start the comment block after the shebang with # ace: <one-line summary>.`,
+        ),
+    ]);
+  }
+
   function workspaces(): string[] {
     return table(
       (data as unknown as Data[]).map(({ name, stack, path }) => [
@@ -377,6 +459,16 @@ function createViews(envelope: Envelope, style: Style) {
       lines.push(`${style.bad('Bad workspace marker')} in ${marker.folder}: ${marker.error}`);
     }
 
+    for (const { environment, task, script, problem } of project.helpWarnings) {
+      const said = {
+        no_help: `${script} has no help header`,
+        unreadable: `${script} cannot be read`,
+        no_summary: `${environment} ${task} has no summary`,
+      }[problem];
+
+      lines.push(`${style.pending('Warning:')} ${said}`);
+    }
+
     return lines;
   }
 
@@ -427,6 +519,11 @@ function createViews(envelope: Envelope, style: Style) {
     // A status script runs after the history, which is printed first for that reason.
     'Deploys.List': () =>
       data.status ? [] : renderDeployHistory(data as unknown as DeployHistory, style),
+    'Deploys.Help': scriptHelp,
+    'Ops.List': opsList,
+    'Ops.Plan': () => renderOpsPlan(data as unknown as OpsPlan, style),
+    'Ops.Run': () => [],
+    'Ops.Help': scriptHelp,
     'Workspaces.List': workspaces,
     'Workspaces.Create': created,
     'Workspaces.Remove': remove,

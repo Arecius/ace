@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import { fail, succeed } from '@/core/operation.ts';
-import { readEnvironment, shellStart, sourceFolder } from '@/deploys/checks.ts';
+import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
@@ -13,20 +13,10 @@ type DeployStatus = { exitCode: number | null; warning?: string };
 
 const timeoutSeconds = 60;
 
-async function scriptProblem(path: string, status: string): Promise<string | null> {
-  try {
-    const { isFile, mode } = await Deno.stat(path);
-
-    if (!isFile) {
-      return `${status} does not exist in the checkout`;
-    }
-
-    // Any of the three execute bits, as a digit of the mode in octal.
-    return /[1357]/.test((mode ?? 0).toString(8).slice(-3)) ? null : `${status} is not executable`;
-  } catch {
-    return `${status} does not exist in the checkout`;
-  }
-}
+const problems = {
+  missing: 'does not exist in the checkout',
+  not_executable: 'is not executable',
+};
 
 function warningOf({ exitCode, signal, timedOut }: ProcessOutcome): string | null {
   if (timedOut) {
@@ -57,47 +47,43 @@ export function createStatus({
     trace,
     async ({ context, environment, status }) => {
       const folder = sourceFolder(context, context.manifest.deploy[environment]);
-      const problem = await scriptProblem(resolve(folder, status), status);
+      const problem = await scriptProblem(resolve(folder, status));
 
       if (problem) {
-        return succeed({ exitCode: null, warning: problem });
+        return succeed({ exitCode: null, warning: `${status} ${problems[problem]}` });
       }
 
-      const problems: string[] = [];
+      const refused: string[] = [];
 
       const values = await readEnvironment(
         folder,
         context.manifest.deploy[environment].environmentFiles,
         (_, error) => {
           if (error) {
-            problems.push(error);
+            refused.push(error);
           }
         },
       );
 
-      if (problems.length) {
+      if (refused.length) {
         return succeed({
           exitCode: null,
-          warning: `the status script did not run: ${problems.join(', ')}`,
+          warning: `the status script did not run: ${refused.join(', ')}`,
         });
       }
 
-      const outcome = await runner.run({
-        executable: '/bin/sh',
-        argv: shellStart([scriptCommand(status)]),
-        cwd: folder,
-        env: {
-          ...Deno.env.toObject(),
-          ...values,
-          ACE_DEPLOY_ENV: environment,
-          ACE_PROJECT_ROOT: context.projectRoot,
-        },
-        stdin: 'closed',
-        output: 'stream',
-        timeoutMs: timeoutSeconds * 1000,
-        signal,
-        group: true,
-      });
+      const outcome = await runner.run(
+        checkoutRun({
+          context,
+          environment,
+          folder,
+          command: [scriptCommand(status)],
+          values,
+          stdin: 'closed',
+          timeoutMs: timeoutSeconds * 1000,
+          signal,
+        }),
+      );
 
       if (!outcome.success) {
         return succeed({

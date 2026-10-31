@@ -143,6 +143,8 @@ export async function runAce({
     signal,
     probe,
     now,
+    // A test run may sit on a terminal; only tests/ops_terminal_test.ts means to use one.
+    holdsTerminal: () => Promise.resolve(false),
   });
 
   return { code, stdout, stderr, stateDirectory };

@@ -4,6 +4,7 @@ const text = z.string().refine((value) => !value.includes('\0'));
 const strings = z.array(text).default([]);
 const slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const relativePath = text.refine((value) => !value.startsWith('/'));
+const taskName = z.string().regex(/^[a-z][a-z0-9:-]{0,63}$/);
 
 const RepositorySchema = z.strictObject({
   path: relativePath,
@@ -44,9 +45,20 @@ export const TaskSchema = z
     forwardArgs: task.forwardArgs ?? (task.script === undefined ? 'none' : 'append'),
   }));
 
+// A task of a deploy environment runs the project's own `argv` or `script` on the host, from the
+// checkout as it is now. A script's summary is its header, so only an `argv` task declares one.
+const OpsTaskSchema = z.strictObject({
+  argv: z.array(text).min(1).optional(),
+  script: text.optional(),
+  summary: text.optional(),
+  readOnly: z.boolean().default(false),
+  timeoutSeconds: z.number().int().positive().max(86400).default(600),
+});
+
 // A deploy environment runs the project's own `argv` or `script` on the host, from a worktree of
 // the commit being deployed. `repository` picks the repository; otherwise the project's Git root.
-// `status` is a script `ace deploys <environment>` runs from the checkout as it is now.
+// `status` is a script `ace deploys <environment>` runs from the checkout as it is now, and `ops`
+// holds the tasks `ace ops <environment>` runs from it.
 export const DeploySchema = z.strictObject({
   repository: text.optional(),
   argv: z.array(text).min(1).optional(),
@@ -54,6 +66,7 @@ export const DeploySchema = z.strictObject({
   status: text.optional(),
   environmentFiles: strings,
   timeoutSeconds: z.number().int().positive().max(86400).default(3600),
+  ops: z.record(taskName, OpsTaskSchema).default({}),
 });
 
 const ServiceSchema = z.strictObject({
@@ -105,7 +118,7 @@ export const ManifestSchema = z.strictObject({
       branchPrefix: text.default('ace/'),
     })
     .default({ branchPrefix: 'ace/' }),
-  tasks: z.record(z.string().regex(/^[a-z][a-z0-9:-]{0,63}$/), TaskSchema).default({}),
+  tasks: z.record(taskName, TaskSchema).default({}),
   startup: z.strictObject({ tasks: strings }).default({ tasks: [] }),
   deploy: z.record(slug, DeploySchema).default({}),
   resources: z

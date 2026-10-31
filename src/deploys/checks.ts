@@ -10,6 +10,7 @@ import {
 import { isDeployTag } from '@/deploys/tags.ts';
 import { loadEnvironmentFiles } from '@/environment/precedence.ts';
 import type { Git } from '@/infrastructure/git.ts';
+import type { ProcessRequest } from '@/infrastructure/process.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
 import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
@@ -64,6 +65,67 @@ const unconfirmedTag =
 // are compiled in, so a project's script could never be listed in them.
 export function shellStart([target, ...rest]: string[]): string[] {
   return ['-c', 'exec "$0" "$@"', target, ...rest];
+}
+
+// What a script of the checkout has to pass before it is started.
+export async function scriptProblem(path: string): Promise<'missing' | 'not_executable' | null> {
+  try {
+    const { isFile, mode } = await Deno.stat(path);
+
+    if (!isFile) {
+      return 'missing';
+    }
+
+    // Any of the three execute bits, as a digit of the mode in octal.
+    return /[1357]/.test((mode ?? 0).toString(8).slice(-3)) ? null : 'not_executable';
+  } catch {
+    return 'missing';
+  }
+}
+
+// A program started from the primary checkout as it is now, in a group of its own: a status script
+// or an ops task. There is no worktree and no clean-tree check.
+export function checkoutRun({
+  context,
+  environment,
+  folder,
+  command,
+  values,
+  variables = {},
+  stdin,
+  timeoutMs,
+  signal,
+  start = shellStart,
+}: {
+  context: ResolveOutput;
+  environment: string;
+  folder: string;
+  command: string[];
+  // From the environment files, and never shown.
+  values: Record<string, string>;
+  variables?: Record<string, string>;
+  stdin: ProcessRequest['stdin'];
+  timeoutMs: number;
+  signal: AbortSignal;
+  start?: (target: string[]) => string[];
+}): ProcessRequest {
+  return {
+    executable: '/bin/sh',
+    argv: start(command),
+    cwd: folder,
+    env: {
+      ...Deno.env.toObject(),
+      ...values,
+      ACE_DEPLOY_ENV: environment,
+      ACE_PROJECT_ROOT: context.projectRoot,
+      ...variables,
+    },
+    stdin,
+    output: 'stream',
+    timeoutMs,
+    signal,
+    group: true,
+  };
 }
 
 export function sourceFolder(
@@ -192,7 +254,10 @@ export async function resolveRef({
   return tag.data && !('success' in resolved) ? { ...resolved, tag: tagName } : resolved;
 }
 
-function commandOf(definition: Definition, forwarded: string[]): string[] {
+export function commandOf(
+  definition: { argv?: string[]; script?: string },
+  forwarded: string[],
+): string[] {
   const command =
     definition.script === undefined
       ? (definition.argv as string[])

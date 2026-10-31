@@ -44,10 +44,25 @@ function validTaskCommand(task: Manifest['tasks'][string]): boolean {
   return validCommand(task) && (task.script === undefined || task.targetedArgv === undefined);
 }
 
+// A summary is one line, and only an `argv` task has one: a script's comes from its header.
+function validSummary({ script, summary }: { script?: string; summary?: string }): boolean {
+  return summary === undefined || (script === undefined && /^.*\S.*$/.test(summary));
+}
+
 function validateDeployReferences(manifest: Manifest, errors: string[]): void {
   for (const deploy of Object.values(manifest.deploy)) {
     if (!validCommand(deploy)) {
       errors.push('deploy_command_invalid');
+    }
+
+    for (const task of Object.values(deploy.ops)) {
+      if (!validCommand(task) || task.script === '') {
+        errors.push('ops_command_invalid');
+      }
+
+      if (!validSummary(task)) {
+        errors.push('ops_summary_invalid');
+      }
     }
 
     if (deploy.status !== undefined && (!deploy.status || !relativeScript(deploy.status))) {

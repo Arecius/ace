@@ -1,0 +1,479 @@
+import { assert, assertEquals, assertFalse, assertStringIncludes } from '@std/assert';
+import { dirname, fromFileUrl, join } from '@std/path';
+import { shellQuote } from '@/infrastructure/process.ts';
+import { createProject } from './helpers/derived-project.ts';
+
+// These drive Ace on a real terminal, a pty from util-linux `script`, because a script in a group
+// of its own and a question on stdin behave differently there than on a pipe.
+const pty =
+  Deno.build.os === 'linux' &&
+  new Deno.Command('/bin/sh', {
+    args: ['-c', 'script --version | grep -q util-linux'],
+    stdout: 'null',
+    stderr: 'null',
+  }).outputSync().success;
+
+const source = dirname(dirname(fromFileUrl(import.meta.url)));
+const decoder = new TextDecoder();
+
+const manifest = [
+  'deploy:',
+  '  homelab:',
+  '    script: scripts/backup.sh',
+  '    ops:',
+  '      backup: { script: scripts/backup.sh }',
+  '      answer: { script: scripts/answer.sh, readOnly: true }',
+  '      ask: { script: scripts/answer.sh }',
+  '      follow: { script: scripts/follow.sh, readOnly: true }',
+  '      prompt: { script: scripts/prompt.sh, readOnly: true }',
+  '      device: { script: scripts/device.sh, readOnly: true }',
+  '      failing: { script: scripts/failing.sh, readOnly: true }',
+  '      plain: { script: scripts/plain.sh, readOnly: true }',
+  '      slow: { script: scripts/slow.sh, readOnly: true, timeoutSeconds: 1 }',
+  '      catches: { script: scripts/catches.sh, readOnly: true }',
+];
+
+async function terminalProject(name: string) {
+  const { base, project } = await createProject(name, manifest);
+  const mark = join(base, 'ran');
+  const signals = join(base, 'signals');
+  const pids = join(base, 'pids');
+
+  const scripts = {
+    'backup.sh': `#!/bin/sh\n# ace: Back up.\necho "ran $*" >> ${mark}\necho backed up`,
+    'answer.sh': `#!/bin/sh\n# ace: Reads an answer.\nread answer\necho "got $answer"`,
+    'prompt.sh': `#!/bin/sh\n# ace: Prompts.\nprintf 'Name: ' >&2\nread name\necho "hello $name"`,
+    'device.sh': [
+      '#!/bin/sh',
+      '# ace: Prompts the way ssh and sudo do.',
+      "printf 'Password: ' > /dev/tty",
+      'read secret < /dev/tty',
+      'echo "read $(printf %s "$secret" | wc -c | tr -d " ") characters"',
+      '[ -t 1 ] && echo "stdout is a terminal"',
+      '[ -t 2 ] && echo "stderr is a terminal"',
+      'exit 0',
+    ].join('\n'),
+    'failing.sh': `#!/bin/sh\nsleep 77 </dev/null >/dev/null 2>&1 &\necho "$!" > ${pids}\nexit 4`,
+    'plain.sh': `#!/bin/sh\nsleep 77 &\necho "$!" > ${pids}\necho following\nwait`,
+    'slow.sh': `#!/bin/sh\nsleep 77 &\nprintf '%s\\n%s\\n' "$$" "$!" > ${pids}\nwait`,
+    'catches.sh': `#!/bin/sh\ntrap 'exit 7' INT\necho following\nsleep 77 &\nwait`,
+    'follow.sh': [
+      '#!/bin/sh',
+      '# ace: Follows output.',
+      `trap 'echo TERM >> ${signals}; exit 143' TERM`,
+      `trap 'echo INT >> ${signals}; exit 130' INT`,
+      'sleep 30 &',
+      'child=$!',
+      `printf '%s\\n%s\\n' "$$" "$child" > ${pids}`,
+      'echo following',
+      'wait',
+    ].join('\n'),
+  };
+
+  await Deno.mkdir(join(project, 'scripts'));
+
+  for (const [file, text] of Object.entries(scripts)) {
+    await Deno.writeTextFile(join(project, 'scripts', file), `${text}\n`);
+    await Deno.chmod(join(project, 'scripts', file), 0o755);
+  }
+
+  return { project, mark, signals, pids };
+}
+
+// Ace on a pty: what it prints arrives through `seen`, what is written to `type` is what a person
+// would type, and `end` gives the exit code it printed last. The shell around Ace shares its group,
+// so it traps Ctrl-C to live to print that code.
+function onTerminal(project: string, args: string[], before = '') {
+  const ace = [
+    Deno.execPath(),
+    'run',
+    '--no-prompt',
+    '--allow-all',
+    '--config',
+    join(source, 'deno.json'),
+    join(source, 'src', 'cli.ts'),
+    ...args,
+  ]
+    .map(shellQuote)
+    .join(' ');
+
+  const child = new Deno.Command('/bin/sh', {
+    args: [
+      '-c',
+      'exec script -qfc "$0" /dev/null',
+      `trap : INT; ${before}${ace}; echo "ace-exit=$?"`,
+    ],
+    cwd: project,
+    env: { SHELL: '/bin/sh' },
+    stdin: 'piped',
+    stdout: 'piped',
+    stderr: 'piped',
+  }).spawn();
+
+  const keyboard = child.stdin.getWriter();
+  let output = '';
+
+  const reading = (async () => {
+    for await (const chunk of child.stdout) {
+      output += decoder.decode(chunk);
+    }
+  })();
+
+  const seen = async (text: string) => {
+    const deadline = Date.now() + 60000;
+
+    while (!output.includes(text)) {
+      assert(Date.now() < deadline, `never saw ${text} in: ${output}`);
+
+      await new Promise((done) => {
+        setTimeout(done, 20);
+      });
+    }
+  };
+
+  const type = (text: string) => keyboard.write(new TextEncoder().encode(text));
+
+  const end = async () => {
+    await seen('ace-exit=');
+    await keyboard.close();
+    await reading;
+    await child.stderr.cancel();
+    await child.status;
+
+    return {
+      code: Number(/ace-exit=(\d+)/.exec(output)?.[1]),
+      output: output.replaceAll('\r', ''),
+    };
+  };
+
+  return { seen, type, end };
+}
+
+// Whether any pid in the file is alive. A process may take a moment to go.
+async function running(file: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const probe = await new Deno.Command('/bin/sh', {
+      args: [
+        '-c',
+        'for pid in $(cat "$0"); do kill -0 "$pid" 2>/dev/null && exit 0; done; exit 1',
+        file,
+      ],
+    }).output();
+
+    if (!probe.success) {
+      return false;
+    }
+
+    await new Promise((done) => {
+      setTimeout(done, 100);
+    });
+  }
+
+  return true;
+}
+
+const ran = (mark: string) => Deno.readTextFile(mark).catch(() => '');
+const question = 'Run backup on homelab? [y/N]';
+
+for (const answer of ['y', 'yes', ' YES ', 'Y']) {
+  Deno.test({
+    name: `the answer ${JSON.stringify(answer)} runs the task`,
+    ignore: !pty,
+    fn: async () => {
+      const { project, mark } = await terminalProject('ops-terminal-yes');
+      const ace = onTerminal(project, ['ops', 'homelab', 'backup', '--', '--dry-run']);
+
+      await ace.seen(question);
+      await ace.type(`${answer}\n`);
+
+      const { code, output } = await ace.end();
+
+      assertEquals(code, 0, output);
+      assertStringIncludes(output, 'backed up');
+      assertEquals(await ran(mark), 'ran --dry-run\n');
+    },
+  });
+}
+
+for (const answer of ['n', '', 'no', 'yep', 'y'.repeat(100)]) {
+  Deno.test({
+    name: `the answer ${JSON.stringify(answer.slice(0, 8))} stops the task`,
+    ignore: !pty,
+    fn: async () => {
+      const { project, mark } = await terminalProject('ops-terminal-no');
+      const ace = onTerminal(project, ['ops', 'homelab', 'backup']);
+
+      await ace.seen(question);
+      await ace.type(`${answer}\n`);
+
+      const { code, output } = await ace.end();
+
+      assertEquals(code, 3, output);
+      assertStringIncludes(output, 'ops_declined');
+      assertEquals(await ran(mark), '');
+    },
+  });
+}
+
+Deno.test({
+  name: 'ctrl-d at the question stops the task',
+  ignore: !pty,
+  fn: async () => {
+    const { project, mark } = await terminalProject('ops-terminal-eof');
+    const ace = onTerminal(project, ['ops', 'homelab', 'backup']);
+
+    await ace.seen(question);
+    await ace.type('\u0004');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 3, output);
+    assertEquals(await ran(mark), '');
+  },
+});
+
+Deno.test({
+  name: 'ctrl-c at the question exits 130 and runs nothing',
+  ignore: !pty,
+  fn: async () => {
+    const { project, mark } = await terminalProject('ops-terminal-question-interrupt');
+    const ace = onTerminal(project, ['ops', 'homelab', 'backup']);
+
+    await ace.seen(question);
+    await ace.type('\u0003');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 130, output);
+    assertEquals(await ran(mark), '');
+  },
+});
+
+Deno.test({
+  name: '--yes skips the question on a terminal',
+  ignore: !pty,
+  fn: async () => {
+    const { project, mark } = await terminalProject('ops-terminal-flag');
+    const { code, output } = await onTerminal(project, ['ops', 'homelab', 'backup', '--yes']).end();
+
+    assertEquals(code, 0, output);
+    assertFalse(output.includes(question));
+    assertEquals(await ran(mark), 'ran \n');
+  },
+});
+
+Deno.test({
+  name: '--json on a terminal is refused rather than asked',
+  ignore: !pty,
+  fn: async () => {
+    const { project, mark } = await terminalProject('ops-terminal-json');
+
+    const { code, output } = await onTerminal(project, [
+      'ops',
+      'homelab',
+      'backup',
+      '--json',
+    ]).end();
+
+    assertEquals(code, 2, output);
+    assertStringIncludes(output, 'ops_confirmation_required');
+    assertEquals(await ran(mark), '');
+  },
+});
+
+Deno.test({
+  name: 'the answer takes one line and the script reads the next',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-next-line');
+    const ace = onTerminal(project, ['ops', 'homelab', 'ask']);
+
+    await ace.seen('Run ask on homelab? [y/N]');
+    await ace.type('y\nthe next line\n');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, 'got the next line');
+  },
+});
+
+Deno.test({
+  name: 'a read-only task never asks and a script reads the terminal',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-read');
+    const ace = onTerminal(project, ['ops', 'homelab', 'answer']);
+
+    await ace.type('typed by hand\n');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 0, output);
+    assertFalse(output.includes('[y/N]'));
+    assertStringIncludes(output, 'got typed by hand');
+  },
+});
+
+Deno.test({
+  name: 'a prompt with no newline shows before the answer is typed',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-prompt');
+    const ace = onTerminal(project, ['ops', 'homelab', 'prompt']);
+
+    await ace.seen('Name: ');
+    await ace.type('someone\n');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, 'hello someone');
+  },
+});
+
+Deno.test({
+  name: 'tostop on the terminal does not stop a script',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-tostop');
+    const ace = onTerminal(project, ['ops', 'homelab', 'answer'], 'stty tostop; ');
+
+    await ace.type('still here\n');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, 'got still here');
+  },
+});
+
+Deno.test({
+  name: 'ctrl-c reaches a following script once, ends its children and exits 130',
+  ignore: !pty,
+  fn: async () => {
+    const { project, signals, pids } = await terminalProject('ops-terminal-interrupt');
+    const ace = onTerminal(project, ['ops', 'homelab', 'follow']);
+
+    await ace.seen('following');
+    await ace.type('\u0003');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 130, output);
+    assertEquals(await Deno.readTextFile(signals), 'INT\n');
+    assertFalse(await running(pids));
+  },
+});
+
+Deno.test({
+  name: 'a program that prompts on /dev/tty works, with the terminal on stdout',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-device');
+    const ace = onTerminal(project, ['ops', 'homelab', 'device']);
+
+    await ace.seen('Password: ');
+    await ace.type('hunter2\n');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, 'read 7 characters');
+    assertStringIncludes(output, 'stdout is a terminal');
+    assertStringIncludes(output, 'stderr is a terminal');
+  },
+});
+
+Deno.test({
+  name: 'with --json a program can still prompt on /dev/tty',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-device-json');
+    const ace = onTerminal(project, ['ops', 'homelab', 'device', '--json', '--quiet']);
+
+    await ace.seen('Password: ');
+    await ace.type('hunter2\n');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, 'read 7 characters');
+    assertStringIncludes(output, '"operation":"Ops.Run"');
+  },
+});
+
+Deno.test({
+  name: 'ctrl-c ends a child that ignores it',
+  ignore: !pty,
+  fn: async () => {
+    const { project, pids } = await terminalProject('ops-terminal-interrupt-child');
+    const ace = onTerminal(project, ['ops', 'homelab', 'plain']);
+
+    await ace.seen('following');
+    await ace.type('\u0003');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 130, output);
+    assertFalse(await running(pids));
+  },
+});
+
+Deno.test({
+  name: 'ctrl-c exits 130 whatever a script that catches it exits with',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-catches');
+    const ace = onTerminal(project, ['ops', 'homelab', 'catches']);
+
+    await ace.seen('following');
+    await ace.type('\u0003');
+
+    const { code, output } = await ace.end();
+
+    assertEquals(code, 130, output);
+  },
+});
+
+Deno.test({
+  name: 'a failing task on a terminal ends its children',
+  ignore: !pty,
+  fn: async () => {
+    const { project, pids } = await terminalProject('ops-terminal-failing');
+    const { code, output } = await onTerminal(project, ['ops', 'homelab', 'failing']).end();
+
+    assertEquals(code, 5, output);
+    assertStringIncludes(output, 'Exited with code 4.');
+    assertFalse(await running(pids));
+  },
+});
+
+Deno.test({
+  name: 'a timeout on a terminal ends the script and its children',
+  ignore: !pty,
+  fn: async () => {
+    const { project, pids } = await terminalProject('ops-terminal-timeout');
+    const { code, output } = await onTerminal(project, ['ops', 'homelab', 'slow']).end();
+
+    assertEquals(code, 124, output);
+    assertFalse(await running(pids));
+  },
+});
+
+Deno.test({
+  name: 'ace can still print after a task held the terminal, with tostop set',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-after');
+
+    const { code, output } = await onTerminal(
+      project,
+      ['ops', 'homelab', 'failing'],
+      'stty tostop; ',
+    ).end();
+
+    assertEquals(code, 5, output);
+    assertStringIncludes(output, 'ops_failed');
+  },
+});

@@ -14,6 +14,11 @@ export type ProcessRequest = {
   // start others. Ending the child ends the group, and output held open by a process it left
   // running does not hold up the result.
   group?: boolean;
+  // For a `group` child or a `foregroundStart` shell: when the program does not succeed, whatever
+  // it left running in its group is ended too.
+  endGroup?: boolean;
+  // The child is the shell of `foregroundStart`, in Ace's own session. Ending it ends its job.
+  foreground?: boolean;
 };
 
 export type ProcessOutcome = {
@@ -58,13 +63,111 @@ async function signalGroup(leader: number, name: 'TERM' | 'KILL'): Promise<void>
   }).output();
 }
 
+// Asks a group to end, then forces whatever is left of it after five seconds.
+const endingGroup = (group: string) =>
+  [
+    `kill -s TERM -- "-${group}" 2>/dev/null`,
+    `kill -s CONT -- "-${group}" 2>/dev/null`,
+    'tries=0',
+    `while [ "$tries" -lt 50 ] && kill -s 0 -- "-${group}" 2>/dev/null; do`,
+    '  sleep 0.1',
+    '  tries=$((tries + 1))',
+    'done',
+    `kill -s KILL -- "-${group}" 2>/dev/null`,
+  ].join('\n');
+
+async function endGroupOf(leader: number): Promise<void> {
+  await new Deno.Command('/bin/sh', {
+    args: ['-c', endingGroup('$0'), String(leader)],
+    clearEnv: true,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'null',
+    stdout: 'null',
+    stderr: 'null',
+  }).output();
+}
+
+// Starts a program as the terminal's foreground job, the way an interactive shell does, because
+// only a shell can hand the terminal over here: Deno has no tcsetpgrp, and a program in a session of
+// its own has no terminal to open. The job has a group of its own, and Ctrl-C goes to it and not to
+// Ace. Details each of which was found on a real terminal:
+// - The job holds until it has the terminal, because `fg` loses the status of a job already gone.
+// - Under `set -m`, bash reaches the terminal through descriptor 2 for as long as it needs it, so
+//   that stays on the terminal and the job gets the real one back.
+// - The job's leader outlives the program and exits by itself, because a foreground job that dies
+//   of SIGINT makes bash abandon the rest of a `-c` script, trap or no trap. It also knows Ctrl-C
+//   was pressed, whatever the program does about it, and says so with 130.
+export function foregroundStart(command: string[]): string[] {
+  const job = [
+    'trap "cut=1" INT',
+    'until [ "$(PATH=/usr/bin:/bin ps -o tpgid= -p "$$")" -eq "$$" ]; do :; done',
+    '(exec "$@")',
+    'status=$?',
+    '[ -z "$cut" ] || status=130',
+    'exit "$status"',
+  ].join('\n');
+
+  const shell = [
+    'stopped=',
+    'exec 3>&2 2>/dev/tty',
+    "trap 'stopped=1' TERM",
+    'set -m',
+    `/bin/sh -c '${job}' ace "$@" 2>&3 3>&- &`,
+    'job=$!',
+    'fg >/dev/null',
+    'status=$?',
+    'set +m',
+    'exec 2>&3 3>&-',
+    'if [ "$status" -ne 0 ] || [ -n "$stopped" ]; then',
+    endingGroup('$job'),
+    'fi',
+    'exit "$status"',
+  ].join('\n');
+
+  return ['-c', shell, 'ace', ...command];
+}
+
+// The job of a `foregroundStart` shell is its only child. The shell is told too, so that it ends
+// the rest of the group whatever the job's own exit says.
+async function signalJob(shell: number, name: 'TERM' | 'KILL'): Promise<void> {
+  const script = [
+    `job=$(ps -A -o ppid= -o pgid= | awk -v shell="$0" '$1 == shell { print $2; exit }')`,
+    'if [ -n "$job" ]; then',
+    '  kill -s "$1" -- "-$job" 2>/dev/null',
+    '  kill -s CONT -- "-$job" 2>/dev/null',
+    'fi',
+    'kill -s TERM "$0" 2>/dev/null',
+  ].join('\n');
+
+  await new Deno.Command('/bin/sh', {
+    args: ['-c', script, String(shell), name],
+    clearEnv: true,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'null',
+    stdout: 'null',
+    stderr: 'null',
+  }).output();
+}
+
 export function createProcessRunner({
   sink = { write: (bytes: Uint8Array) => Deno.stderr.write(bytes) },
 }: {
   sink?: OutputSink;
 } = {}): ProcessRunner {
   return {
-    async run({ executable, argv, cwd, env, stdin, output, timeoutMs, signal, group = false }) {
+    async run({
+      executable,
+      argv,
+      cwd,
+      env,
+      stdin,
+      output,
+      timeoutMs,
+      signal,
+      group = false,
+      endGroup = false,
+      foreground = false,
+    }) {
       if (signal.aborted) {
         return succeed({
           exitCode: null,
@@ -95,6 +198,12 @@ export function createProcessRunner({
         let escalation: number | undefined;
 
         const send = async (name: 'TERM' | 'KILL') => {
+          if (foreground) {
+            await signalJob(child.pid, name);
+
+            return;
+          }
+
           if (group) {
             await signalGroup(child.pid, name);
 
@@ -180,11 +289,16 @@ export function createProcessRunner({
 
           // The leader is gone: stop the clock, and let anything it left running keep the pipes
           // only for a moment. A cancelled reader ends its read, so `reading` still settles.
-          if (group) {
+          if (group || foreground) {
             clearTimeout(timer);
             signal.removeEventListener('abort', abort);
 
             const interrupted = timedOut || cancelled;
+
+            // A foreground shell has done this itself.
+            if (group && endGroup && (interrupted || !status.success)) {
+              await endGroupOf(child.pid);
+            }
 
             const expiry = setTimeout(
               () => readers.forEach((reader) => reader.cancel()),
@@ -193,7 +307,7 @@ export function createProcessRunner({
 
             await reading.finally(() => clearTimeout(expiry));
 
-            if (interrupted) {
+            if (interrupted && group) {
               await send('KILL');
             }
           }

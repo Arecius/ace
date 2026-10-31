@@ -49,6 +49,8 @@ running them that way):
 - `ace doctor` (it reports that Docker is missing)
 - `ace skill install`
 - `ace deploy`, `ace plan deploy`, `ace deploys` (a deploy script that uses Docker still needs it)
+- `ace ops`, `ace plan ops`, `ace help ops`, `ace help deploy` (an ops script that uses Docker still
+  needs it)
 
 Every other command fails with `process_unavailable`. The Deno runtime inside Ace first prints
 `Failed to resolve 'docker' for allow-run: cannot find binary path` on standard error; that line
@@ -73,8 +75,8 @@ is not and prints the line to add.
 
 Ace reads and writes files like any other command-line tool; the only programs it may start are
 `git`, `docker`, `/bin/sh` and the browser openers (`/usr/bin/open`, `/usr/bin/xdg-open`). These
-grants are compiled in. `/bin/sh` is what starts a project's deploy and status scripts, whose own
-paths cannot be listed in a compiled grant.
+grants are compiled in. `/bin/sh` is what starts a project's deploy, status and ops scripts, whose
+own paths cannot be listed in a compiled grant.
 
 To give your coding agents the Ace skill:
 
@@ -411,6 +413,7 @@ rejected (`manifest_invalid`).
 | `tasks.<name>`                        |              | `{}`                         | See below. Names: lower-case, digits, `:` and `-`.                                                                                                                                                                                                             |
 | `startup.tasks`                       |              | `[]`                         | Tasks `ace up` runs, in order, after the stack is up.                                                                                                                                                                                                          |
 | `deploy.<environment>`                |              | `{}`                         | See [Deploys](#deploys). Names are lower-case slugs.                                                                                                                                                                                                           |
+| `deploy.<environment>.ops.<task>`     |              | `{}`                         | See [Ops tasks](#ops-tasks). Names as for `tasks`.                                                                                                                                                                                                             |
 | `routing`                             |              | none                         | Accepted, not used by Ace today.                                                                                                                                                                                                                               |
 
 Endpoint keys match `^[a-z][a-z0-9_-]*$`, and two keys may not give the same `ACE_URL_` variable.
@@ -600,6 +603,120 @@ what is running now. Plain `ace deploys` never runs one, so it contacts no serve
   command still exits `0`, because the history was shown. A warning names the file or the variable,
   never a value.
 
+### Ops tasks
+
+Instead of typing Ansible or SSH lines by hand, you run `ace ops homelab backup`. Ace gives you the
+verb, the listing, the plan and the help; your script owns how it reaches the server. Ace does not
+connect to anything itself, and it keeps no record that a task ran: no file, no tag, no push.
+
+```sh
+ace ops                              # every environment with its tasks
+ace ops homelab                      # the tasks of one environment
+ace help ops homelab backup          # what the task does, from its script's header
+ace plan ops homelab backup          # what would run; nothing runs
+ace ops homelab backup               # asks, then runs it
+ace ops homelab backup --yes -- --full
+```
+
+Tasks go under the environment:
+
+```yaml
+deploy:
+  homelab:
+    script: scripts/deploy-homelab.sh
+    environmentFiles: [.env.deploy]
+    ops:
+      backup:
+        script: scripts/ops/backup.sh
+        timeoutSeconds: 3600
+      logs:
+        script: scripts/ops/logs.sh
+        readOnly: true
+      disk:
+        argv: [ssh, server, df, -h]
+        summary: Show the disk use of the server.
+        readOnly: true
+```
+
+| Field            | Default | Meaning                                                                                                                  |
+| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `script`, `argv` | none    | Exactly one. A `script` is a relative path with no `..` segment; `argv` runs as written.                                  |
+| `summary`        | none    | One line, on an `argv` task only (`ops_summary_invalid` on a `script`, whose summary comes from its header).             |
+| `readOnly`       | `false` | A read-only task never asks for confirmation.                                                                            |
+| `timeoutSeconds` | `600`   | At most `86400`. A task following output ends at this deadline too, so give it a long one.                               |
+
+A task uses its environment's `environmentFiles`; there is no list per task. An `ops` block does not
+change what `ace deploy` requires of the environment, so it still needs its `script` or `argv`.
+
+**How a task runs.** From the primary checkout as it is now, like a status script: no clean-tree
+check, no ref, no worktree, no fetch. With a `repository`, from that repository's checkout. From a
+named workspace it still runs on the primary checkout, and listings and plans read the same files
+the run would use. It starts the way a deploy script does, through `/bin/sh` with its own shebang.
+The script gets the host environment, the environment files, `ACE_DEPLOY_ENV`, `ACE_OPS_TASK` and
+`ACE_PROJECT_ROOT`. Arguments after `--` are appended. Values from environment files never appear in
+Ace's own output; what your script prints is its own.
+
+Its standard input is your terminal. On a terminal the script takes Ace's place as the foreground job,
+exactly as if you had typed it: it can `read` an answer, follow a log, or run a program that prompts
+on `/dev/tty`, such as `ssh` or `sudo` asking for a password, and it sees a terminal on its output.
+Ctrl-C goes straight to the script and its children, and Ace exits `130` whatever the script does
+about it. With `--json`, or when you redirect its output, the prompts still work and the output
+passes through Ace untouched: on standard error with `--json`, with standard output carrying the
+envelope alone. If Ace's own output goes away, the rest of it is dropped and the task runs to its end.
+
+Without a terminal, or when Ace itself was started in the background, the script runs in a session of
+its own instead, and a program that needs `/dev/tty` cannot open it.
+
+**Confirmation.** A task that is not `readOnly` asks `Run backup on homelab? [y/N]` on a terminal.
+`y` or `yes`, in any case, runs it; anything else stops it with `ops_declined` and runs nothing.
+`--yes` skips the question. With no terminal, or with `--json`, and no `--yes`, it is refused with
+`ops_confirmation_required`. `--yes` on a read-only task is accepted and does nothing.
+
+Refusals come before the question, so nobody confirms a task that cannot start, in this order:
+
+| Refused when                                                                 | Identifier                                                                                                                                                              |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The environment or the task is not declared.                                 | `ops_environment_unknown`, `ops_task_unknown`                                                                                                                           |
+| The script is missing or not executable.                                     | `ops_script_missing`, `ops_script_not_executable`                                                                                                                       |
+| An environment file or a variable cannot be used, by the rules of a deploy.  | `ops_environment_file_missing`, `ops_environment_file_unreadable`, `ops_environment_file_malformed`, `ops_environment_refused`, `ops_environment_value_refused`          |
+| The task is not read-only and nobody can confirm it.                         | `ops_confirmation_required`                                                                                                                                             |
+
+A script that fails is `ops_failed`, exit `5`, with its exit code. A timeout is `operation_timeout`,
+exit `124`, and Ctrl-C or a closed terminal is `operation_cancelled`, exit `130`. Each ends the script
+and whatever it left running: `SIGTERM`, then `SIGKILL` after five seconds. A process that left the
+script's process group, such as a daemon, is its own. A script that succeeds may leave a background
+process running on purpose. `Ctrl-Z` on a task stops it for good: it ends as a failure.
+
+`ace plan ops <environment> <task> [-- args]` shows the command, the summary, whether it is
+read-only, the environment file names and variable names, the timeout and whether it would ask. It
+runs nothing, and a plan that would be refused shows every reason. Listings and plans take `--json`.
+Listings need no Docker, no network and no environment files.
+
+#### Help in a script's header
+
+A script documents itself in the first comment block after the shebang, starting with
+`# ace: <one-line summary>`:
+
+```sh
+#!/usr/bin/env bash
+# ace: Back up the database and settings to the server.
+#
+# Usage: ace ops homelab backup -- [--full]
+# Needs DEPLOY_HOST in .env.deploy.
+```
+
+The `# ace:` line is the line right after the shebang, or line one when there is none. A blank line
+there, or an empty summary, means no help. The block ends at the first line that is not a `#` comment,
+so any language with `#` comments works. Line endings may be CRLF, terminal control characters are
+removed from what is printed, and a binary, unreadable or non-UTF-8 script simply has no help.
+
+`ace help ops <environment> <task>` prints that header, or the `summary:` of an `argv` task, and
+`ace help deploy <environment>` prints the deploy script's header and its status script's. Both read
+the file in the current checkout, run nothing, read no environment file and need neither Docker nor
+the network. `ace ops` shows the summary. `ace doctor` warns, without failing, about each declared
+deploy, status or ops script with no header or that cannot be read, and each `argv` task with no
+`summary:`.
+
 ## Daily use
 
 Run these from any folder inside the project.
@@ -710,7 +827,9 @@ Everything Ace writes:
   [the deploy tag](#the-deploy-tag)). It lives in your remote, not on your machine.
 
 Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
-in the project root** except what is listed above, and no state or log files anywhere.
+in the project root** except what is listed above, and no state or log files anywhere. `ace ops`
+adds nothing to this list: Ace is a tool, not a record, so a task leaves no file, no tag and no push
+of Ace's own.
 
 What follows from that:
 
@@ -816,7 +935,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
   own message. Read that message first.
 - Exit codes: `0` success; `2` the command or the project files are invalid; `3` something else
   refused (a workspace is dirty, a port is taken...); `4` Docker, Compose or a program could not
-  run; `5` a task or deploy script failed; `6` cleanup did not finish; `7` a deploy ran but its tag
+  run; `5` a task, deploy or ops script failed; `6` cleanup did not finish; `7` a deploy ran but its tag
   did not reach `origin`; `124` timed out; `130` cancelled.
 - Every command is safe to run again after an interruption (Ctrl-C, a closed terminal, a crash). It
   continues from what exists.
@@ -856,7 +975,12 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]` | Run the project's deploy script for that published commit.                                |
 | `ace plan deploy <environment> <version\|branch> [--json] [-- args...]`    | Show what `ace deploy` would do, as of the last fetch.                                    |
 | `ace deploys [environment] [--json]`                                       | List what was deployed, newest first, from `origin`; with an environment, run its status script. |
-| `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers.                                  |
+| `ace ops [environment] [--json]`                                           | List the ops tasks of every environment, or of one.                                       |
+| `ace ops <environment> <task> [--yes] [--json] [-- args...]`               | Run one of the project's own scripts from the checkout as it is now.                      |
+| `ace plan ops <environment> <task> [--yes] [--json] [-- args...]`          | Show what `ace ops` would run.                                                            |
+| `ace help deploy <environment> [--json]`                                   | Print the help in the headers of the environment's scripts.                               |
+| `ace help ops <environment> <task> [--json]`                               | Print the help in the header of the task's script.                                        |
+| `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers, and warn about scripts with no help. |
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 
 `--quiet` works on every command. `--json` prints one envelope (`schemaVersion`, `invocationId`,

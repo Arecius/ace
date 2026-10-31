@@ -77,13 +77,15 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | `ace exec <service> [-w <workspace>] [--json] -- command [args...]`        | A command in a running service.                                                                                                                                                                                                                                                                                                                                                   |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`      | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                              |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below. |
+| `ace ops [environment] [--json]`, `ace ops <environment> <task> [--yes] [--json] [-- args...]`, `ace plan ops <environment> <task> [--yes] [--json] [-- args...]` | List the tasks of the deploy environments; run one of the project's own scripts from the checkout as it is now; show what would run. See below. |
+| `ace help deploy <environment> [--json]`, `ace help ops <environment> <task> [--json]` | Print the help in a script's header. Runs nothing. `ace help` alone is `ace --help`. |
 | `ace doctor [--json]`                                                      | Read-only report (see below).                                                                                                                                                                                                                                                                                                                                                     |
 | `ace skill install [--json]`                                               | Write this skill into the Claude Code and Codex folders in the home directory (the copy built into Ace).                                                                                                                                                                                                                                                                          |
 
 Use `--json` when you parse the result (one envelope on standard output); add `--quiet` to silence
 progress events. Interactive tasks cannot be used with `--json`. Exit codes: `0` ok, `2` invalid
 command or project files, `3` something refused, `4` Docker/Compose/program could not run, `5` a
-task failed, `6` cleanup incomplete, `7` deploy tag not pushed, `124` timeout, `130` cancelled.
+task, deploy or ops script failed, `6` cleanup incomplete, `7` deploy tag not pushed, `124` timeout, `130` cancelled.
 
 ## Deploys
 
@@ -139,6 +141,68 @@ deploy:
 - `ace deploys <environment>` then runs the `status` script from the checkout as it is now, for at
   most 60 seconds; plain `ace deploys` never does. A failure is a warning on stderr and exit `0`.
   `--json` has `status: { exitCode }`, or null when none is declared.
+
+## Ops tasks
+
+`ace ops` runs a project's own script for a job on a deploy environment, such as a backup. Ace gives
+the verb, the listing, the plan and the help; the script owns how it reaches the server. Ace connects
+to nothing itself and keeps no record that a task ran: no file, no tag, no push.
+
+```yaml
+deploy:
+  homelab:
+    script: scripts/deploy-homelab.sh
+    environmentFiles: [.env.deploy]
+    ops:
+      backup: # script or argv, exactly one
+        script: scripts/ops/backup.sh
+        timeoutSeconds: 3600 # default 600, at most 86400
+      logs:
+        script: scripts/ops/logs.sh
+        readOnly: true # never asks; default false
+      disk:
+        argv: [ssh, server, df, -h]
+        summary: Show the disk use of the server. # argv only
+        readOnly: true
+```
+
+- Before running one, read `ace ops <environment>`, `ace help ops <environment> <task>` and
+  `ace plan ops <environment> <task> [-- args]`. None of them runs anything, and the plan reports
+  every refusal at once. Listings and help need no Docker, no network and no environment files.
+- A task that is not `readOnly` asks `Run backup on homelab? [y/N]` on a terminal, and anything but
+  `y` or `yes` is `ops_declined`. An agent has no terminal: without `--yes` it gets
+  `ops_confirmation_required`. Pass `--yes` only when the user asked for that task to run.
+- It runs from the primary checkout as it is now, also from a named workspace, and from the
+  `repository` of the environment when it has one. There is no clean-tree check, ref, worktree or
+  fetch. It takes no `-w`.
+- It gets the host environment, the environment's `environmentFiles`, `ACE_DEPLOY_ENV`, `ACE_OPS_TASK`
+  and `ACE_PROJECT_ROOT`. Values from the files stay out of Ace's own output. stdin is the terminal;
+  output passes through, on stderr with `--json`.
+- Refusals, in order, before the question: `ops_environment_unknown`, `ops_task_unknown`,
+  `ops_script_missing`, `ops_script_not_executable`, `ops_environment_file_missing`,
+  `ops_environment_file_unreadable`, `ops_environment_file_malformed`, `ops_environment_refused`,
+  `ops_environment_value_refused`, then `ops_confirmation_required`.
+- Exit `5` with `ops_failed` is a failed script; `124` a timeout; `130` Ctrl-C. Each ends the script
+  and what it left running in its process group. A script that succeeds may leave a process running.
+- On a terminal the script is the foreground job, so `read` and programs prompting on `/dev/tty`
+  (`ssh`, `sudo`) work. Without a terminal, which is an agent's case, `/dev/tty` cannot be opened: use
+  an SSH agent or keys.
+
+A script's help is the first comment block after the shebang:
+
+```sh
+#!/usr/bin/env bash
+# ace: Back up the database and settings to the server.
+#
+# Usage: ace ops homelab backup -- [--full]
+# Needs DEPLOY_HOST in .env.deploy.
+```
+
+The `# ace: <summary>` line comes right after the shebang, or on line one with no shebang. The block
+ends at the first line that is not a `#` comment, so any language with `#` comments works; without
+that first line a script has no help. `ace help deploy <environment>` prints the deploy script's
+header and its status script's. `ace doctor` warns, and does not fail, about a deploy, status or ops
+script with no header or that cannot be read, and an `argv` task with no `summary:`.
 
 ## Named workspaces
 
