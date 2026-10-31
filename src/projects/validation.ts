@@ -50,7 +50,7 @@ function validateDeployReferences(manifest: Manifest, errors: string[]): void {
       errors.push('deploy_command_invalid');
     }
 
-    if (deploy.status !== undefined && !relativeScript(deploy.status)) {
+    if (deploy.status !== undefined && (!deploy.status || !relativeScript(deploy.status))) {
       errors.push('deploy_status_invalid');
     }
 

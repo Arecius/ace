@@ -1,3 +1,4 @@
+import { outputTo } from '@/cli/output.ts';
 import { runCli } from '@/cli/run.ts';
 import { colorWanted } from '@/cli/style.ts';
 
@@ -28,12 +29,8 @@ if (import.meta.main) {
         stdout: colorWanted(Deno.stdout.isTerminal(), (key) => Deno.env.get(key)),
         stderr: colorWanted(Deno.stderr.isTerminal(), (key) => Deno.env.get(key)),
       },
-      stdout: (output) => {
-        Deno.stdout.writeSync(new TextEncoder().encode(output));
-      },
-      stderr: (output) => {
-        Deno.stderr.writeSync(new TextEncoder().encode(output));
-      },
+      stdout: outputTo(Deno.stdout),
+      stderr: outputTo(Deno.stderr),
     });
 
     Deno.exitCode = code;

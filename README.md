@@ -560,12 +560,17 @@ that one push. `ace plan deploy` shows the prefix and pushes nothing.
 - The push has its own 30 second deadline and never prompts. It still runs after Ctrl-C and after a
   timeout; a second Ctrl-C abandons it.
 - If the push fails, the deploy has still happened. Alone that is `deploy_tag_push_failed`, exit `7`,
-  with the exact command to push the tag by hand. After a failed, cancelled or timed-out script, the
-  script's identifier and exit code stay, and `deploy_tag_push_failed` is added.
+  with the exact command to push the tag by hand, and it says when the push was abandoned or hit its
+  deadline. After a failed, cancelled or timed-out script, the script's identifier and exit code
+  stay, and `deploy_tag_push_failed` is added.
 - Two deploys of one environment that start in the same second and end with the same result want the
   same tag. The second is `deploy_tag_push_failed`, of the same commit or another: Ace adds no suffix
   and forces nothing, so `origin` shows one deploy. The message says when the tag was already there.
 - A `pre-push` hook of the repository runs on this push too, within the 30 seconds.
+- If Ace's own output goes away, as in `ace deploy homelab main | head -1`, the rest of the output is
+  dropped and the deploy carries on: the script runs to its end, the tag is pushed, the worktree is
+  removed and the exit code is the usual one for the result. A closed terminal that sends Ace
+  `SIGHUP` is a cancel.
 - A crash pushes no tag: after a `kill -9` of Ace or a power loss, `ace deploys` does not show that
   deploy. Nothing else remembers it.
 
@@ -574,9 +579,11 @@ that one push. `ace plan deploy` shows the prefix and pushes nothing.
 `ace deploys [environment]` reads `git ls-remote --tags origin 'refs/tags/deploy/*'` and nothing else,
 so every machine sees the same history and a local tag never counts. It lists the time, environment,
 result, short commit and, when the commit is in your checkout, its `git describe` version, newest
-first. Without an environment it reads every repository a deploy environment uses and merges them.
+first. Without an environment it reads every repository a deploy environment uses and merges them,
+and checkouts with the same `origin` URL count once.
 Tag names Ace cannot read are skipped and counted. If `origin` cannot be reached within 30 seconds the
-command stops with `deploy_history_unreachable` (exit `3`): there is no local copy to fall back to.
+command stops with `deploy_history_unreachable` (exit `3`) and says which it was, Git's refusal or the
+deadline: there is no local copy to fall back to.
 The history has no typed ref and no exit code: only the tag's name and commit.
 
 `ace deploys <environment>` then runs that environment's `status` script, if it declares one, to show

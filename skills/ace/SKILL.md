@@ -131,7 +131,8 @@ deploy:
   No local tag is made, but `git fetch` brings these tags into `git tag` lists. The push still runs
   after Ctrl-C or a timeout, for 30 seconds; a second Ctrl-C abandons it. A failed push is
   `deploy_tag_push_failed`, exit `7`, with the command to run by hand; a script's own failure keeps
-  its exit code, with this added. A crash pushes no tag.
+  its exit code, with this added. A crash pushes no tag. If Ace's own output goes away (a closed
+  pipe), the rest of it is dropped and the deploy still runs to its tag and cleanup.
 - `ace deploys [environment]` reads `git ls-remote --tags origin 'refs/tags/deploy/*'`, never local
   tags, so every machine sees the same history; `deploy_history_unreachable` means origin could not
   be read, with no fallback. Unreadable tag names are skipped and counted.

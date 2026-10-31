@@ -15,7 +15,7 @@ import {
   shellStart,
 } from '@/deploys/checks.ts';
 import { type DeployResult, deployTagName } from '@/deploys/tags.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import { type Git, tagTimeoutMs } from '@/infrastructure/git.ts';
 import {
   type ProcessOutcome,
   type ProcessRunner,
@@ -37,6 +37,12 @@ type DeployOutput = {
 type Prepared = Inspection & { commit: string; version: string; command: string[] };
 
 const interruptions = { cancelled: 'operation_cancelled', timed_out: 'operation_timeout' };
+
+// What stopped a push Git never finished, so it left no words of its own.
+const pushStops: Record<string, string> = {
+  operation_cancelled: 'The push was abandoned at the second cancel.',
+  operation_timeout: `The push hit its deadline of ${tagTimeoutMs / 1000} seconds.`,
+};
 
 function resultOf(outcome: ProcessOutcome): DeployResult {
   if (outcome.cancelled) {
@@ -209,10 +215,13 @@ export function createDeploy({
       return true;
     }
 
+    const reason = pushStops[pushed.errors[0]];
+
     report.tagPush = {
       tag,
       command: `git -C ${shellQuote(repository)} push origin ${commit}:refs/tags/${tag}`,
       stderr: pushed.details?.stderr ?? '',
+      ...(reason ? { reason } : {}),
     };
 
     return false;

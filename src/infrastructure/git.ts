@@ -31,7 +31,7 @@ type GitDependencies = {
 const slowGitTimeoutMs = 600000;
 
 // A push of a deploy tag or a read of them must not hold the command up for long.
-const tagTimeoutMs = 30000;
+export const tagTimeoutMs = 30000;
 
 // A refusal by git itself takes the caller's identifier and keeps git's own message; anything else
 // (a permission refusal, a spawn failure) keeps its own identifier.
@@ -457,6 +457,11 @@ export function createGit({ runner, signal }: GitDependencies) {
     return execute(path, ['-C', path, 'fetch', '--prune', 'origin'], slowGitTimeoutMs);
   }
 
+  // Where `origin` points, as the checkout has it.
+  function originUrl(path: string): Promise<OperationResult<string>> {
+    return execute(path, ['-C', path, 'remote', 'get-url', 'origin']);
+  }
+
   // Each tag of `origin` with the commit it holds.
   async function originTags(path: string): Promise<OperationResult<Map<string, string>>> {
     const listed = await execute(
@@ -739,6 +744,7 @@ export function createGit({ runner, signal }: GitDependencies) {
     checkoutTop,
     fetchOrigin,
     originTags,
+    originUrl,
     deployTags,
     pushTag,
     refFormatValid,

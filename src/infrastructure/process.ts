@@ -136,13 +136,22 @@ export function createProcessRunner({
         ): Promise<string> => {
           const reader = readable.getReader();
           let tail = new Uint8Array();
+          let delivering = output === 'stream';
+
+          // Output that cannot be delivered is dropped. The pipe is still read to its end, so the
+          // child never blocks on it and the result is the child's own.
+          const deliver = async (send: () => Promise<unknown> | undefined) => {
+            try {
+              await (delivering ? send() : undefined);
+            } catch {
+              delivering = false;
+            }
+          };
 
           readers.push(reader);
 
           for await (const chunk of chunks(reader)) {
-            if (output === 'stream') {
-              await sink.write(chunk, source);
-            }
+            await deliver(() => sink.write(chunk, source));
 
             const combined = new Uint8Array(tail.length + chunk.length);
             combined.set(tail);
@@ -151,9 +160,7 @@ export function createProcessRunner({
             tail = combined.slice(-65536);
           }
 
-          if (output === 'stream') {
-            await sink.close?.(source);
-          }
+          await deliver(() => sink.close?.(source));
 
           return new TextDecoder().decode(tail);
         };

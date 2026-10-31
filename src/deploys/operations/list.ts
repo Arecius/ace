@@ -1,5 +1,6 @@
-import { fail, type OperationResult, renameFailure, succeed } from '@/core/operation.ts';
-import { checkoutOf, sourceFolder } from '@/deploys/checks.ts';
+import { resolve } from '@std/path';
+import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { checkoutOf, originFailure, sourceFolder } from '@/deploys/checks.ts';
 import { type DeployResult, parseDeployTag } from '@/deploys/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
@@ -23,13 +24,25 @@ export type DeployHistory = {
   skipped: number;
 };
 
-// The checkouts behind these environments, each once.
+// What tells two origins apart. A relative URL means another place from each checkout, and a
+// checkout whose URL cannot be read stands for itself, so that reading its tags reports why.
+async function originOf(git: Git, checkout: string): Promise<string> {
+  const url = await git.originUrl(checkout);
+
+  if (!url.success) {
+    return checkout;
+  }
+
+  return url.data.startsWith('.') ? resolve(checkout, url.data) : url.data;
+}
+
+// One checkout for each origin behind these environments: two of one origin read the same tags.
 async function repositoriesOf(
   git: Git,
   context: ResolveOutput,
   environments: string[],
 ): Promise<OperationResult<string[]>> {
-  const repositories = new Set<string>();
+  const repositories = new Map<string, string>();
 
   for (const environment of environments) {
     const definition = context.manifest.deploy[environment];
@@ -48,10 +61,14 @@ async function repositoriesOf(
       return fail('deploy_repository_missing');
     }
 
-    repositories.add(root.data);
+    const origin = await originOf(git, root.data);
+
+    if (!repositories.has(origin)) {
+      repositories.set(origin, root.data);
+    }
   }
 
-  return succeed([...repositories]);
+  return succeed([...repositories.values()]);
 }
 
 async function readRepository(
@@ -63,7 +80,7 @@ async function readRepository(
   if (!tags.success) {
     return tags.errors[0] === 'operation_cancelled'
       ? tags
-      : renameFailure(tags, 'deploy_history_unreachable');
+      : originFailure(tags, 'deploy_history_unreachable');
   }
 
   const history: DeployHistory = { deploys: [], skipped: 0 };

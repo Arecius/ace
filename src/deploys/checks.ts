@@ -325,6 +325,17 @@ async function checkContents({
   return succeed(undefined);
 }
 
+// A failure to read origin under the caller's identifier. Git says nothing at a deadline, so the
+// failure says what happened in its place.
+export function originFailure(failure: Failure, error: string): Failure {
+  return failure.errors[0] === 'operation_timeout'
+    ? failWithDetails(error, {
+        stderr: 'Origin did not answer within the deadline.',
+        exitCode: null,
+      })
+    : renameFailure(failure, error);
+}
+
 // The fetch and origin's tags, read once. Either failing is the same refusal: what is published
 // cannot be told. Null when it failed.
 async function readOrigin(
@@ -345,7 +356,7 @@ async function readOrigin(
     return tags;
   }
 
-  record('origin was fetched', 'deploy_fetch_failed', renameFailure(tags, 'deploy_fetch_failed'));
+  record('origin was fetched', 'deploy_fetch_failed', originFailure(tags, 'deploy_fetch_failed'));
 
   return succeed(null);
 }

@@ -66,7 +66,7 @@ const messages: Record<string, string> = {
   deploy_tree_dirty:
     'The working tree has changes. Commit, stash or ignore them, then deploy again.',
   deploy_fetch_failed:
-    "Ace could not fetch origin or read its tags, so it cannot tell what is published. Fix the remote and deploy again; Git's own message is below.",
+    'Ace could not fetch origin or read its tags, so it cannot tell what is published. Fix the remote and deploy again.',
   deploy_ref_invalid: 'That is not a tag, a branch or a commit, and Ace will not pass it to Git.',
   deploy_ref_ambiguous:
     'That name is both a tag and a branch. Say which one: refs/tags/<name> or origin/<name>.',
@@ -102,7 +102,7 @@ const messages: Record<string, string> = {
   deploy_tag_push_failed:
     'The deploy ran, but Ace could not push its tag to origin, so ace deploys may not show it. To push it by hand:',
   deploy_history_unreachable:
-    "Ace could not read the deploy tags from origin, and it keeps no other copy. Fix the remote and try again; Git's own message is below.",
+    'Ace could not read the deploy tags from origin, and it keeps no other copy. Fix the remote and try again.',
   deploy_status_invalid: 'A deploy status script is a relative path without ..',
   dotenv_malformed: 'A task environment file has a malformed assignment.',
   data_deletion_not_authorized:
@@ -175,6 +175,22 @@ const messages: Record<string, string> = {
   docker_remove_failed:
     'Docker could not remove an object of the workspace. Its own message is below.',
 };
+
+// Writes Ace's output to a standard stream. A reader can go away at any moment, as a closed pipe or
+// a closed terminal: what is lost then is the rest of the output, never the work still to finish.
+export function outputTo(stream: { writeSync(bytes: Uint8Array): number }) {
+  let open = true;
+
+  return (output: string) => {
+    try {
+      if (open) {
+        stream.writeSync(new TextEncoder().encode(output));
+      }
+    } catch {
+      open = false;
+    }
+  };
+}
 
 export function exitCode(result: OperationResult<unknown>): number {
   if (result.success) {
@@ -263,9 +279,13 @@ export function renderEnvelope(
 
     // The details of a failure are the script's: this error has Git's, and the way to finish it.
     if (id === 'deploy_tag_push_failed' && envelope.report.tagPush) {
-      const { command, stderr } = envelope.report.tagPush as { command: string; stderr: string };
+      const { command, stderr, reason } = envelope.report.tagPush as {
+        command: string;
+        stderr: string;
+        reason?: string;
+      };
 
-      return `${heading}\n  ${style.action(command)}${toolWords(stderr)}`;
+      return `${heading}\n  ${style.action(command)}${toolWords(reason ?? stderr)}`;
     }
 
     if (

@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { type Envelope, exitCode, renderEnvelope } from '@/cli/output.ts';
+import { succeed } from '@/core/operation.ts';
 import { resolveRef } from '@/deploys/checks.ts';
 import { loadEnvironmentFiles } from '@/environment/precedence.ts';
 import { createGit } from '@/infrastructure/git.ts';
@@ -12,6 +13,7 @@ import {
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
 import { createProject, envelope, git, runAce, testRoot } from './helpers/derived-project.ts';
+import { outcome } from './helpers/fake-docker.ts';
 
 const sentinel = 'sentinel-value-must-stay-hidden';
 const { signal } = new AbortController();
@@ -2101,9 +2103,123 @@ Deno.test('a second Ctrl-C abandons the push and says how to finish it', async (
   assert(Date.now() - started < 15000, 'the push must stop at the second signal');
   assertStringIncludes(printed, 'deploy_tag_push_failed');
   assertStringIncludes(printed, ':refs/tags/deploy/fails/');
+  assertStringIncludes(printed, 'The push was abandoned at the second cancel.');
   assertEquals(await deployTags(state), []);
   assertEquals(await worktreesLeft(state), []);
 });
+
+// Git that never answers, as the deadline leaves it: nothing on stderr and no exit code.
+const hungOn = (command: string): ProcessRunner => ({
+  run: (request) =>
+    request.argv.includes(command)
+      ? Promise.resolve(succeed(outcome({ exitCode: null, timedOut: true })))
+      : runner.run(request),
+});
+
+Deno.test('a push that hits its deadline says so and keeps the command', async () => {
+  const { project, state } = await deployProject('deploy-push-deadline');
+
+  const human = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main'], cwd: project, runner: hungOn('push') }),
+  );
+
+  assertEquals(human.code, 7);
+  assertStringIncludes(human.stdout, 'deploy_tag_push_failed');
+  assertStringIncludes(human.stdout, ':refs/tags/deploy/homelab/');
+  assertStringIncludes(human.stdout, 'The push hit its deadline of 30 seconds.');
+
+  const parsed = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner: hungOn('push') }),
+  );
+
+  const { report } = envelope(parsed.stdout) as unknown as {
+    report: { tagPush: { reason: string; stderr: string } };
+  };
+
+  assertEquals(report.tagPush.reason, 'The push hit its deadline of 30 seconds.');
+  assertEquals(report.tagPush.stderr, '');
+});
+
+Deno.test('a Git refusal of the push gives no reason of its own', async () => {
+  const { project, origin, state } = await deployProject('deploy-push-no-reason');
+
+  await refusePushes(origin);
+
+  const parsed = await withState(state, () => deploy(project, 'homelab', 'main'));
+
+  const { report } = envelope(parsed.stdout) as unknown as {
+    report: { tagPush: Record<string, unknown> };
+  };
+
+  assertEquals('reason' in report.tagPush, false);
+});
+
+// ── Ace's own output goes away ────────────────────────────────────────────
+
+// Prints a line so the test can close the output, waits for that, prints plenty more on both
+// streams, which only a drained pipe lets through, and leaves a mark that it reached its end.
+function chattyScript(released: string, finished: string, end: number): string {
+  return [
+    '#!/bin/sh',
+    'echo one',
+    'echo one >&2',
+    `while [ ! -e ${released} ]; do sleep 0.02; done`,
+    'i=0',
+    'while [ "$i" -lt 2000 ]; do',
+    '  echo "line $i of a script that goes on printing for a good while yet"',
+    '  echo "line $i of a script that goes on printing for a good while yet" >&2',
+    '  i=$((i + 1))',
+    'done',
+    `echo end > ${finished}`,
+    `exit ${end}`,
+  ].join('\n');
+}
+
+// Waits for the first bytes of the stream that goes away, closes it and hands back the other.
+async function closeOne(child: Deno.ChildProcess, closed: 'stdout' | 'stderr') {
+  const reader = child[closed].getReader();
+
+  await reader.read();
+  await reader.cancel();
+
+  return closed === 'stdout' ? child.stderr : child.stdout;
+}
+
+for (const [closed, end, code, result] of [
+  ['stdout', 0, 0, 'succeeded'],
+  ['stderr', 0, 0, 'succeeded'],
+  ['stdout', 7, 5, 'failed'],
+] as const) {
+  Deno.test(`a closed ${closed} leaves a ${result} deploy to its tag and cleanup`, async () => {
+    const { base, project, state } = await deployProject(`deploy-closed-${closed}-${end}`);
+    const released = join(base, 'released');
+    const finished = join(base, 'finished');
+
+    await replaceScript(project, chattyScript(released, finished, end));
+
+    const child = spawnAce(project, ['deploy', 'fails', 'main'], {
+      XDG_STATE_HOME: state,
+      TMPDIR: temporaryFolder(state),
+    });
+
+    const other = new Response(await closeOne(child, closed)).text();
+
+    await Deno.writeTextFile(released, 'go');
+
+    const status = await child.status;
+    const printed = await other;
+
+    assertEquals(status.code, code, printed);
+    assertEquals(printed.includes('Uncaught'), false, printed);
+    assertEquals(await waitForText(finished), 'end');
+    assertEquals(
+      (await deployTags(state)).map((tag) => tag.result),
+      [result],
+    );
+    assertEquals(await worktreesLeft(state), []);
+    assertEquals(await worktreeCount(project), 1);
+  });
+}
 
 // ── the version and the published check ───────────────────────────────────
 
@@ -2510,6 +2626,107 @@ Deno.test('an origin that cannot be reached has its own identifier and no fallba
   assertEquals(await Deno.stat(ran).catch(() => null), null);
 });
 
+Deno.test('a history read at its deadline says origin did not answer', async () => {
+  const { project, state } = await deployProject('deploy-history-deadline');
+  const runs = { cwd: project, runner: hungOn('ls-remote') };
+
+  const human = await withState(state, () => ace({ args: ['deploys'], ...runs }));
+
+  assertEquals(human.code, 3);
+  assertStringIncludes(human.stdout, 'deploy_history_unreachable');
+  assertStringIncludes(human.stdout, 'Origin did not answer within the deadline.');
+  assertEquals(human.stdout.includes('message is below'), false);
+
+  const parsed = await withState(state, () => ace({ args: ['deploys', '--json'], ...runs }));
+
+  assertEquals(errorsOf(parsed.stdout), ['deploy_history_unreachable']);
+});
+
+for (const command of ['fetch', 'ls-remote']) {
+  Deno.test(
+    `a deploy whose ${command} reaches its deadline says origin did not answer`,
+    async () => {
+      const { project, state } = await deployProject(`deploy-origin-deadline-${command}`);
+
+      const human = await withState(state, () =>
+        ace({ args: ['deploy', 'homelab', 'main'], cwd: project, runner: hungOn(command) }),
+      );
+
+      assertEquals(human.code, 3);
+      assertStringIncludes(human.stdout, 'deploy_fetch_failed');
+      assertStringIncludes(human.stdout, 'Origin did not answer within the deadline.');
+      assertEquals(human.stdout.includes('message is below'), false);
+    },
+  );
+}
+
+Deno.test('a refused origin still shows the words of Git', async () => {
+  const { base, project, state } = await deployProject('deploy-origin-words');
+
+  await git(project, 'remote', 'set-url', 'origin', join(base, 'gone.git'));
+
+  const listed = await withState(state, () => deploys(project));
+  const refused = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main'], cwd: project, runner }),
+  );
+
+  assertStringIncludes(listed.stdout, 'does not appear to be a git repository');
+  assertStringIncludes(refused.stdout, 'does not appear to be a git repository');
+});
+
+// A second environment on a checkout of its own, at services/api, with `url` as its origin.
+async function addCheckout(root: string, url: string): Promise<string> {
+  const inner = join(root, 'services', 'api');
+
+  await Deno.mkdir(inner, { recursive: true });
+  await git(inner, 'init', '-q', '-b', 'main');
+  await git(inner, 'remote', 'add', 'origin', url);
+
+  await Deno.writeTextFile(
+    join(root, 'ace.yaml'),
+    `${await Deno.readTextFile(join(root, 'ace.yaml'))}
+repositories: { api: { path: services/api } }
+`.replace('  fails: {', '  api: { argv: [pwd], repository: api }\n  fails: {'),
+  );
+
+  return inner;
+}
+
+Deno.test('two checkouts of one origin list each deploy once', async () => {
+  const { project, origin, state } = await deployProject('deploy-history-same-origin');
+
+  await addCheckout(project, origin);
+  await pushTags(origin, 'deploy/homelab/20261031T050817Z-failed', 'deploy/not-a-deploy');
+
+  const listed = await withState(state, () => deploys(project, '--json'));
+
+  assertEquals(listed.code, 0, listed.stdout);
+  assertEquals(listing(listed.stdout).deploys.length, 1);
+  assertEquals(listing(listed.stdout).skipped, 1);
+});
+
+Deno.test('one relative origin in two places is two origins', async () => {
+  const { base, project, origin, state } = await deployProject('deploy-history-relative-origin');
+  const other = join(project, 'services', 'origin.git');
+
+  await Deno.mkdir(other, { recursive: true });
+  await git(base, 'init', '-q', '--bare', '-b', 'main', other);
+  await git(project, 'push', '-q', other, 'main');
+  await git(project, 'remote', 'set-url', 'origin', '../origin.git');
+  await addCheckout(project, '../origin.git');
+  await pushTags(origin, 'deploy/homelab/20261031T050817Z-failed');
+  await pushTags(other, 'deploy/api/20261031T050819Z-succeeded');
+
+  const listed = await withState(state, () => deploys(project, '--json'));
+
+  assertEquals(listed.code, 0, listed.stdout);
+
+  assertEquals(
+    listing(listed.stdout).deploys.map(({ environment }) => environment),
+    ['api', 'homelab'],
+  );
+});
+
 Deno.test('plain deploys merges the repositories of the declared environments', async () => {
   const { base, project: root, origin, state } = await deployProject('deploy-history-merged');
   const inner = join(root, 'services', 'api');
@@ -2595,6 +2812,33 @@ Deno.test('deploys <env> prints the history, then runs the status script', async
   assert(printed.indexOf('succeeded') < printed.indexOf('status env=homelab'), printed);
   assertStringIncludes(printed, `root=${project} cwd=${project} value=${sentinel}\n`);
 });
+
+for (const closed of ['stdout', 'stderr'] as const) {
+  Deno.test(`a closed ${closed} leaves the status script to run to its end`, async () => {
+    const { base, project, origin, state } = await statusProject(`deploy-status-closed-${closed}`);
+    const released = join(base, 'released');
+    const finished = join(base, 'finished');
+
+    await pushTags(origin, 'deploy/homelab/20261031T050817Z-succeeded');
+    await executable(join(project, 'scripts', 'status.sh'), chattyScript(released, finished, 3));
+
+    const child = spawnAce(project, ['deploys', 'homelab'], {
+      XDG_STATE_HOME: state,
+      TMPDIR: temporaryFolder(state),
+    });
+
+    const other = new Response(await closeOne(child, closed)).text();
+
+    await Deno.writeTextFile(released, 'go');
+
+    const status = await child.status;
+    const printed = await other;
+
+    assertEquals(status.code, 0, printed);
+    assertEquals(printed.includes('Uncaught'), false, printed);
+    assertEquals(await waitForText(finished), 'end');
+  });
+}
 
 Deno.test('the status script gets the host environment', async () => {
   const { project, state } = await statusProject(
@@ -2796,7 +3040,7 @@ Deno.test('a status path follows the rules of a script path', () => {
   assertEquals(referenceErrors({ script: 'a.sh', status: 's.sh' }), []);
   assertEquals(referenceErrors({ script: 'a.sh', status: 'bin/s.sh' }), []);
 
-  for (const status of ['/abs/s.sh', 'bin/../s.sh', '../s.sh']) {
+  for (const status of ['', '/abs/s.sh', 'bin/../s.sh', '../s.sh']) {
     assertEquals(referenceErrors({ script: 'a.sh', status }), ['deploy_status_invalid'], status);
   }
 });

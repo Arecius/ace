@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { fail, failWithDetails, succeed } from '@/core/operation.ts';
-import { exitCode, renderEnvelope } from '@/cli/output.ts';
+import { exitCode, outputTo, renderEnvelope } from '@/cli/output.ts';
 
 Deno.test('renderEnvelope plain-text includes failure details (stderr and exitCode)', () => {
   const result = failWithDetails('docker_context_invalid', {
@@ -286,3 +286,39 @@ Deno.test('plain-text output of an operation without a view is key: value lines,
     'name: x\nitems:\n  - id: 1\n  - two\n',
   );
 });
+
+Deno.test('outputTo writes the text as it is', () => {
+  const written: string[] = [];
+
+  const write = outputTo({
+    writeSync: (bytes: Uint8Array) => {
+      written.push(new TextDecoder().decode(bytes));
+
+      return bytes.length;
+    },
+  });
+
+  write('one\n');
+  write('two\n');
+
+  assertEquals(written, ['one\n', 'two\n']);
+});
+
+for (const failure of [new Deno.errors.BrokenPipe('gone'), new Error('Input/output error')]) {
+  Deno.test(`outputTo discards all output after a ${failure.name}`, () => {
+    let attempts = 0;
+
+    const write = outputTo({
+      writeSync: () => {
+        attempts += 1;
+
+        throw failure;
+      },
+    });
+
+    write('one\n');
+    write('two\n');
+
+    assertEquals(attempts, 1);
+  });
+}
