@@ -112,10 +112,12 @@ export const terminalGroups = [
 //   of SIGINT makes bash abandon the rest of a `-c` script, trap or no trap. It also knows Ctrl-C
 //   was pressed, whatever the program does about it, and says so with 130.
 // - The shell records the job's group in the file named by ACE_JOB_RECORD before the job can start,
-//   because nothing else knows it for sure once the leader is gone. Ace removes the file once it has
-//   the group. The leader then writes `finished` there when the program ended by itself, so a
-//   program's own 130 is told from a cancelled one. A program can forge that word, or remove it,
-//   and that changes only how its own end is reported: the file names no group any more.
+//   because nothing else knows it for sure once the leader is gone. Ace holds the file open, and
+//   removes it once it has the group. The leader then writes `finished` there when the program ended
+//   by itself, so a program's own 130 is told from a cancelled one. Both write through a descriptor
+//   opened before the job started, and Ace reads through its own, so nothing a task puts at the path
+//   later is written or read. A program can still forge that word through the leader's descriptor
+//   in /proc, and that changes only how its own end is reported: the file names no group any more.
 // - Their variables are `ace_` ones, unset first: a project's own variable of any other name reaches
 //   the program as it was, and none steers these shells. What bash takes for its own at start is
 //   kept from them, see `jobEnvironment`, and put back here, last, with `env`: bash could not export
@@ -148,23 +150,25 @@ export function foregroundStart(command: string[]): string[] {
     '    ace_kept=$((ace_kept - 1))',
     '  done',
     '  exec /usr/bin/env "$@"',
-    ')',
+    ') 4>&-',
     'ace_status=$?',
     '[ -z "$ace_cut" ] || exit 130',
-    'echo finished 2>/dev/null >> "$0"',
+    'echo finished 2>/dev/null >&4',
     'exit "$ace_status"',
   ].join('\n');
 
   const shell = [
-    'unset ace_cut ace_tries ace_status ace_stopped ace_job ace_kept',
+    'unset ace_cut ace_tries ace_status ace_stopped ace_job ace_kept ace_record',
     'ace_record=$ACE_JOB_RECORD',
     'unset ACE_JOB_RECORD',
+    'if [ -n "$ace_record" ]; then exec 4>>"$ace_record"; else exec 4>/dev/null; fi',
     'exec 3>&2 2>/dev/tty',
     "trap 'ace_stopped=1' TERM",
     'set -m',
     `/bin/sh -c '${job}' "$ace_record" "$@" 2>&3 3>&- &`,
     'ace_job=$!',
-    'echo "$ace_job" 2>/dev/null >> "$ace_record"',
+    'echo "$ace_job" 2>/dev/null >&4',
+    'exec 4>&-',
     'ace_status=125',
     'if [ -z "$ace_stopped" ]; then',
     '  fg >/dev/null',
@@ -201,9 +205,11 @@ function jobEnvironment(env: Record<string, string>, record: string): Record<str
   };
 }
 
-// Signals the group given in $2 and tells the shell in $0, so that it ends the rest of the group
-// whatever the job's own exit says. Only a real group is signalled: `kill -1` is every process, and
-// this script's group is Ace's, which is also the shell's but for the time it leads one under `set -m`.
+// Signals the group given in $2 and the shell in $0, so that it ends the rest of the group whatever
+// the job's own exit says. The shell gets CONT too, since a task can stop it, and KILL on the last
+// round. Only a real group is signalled: `kill -1` is every process, and this script's group is
+// Ace's, which is also the shell's but for the time it leads one under `set -m`. An empty $0 is a
+// shell already gone, whose pid may belong to another process by now.
 export const jobSignal = [
   'read -r own terminal <<END',
   `$(${terminalGroups})`,
@@ -217,10 +223,54 @@ export const jobSignal = [
   '    fi',
   '    ;;',
   'esac',
-  'kill -s TERM "$0" 2>/dev/null',
+  '[ -n "$0" ] || exit 0',
+  'kill -s "$1" "$0" 2>/dev/null',
+  'kill -s CONT "$0" 2>/dev/null',
 ].join('\n');
 
-const readRecord = (record: string) => Deno.readTextFile(record).catch(() => '');
+// The job's group, ended the way the shell would have: for a shell that died of a signal before it
+// could. The same groups as in `jobSignal` are never signalled.
+const endingJob = [
+  'read -r own terminal <<END',
+  `$(${terminalGroups})`,
+  'END',
+  'case "$0" in',
+  '  ""|0*|1|*[!0-9]*|"$own") exit 0 ;;',
+  'esac',
+  endingGroup('$0'),
+].join('\n');
+
+async function endJob(job: string): Promise<void> {
+  await new Deno.Command('/bin/sh', {
+    args: ['-c', endingJob, job],
+    clearEnv: true,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'null',
+    stdout: 'null',
+    stderr: 'null',
+  }).output();
+}
+
+// What the shells wrote to the record, read through Ace's own descriptor and never through the
+// path, which a task can replace with a FIFO that would wait for a writer.
+async function readRecord(held: Deno.FsFile): Promise<string> {
+  const buffer = new Uint8Array(4096);
+  let length = 0;
+
+  await held.seek(0, Deno.SeekMode.Start);
+
+  while (length < buffer.length) {
+    const count = await held.read(buffer.subarray(length));
+
+    if (count === null) {
+      break;
+    }
+
+    length += count;
+  }
+
+  return new TextDecoder().decode(buffer.subarray(0, length));
+}
 
 // The record of a job goes here. Named by Ace rather than left to Deno, so a refusal names the
 // folder that was used and an empty TMPDIR means what it does everywhere else.
@@ -242,9 +292,16 @@ export async function unusableRecordFolder(): Promise<string | null> {
 // Reads the job's group, once, while the job holds: its program has not started, so nothing of the
 // task has run yet, and whatever a task does to the path later is not read as a group. Removing the
 // file is what lets the job go on. A shell gone before it wrote the group leaves none.
-async function takeGroup(record: string, shellGone: () => boolean): Promise<string> {
-  while (!shellGone()) {
-    const text = await readRecord(record);
+async function takeGroup(
+  record: string,
+  held: Deno.FsFile,
+  shellGone: () => boolean,
+): Promise<string> {
+  // One last read once the shell is gone: it may have written the group just before it went.
+  for (let last = false; !last; ) {
+    last = shellGone();
+
+    const text = await readRecord(held);
 
     if (text.endsWith('\n')) {
       await Deno.remove(record).catch(() => undefined);
@@ -252,25 +309,19 @@ async function takeGroup(record: string, shellGone: () => boolean): Promise<stri
       return text.trim();
     }
 
-    await new Promise((done) => {
-      setTimeout(done, 5);
-    });
+    if (!last) {
+      await new Promise((done) => {
+        setTimeout(done, 5);
+      });
+    }
   }
 
   return '';
 }
 
-// Whether the leader left word that the program ended by itself. A task may have put anything at
-// that path, and reading a FIFO would wait for a writer.
-async function saysFinished(record: string): Promise<boolean> {
-  const found = await Deno.lstat(record).catch(() => null);
-
-  return found?.isFile === true && (await readRecord(record)).includes('finished');
-}
-
-async function signalJob(shell: number, job: string, name: 'TERM' | 'KILL'): Promise<void> {
+async function signalJob(shell: string, job: string, name: 'TERM' | 'KILL'): Promise<void> {
   await new Deno.Command('/bin/sh', {
-    args: ['-c', jobSignal, String(shell), name, job],
+    args: ['-c', jobSignal, shell, name, job],
     clearEnv: true,
     env: { PATH: '/usr/bin:/bin' },
     stdin: 'null',
@@ -312,9 +363,11 @@ export function createProcessRunner({
 
       // Lives as long as the shell: the group it holds is only of use to whoever started the job.
       let record = '';
+      let held: Deno.FsFile | undefined;
 
       try {
         record = foreground ? await makeRecord() : '';
+        held = foreground ? await Deno.open(record, { read: true }) : undefined;
 
         const child = new Deno.Command(executable, {
           args: argv,
@@ -335,15 +388,15 @@ export function createProcessRunner({
         let job = '';
 
         // Kept here, and the only group a foreground job's signals ever go to.
-        const taking = foreground
-          ? takeGroup(record, () => shellGone).then((taken) => {
+        const taking = held
+          ? takeGroup(record, held, () => shellGone).then((taken) => {
               job = taken;
             })
           : Promise.resolve();
 
         const send = async (name: 'TERM' | 'KILL') => {
           if (foreground) {
-            await signalJob(child.pid, job, name);
+            await signalJob(shellGone ? '' : String(child.pid), job, name);
 
             return;
           }
@@ -442,9 +495,13 @@ export function createProcessRunner({
 
             const interrupted = timedOut || cancelled;
 
-            // A foreground shell has done this itself.
+            // A foreground shell has done this itself, unless a signal ended it first.
             if (group && endGroup && (interrupted || !status.success)) {
               await endGroupOf(child.pid);
+            }
+
+            if (foreground && status.signal) {
+              await endJob(job);
             }
 
             const expiry = setTimeout(
@@ -461,8 +518,8 @@ export function createProcessRunner({
 
           // On a terminal Ctrl-C and a closed terminal reach the job and not Ace: they end it with
           // one of these, and only a program that ended by itself leaves word that it did.
-          if (foreground && (status.code === 129 || status.code === 130)) {
-            cancelled ||= !(await saysFinished(record));
+          if (held && (status.code === 129 || status.code === 130)) {
+            cancelled ||= !(await readRecord(held)).includes('finished');
           }
 
           const [out, err] = await reading;
@@ -488,6 +545,8 @@ export function createProcessRunner({
             : 'process_unavailable',
         );
       } finally {
+        held?.close();
+
         if (record) {
           await Deno.remove(record).catch(() => undefined);
         }

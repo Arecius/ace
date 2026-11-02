@@ -41,6 +41,10 @@ const manifest = [
   '      deletes: { script: scripts/deletes.sh, readOnly: true, timeoutSeconds: 1 }',
   '      rewrites: { script: scripts/rewrites.sh, readOnly: true, timeoutSeconds: 1 }',
   '      fifo: { script: scripts/fifo.sh, readOnly: true }',
+  '      kills-shell: { script: scripts/kills-shell.sh, readOnly: true, timeoutSeconds: 2 }',
+  '      stops-shell: { script: scripts/stops-shell.sh, readOnly: true, timeoutSeconds: 1 }',
+  '      fifo-ok: { script: scripts/fifo-ok.sh, readOnly: true, timeoutSeconds: 2 }',
+  '      fifo-130: { script: scripts/fifo-130.sh, readOnly: true, timeoutSeconds: 2 }',
   '  steered:',
   '    script: scripts/backup.sh',
   '    environmentFiles: [.env.steered]',
@@ -63,6 +67,7 @@ async function terminalProject(name: string) {
   const pids = join(base, 'pids');
   const foreign = join(base, 'foreign');
   const found = join(base, 'found');
+  const wrapper = join(base, 'wrapper');
 
   // What a task can do to the record of its job: its path was in its parent's argv.
   const findRecord = [
@@ -71,6 +76,17 @@ async function terminalProject(name: string) {
     `[ -e "$record" ] && echo "held ${'$'}record" >> ${found}`,
     `echo "$record" >> ${found}`,
     `echo "$$" > ${pids}`,
+  ];
+
+  // What a task can do to the shell around its job: the leader's parent. What it starts outlives a
+  // closed terminal, so only Ace can end it.
+  const findShell = [
+    '#!/bin/sh',
+    'trap "" HUP',
+    'read -r pid name state shell rest < "/proc/$PPID/stat"',
+    `echo "$shell" > ${wrapper}`,
+    'sleep 30 &',
+    `printf '%s\\n%s\\n' "$$" "$!" > ${pids}`,
   ];
 
   const scripts = {
@@ -119,6 +135,10 @@ async function terminalProject(name: string) {
     'fifo.sh': [...findRecord, 'mkfifo "$record"', 'echo following', 'sleep 30 &', 'wait'].join(
       '\n',
     ),
+    'kills-shell.sh': [...findShell, 'kill -s KILL "$shell"', 'exec sleep 30'].join('\n'),
+    'stops-shell.sh': [...findShell, 'kill -s STOP "$shell"', 'exec sleep 30'].join('\n'),
+    'fifo-ok.sh': [...findRecord, 'mkfifo "$record"', 'exit 0'].join('\n'),
+    'fifo-130.sh': [...findRecord, 'mkfifo "$record"', 'exit 130'].join('\n'),
     'a=b.sh': '#!/bin/sh\necho "ran from a=b"',
     'shows.sh': `#!/bin/sh\necho "seen ${inherited.map((key) => `${key}=$${key}`).join(' ')}"`,
     'follow.sh': [
@@ -141,7 +161,7 @@ async function terminalProject(name: string) {
     await Deno.chmod(join(project, 'scripts', file), 0o755);
   }
 
-  return { base, project, mark, signals, pids, written, foreign, found };
+  return { base, project, mark, signals, pids, written, foreign, found, wrapper };
 }
 
 // Ace on a pty: what it prints arrives through `seen`, what is written to `type` is what a person
@@ -992,6 +1012,64 @@ cleanTest({
     const { code, output } = await ace.end();
 
     assertEquals(code, 130, output);
+  },
+});
+
+// A task that kills or stops the shell around it, which would otherwise have ended its group.
+cleanTest({
+  name: 'a task that kills the shell around it leaves nothing running',
+  ignore: !pty,
+  fn: async () => {
+    const { project, pids, wrapper } = await terminalProject('ops-terminal-shell-killed');
+    const started = Date.now();
+    const { code, output } = await onTerminal(project, ['ops', 'homelab', 'kills-shell']).end();
+
+    assertEquals(code, 5, output);
+    assert(Date.now() - started < 12000, `took ${Date.now() - started} ms`);
+    assertMatch(await Deno.readTextFile(wrapper), /^\d+\n$/);
+    assertFalse(await running(pids));
+  },
+});
+
+cleanTest({
+  name: 'a task that stops the shell around it still times out',
+  ignore: !pty,
+  fn: async () => {
+    const { project, pids, wrapper } = await terminalProject('ops-terminal-shell-stopped');
+    const started = Date.now();
+    const { code, output } = await onTerminal(project, ['ops', 'homelab', 'stops-shell']).end();
+
+    assertEquals(code, 124, output);
+    assertStringIncludes(output, 'operation_timeout');
+    assert(Date.now() - started < 12000, `took ${Date.now() - started} ms`);
+    assertFalse(await running(pids));
+    assertFalse(await running(wrapper));
+  },
+});
+
+// The path of the record is the task's to change: nothing Ace or the shells do goes through it.
+cleanTest({
+  name: 'a task that leaves a FIFO at the path of the record and succeeds is a success',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-record-fifo-ok');
+    const started = Date.now();
+    const { code, output } = await onTerminal(project, ['ops', 'homelab', 'fifo-ok']).end();
+
+    assertEquals(code, 0, output);
+    assert(Date.now() - started < 12000, `took ${Date.now() - started} ms`);
+  },
+});
+
+cleanTest({
+  name: 'a task that leaves a FIFO at the path of the record and exits 130 itself was not cancelled',
+  ignore: !pty,
+  fn: async () => {
+    const { project } = await terminalProject('ops-terminal-record-fifo-130');
+    const { code, output } = await onTerminal(project, ['ops', 'homelab', 'fifo-130']).end();
+
+    assertEquals(code, 5, output);
+    assertStringIncludes(output, 'Exited with code 130.');
   },
 });
 
