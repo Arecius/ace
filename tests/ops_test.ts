@@ -12,6 +12,7 @@ import {
   withRealGit,
 } from './helpers/derived-project.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
+import { cleanTest } from './helpers/fixture-processes.ts';
 
 const sentinel = 'sentinel-value-must-stay-hidden';
 
@@ -226,7 +227,7 @@ function parsedTask(task: unknown) {
   }).deploy.homelab.ops.task;
 }
 
-Deno.test('a task defaults to not read-only and 600 seconds', () => {
+cleanTest('a task defaults to not read-only and 600 seconds', () => {
   assertEquals(parsedTask({ script: 'a.sh' }), {
     script: 'a.sh',
     readOnly: false,
@@ -234,7 +235,7 @@ Deno.test('a task defaults to not read-only and 600 seconds', () => {
   });
 });
 
-Deno.test('an environment without ops has none', () => {
+cleanTest('an environment without ops has none', () => {
   const { deploy } = ManifestSchema.parse({
     schemaVersion: 1,
     project: { id: 'shop' },
@@ -246,7 +247,7 @@ Deno.test('an environment without ops has none', () => {
   assertEquals(deploy.homelab.ops, {});
 });
 
-Deno.test('a task takes exactly one of script and argv', () => {
+cleanTest('a task takes exactly one of script and argv', () => {
   assertEquals(opsErrors({ a: {} }), ['ops_command_invalid']);
   assertEquals(opsErrors({ a: { script: 'a.sh', argv: ['a'] } }), ['ops_command_invalid']);
   assertEquals(opsErrors({ a: { script: '' } }), ['ops_command_invalid']);
@@ -257,7 +258,7 @@ Deno.test('a task takes exactly one of script and argv', () => {
   assertEquals(opsErrors({ a: { argv: ['a'] } }), []);
 });
 
-Deno.test('a summary belongs to an argv task, on one line', () => {
+cleanTest('a summary belongs to an argv task, on one line', () => {
   assertEquals(opsErrors({ a: { argv: ['a'], summary: 'One line.' } }), []);
   assertEquals(opsErrors({ a: { script: 'a.sh', summary: 'One line.' } }), ['ops_summary_invalid']);
   assertEquals(opsErrors({ a: { argv: ['a'], summary: 'Two\nlines.' } }), ['ops_summary_invalid']);
@@ -266,7 +267,7 @@ Deno.test('a summary belongs to an argv task, on one line', () => {
   assertEquals(opsErrors({ a: { argv: ['a'], summary: ' \u009b\t' } }), ['ops_summary_invalid']);
 });
 
-Deno.test('a timeout is a positive whole number up to a day', () => {
+cleanTest('a timeout is a positive whole number up to a day', () => {
   assertEquals(opsErrors({ a: { script: 'a.sh', timeoutSeconds: 86400 } }), []);
 
   for (const timeoutSeconds of [0, -1, 1.5, 86401, '60']) {
@@ -278,7 +279,7 @@ Deno.test('a timeout is a positive whole number up to a day', () => {
   }
 });
 
-Deno.test('task names follow the task-name pattern', () => {
+cleanTest('task names follow the task-name pattern', () => {
   for (const name of ['backup', 'db:backup', 'a-b1']) {
     assertEquals(opsErrors({ [name]: { script: 'a.sh' } }), [], name);
   }
@@ -288,15 +289,15 @@ Deno.test('task names follow the task-name pattern', () => {
   }
 });
 
-Deno.test('a task has no fields of its own beyond the design', () => {
+cleanTest('a task has no fields of its own beyond the design', () => {
   assertEquals(opsErrors({ a: { script: 'a.sh', environmentFiles: ['.env'] } }), ['schema']);
 });
 
-Deno.test('ops does not lift what a deploy environment requires', () => {
+cleanTest('ops does not lift what a deploy environment requires', () => {
   assertEquals(opsErrors({ a: { script: 'a.sh' } }, {}), ['deploy_command_invalid']);
 });
 
-Deno.test('a bad task is refused when the manifest loads', async () => {
+cleanTest('a bad task is refused when the manifest loads', async () => {
   const { project } = await createProject('ops-invalid', [
     'deploy:',
     '  homelab:',
@@ -324,7 +325,7 @@ const homelabTasks = [
   { name: 'slow', readOnly: true, summary: 'Slow.' },
 ];
 
-Deno.test('ace ops lists every environment with its tasks', async () => {
+cleanTest('ace ops lists every environment with its tasks', async () => {
   const { project } = await opsProject('ops-list');
   const { code, stdout } = await ace(project, ['ops', '--json'], noProcess);
 
@@ -346,7 +347,7 @@ Deno.test('ace ops lists every environment with its tasks', async () => {
   });
 });
 
-Deno.test('ace ops <env> lists that environment', async () => {
+cleanTest('ace ops <env> lists that environment', async () => {
   const { project } = await opsProject('ops-list-one');
   const { code, stdout } = await ace(project, ['ops', 'homelab', '--json'], noProcess);
 
@@ -354,7 +355,7 @@ Deno.test('ace ops <env> lists that environment', async () => {
   assertEquals(dataOf(stdout), { environments: [{ name: 'homelab', tasks: homelabTasks }] });
 });
 
-Deno.test('a listing shows name, read-only marker and summary', async () => {
+cleanTest('a listing shows name, read-only marker and summary', async () => {
   const { project } = await opsProject('ops-list-human');
   const { code, stdout } = await ace(project, ['ops', 'homelab'], noProcess);
 
@@ -375,14 +376,14 @@ Deno.test('a listing shows name, read-only marker and summary', async () => {
   ]);
 });
 
-Deno.test('an environment without tasks says so', async () => {
+cleanTest('an environment without tasks says so', async () => {
   const { project } = await opsProject('ops-list-empty');
   const { stdout } = await ace(project, ['ops', 'staging'], noProcess);
 
   assertEquals(stdout, 'staging\n  no ops tasks\n');
 });
 
-Deno.test('listings need no env files, no Docker and no Git', async () => {
+cleanTest('listings need no env files, no Docker and no Git', async () => {
   const { project } = await opsProject('ops-list-no-files');
 
   await Deno.remove(join(project, '.env.deploy'));
@@ -391,7 +392,7 @@ Deno.test('listings need no env files, no Docker and no Git', async () => {
   assertEquals((await ace(project, ['ops', 'homelab'], noProcess)).code, 0);
 });
 
-Deno.test('an unknown environment or task is refused by own key', async () => {
+cleanTest('an unknown environment or task is refused by own key', async () => {
   const { project, mark } = await opsProject('ops-unknown');
 
   for (const args of [
@@ -422,7 +423,7 @@ Deno.test('an unknown environment or task is refused by own key', async () => {
   assertEquals(await ran(mark), '');
 });
 
-Deno.test('ops takes what its commands take and nothing else', async () => {
+cleanTest('ops takes what its commands take and nothing else', async () => {
   const { project } = await opsProject('ops-arguments');
 
   for (const args of [
@@ -444,7 +445,7 @@ Deno.test('ops takes what its commands take and nothing else', async () => {
 
 // ── the plan ──────────────────────────────────────────────────────────────
 
-Deno.test('ace plan ops shows what would run and runs nothing', async () => {
+cleanTest('ace plan ops shows what would run and runs nothing', async () => {
   const { project, mark } = await opsProject('ops-plan');
 
   const { code, stdout } = await ace(
@@ -474,7 +475,7 @@ Deno.test('ace plan ops shows what would run and runs nothing', async () => {
   assertEquals(await ran(mark), '');
 });
 
-Deno.test('a plan shows when the question would not be asked', async () => {
+cleanTest('a plan shows when the question would not be asked', async () => {
   const { project } = await opsProject('ops-plan-asks');
 
   const asks = async (...args: string[]) =>
@@ -487,7 +488,7 @@ Deno.test('a plan shows when the question would not be asked', async () => {
   assertEquals(await asks('logs'), false);
 });
 
-Deno.test('a plan says a run would be refused where nobody can answer, and exits 0', async () => {
+cleanTest('a plan says a run would be refused where nobody can answer, and exits 0', async () => {
   const { project } = await opsProject('ops-plan-would-refuse');
   const args = ['plan', 'ops', 'homelab', 'backup'];
 
@@ -510,7 +511,7 @@ Deno.test('a plan says a run would be refused where nobody can answer, and exits
   assertEquals(dataOf(readOnly.stdout).ready, true);
 });
 
-Deno.test('a plan reads like the other plans', async () => {
+cleanTest('a plan reads like the other plans', async () => {
   const { project } = await opsProject('ops-plan-human');
   const { stdout } = await ace(project, ['plan', 'ops', 'homelab', 'backup'], noProcess);
 
@@ -530,7 +531,7 @@ for (const [name, mode] of [
   ['no execute bit for its owner', 0o601],
   ['no read bit for its owner', 0o111],
 ] as const) {
-  Deno.test(`a script with ${name} is refused before the question`, async () => {
+  cleanTest(`a script with ${name} is refused before the question`, async () => {
     const { project, mark } = await opsProject(`ops-mode-${mode.toString(8)}`);
     const script = join(project, 'scripts', 'ops', 'backup.sh');
 
@@ -552,7 +553,7 @@ for (const [name, make] of [
   ['FIFO', (path: string) => mkfifo(path)],
   ['folder', (path: string) => Deno.mkdir(path)],
 ] as const) {
-  Deno.test(`a ${name} at the script path is no regular file and is never opened`, async () => {
+  cleanTest(`a ${name} at the script path is no regular file and is never opened`, async () => {
     const { project } = await opsProject(`ops-script-${name}`);
     const script = join(project, 'scripts', 'ops', 'backup.sh');
 
@@ -571,7 +572,7 @@ for (const [name, make] of [
   });
 }
 
-Deno.test('a FIFO as an environment file is refused by name and nothing waits on it', async () => {
+cleanTest('a FIFO as an environment file is refused by name and nothing waits on it', async () => {
   const { project } = await opsProject('ops-env-fifo');
   const file = join(project, '.env.deploy');
 
@@ -590,7 +591,7 @@ Deno.test('a FIFO as an environment file is refused by name and nothing waits on
   );
 });
 
-Deno.test('a plan that would be refused shows the plan and every reason', async () => {
+cleanTest('a plan that would be refused shows the plan and every reason', async () => {
   const { project } = await opsProject('ops-plan-refused');
   const args = ['plan', 'ops', 'needs', 'absent'];
   const json = await ace(project, [...args, '--json'], noProcess);
@@ -611,7 +612,7 @@ Deno.test('a plan that would be refused shows the plan and every reason', async 
 
 // ── running ───────────────────────────────────────────────────────────────
 
-Deno.test('a task runs from the checkout with its environment', async () => {
+cleanTest('a task runs from the checkout with its environment', async () => {
   const { project, mark } = await opsProject('ops-run');
   const { output, runner: capturing } = captureRunner();
 
@@ -630,7 +631,7 @@ Deno.test('a task runs from the checkout with its environment', async () => {
   });
 });
 
-Deno.test('arguments after -- reach the script as they are', async () => {
+cleanTest('arguments after -- reach the script as they are', async () => {
   const { project, mark } = await opsProject('ops-forward');
 
   const { code } = await ace(
@@ -643,7 +644,7 @@ Deno.test('arguments after -- reach the script as they are', async () => {
   assertEquals(await ran(mark), 'backup.sh --dry-run two words $HOME\n');
 });
 
-Deno.test('an argv task runs and takes arguments', async () => {
+cleanTest('an argv task runs and takes arguments', async () => {
   const { project } = await opsProject('ops-argv');
   const { output, runner: capturing } = captureRunner();
 
@@ -653,7 +654,7 @@ Deno.test('an argv task runs and takes arguments', async () => {
   assertEquals(output.stdout, 'disk --all\n');
 });
 
-Deno.test('--json keeps the script off stdout', async () => {
+cleanTest('--json keeps the script off stdout', async () => {
   const { project } = await opsProject('ops-json');
   const { output, runner: capturing } = captureRunner();
 
@@ -665,7 +666,7 @@ Deno.test('--json keeps the script off stdout', async () => {
   assertEquals(output.stdout, 'logs for homelab\n');
 });
 
-Deno.test('a failing task exits non-zero with its own identifier', async () => {
+cleanTest('a failing task exits non-zero with its own identifier', async () => {
   const { project } = await opsProject('ops-fails');
   const json = await ace(project, ['ops', 'homelab', 'fails', '--json']);
 
@@ -678,7 +679,7 @@ Deno.test('a failing task exits non-zero with its own identifier', async () => {
   assertStringIncludes(human.stdout, 'Exited with code 7.');
 });
 
-Deno.test('a timeout ends the script and its children', async () => {
+cleanTest('a timeout ends the script and its children', async () => {
   const { project, mark } = await opsProject('ops-timeout');
   const started = Date.now();
   const { code, stdout } = await ace(project, ['ops', 'homelab', 'slow', '--json']);
@@ -692,7 +693,7 @@ Deno.test('a timeout ends the script and its children', async () => {
   assert(Date.now() - started < 15000);
 });
 
-Deno.test('a cancel ends the script and its children', async () => {
+cleanTest('a cancel ends the script and its children', async () => {
   const { project, mark } = await opsProject('ops-cancel');
   const controller = new AbortController();
 
@@ -714,7 +715,7 @@ Deno.test('a cancel ends the script and its children', async () => {
   assertEquals(await alive(mark), []);
 });
 
-Deno.test('a failing task ends the children it left running', async () => {
+cleanTest('a failing task ends the children it left running', async () => {
   const { base, project, mark } = await opsProject('ops-fails-children');
   const cleaned = join(base, 'cleaned');
 
@@ -722,10 +723,14 @@ Deno.test('a failing task ends the children it left running', async () => {
     join(project, 'scripts', 'ops', 'fails.sh'),
     [
       '#!/bin/sh',
-      `sleep 77 </dev/null >/dev/null 2>&1 &`,
+      `sleep 30 </dev/null >/dev/null 2>&1 &`,
       `echo "$!" > ${mark}`,
-      `sh -c 'trap "touch ${cleaned}; exit 0" TERM; echo "$$" >> ${mark}; while :; do sleep 0.05; done' </dev/null >/dev/null 2>&1 &`,
-      `until [ "$(wc -l < ${mark})" -ge 2 ]; do sleep 0.01; done`,
+      `sh -c 'trap "touch ${cleaned}; exit 0" TERM; echo "$$" >> ${mark}; turns=0; while [ "$turns" -lt 600 ]; do sleep 0.05; turns=$((turns + 1)); done' </dev/null >/dev/null 2>&1 &`,
+      'turns=0',
+      `until [ "$(wc -l < ${mark})" -ge 2 ] || [ "$turns" -ge 500 ]; do`,
+      '  sleep 0.01',
+      '  turns=$((turns + 1))',
+      'done',
       'exit 4',
     ].join('\n'),
   );
@@ -741,7 +746,7 @@ Deno.test('a failing task ends the children it left running', async () => {
   assertEquals((await Deno.stat(cleaned)).isFile, true);
 });
 
-Deno.test('a task that succeeds may leave a child running', async () => {
+cleanTest('a task that succeeds may leave a child running', async () => {
   const { project, mark } = await opsProject('ops-success-child');
 
   await executable(
@@ -757,7 +762,7 @@ Deno.test('a task that succeeds may leave a child running', async () => {
   assertEquals(living.success, true);
 });
 
-Deno.test('a closed terminal cancels a task', async () => {
+cleanTest('a closed terminal cancels a task', async () => {
   const { project, mark } = await opsProject('ops-hangup');
   const child = spawnAce(project, ['ops', 'homelab', 'slow']);
 
@@ -770,7 +775,7 @@ Deno.test('a closed terminal cancels a task', async () => {
   assertEquals(await alive(mark), []);
 });
 
-Deno.test('a closed output leaves the task running to its end', async () => {
+cleanTest('a closed output leaves the task running to its end', async () => {
   const { base, project } = await opsProject('ops-closed-output');
   const finished = join(base, 'finished');
 
@@ -789,7 +794,7 @@ Deno.test('a closed output leaves the task running to its end', async () => {
   assertEquals((await Deno.stat(finished)).isFile, true);
 });
 
-Deno.test('a missing or non-executable script is a clear refusal', async () => {
+cleanTest('a missing or non-executable script is a clear refusal', async () => {
   const { project, mark } = await opsProject('ops-refused-script');
 
   const missing = await ace(project, ['ops', 'homelab', 'absent', '--yes'], noProcess);
@@ -811,7 +816,7 @@ Deno.test('a missing or non-executable script is a clear refusal', async () => {
   assertEquals(await ran(mark), '');
 });
 
-Deno.test('refusals come before the question, in their order', async () => {
+cleanTest('refusals come before the question, in their order', async () => {
   const { project } = await opsProject('ops-order');
 
   const errors = async (...args: string[]) =>
@@ -823,7 +828,7 @@ Deno.test('refusals come before the question, in their order', async () => {
   assertEquals(await errors('homelab', 'backup'), ['ops_confirmation_required']);
 });
 
-Deno.test('the environment-file refusals of deploy apply, under their own names', async () => {
+cleanTest('the environment-file refusals of deploy apply, under their own names', async () => {
   const { project, mark } = await opsProject('ops-environment');
   const file = join(project, '.env.deploy');
   const run = () => ace(project, ['ops', 'homelab', 'logs', '--json'], noProcess);
@@ -847,7 +852,7 @@ Deno.test('the environment-file refusals of deploy apply, under their own names'
 
 // ── confirmation with no terminal ─────────────────────────────────────────
 
-Deno.test('--json without --yes refuses a task that is not read-only', async () => {
+cleanTest('--json without --yes refuses a task that is not read-only', async () => {
   const { project, mark } = await opsProject('ops-json-refused');
   const { code, stdout } = await ace(project, ['ops', 'homelab', 'backup', '--json'], noProcess);
 
@@ -856,7 +861,7 @@ Deno.test('--json without --yes refuses a task that is not read-only', async () 
   assertEquals(await ran(mark), '');
 });
 
-Deno.test('no terminal and no --yes refuses a task that is not read-only', async () => {
+cleanTest('no terminal and no --yes refuses a task that is not read-only', async () => {
   const { project, mark } = await opsProject('ops-no-terminal');
   const refused = await spawnAce(project, ['ops', 'homelab', 'backup']).output();
 
@@ -868,7 +873,7 @@ Deno.test('no terminal and no --yes refuses a task that is not read-only', async
   assertStringIncludes(await ran(mark), 'backup.sh');
 });
 
-Deno.test('a read-only task never asks and accepts --yes', async () => {
+cleanTest('a read-only task never asks and accepts --yes', async () => {
   const { project } = await opsProject('ops-read-only');
 
   assertEquals((await spawnAce(project, ['ops', 'homelab', 'logs']).output()).code, 0);
@@ -878,7 +883,7 @@ Deno.test('a read-only task never asks and accepts --yes', async () => {
 
 // ── workspaces and repositories ───────────────────────────────────────────
 
-Deno.test('an environment with a repository runs from that checkout', async () => {
+cleanTest('an environment with a repository runs from that checkout', async () => {
   const { project } = await createProject('ops-repository', [
     'repositories: { api: { path: api } }',
     'deploy:',
@@ -907,7 +912,7 @@ Deno.test('an environment with a repository runs from that checkout', async () =
   );
 });
 
-Deno.test(
+cleanTest(
   'from a named workspace ops stay on the primary checkout, help on the current',
   async () => {
     const { project } = await opsProject('ops-workspace', manifest);
@@ -957,7 +962,7 @@ Deno.test(
 
 // ── nothing recorded, nothing printed ─────────────────────────────────────
 
-Deno.test('ops writes no record, no tag and no push', async () => {
+cleanTest('ops writes no record, no tag and no push', async () => {
   const { base, project, mark } = await opsProject('ops-no-record');
   const origin = join(base, 'origin.git');
   const pushed = join(base, 'pushed');
@@ -1013,7 +1018,7 @@ Deno.test('ops writes no record, no tag and no push', async () => {
   assertEquals(await ran(pushed), '');
 });
 
-Deno.test('no output of Ace holds a value from an environment file', async () => {
+cleanTest('no output of Ace holds a value from an environment file', async () => {
   const { project } = await opsProject('ops-sentinel');
   const events: string[] = [];
 
@@ -1045,7 +1050,7 @@ Deno.test('no output of Ace holds a value from an environment file', async () =>
 
 // ── help ──────────────────────────────────────────────────────────────────
 
-Deno.test('ace help ops prints the header of the task', async () => {
+cleanTest('ace help ops prints the header of the task', async () => {
   const { project } = await opsProject('ops-help');
   const { code, stdout } = await ace(project, ['help', 'ops', 'homelab', 'backup'], noProcess);
 
@@ -1053,7 +1058,7 @@ Deno.test('ace help ops prints the header of the task', async () => {
   assertEquals(stdout, 'Back up the database.\n\nUsage: ace ops homelab backup -- [--full]\n');
 });
 
-Deno.test('ace help deploy prints the deploy header and the status header', async () => {
+cleanTest('ace help deploy prints the deploy header and the status header', async () => {
   const { project } = await opsProject('ops-help-deploy');
   const { code, stdout } = await ace(project, ['help', 'deploy', 'homelab'], noProcess);
 
@@ -1075,7 +1080,7 @@ Deno.test('ace help deploy prints the deploy header and the status header', asyn
   assertEquals(only.stdout, 'Deploy to the server.\n\nUsage: ace deploy homelab <ref>\n');
 });
 
-Deno.test('help with --json returns the same text', async () => {
+cleanTest('help with --json returns the same text', async () => {
   const { project } = await opsProject('ops-help-json');
   const ops = await ace(project, ['help', 'ops', 'homelab', 'logs', '--json'], noProcess);
 
@@ -1097,14 +1102,14 @@ Deno.test('help with --json returns the same text', async () => {
   );
 });
 
-Deno.test('the argv form prints its summary', async () => {
+cleanTest('the argv form prints its summary', async () => {
   const { project } = await opsProject('ops-help-argv');
   const { stdout } = await ace(project, ['help', 'ops', 'homelab', 'disk'], noProcess);
 
   assertEquals(stdout, 'Show disk use.\n');
 });
 
-Deno.test('help says so when there is none', async () => {
+cleanTest('help says so when there is none', async () => {
   const { project } = await opsProject('ops-help-none');
 
   for (const [task, text] of [
@@ -1119,7 +1124,7 @@ Deno.test('help says so when there is none', async () => {
   }
 });
 
-Deno.test('an environment with no script says so', async () => {
+cleanTest('an environment with no script says so', async () => {
   const { project } = await createProject('ops-help-argv-deploy', [
     'deploy: { homelab: { argv: [sh, go.sh] } }',
   ]);
@@ -1130,7 +1135,7 @@ Deno.test('an environment with no script says so', async () => {
   assertEquals(stdout, 'homelab runs an argv command, so it has no script to read.\n');
 });
 
-Deno.test('help, listings and plans never run a script', async () => {
+cleanTest('help, listings and plans never run a script', async () => {
   const { project, mark } = await opsProject('ops-help-no-run');
   const stack = fakeStack();
 
@@ -1148,7 +1153,7 @@ Deno.test('help, listings and plans never run a script', async () => {
   assertEquals(await ran(mark), '');
 });
 
-Deno.test('help needs no env files', async () => {
+cleanTest('help needs no env files', async () => {
   const { project } = await opsProject('ops-help-no-files');
 
   await Deno.remove(join(project, '.env.deploy'));
@@ -1158,7 +1163,7 @@ Deno.test('help needs no env files', async () => {
   assertEquals((await ace(project, ['help', 'deploy', 'needs'], noProcess)).code, 0);
 });
 
-Deno.test('ace help with no arguments is ace --help', async () => {
+cleanTest('ace help with no arguments is ace --help', async () => {
   const { project } = await opsProject('ops-help-general');
   const help = await ace(project, ['help'], noProcess);
   const flag = await ace(project, ['--help'], noProcess);
@@ -1172,7 +1177,7 @@ Deno.test('ace help with no arguments is ace --help', async () => {
 
 // ── doctor ────────────────────────────────────────────────────────────────
 
-Deno.test('doctor warns about missing help and stays a warning', async () => {
+cleanTest('doctor warns about missing help and stays a warning', async () => {
   const { project } = await createProject('ops-doctor', [
     'deploy:',
     '  homelab:',
@@ -1223,7 +1228,7 @@ Deno.test('doctor warns about missing help and stays a warning', async () => {
   assertStringIncludes(human.stdout, 'Warning: homelab mute has no summary');
 });
 
-Deno.test('a project whose scripts all have help draws no warning', async () => {
+cleanTest('a project whose scripts all have help draws no warning', async () => {
   const { project } = await opsProject('ops-doctor-clean', [
     'deploy:',
     '  homelab:',

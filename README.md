@@ -682,6 +682,7 @@ Refusals come before the question, so nobody confirms a task that cannot start, 
 | The environment or the task is not declared.                                 | `ops_environment_unknown`, `ops_task_unknown`                                                                                                                           |
 | The script is missing, no regular file, or you cannot read and run it.       | `ops_script_missing`, `ops_script_not_executable`                                                                                                                       |
 | An environment file or a variable cannot be used, by the rules of a deploy.  | `ops_environment_file_missing`, `ops_environment_file_unreadable`, `ops_environment_file_malformed`, `ops_environment_refused`, `ops_environment_value_refused`          |
+| A task on a terminal has no usable temporary folder.                         | `ops_temp_folder_unusable`                                                                                                                                              |
 | The task is not read-only and nobody can confirm it.                         | `ops_confirmation_required`                                                                                                                                             |
 
 A script that fails is `ops_failed`, exit `5`, with its exit code. A timeout is `operation_timeout`,
@@ -835,8 +836,10 @@ Everything Ace writes:
 Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
 in the project root** except what is listed above, and no state or log files anywhere. `ace ops`
 adds nothing to this list: Ace is a tool, not a record, so a task leaves no file, no tag and no push
-of Ace's own. While a task holds the terminal, Ace keeps its process group in a temporary file in
-`TMPDIR`, which it removes when the task ends.
+of Ace's own. Starting a task on a terminal takes a temporary file in `TMPDIR`: Ace reads the task's
+process group from it before the script starts, and the file lasts no longer than the task. Without
+a writable `TMPDIR` such a task is `ops_temp_folder_unusable`, before any question; a run whose
+output passes through Ace needs no such file.
 
 What follows from that:
 

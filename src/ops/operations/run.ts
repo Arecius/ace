@@ -1,6 +1,11 @@
 import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
 import { checkoutRun } from '@/deploys/checks.ts';
-import { foregroundStart, type ProcessRunner, processSucceeded } from '@/infrastructure/process.ts';
+import {
+  foregroundStart,
+  type ProcessRunner,
+  processSucceeded,
+  unusableRecordFolder,
+} from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { inspectTask, type TaskInput } from '@/ops/checks.ts';
 
@@ -40,6 +45,13 @@ export function createRun({
 
     if (refusals.length) {
       return fail(refusals[0]);
+    }
+
+    // Before the question too: nobody confirms what cannot start.
+    const unusable = foreground ? await unusableRecordFolder() : null;
+
+    if (unusable) {
+      return fail(`ops_temp_folder_unusable:${unusable}`);
     }
 
     if (!definition.readOnly && !yes) {

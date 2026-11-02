@@ -8,6 +8,7 @@ import {
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
 import type { Probe } from '@/cli/stacks.ts';
+import { watchFolder } from './fixture-processes.ts';
 import { testRoot } from './test-root.ts';
 
 export { testRoot };
@@ -73,6 +74,8 @@ export async function createProject(
 
   const canonicalBase = await canonical(base);
   const project = join(canonicalBase, 'shop');
+
+  watchFolder(canonicalBase);
   await Deno.writeTextFile(join(project, 'ace.yaml'), manifestText(extra));
   await Deno.writeTextFile(join(project, 'compose.yaml'), composeText);
 

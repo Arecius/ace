@@ -133,6 +133,8 @@ const messages: Record<string, string> = {
     '{1} cannot reach an ops script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
   ops_confirmation_required:
     'This task changes things and asks you to confirm, and there is no terminal to ask on. Pass --yes to confirm it.',
+  ops_temp_folder_unusable:
+    '{1} cannot hold a temporary file, and a task on a terminal needs one. Create the folder, make it writable, or point TMPDIR at one that is.',
   ops_declined: 'Nothing ran.',
   ops_failed: 'The ops script exited unsuccessfully. See the exit code and output above.',
   dotenv_malformed: 'A task environment file has a malformed assignment.',

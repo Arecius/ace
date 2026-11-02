@@ -181,7 +181,8 @@ deploy:
 - Refusals, in order, before the question: `ops_environment_unknown`, `ops_task_unknown`,
   `ops_script_missing`, `ops_script_not_executable`, `ops_environment_file_missing`,
   `ops_environment_file_unreadable`, `ops_environment_file_malformed`, `ops_environment_refused`,
-  `ops_environment_value_refused`, then `ops_confirmation_required`.
+  `ops_environment_value_refused`, `ops_temp_folder_unusable` (on a terminal, with no writable
+  `TMPDIR`), then `ops_confirmation_required`.
 - Exit `5` with `ops_failed` is a failed script; `124` a timeout; `130` Ctrl-C. Each ends the script
   and what it left running in its process group. A script that succeeds may leave a process running.
 - With stdin, stdout and stderr all on a terminal and no `--json`, the script is the foreground job,

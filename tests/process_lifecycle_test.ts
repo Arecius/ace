@@ -13,7 +13,7 @@ Deno.test('source subprocess timeout and pre-cancellation cannot report success'
 
   const request = {
     executable: Deno.execPath(),
-    argv: ['eval', '--no-config', 'setInterval(() => {}, 1000);'],
+    argv: ['eval', '--no-config', 'setTimeout(() => {}, 30000);'],
     cwd: root,
     env: { HOME: root, PATH: dirname(Deno.execPath()) },
     stdin: 'closed' as const,
@@ -53,7 +53,7 @@ Deno.test('a subprocess without a deadline runs until its AbortSignal cancels it
 
     const outcome = await createProcessRunner().run({
       executable: Deno.execPath(),
-      argv: ['eval', '--no-config', 'setInterval(() => {}, 1000);'],
+      argv: ['eval', '--no-config', 'setTimeout(() => {}, 30000);'],
       cwd: root,
       env: { HOME: root, PATH: dirname(Deno.execPath()) },
       stdin: 'closed',
