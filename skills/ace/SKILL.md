@@ -9,6 +9,8 @@ Ace is a command-line tool for Docker Compose projects. One command, `ace up`, s
 stack. `ace up -w <name>` starts a second copy of the project, on its own Git branch, with its own
 containers and ports. Ace needs **Docker with Compose**; without it only a few read-only commands
 work. Ace keeps no state between runs: every command reads `ace.yaml`, the folders, Git and Docker.
+The one runtime exception: tasks that run in shards share a slot folder that says only what running
+Ace processes hold now (no durations, no history).
 
 ## When to use it
 
@@ -53,8 +55,9 @@ directory. Inside a named workspace's folder it uses that workspace without `-w`
 3. Put project scripts in the repository and expose them as tasks; make the Compose file mount them
    into the service. A task needs `service` and exactly one of `argv` or `script`. Other task keys:
    `mode` (`run` or `exec`), `requires` (services), `dependsOn` (tasks), `environment`,
-   `environmentFiles`, `forwardArgs`, `interactive`, `timeoutSeconds`. `startup.tasks` lists tasks
-   `ace up` runs after the stack is up.
+   `environmentFiles`, `forwardArgs`, `interactive`, `timeoutSeconds`, `parallel` (see
+   [Tasks in shards](#tasks-in-shards)). `startup.tasks` lists tasks `ace up` runs after the stack is
+   up.
 4. Check with `ace plan up` (what it would clone, copy and start, with ports) and
    `ace plan task <task>`; then `ace up`.
 
@@ -73,7 +76,7 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                                                                                                                                                                                                                                                                                                               |
 | `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground (attached).                                                                                                                                                                                                                                                                                                                                               |
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open the endpoint; `--print` prints the URL.                                                                                                                                                                                                                                                                                                                                      |
-| `ace run [task] [-w <workspace>] [--json] [-- args...]`                    | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`).                                                                                                                                                                                                                                  |
+| `ace run [task] [--shards <n>] [-w <workspace>] [--json] [-- args...]`     | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`). A task with a `parallel` block runs in shards; `--shards 1` runs it serially. |
 | `ace exec <service> [-w <workspace>] [--json] -- command [args...]`        | A command in a running service.                                                                                                                                                                                                                                                                                                                                                   |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`      | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                              |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below. |
@@ -86,6 +89,49 @@ Use `--json` when you parse the result (one envelope on standard output); add `-
 progress events. Interactive tasks cannot be used with `--json`. Exit codes: `0` ok, `2` invalid
 command or project files, `3` something refused, `4` Docker/Compose/program could not run, `5` a
 task, deploy or ops script failed, `6` cleanup incomplete, `7` deploy tag not pushed, `124` timeout, `130` cancelled.
+
+## Tasks in shards
+
+A task with a `parallel` block runs as N shards at once in the same workspace stack, each a one-off
+container of the task's service with `ACE_SHARD` (1-based) and `ACE_SHARDS` set. Ace does not split
+the work: the project's script picks its share, for example every Nth test file:
+
+```sh
+files=$(find tests -name '*_test.*' | sort |
+  awk -v k="$ACE_SHARD" -v n="$ACE_SHARDS" '(NR - 1) % n == k - 1')
+```
+
+```yaml
+tasks:
+  test:
+    service: app
+    script: bin/test.sh
+    parallel:
+      shards: auto # default; or 1..64
+      max: 4 # default; the cap for auto
+      cpus: 1 # default; per shard, fractions allowed; budgeted and the container limit
+      memory: 1g # optional; per shard, Docker size; budgeted and the container limit
+      shardSetup: test:db # optional task run before each shard
+      shardTeardown: test:db-drop # optional task run after each shard, also after failure or cancel
+```
+
+- How many: `--shards N` wins; words after `--` mean 1 shard; else the fixed `shards`; else `auto` =
+  min(`max`, what fits in the Docker engine's CPUs (and memory) minus what other Ace runs on the
+  machine hold now). Run serially with `ace run test --shards 1`.
+- `shardSetup`/`shardTeardown` name declared tasks (`task_unknown`, `dependency_cycle` otherwise).
+  An `interactive` task cannot have `parallel` (`task_parallel_invalid`).
+- No fail-fast: every shard runs to the end. Ctrl-C or the timeout stops every shard, and teardowns
+  still run.
+- Output lines are prefixed `[k/n]`; then a table per shard and a total line. One exit code:
+  non-zero with `task_shard_failed` if any shard failed. `--json` carries per-shard results and how
+  n was chosen.
+- Every Ace process shares one machine-wide budget through the folder `$XDG_RUNTIME_DIR/ace/slots`
+  (else `ace-slots-<uid>` in the temp folder; `ACE_SLOTS_DIR` overrides). It keeps an empty
+  `pool.lock` and one socket file per process holding part of the budget now; a run removes its
+  socket when it ends, and one left by a killed process counts for nothing and is removed by the
+  next run that reads the folder. Never delete these files by hand.
+- Shard containers get their `cpus`/`memory` limits from a temporary Compose override for that run;
+  the project's Compose files are not changed.
 
 ## Deploys
 

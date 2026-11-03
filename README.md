@@ -27,7 +27,9 @@ On top of Compose, Ace adds:
   skill for Claude Code and Codex.
 
 The cost is a second file, `ace.yaml`, and one executable on your machine. Ace reads your Compose
-files; it never writes or rewrites them, and it keeps no state of its own between runs.
+files; it never writes or rewrites them, and it keeps no state of its own between runs. The one
+exception is the folder of slot files that tasks running in shards share: it says only what running
+Ace processes hold now (see [What Ace writes](#what-ace-writes)).
 
 ## What you need
 
@@ -443,8 +445,117 @@ A task runs one command in a container of one service. Give it **exactly one** o
 | `environmentFiles`       | `[]`                                     | Files read into the task's environment, in order.                                                          |
 | `environment`            | `{}`                                     | Variables set for the task. They win over files.                                                           |
 | `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                  |
+| `parallel`               | none                                     | Run the task as several shards at once. See [Running a task in shards](#running-a-task-in-shards).         |
 
 The environment reaches the container with `-e KEY=VALUE`.
+
+### Running a task in shards
+
+A test suite that grew to hundreds of tests can take long enough that you stop running it. Most of
+that time one CPU works while the others wait. Add a `parallel` block to the task, and `ace run test`
+starts several copies of it at once, called shards, in the same workspace stack. Each shard is a
+one-off container of the task's service with two variables set:
+
+- `ACE_SHARD`: which shard this is, from `1`.
+- `ACE_SHARDS`: how many shards run.
+
+Ace does not split the work. Your project decides what each shard runs, usually by test file:
+
+```yaml
+tasks:
+  test:
+    service: app
+    script: bin/test.sh
+    requires: [db]
+    timeoutSeconds: 1800
+    parallel:
+      shards: auto # or a number from 1 to 64
+      max: 6 # the most shards `auto` picks
+      cpus: 1.5 # per shard; budgeted, and the container's CPU limit
+      memory: 1g # per shard; budgeted, and the container's memory limit
+      shardSetup: test:db # runs before each shard
+      shardTeardown: test:db-drop # runs after each shard, always
+  test:db:
+    service: app
+    script: bin/create-test-db.sh # a database per shard, named from ACE_SHARD
+  test:db-drop:
+    service: app
+    script: bin/drop-test-db.sh
+```
+
+An example `bin/test.sh` that gives each shard every Nth test file:
+
+```sh
+#!/bin/sh
+set -eu
+
+# Arguments after `--` name the tests to run: run just those.
+if [ "$#" -gt 0 ]; then
+  exec bin/run-tests "$@"
+fi
+
+shard=${ACE_SHARD:-1}
+shards=${ACE_SHARDS:-1}
+files=$(find tests -name '*_test.*' | sort |
+  awk -v k="$shard" -v n="$shards" '(NR - 1) % n == k - 1')
+
+if [ -z "$files" ]; then
+  echo "shard $shard of $shards: no test files"
+  exit 0
+fi
+
+exec bin/run-tests $files
+```
+
+With 4 shards, shard 1 takes files 1, 5, 9..., shard 2 takes 2, 6, 10..., and so on. The files are
+sorted first, so every shard sees the same list.
+
+How many shards run, first match wins:
+
+1. `ace run test --shards 3` runs 3.
+2. Words after `--` (`ace run test -- tests/cart_test.sh`) run 1 shard, since you named what to run.
+3. A number in `shards` runs that many.
+4. `auto` runs as many as fit, up to `max`: the Docker engine's CPUs divided by `cpus` (and its
+   memory divided by `memory`, when set), minus what other Ace runs on this machine hold right now.
+
+To run the suite serially, as before, use `ace run test --shards 1`.
+
+| Key                      | Default | Meaning                                                                                              |
+| ------------------------ | ------- | ---------------------------------------------------------------------------------------------------- |
+| `parallel.shards`        | `auto`  | `auto`, or a number from 1 to 64.                                                                    |
+| `parallel.max`           | `4`     | The most shards `auto` picks, 1 to 64.                                                               |
+| `parallel.cpus`          | `1`     | CPUs per shard; fractions such as `0.5` are fine. Counted against the machine and set as the limit.  |
+| `parallel.memory`        | none    | Memory per shard, as Docker writes it (`512m`, `1g`, `1.5GB`). Counted and set as the limit.         |
+| `parallel.shardSetup`    | none    | A task run before each shard, with that shard's `ACE_SHARD` and `ACE_SHARDS`.                        |
+| `parallel.shardTeardown` | none    | A task run after each shard, with the same variables; it runs after a failure or Ctrl-C too.        |
+
+`shardSetup` and `shardTeardown` name other tasks, as `dependsOn` does (`task_unknown` when the task
+is missing, `dependency_cycle` when it leads back). An `interactive` task cannot have a `parallel`
+block (`task_parallel_invalid`): shards run side by side and none of them gets the terminal.
+
+While the shards run:
+
+- **Every line is prefixed with its shard**, `[2/4]`, so the output of all shards can be read
+  together.
+- **No shard stops the others.** A failing shard does not cancel the rest, so one run shows every
+  failure.
+- **Ctrl-C or the task's `timeoutSeconds` stops every shard**, and each shard's teardown still runs.
+- **Each shard's container gets its CPU and memory limits** through a temporary Compose override for
+  that run; your Compose files are not changed.
+
+At the end Ace prints a table with each shard's result and a total line. The command has one exit
+code: `0` when every shard passed, otherwise non-zero with `task_shard_failed`. With `--json` the
+result holds each shard's outcome and how the number of shards was chosen.
+
+All Ace processes on a machine share one CPU and memory budget, so two workspaces running their
+suites at the same time do not both take the whole machine. They share it through a folder,
+`$XDG_RUNTIME_DIR/ace/slots` (without that variable, an `ace-slots-<uid>` folder in the temporary
+folder; `ACE_SLOTS_DIR` overrides both). A run that holds part of the budget listens on a socket file
+there, named for what it holds, and removes it when it ends. If the process is killed first, its
+socket file stays, but it counts for nothing, because nobody listens on it any more, and the next Ace
+run that reads the folder removes it. An empty `pool.lock` file, which Ace locks for the moment it
+takes to count and add a holder, and the folder itself stay. Ace records no durations and no
+history of earlier runs.
 
 ### Deploys
 
@@ -735,6 +846,7 @@ ace logs web              # last 200 lines (--tail 50, --follow)
 ace open                  # open the default endpoint in a browser (--print: only print the URL)
 ace run test              # run a task            (ace run alone lists them)
 ace run test -- --fast    # words after -- go to tasks that accept them
+ace run test --shards 1   # a task with a parallel block, run serially
 ace exec web -- ls /app   # a command in a running service
 ace restart web           # restart containers
 ace start                 # start in the foreground, attached, until you press Ctrl-C
@@ -813,7 +925,8 @@ ace workspace remove feature
 ## What Ace writes
 
 Ace keeps no state between runs. Each command looks at `ace.yaml`, the folders, Git and Docker.
-Everything Ace writes:
+The one runtime exception is the shard slot folder below, which says only what running Ace
+processes hold now. Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
 - **A `.ace/` folder inside each named workspace**: `workspace.json` (the project, the workspace
@@ -832,9 +945,17 @@ Everything Ace writes:
   shows it, and `git worktree remove --force <path>` clears it.
 - **One Git tag per deploy on `origin`**, the only thing Ace pushes (see
   [the deploy tag](#the-deploy-tag)). It lives in your remote, not on your machine.
+- **The shard slot folder**, `$XDG_RUNTIME_DIR/ace/slots` (or `ace-slots-<uid>` in the temporary
+  folder, or `ACE_SLOTS_DIR`), created by the first task that runs in shards. It keeps an empty
+  `pool.lock` file and one socket file per Ace process that holds part of the budget now. A run
+  removes its socket file when it ends; one left by a killed process counts for nothing and the
+  next run that reads the folder removes it. Nothing in it holds durations or history. A shard run
+  also writes a temporary Compose override with the shards' CPU and memory limits, removed when the
+  run ends.
 
 Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
-in the project root** except what is listed above, and no state or log files anywhere. `ace ops`
+in the project root** except what is listed above, and no state or log files anywhere (the slot
+folder above holds only what running processes hold now). `ace ops`
 adds nothing to this list: Ace is a tool, not a record, so a task leaves no file, no tag and no push
 of Ace's own. Starting a task on a terminal takes a temporary file in `TMPDIR`: Ace reads the task's
 process group from it before the script starts, and the file lasts no longer than the task. Without
@@ -974,7 +1095,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |
 | `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground.                                                                  |
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open an endpoint, or print its URL.                                                       |
-| `ace run [task] [-w <workspace>] [--json] [-- args...]`                    | List the tasks, or run one.                                                               |
+| `ace run [task] [--shards <n>] [-w <workspace>] [--json] [-- args...]`     | List the tasks, or run one; a task with a `parallel` block runs in shards.                |
 | `ace exec <service> [-w <workspace>] [--json] -- command [args...]`        | Run a command in a running service.                                                       |
 | `ace workspace create <name> [--branch repo:branch] [--json]`              | Create a named workspace without starting it.                                             |
 | `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks.                    |
