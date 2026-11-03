@@ -779,3 +779,50 @@ for (const command of ['run', 'down']) {
     }
   });
 }
+
+for (const interrupted of [false, true]) {
+  cleanTest(
+    `a ${interrupted ? 'killed' : 'naturally exited'} pull client needs no available image`,
+    async () => {
+      const stack = fakeStack({
+        failCompose: { verb: 'run', exitCode: 1, stderr: 'image pull failed' },
+        images: [],
+      });
+
+      const runner: ProcessRunner = {
+        run(request) {
+          if (
+            interrupted &&
+            request.argv[0] === 'compose' &&
+            composeTail(request.argv)[0] === 'run'
+          ) {
+            request.onInterrupt?.();
+          }
+
+          return stack.runner.run(request);
+        },
+      };
+
+      const started = Date.now();
+
+      const result = await runAce({
+        args: ['run', 'test', '--json'],
+        cwd: await project(interrupted ? 'pull-killed' : 'pull-exited'),
+        runner,
+        cleanupTimeoutMs: 1200,
+      });
+
+      const data = JSON.parse(result.stdout);
+      assertEquals(result.code, interrupted ? 6 : 5, result.stdout);
+      assertEquals(data.report.cleanupComplete, !interrupted);
+      assertEquals(data.result.errors.includes('cleanup_incomplete'), interrupted);
+
+      if (!interrupted) {
+        assert(Date.now() - started < 1000, 'natural pull failure waited for cleanup deadline');
+        assertEquals(stack.requests.filter(({ argv }) => argv[0] === 'create').length, 0);
+      }
+
+      assertEquals(stack.containers.size, 0);
+    },
+  );
+}

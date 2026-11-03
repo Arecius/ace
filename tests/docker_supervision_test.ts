@@ -13,8 +13,90 @@ const pty =
     stderr: 'null',
   }).outputSync().success;
 
-// Only the process module constructs Docker requests or spawns variable executables. The two
-// existing host probes run a literal shell; they cannot be used as another Docker runner.
+// Reject every new process construction except the explicit, reviewed host commands below.
+function bypassesSupervision(source: string): boolean {
+  const executables = [...source.matchAll(/\bexecutable\s*:\s*([^,;\n}]+)/g)];
+
+  return (
+    executables.some(
+      ([, value]) =>
+        !['string', "'git'", "'/usr/bin/open'", "'/usr/bin/xdg-open'"].includes(value.trim()),
+    ) ||
+    /\.spawn\s*\(/.test(source) ||
+    /new\s+Deno\s*\.\s*Command\s*\(/.test(source)
+  );
+}
+
+// These are the only dynamic host-script exceptions, scoped to functions rather than files.
+const hostScripts = [
+  // checkoutRun runs a user-provided host script for ops/status. Supervising it would require
+  // parent-death handling for arbitrary scripts and their terminal process groups.
+  { path: 'deploys/checks.ts', pattern: /export function checkoutRun\([\s\S]*?\n}\n/ },
+  // runScript runs a user-provided host deploy script. Supervising it would require parent-death
+  // handling coordinated with deploy worktree cleanup and tag publication.
+  { path: 'deploys/operations/deploy.ts', pattern: / {2}function runScript\([\s\S]*?\n {2}}\n/ },
+];
+
+function checkedSource(source: string, path: string): string {
+  let checked = source;
+
+  for (const script of hostScripts) {
+    if (path === script.path) {
+      checked = checked.replace(script.pattern, '');
+    }
+  }
+
+  // Static host commands have fixed arguments; accept their exact construction, never a whole
+  // file or a shell executable alone. Changes to those commands need another guard review.
+  const staticCommands: Record<string, string[]> = {
+    'cli/stacks.ts': ['executable: opener.executable,'],
+    'ops/checks.ts': [
+      `new Deno.Command('/bin/sh', {\n    args: ['-c', 'test -r "$0" && test -x "$0"', path],`,
+    ],
+    'cli/ops.ts': [
+      `new Deno.Command('/bin/sh', {\n    args: ['-c', terminalGroups],`,
+      `executable: '/bin/sh',\n      argv: ['-c', readLine],`,
+    ],
+    'deploys/operations/deploy.ts': [
+      `executable: '/bin/sh',\n        argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
+      `executable: '/bin/sh',\n      argv: shellStart([probe]),`,
+    ],
+  };
+
+  if (path === 'cli/ops.ts') {
+    assert(source.includes(`const readLine = 'IFS= read -r answer && printf %s "$answer"';`));
+  }
+
+  for (const command of staticCommands[path] ?? []) {
+    checked = checked.replace(command, '');
+  }
+
+  return checked;
+}
+
+Deno.test('the supervision guard rejects shell and environment wrappers', () => {
+  assert(bypassesSupervision(`runner.run({ executable: shell, argv: ['-c', 'docker version'] });`));
+
+  for (const executable of [
+    '/bin/sh',
+    '/bin/bash',
+    '/bin/zsh',
+    '/usr/bin/env',
+    '/bin/fish',
+    'sh',
+    'bash',
+    'env',
+  ]) {
+    for (const command of ['docker version', 'docker compose version', 'compose version']) {
+      const source = `runner.run({ executable: '${executable}', argv: ['-c', '${command}'] });`;
+      assert(bypassesSupervision(source), source);
+      assert(
+        bypassesSupervision(`new Deno.Command('${executable}', { args: ['-c', '${command}'] })`),
+      );
+    }
+  }
+});
+
 Deno.test('Docker spawns and requests have one supervised construction boundary', async () => {
   const root = new URL('../src/', import.meta.url).pathname;
   const violations: string[] = [];
@@ -27,16 +109,9 @@ Deno.test('Docker spawns and requests have one supervised construction boundary'
         await scan(path);
       } else if (entry.name.endsWith('.ts') && path !== join(root, 'infrastructure/process.ts')) {
         const source = await Deno.readTextFile(path);
-        const hostProbe = ['ops/checks.ts', 'cli/ops.ts'].some((file) => path === join(root, file));
+        const checked = checkedSource(source, path.slice(root.length));
 
-        const commands = [...source.matchAll(/new\s+Deno\s*\.\s*Command\s*\(/g)];
-        const shellCommands = [...source.matchAll(/new\s+Deno\s*\.\s*Command\s*\(\s*'\/bin\/sh'/g)];
-
-        if (
-          /executable\s*:\s*['"`](?:[^'"`]*\/)?docker['"`]/.test(source) ||
-          /\.spawn\s*\(/.test(source) ||
-          (commands.length > 0 && (!hostProbe || commands.length !== shellCommands.length))
-        ) {
+        if (bypassesSupervision(checked)) {
           violations.push(path.slice(root.length));
         }
       }
@@ -44,6 +119,22 @@ Deno.test('Docker spawns and requests have one supervised construction boundary'
   }
 
   await scan(root);
+
+  for (const script of hostScripts) {
+    const source = await Deno.readTextFile(join(root, script.path));
+    assert(script.pattern.test(source), `missing named exception: ${script.path}`);
+    assert(bypassesSupervision(source), `exception no longer needed: ${script.path}`);
+    assert(
+      bypassesSupervision(
+        checkedSource(
+          `${source}\nrunner.run({ executable: '/bin/sh', argv: ['-c', 'docker version'] });`,
+          script.path,
+        ),
+      ),
+      `new shell request escaped in ${script.path}`,
+    );
+  }
+
   assertEquals(violations, [], 'Docker must go through the supervised process boundary');
 });
 
@@ -101,7 +192,9 @@ Deno.test('supervised Docker keeps terminal input and output in the foreground',
 
     await Deno.writeTextFile(
       owner,
-      `import { createProcessRunner } from ${JSON.stringify(new URL('../src/infrastructure/process.ts', import.meta.url).href)};
+      `import { createProcessRunner } from ${JSON.stringify(
+        new URL('../src/infrastructure/process.ts', import.meta.url).href,
+      )};
       setTimeout(() => Deno.exit(12), 15000);
       const runner = createProcessRunner();
       for (let index = 0; index < 25; index++) {
@@ -179,7 +272,9 @@ Deno.test('a controlling-terminal owner death still ends the Docker process grou
 
   await Deno.writeTextFile(
     ownerFile,
-    `import { createProcessRunner } from ${JSON.stringify(new URL('../src/infrastructure/process.ts', import.meta.url).href)};
+    `import { createProcessRunner } from ${JSON.stringify(
+      new URL('../src/infrastructure/process.ts', import.meta.url).href,
+    )};
     await Deno.writeTextFile('owner.pid', String(Deno.pid));
     setTimeout(() => Deno.exit(0), 6000);
     await createProcessRunner().run({ executable: 'docker', argv: ['exec'], cwd: Deno.cwd(), env: Deno.env.toObject(), stdin: 'inherit', output: 'inherit', timeoutMs: 5000, signal: new AbortController().signal });`,
@@ -276,8 +371,12 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
 
     await Deno.writeTextFile(
       ownerFile,
-      `import { createCompose } from ${JSON.stringify(new URL('../src/infrastructure/compose.ts', import.meta.url).href)};
-      import { createProcessRunner } from ${JSON.stringify(new URL('../src/infrastructure/process.ts', import.meta.url).href)};
+      `import { createCompose } from ${JSON.stringify(
+        new URL('../src/infrastructure/compose.ts', import.meta.url).href,
+      )};
+      import { createProcessRunner } from ${JSON.stringify(
+        new URL('../src/infrastructure/process.ts', import.meta.url).href,
+      )};
       setTimeout(() => Deno.exit(12), 5000);
       const controller = new AbortController();
       if (Deno.env.get('INPUT_MODE') === 'abort') setTimeout(() => controller.abort(), 1);

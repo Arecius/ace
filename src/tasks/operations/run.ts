@@ -747,9 +747,16 @@ export function createRun({
             }
           }
 
-          if (!watch.id && !killedWithoutCreate) {
-            // Model: a natural Compose exit has received a response to every synchronous create.
-            // Hold the name to exclude an existing/reserved container; no timed grace is proof.
+          const exitedNaturally =
+            result.success &&
+            result.data.exitCode !== null &&
+            !result.data.signal &&
+            !result.data.cancelled &&
+            !result.data.timedOut;
+
+          // A natural client exit has received every synchronous create response. With no
+          // witnessed create, cleanup needs no placeholder or available service image.
+          if (!watch.id && !killedWithoutCreate && !exitedNaturally) {
             complete &&= await claimName(context.composeProject, operationLabel, name, image);
           }
 
