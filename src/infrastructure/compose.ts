@@ -64,7 +64,7 @@ export function createCompose({
       timeoutMs,
       signal: until ? AbortSignal.any([signal, until]) : signal,
       ...(linePrefix === undefined ? {} : { linePrefix }),
-      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt, group: true }),
+      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt, group: true, parentBound: true }),
       ...(onInterrupt === undefined ? {} : { onInterrupt }),
     });
 

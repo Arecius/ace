@@ -428,6 +428,39 @@ const parentBoundStart = [
   'exit "$ace_status"',
 ].join('\n');
 
+const taskBoundStart = [
+  'trap "" INT',
+  'ace_input=$1',
+  'shift',
+  // Monitor mode gives the client a group separate from both Ace and the supervisor.
+  'set -m',
+  'if [ -n "$ace_input" ]; then',
+  '  "$@" <"$ace_input" &',
+  'else',
+  '  "$@" </dev/null &',
+  'fi',
+  'ace_child=$!',
+  'ace_owner=$$',
+  'ace_ending=',
+  'ace_end() {',
+  '  ace_ending=1',
+  endingGroup('$ace_child'),
+  '}',
+  'trap ace_end USR1 TERM',
+  '(',
+  '  IFS= read -r ace_line',
+  '  kill -s USR1 "$ace_owner" 2>/dev/null',
+  ') <&0 &',
+  'ace_guard=$!',
+  'wait "$ace_child"',
+  'ace_status=$?',
+  '[ -z "$ace_ending" ] || wait "$ace_child" 2>/dev/null',
+  'kill -s KILL "$ace_guard" 2>/dev/null',
+  'wait "$ace_guard" 2>/dev/null',
+  'wait',
+  'exit "$ace_status"',
+].join('\n');
+
 export function createProcessRunner({
   sink: baseSink = { write: (bytes: Uint8Array) => Deno.stderr.write(bytes) },
 }: {
@@ -475,13 +508,30 @@ export function createProcessRunner({
         record = foreground ? await makeRecord() : '';
         held = foreground ? await Deno.open(record, { read: true }) : undefined;
 
+        let terminal = '';
+
+        if (parentBound && stdin === 'inherit') {
+          const tty = await new Deno.Command('/bin/sh', {
+            args: ['-c', 'PATH=/usr/bin:/bin tty'],
+            stdin: 'inherit',
+            stdout: 'piped',
+            stderr: 'null',
+          }).output();
+
+          if (!tty.success) {
+            return fail('process_unavailable');
+          }
+
+          terminal = new TextDecoder().decode(tty.stdout).trim();
+        }
+
         const child = new Deno.Command(parentBound ? '/bin/sh' : executable, {
           args: parentBound
             ? [
                 '-c',
-                parentBoundStart,
+                stdin instanceof Uint8Array ? parentBoundStart : taskBoundStart,
                 'app-observer',
-                stdin instanceof Uint8Array ? new TextDecoder().decode(stdin) : '',
+                stdin instanceof Uint8Array ? new TextDecoder().decode(stdin) : terminal,
                 executable,
                 ...argv,
               ]

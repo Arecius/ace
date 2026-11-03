@@ -473,7 +473,10 @@ Deno.test('ace up runs the startup tasks in order after the stack is up, every t
       lifecycle(stack.requests).map((r) =>
         composeTail(r.argv).filter(
           (entry, index, all) =>
-            !entry.startsWith('dev.ace.operation=') && all[index - 1] !== '--name',
+            !entry.startsWith('dev.ace.operation=') &&
+            !entry.startsWith('dev.ace.owner=') &&
+            !(entry === '--label' && all[index + 1]?.startsWith('dev.ace.owner=')) &&
+            all[index - 1] !== '--name',
         ),
       ),
       [

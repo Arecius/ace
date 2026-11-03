@@ -1,8 +1,9 @@
-import { toolFailure, type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
 import type { Compose } from '@/infrastructure/compose.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { recoverTaskRuns } from '@/tasks/run-owner.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
@@ -71,6 +72,12 @@ export function createDown({
 
     if (!recovered.success) {
       return recovered;
+    }
+
+    const recoveredRuns = await recoverTaskRuns(docker, context.composeProject, report);
+
+    if (!recoveredRuns.success) {
+      return recoveredRuns;
     }
 
     const removed = await compose.command({ invocation: prepared.data, argv: downArguments });

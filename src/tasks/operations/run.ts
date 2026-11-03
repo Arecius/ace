@@ -23,6 +23,7 @@ import { planTask } from '@/tasks/plan.ts';
 import { writeShardLimits } from '@/tasks/shard-limits.ts';
 import { chooseShards, type ShardChoice, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
 import { acquireSlots, readHeld, type SlotAmount, slotPoolDir } from '@/tasks/slot-pool.ts';
+import { openRunOwner, recoverTaskRuns } from '@/tasks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
@@ -255,6 +256,7 @@ export function createRun({
   const Exec = createExec({ compose, inspection, trace });
   // Step containers started so far, which tells apart the names of a run's steps.
   let containers = 0;
+  let owner: ReturnType<typeof openRunOwner> | undefined;
   const live: Steps = { compose, Exec };
   const cleanupDeadlines = new Map<string, number>();
 
@@ -607,9 +609,13 @@ export function createRun({
     timeoutMs: number,
     { steps = live, operation: operationLabel = operationId, linePrefix, until }: StepOptions = {},
   ): Promise<OperationResult<void>> {
-    const labelArguments = Object.entries(generateOperationLabels(operationLabel)).flatMap(
-      ([key, value]) => ['--label', `${key}=${value}`],
-    );
+    owner ??= openRunOwner();
+    const runOwner = await owner;
+
+    const labelArguments = Object.entries({
+      ...generateOperationLabels(operationLabel),
+      'dev.ace.owner': runOwner.path,
+    }).flatMap(([key, value]) => ['--label', `${key}=${value}`]);
 
     containers += 1;
     const name = `${context.composeProject}-${task.service}-${operationLabel}-${containers}`;
@@ -1162,99 +1168,112 @@ export function createRun({
   }
 
   return operation<RunInput, RunOutput>('Tasks.Run', trace, async (input) => {
-    const errors = validate(input);
+    try {
+      const errors = validate(input);
 
-    if (errors.length) {
-      return fail(...errors);
-    }
+      if (errors.length) {
+        return fail(...errors);
+      }
 
-    const { context, task, forwarded, shards } = input;
-    const prepared = await compose.prepare({ context });
+      const { context, task, forwarded, shards } = input;
+      const prepared = await compose.prepare({ context });
 
-    if (!prepared.success) {
-      return prepared;
-    }
+      if (!prepared.success) {
+        return prepared;
+      }
 
-    const invocation = prepared.data;
-    const planned = planTask(context.manifest, invocation.model, task, forwarded);
+      const invocation = prepared.data;
+      const planned = planTask(context.manifest, invocation.model, task, forwarded);
 
-    if (!planned.success) {
-      return planned;
-    }
+      if (!planned.success) {
+        return planned;
+      }
 
-    const order = planned.data.tasks.map((entry) => entry.id);
-    const completed: string[] = [];
-    report.task = task;
-    report.order = order;
-    report.completed = completed;
-    report.halted = order;
-    report.cleanupComplete = true;
+      const order = planned.data.tasks.map((entry) => entry.id);
+      const completed: string[] = [];
+      report.task = task;
+      report.order = order;
+      report.completed = completed;
+      report.halted = order;
+      report.cleanupComplete = true;
 
-    const recovered = await removeStandins(cleanupDocker, context.composeProject, report);
+      const recovered = await removeStandins(cleanupDocker, context.composeProject, report);
 
-    if (!recovered.success) {
-      return recovered;
-    }
+      if (!recovered.success) {
+        return recovered;
+      }
 
-    const started = await startPrerequisites(invocation, planned.data);
+      const recoveredRuns = await recoverTaskRuns(cleanupDocker, context.composeProject, report);
 
-    if (!started.success) {
-      return started;
-    }
+      if (!recoveredRuns.success) {
+        return recoveredRuns;
+      }
 
-    for (const entry of planned.data.tasks) {
-      if (entry.id === task && entry.parallel) {
-        const sharded = await runShards(
-          context,
-          invocation,
-          planned.data,
-          entry,
-          shards,
-          forwarded,
-        );
+      const started = await startPrerequisites(invocation, planned.data);
 
-        if (!sharded.success) {
+      if (!started.success) {
+        return started;
+      }
+
+      for (const entry of planned.data.tasks) {
+        if (entry.id === task && entry.parallel) {
+          const sharded = await runShards(
+            context,
+            invocation,
+            planned.data,
+            entry,
+            shards,
+            forwarded,
+          );
+
+          if (!sharded.success) {
+            report.halted = [];
+
+            return sharded;
+          }
+
+          completed.push(entry.id);
           report.halted = [];
 
-          return sharded;
+          return succeed({ task, completed, shards: sharded.data });
+        }
+
+        const ran = await runTask(context, invocation, entry);
+
+        if (!ran.success) {
+          report.halted = order.slice(order.indexOf(entry.id) + 1);
+
+          // Every step of a plain run carries the run's own label, so one look finds them all.
+          const swept =
+            entry.mode === 'run'
+              ? await sweep(context.composeProject, [operationId])
+              : new Set<string>();
+
+          const result =
+            swept.size && !ran.errors.includes('cleanup_incomplete')
+              ? { ...ran, errors: [...ran.errors, 'cleanup_incomplete'] }
+              : ran;
+
+          if (swept.size) {
+            report.cleanupComplete = false;
+          }
+
+          const target = planned.data.tasks.find(({ id }) => id === task);
+
+          return target?.parallel
+            ? notStarted(target, entry.id, shards, forwarded, result)
+            : result;
         }
 
         completed.push(entry.id);
-        report.halted = [];
-
-        return succeed({ task, completed, shards: sharded.data });
       }
 
-      const ran = await runTask(context, invocation, entry);
+      report.halted = [];
 
-      if (!ran.success) {
-        report.halted = order.slice(order.indexOf(entry.id) + 1);
-
-        // Every step of a plain run carries the run's own label, so one look finds them all.
-        const swept =
-          entry.mode === 'run'
-            ? await sweep(context.composeProject, [operationId])
-            : new Set<string>();
-
-        const result =
-          swept.size && !ran.errors.includes('cleanup_incomplete')
-            ? { ...ran, errors: [...ran.errors, 'cleanup_incomplete'] }
-            : ran;
-
-        if (swept.size) {
-          report.cleanupComplete = false;
-        }
-
-        const target = planned.data.tasks.find(({ id }) => id === task);
-
-        return target?.parallel ? notStarted(target, entry.id, shards, forwarded, result) : result;
-      }
-
-      completed.push(entry.id);
+      return succeed({ task, completed });
+    } finally {
+      await (await owner)?.close(report.cleanupComplete !== true);
+      owner = undefined;
     }
-
-    report.halted = [];
-
-    return succeed({ task, completed });
   });
 }

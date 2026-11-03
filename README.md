@@ -488,11 +488,15 @@ There is no additional timed grace. A fake client that exits naturally and then 
 a create seconds later is outside this model; Ace does not promise to prove that case impossible
 by waiting. These guarantees require a functioning Docker event stream; failed observation is
 reported as incomplete. Inspect `docker ps -a --filter label=dev.ace.operation=<invocationId>` when
-cleanup is incomplete. SIGKILL of Ace bypasses container cleanup; run `ace down` for that project.
+cleanup is incomplete. After a SIGKILL of Ace its processes end at once; its container is removed
+by the next `ace run` or `ace down` for that project. Recovery checks the exact run and project
+labels and a refused local owner socket, so concurrent live runs are preserved. Keep the same
+local slot folder (`ACE_SLOTS_DIR`, when overridden) until recovery has finished.
 
-A shell supervisor ties the observer to a pipe held open only by Ace. EOF after Ace dies, including
-SIGKILL, makes the supervisor kill and reap its own observer, input writer and guard, then exit.
-This does not depend on Docker producing events or on Ace running a signal handler.
+Shell supervisors tie one-off Compose clients and the observer to pipes held open only by Ace.
+EOF after Ace dies, including SIGKILL, ends the client’s whole process group and reaps the client
+and guard. The observer supervisor also kills and reaps its input writer. This does not depend
+on Docker producing events or on Ace running a signal handler.
 
 Stand-ins carry `dev.ace.standin=true`, `dev.ace.operation=<run id>` and the Compose project label.
 They never start and are removed in a `finally` block. If Ace dies while holding a name, the next

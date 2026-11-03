@@ -76,7 +76,12 @@ Deno.test(
 
     const label = run.argv.find((entry) => entry.startsWith('dev.ace.operation='));
 
+    const owner = run.argv.find((entry) => entry.startsWith('dev.ace.owner='));
+
     assert(label);
+    assert(owner);
+    assertEquals(run.parentBound, true);
+    assertEquals(run.group, true);
     assertEquals(run.argv, [
       ...files(project),
       'run',
@@ -91,6 +96,8 @@ Deno.test(
       'PRICE=$5',
       '--label',
       label,
+      '--label',
+      owner,
       '--name',
       `${composeProject}-web-${label.slice('dev.ace.operation='.length)}-1`,
       'web',

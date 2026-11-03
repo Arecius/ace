@@ -3,9 +3,9 @@ import { join } from '@std/path';
 import { createDocker } from '@/infrastructure/docker.ts';
 import {
   createProcessRunner,
-  shellQuote,
   type ProcessRequest,
   type ProcessRunner,
+  shellQuote,
 } from '@/infrastructure/process.ts';
 import { createProject, runAce } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
@@ -137,6 +137,177 @@ cleanTest('a silent events client exits when its owner is SIGKILLed', async () =
   }
 });
 
+for (const phase of ['active', 'pre-create']) {
+  cleanTest(`a ${phase} compose client exits when its owner is SIGKILLed`, async () => {
+    if (Deno.build.os !== 'linux') {
+      return;
+    }
+
+    const root = await Deno.makeTempDir({ dir: testRoot });
+    const bin = join(root, 'bin');
+    await Deno.mkdir(bin);
+    await Deno.writeTextFile(
+      join(bin, 'docker'),
+      `#!/bin/sh\nprintf '%s' "$$" > ${shellQuote(
+        join(root, 'compose.pid'),
+      )}\ntrap 'wait; exit 143' TERM\nsleep 3 &\nprintf '%s' "$!" > ${shellQuote(
+        join(root, 'plugin.pid'),
+      )}\nwait\n`,
+      { mode: 0o755 },
+    );
+
+    const composeModule = new URL('../src/infrastructure/compose.ts', import.meta.url).href;
+    const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+    await Deno.writeTextFile(
+      join(root, 'owner.ts'),
+      `
+    import { createCompose } from ${JSON.stringify(composeModule)};
+    import { createProcessRunner } from ${JSON.stringify(processModule)};
+    setTimeout(() => Deno.exit(0), 6000);
+    const controller = new AbortController();
+    if (${JSON.stringify(phase)} === 'pre-create') setTimeout(() => controller.abort(), 100);
+    createCompose({ runner: createProcessRunner(), signal: controller.signal, trace: { invocationId: 'app', report: {}, emit() {} } }).command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['run', 'web'], beforeInterrupt: async () => { await Deno.writeTextFile('waiting', 'yes'); await new Promise(done => setTimeout(done, 3000)); } });
+  `,
+    );
+
+    const owner = new Deno.Command(Deno.execPath(), {
+      args: [
+        'run',
+        '--no-check',
+        '-A',
+        '--config',
+        new URL('../deno.json', import.meta.url).pathname,
+        join(root, 'owner.ts'),
+      ],
+      cwd: root,
+      env: {
+        ...Deno.env.toObject(),
+        PATH: `${bin}:/usr/bin:/bin`,
+      },
+      stdin: 'null',
+      stdout: 'null',
+      stderr: 'null',
+    }).spawn();
+
+    const pause = (ms: number) =>
+      new Promise((done) => {
+        setTimeout(done, ms);
+      });
+
+    const stat = async (pid: number) => {
+      const result = await new Deno.Command('/bin/sh', {
+        args: ['-c', 'cat "/proc/$1/stat" 2>/dev/null', 'app', String(pid)],
+        stdout: 'piped',
+        stderr: 'null',
+      }).output();
+
+      return result.success ? new TextDecoder().decode(result.stdout) : '';
+    };
+
+    const exists = async (pid: number) => Boolean(await stat(pid));
+    let composePid = 0;
+    let pluginPid = 0;
+    let group = 0;
+    let killed = false;
+    let owned = false;
+
+    try {
+      const parent = Number((await stat(owner.pid)).split(') ')[1].split(' ')[1]);
+      assertEquals(parent, Deno.pid);
+      owned = true;
+      const readyUntil = Date.now() + 3000;
+
+      while (!composePid && Date.now() < readyUntil) {
+        composePid = Number(await Deno.readTextFile(join(root, 'compose.pid')).catch(() => ''));
+
+        if (!composePid) {
+          await pause(20);
+        }
+      }
+
+      assert(composePid > 0, 'compose fixture did not start');
+
+      while (
+        (!pluginPid ||
+          (phase === 'pre-create' &&
+            !(await Deno.stat(join(root, 'waiting')).catch(() => null)))) &&
+        Date.now() < readyUntil
+      ) {
+        pluginPid = Number(await Deno.readTextFile(join(root, 'plugin.pid')).catch(() => ''));
+        await pause(20);
+      }
+
+      assert(pluginPid > 0);
+      group = Number((await stat(composePid)).split(') ')[1].split(' ')[2]);
+      assertEquals(Number((await stat(pluginPid)).split(') ')[1].split(' ')[2]), group);
+      assert(group > 1);
+
+      if (phase === 'pre-create') {
+        assert(await Deno.stat(join(root, 'waiting')));
+      }
+
+      let ancestor = composePid;
+
+      while (ancestor !== owner.pid && ancestor > 1) {
+        ancestor = Number((await stat(ancestor)).split(') ')[1].split(' ')[1]);
+      }
+
+      assertEquals(ancestor, owner.pid);
+      owner.kill('SIGKILL');
+      killed = true;
+      await owner.status;
+      const until = Date.now() + 1000;
+
+      while (((await exists(composePid)) || (await exists(pluginPid))) && Date.now() < until) {
+        await pause(20);
+      }
+
+      assertEquals(await exists(composePid), false, 'compose client survived the killed owner');
+      assertEquals(await exists(pluginPid), false, 'compose plugin survived the killed owner');
+      const members: number[] = [];
+
+      for await (const entry of Deno.readDir('/proc')) {
+        if (/^\d+$/.test(entry.name)) {
+          const record = await stat(Number(entry.name));
+
+          if (record && Number(record.split(') ')[1].split(' ')[2]) === group) {
+            members.push(Number(entry.name));
+          }
+        }
+      }
+
+      assertEquals(members, [], 'compose process group survived');
+    } finally {
+      if (!killed && owned) {
+        try {
+          owner.kill('SIGKILL');
+        } catch {
+          /* Already exited. */
+        }
+      }
+
+      await owner.status;
+      // Join the finite fixture even when the red assertion finds the orphan. Never signal it
+      // after it has ceased to be our descendant.
+      const until = Date.now() + 4000;
+
+      while (
+        ((composePid && (await exists(composePid))) || (pluginPid && (await exists(pluginPid)))) &&
+        Date.now() < until
+      ) {
+        await pause(20);
+      }
+
+      assert(
+        !composePid || !(await exists(composePid)),
+        'compose fixture exceeded its own deadline',
+      );
+
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}
+
 cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup deadline', async () => {
   const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
   let pending: Promise<Awaited<ReturnType<ProcessRunner['run']>>> | undefined;
@@ -194,7 +365,9 @@ cleanTest('cleanup proof promptly reaps an events client that ignores TERM', asy
         argv: [
           'eval',
           '--no-config',
-          `Deno.addSignalListener('SIGTERM', () => {}); setTimeout(() => Deno.exit(0), 1500); Deno.stdout.writeSync(new TextEncoder().encode(${JSON.stringify(event)}));`,
+          `Deno.addSignalListener('SIGTERM', () => {}); setTimeout(() => Deno.exit(0), 1500); Deno.stdout.writeSync(new TextEncoder().encode(${JSON.stringify(
+            event,
+          )}));`,
         ],
       });
     },
@@ -531,4 +704,75 @@ for (const command of ['run', 'down']) {
       assert(stack.containers.has('app-foreign'));
     },
   );
+}
+
+for (const command of ['run', 'down']) {
+  cleanTest(`cleanup proof ${command} recovers a dead run and preserves a live run`, async () => {
+    const cwd = await project(`dead-${command}`);
+    const stack = fakeStack();
+    const root = await Deno.makeTempDir({ dir: testRoot });
+    const deadPath = join(root, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
+    const livePath = join(root, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
+    const dead = Deno.listen({ transport: 'unix', path: deadPath });
+    dead.close();
+    const live = Deno.listen({ transport: 'unix', path: livePath });
+    const previous = Deno.env.get('ACE_SLOTS_DIR');
+    Deno.env.set('ACE_SLOTS_DIR', root);
+
+    const runner: ProcessRunner = {
+      async run(request) {
+        const result = await stack.runner.run(request);
+
+        if (composeTail(request.argv)[0] === 'config') {
+          const own = request.argv[request.argv.indexOf('--project-name') + 1];
+
+          for (const [name, projectName, labels] of [
+            ['app-dead', own, { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
+            ['app-live', own, { 'dev.ace.operation': 'live', 'dev.ace.owner': livePath }],
+            ['app-foreign', 'app', { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
+            ['app-unlabelled', own, {}],
+          ] as const) {
+            stack.containers.set(name, {
+              name,
+              project: projectName,
+              labels,
+              service: '',
+              status: 'running',
+              hostPorts: {},
+            });
+          }
+        }
+
+        return result;
+      },
+    };
+
+    try {
+      const result = await runAce({
+        args: command === 'run' ? ['run', 'test', '--json'] : ['down', '--json'],
+        cwd,
+        runner,
+      });
+
+      assertEquals(result.code, 0, result.stdout);
+      assert(stack.requests.some(({ argv }) => argv[0] === 'rm' && argv.at(-1) === 'cid-app-dead'));
+      assert(
+        !stack.requests.some(
+          ({ argv }) =>
+            argv[0] === 'rm' &&
+            ['cid-app-live', 'cid-app-foreign', 'cid-app-unlabelled'].includes(argv.at(-1)!),
+        ),
+      );
+    } finally {
+      live.close();
+
+      if (previous === undefined) {
+        Deno.env.delete('ACE_SLOTS_DIR');
+      } else {
+        Deno.env.set('ACE_SLOTS_DIR', previous);
+      }
+
+      await Deno.remove(root, { recursive: true });
+    }
+  });
 }

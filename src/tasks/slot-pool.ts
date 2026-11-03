@@ -45,11 +45,13 @@ const maxSocketPathBytes = 103;
 
 // The user id without the sys permission ace is not granted: the owner of a file it just made.
 function ownUid(folder: string): number | null {
-  const probe = Deno.makeTempFileSync({ dir: folder, prefix: 'ace-uid-' });
+  const probe = join(folder, `ace-uid-${crypto.randomUUID()}`);
+  const file = Deno.openSync(probe, { createNew: true, write: true });
 
   try {
-    return Deno.statSync(probe).uid;
+    return file.statSync().uid;
   } finally {
+    file.close();
     Deno.removeSync(probe);
   }
 }
