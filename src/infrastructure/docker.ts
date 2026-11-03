@@ -8,6 +8,7 @@ import {
 } from '@/core/operation.ts';
 import {
   hostEnvironment,
+  runDocker,
   processSucceeded,
   type ProcessRunner,
   type ProcessOutcome,
@@ -87,117 +88,112 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
       observed = resolve;
     });
 
-    const finished = runner
-      .run({
-        executable: 'docker',
-        argv: ['system', 'dial-stdio'],
-        cwd: Deno.cwd(),
-        env: environment,
-        stdin: new TextEncoder().encode(
-          `GET /events?filters=${encodeURIComponent(
-            JSON.stringify({
-              type: ['container'],
-              event: ['create', 'destroy'],
-              container: [name],
-              label: [`dev.ace.operation=${operation}`, `com.docker.compose.project=${project}`],
-            }),
-          )} HTTP/1.0\r\nHost: docker\r\n\r\n`,
-        ),
-        output: 'capture',
-        timeoutMs: null,
-        terminationGraceMs: 0,
-        parentBound: true,
-        group: true,
-        signal: controller.signal,
-        onOutput(bytes, source) {
-          if (source !== 'stdout') {
+    const finished = runDocker(runner, {
+      argv: ['system', 'dial-stdio'],
+      cwd: Deno.cwd(),
+      env: environment,
+      stdin: new TextEncoder().encode(
+        `GET /events?filters=${encodeURIComponent(
+          JSON.stringify({
+            type: ['container'],
+            event: ['create', 'destroy'],
+            container: [name],
+            label: [`dev.ace.operation=${operation}`, `com.docker.compose.project=${project}`],
+          }),
+        )} HTTP/1.0\r\nHost: docker\r\n\r\n`,
+      ),
+      output: 'capture',
+      timeoutMs: null,
+      terminationGraceMs: 0,
+      signal: controller.signal,
+      onOutput(bytes, source) {
+        if (source !== 'stdout') {
+          return;
+        }
+
+        pending += decoder.decode(bytes, { stream: true });
+
+        if (!headers) {
+          const end = pending.indexOf('\r\n\r\n');
+
+          if (end < 0) {
+            if (pending.length > 16384) {
+              healthy = false;
+              acknowledge(false);
+              controller.abort();
+            }
+
             return;
           }
 
-          pending += decoder.decode(bytes, { stream: true });
+          headers = true;
+          healthy &&= /^HTTP\/1\.[01] 200 /.test(pending);
+          // HTTP/1.0 avoids chunk framing; refuse an unexpected transfer encoding.
+          healthy &&= !/transfer-encoding:/i.test(pending.slice(0, end));
+          acknowledge(healthy);
+          pending = pending.slice(end + 4);
 
-          if (!headers) {
-            const end = pending.indexOf('\r\n\r\n');
+          if (!healthy) {
+            controller.abort();
 
-            if (end < 0) {
-              if (pending.length > 16384) {
-                healthy = false;
-                acknowledge(false);
-                controller.abort();
-              }
-
-              return;
-            }
-
-            headers = true;
-            healthy &&= /^HTTP\/1\.[01] 200 /.test(pending);
-            // HTTP/1.0 avoids chunk framing; refuse an unexpected transfer encoding.
-            healthy &&= !/transfer-encoding:/i.test(pending.slice(0, end));
-            acknowledge(healthy);
-            pending = pending.slice(end + 4);
-
-            if (!healthy) {
-              controller.abort();
-
-              return;
-            }
+            return;
           }
+        }
 
-          const lines = pending.split('\n');
-          pending = lines.pop()!;
+        const lines = pending.split('\n');
+        pending = lines.pop()!;
 
-          for (const line of lines.filter((entry) => entry.trim())) {
-            try {
-              const event = JSON.parse(line);
-              const attributes = event.Actor?.Attributes;
+        for (const line of lines.filter((entry) => entry.trim())) {
+          try {
+            const event = JSON.parse(line);
+            const attributes = event.Actor?.Attributes;
 
-              if (
-                (event.Action === 'create' || event.Action === 'destroy') &&
-                attributes?.name === name &&
-                attributes['dev.ace.operation'] === operation &&
-                attributes['com.docker.compose.project'] === project &&
-                attributes['dev.ace.standin'] !== 'true' &&
-                typeof event.Actor.ID === 'string' &&
-                event.Actor.ID
-              ) {
-                if (event.Action === 'create') {
-                  if (id && id !== event.Actor.ID) {
-                    healthy = false;
-                  }
-
-                  id = event.Actor.ID;
-                  observed();
-                } else if (event.Actor.ID === id) {
-                  destroyed = true;
+            if (
+              (event.Action === 'create' || event.Action === 'destroy') &&
+              attributes?.name === name &&
+              attributes['dev.ace.operation'] === operation &&
+              attributes['com.docker.compose.project'] === project &&
+              attributes['dev.ace.standin'] !== 'true' &&
+              typeof event.Actor.ID === 'string' &&
+              event.Actor.ID
+            ) {
+              if (event.Action === 'create') {
+                if (id && id !== event.Actor.ID) {
+                  healthy = false;
                 }
-              }
-            } catch {
-              healthy = false;
-              acknowledge(false);
-              observed();
-            }
-          }
-        },
-      })
-      .then(
-        (result) => {
-          if (
-            !stopping ||
-            !result.success ||
-            (!result.data.cancelled && !processSucceeded(result.data))
-          ) {
-            healthy = false;
-          }
 
-          acknowledge(false);
-          observed();
-        },
-        () => {
+                id = event.Actor.ID;
+                observed();
+              } else if (event.Actor.ID === id) {
+                destroyed = true;
+              }
+            }
+          } catch {
+            healthy = false;
+            acknowledge(false);
+            observed();
+          }
+        }
+      },
+    }).then(
+      (result) => {
+        if (
+          !stopping ||
+          !result.success ||
+          (!result.data.cancelled && !processSucceeded(result.data))
+        ) {
           healthy = false;
-          acknowledge(false);
-          observed();
-        },
-      );
+        }
+
+        acknowledge(false);
+        observed();
+      },
+      () => {
+        healthy = false;
+        acknowledge(false);
+        observed();
+      },
+    );
 
     return {
       created,
@@ -265,8 +261,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
 
     try {
       result = await Promise.race([
-        runner.run({
-          executable: 'docker',
+        runDocker(runner, {
           argv,
           cwd: Deno.cwd(),
           env: environment,

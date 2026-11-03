@@ -6,6 +6,7 @@ import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Trace } from './trace.ts';
 import {
   hostEnvironment,
+  runDocker,
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
@@ -54,8 +55,7 @@ export function createCompose({
     beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
     onInterrupt?: () => void;
   }): Promise<OperationResult<ProcessOutcome>> {
-    const result = await runner.run({
-      executable: 'docker',
+    const result = await runDocker(runner, {
       argv: [...invocation.prefix, ...argv],
       cwd: invocation.directory,
       env: invocation.environment,
@@ -64,7 +64,7 @@ export function createCompose({
       timeoutMs,
       signal: until ? AbortSignal.any([signal, until]) : signal,
       ...(linePrefix === undefined ? {} : { linePrefix }),
-      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt, group: true, parentBound: true }),
+      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
       ...(onInterrupt === undefined ? {} : { onInterrupt }),
     });
 

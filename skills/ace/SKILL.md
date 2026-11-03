@@ -134,10 +134,20 @@ by the next `ace run` or `ace down` for that project. Recovery checks the exact 
 labels and a refused local owner socket, so concurrent live runs are preserved. Keep the same
 local slot folder (`ACE_SLOTS_DIR`, when overridden) until recovery has finished.
 
-Shell supervisors tie one-off Compose clients and the observer to pipes held open only by Ace.
-EOF after Ace dies, including SIGKILL, ends the client’s whole process group and reaps the client
-and guard. The observer supervisor also kills and reaps its input writer. This does not depend
-on Docker producing events or on Ace running a signal handler.
+Every Docker command uses the same lifetime-pipe supervisor: Compose config, up, down, run,
+exec and logs, inspection, observation, and cleanup calls. EOF after Ace dies, including SIGKILL,
+ends the client’s whole process group and reaps the client, guard and any observer input writer.
+Interactive tasks keep the original terminal on a separate descriptor; the supervisor gives the
+client group the foreground terminal while Ace alone holds the lifetime pipe open. Following
+logs use the same supervision. This does not depend on Docker producing events or on Ace running
+a signal handler. Explicit cancellation retains the normal TERM grace; a dead owner or terminal
+hangup forces the group immediately. Ad-hoc `ace exec` keeps its noninteractive `-T` mode;
+interactive exec-mode tasks use the terminal handoff. With non-terminal inherited input, a private
+temporary FIFO carries the lifetime signal while Compose inherits stdin directly, preserving
+redirected input and EOF without broader permissions. The FIFO folder is removed normally;
+SIGKILL can leave that folder under `TMPDIR`. Host ops scripts
+and Git keep their existing process behavior. As before, ending an exec client cannot safely end arbitrary descendants inside
+a shared service container.
 
 Stand-ins carry `dev.ace.standin=true`, `dev.ace.operation=<run id>` and the Compose project label.
 They never start and are removed in a `finally` block. If Ace dies while holding a name, the next

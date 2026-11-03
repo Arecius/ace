@@ -1,3 +1,4 @@
+import { assertEquals } from '@std/assert';
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 
@@ -540,6 +541,11 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
   const runner: ProcessRunner = {
     run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>> {
+      if (request.executable.split('/').at(-1) === 'docker') {
+        assertEquals(request.parentBound, true, 'Docker request escaped supervision');
+        assertEquals(request.group, true, 'Docker request escaped its process group');
+      }
+
       requests.push(request);
 
       if (request.argv[0] === 'system' && request.argv[1] === 'dial-stdio') {

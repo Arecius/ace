@@ -1,4 +1,4 @@
-import { resolve } from '@std/path';
+import { basename, resolve } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 
 export type ProcessRequest = {
@@ -46,6 +46,15 @@ export type ProcessOutcome = {
 
 export interface ProcessRunner {
   run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>>;
+}
+
+// Every Docker adapter uses this boundary, including injected runners. The production runner
+// also enforces it by executable name, so a direct request cannot opt out of supervision.
+export function runDocker(
+  runner: ProcessRunner,
+  request: Omit<ProcessRequest, 'executable' | 'parentBound' | 'group' | 'foreground'>,
+): Promise<OperationResult<ProcessOutcome>> {
+  return runner.run({ ...request, executable: 'docker', parentBound: true, group: true });
 }
 
 export function processSucceeded(outcome: ProcessOutcome): boolean {
@@ -398,65 +407,121 @@ async function signalJob(shell: string, job: string, name: 'TERM' | 'KILL'): Pro
   }).output();
 }
 
-// Only Ace owns the writer of stdin. EOF therefore means either an intentional stop or Ace's
-// death, including SIGKILL. The supervisor reaps both its child and its blocking pipe reader.
-// Only the supervisor and its input writer read the lifetime pipe. A request is sent through a
-// separate pipe to the observer; it cannot retain Ace's writer. Every child is reaped on exit.
-const parentBoundStart = [
-  'trap "" INT TERM',
-  'ace_input=$1',
-  'shift',
-  'ace_writer=',
-  'if [ -n "$ace_input" ]; then',
-  '  { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" &',
-  'else',
-  '  "$@" </dev/null &',
-  'fi',
-  'ace_child=$!',
-  'if [ -n "$ace_input" ]; then ace_writer=$(jobs -p); fi',
-  '(',
-  '  IFS= read -r ace_line',
-  '  kill -s KILL "$ace_child" 2>/dev/null',
-  ') <&0 &',
-  'ace_guard=$!',
-  'wait "$ace_child"',
-  'ace_status=$?',
-  'kill -s KILL "$ace_guard" 2>/dev/null',
-  'wait "$ace_guard" 2>/dev/null',
-  '[ -z "$ace_writer" ] || kill -s KILL "$ace_writer" 2>/dev/null',
-  'wait',
-  'exit "$ace_status"',
-].join('\n');
+// A named lifetime pipe leaves stdin itself available for native inheritance. Only Ace holds
+// its writer; the supervisor opens only a reader. No /dev or /proc access is needed under the
+// compiled binary's scoped permissions.
+async function lifetimePipe() {
+  const folder = await Deno.makeTempDir({ dir: recordFolder(), prefix: 'ace-pipe-' });
+  const path = resolve(folder, 'owner');
+  let held: Deno.FsFile | undefined;
 
-const taskBoundStart = [
-  'trap "" INT',
-  'ace_input=$1',
-  'shift',
-  // Monitor mode gives the client a group separate from both Ace and the supervisor.
+  try {
+    const made = await new Deno.Command('/bin/sh', {
+      args: ['-c', 'PATH=/usr/bin:/bin mkfifo -m 600 "$1"', 'app', path],
+      stdin: 'null',
+      stdout: 'null',
+      stderr: 'null',
+    }).output();
+
+    if (!made.success) {
+      throw new Error('lifetime_pipe_unavailable');
+    }
+
+    // Opening both ends never blocks; no descriptor of this file is inherited by a child.
+    held = await Deno.open(path, { read: true, write: true });
+  } catch (error) {
+    await Deno.remove(folder, { recursive: true });
+    throw error;
+  }
+
+  return {
+    path,
+    async write(bytes: Uint8Array) {
+      const writer = held;
+
+      if (writer) {
+        for (let offset = 0; offset < bytes.length; ) {
+          offset += await writer.write(bytes.subarray(offset));
+        }
+      }
+    },
+    async close() {
+      held?.close();
+      held = undefined;
+    },
+    remove: () => Deno.remove(folder, { recursive: true }),
+  };
+}
+
+// Only Ace holds the lifetime pipe's writer. EOF includes SIGKILL of Ace. Monitor mode
+// puts the Docker client (and plugins) in a separate group. Terminal input comes from its
+// original device, while fg gives that group the terminal; the lifetime pipe stays separate.
+// The pipe guard ends the group itself: bash defers traps while fg waits for a terminal client.
+const supervisedStart = [
+  'trap "" INT HUP',
+  'ace_mode=$1',
+  'ace_input=$2',
+  'ace_grace=$3',
+  'ace_lifetime=$4',
+  'shift 4',
   'set -m',
-  'if [ -n "$ace_input" ]; then',
-  '  "$@" <"$ace_input" &',
-  'else',
-  '  "$@" </dev/null &',
-  'fi',
+  'case "$ace_mode" in',
+  '  bytes) { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" & ;;',
+  '  terminal) "$@" <"$ace_input" & ;;',
+  '  native) "$@" <&0 & ;;',
+  '  *) "$@" </dev/null & ;;',
+  'esac',
   'ace_child=$!',
+  'ace_group=$(jobs -p)',
   'ace_owner=$$',
   'ace_ending=',
   'ace_end() {',
   '  ace_ending=1',
-  endingGroup('$ace_child'),
+  '  kill -s TERM -- "-$ace_group" 2>/dev/null',
+  '  kill -s CONT -- "-$ace_group" 2>/dev/null',
+  '  ace_tries=0',
+  '  while [ "$ace_tries" -lt "$ace_grace" ] && kill -s 0 -- "-$ace_group" 2>/dev/null; do',
+  '    PATH=/usr/bin:/bin sleep 0.1',
+  '    ace_tries=$((ace_tries + 1))',
+  '  done',
+  '  kill -s KILL -- "-$ace_group" 2>/dev/null',
   '}',
+  'ace_die() { ace_grace=0; ace_end; }',
   'trap ace_end USR1 TERM',
+  'trap ace_die HUP USR2',
   '(',
-  '  IFS= read -r ace_line',
-  '  kill -s USR1 "$ace_owner" 2>/dev/null',
+  '  if [ -n "$ace_lifetime" ]; then',
+  '    exec 0<"$ace_lifetime"',
+  '    echo ready >"$ace_lifetime.ready"',
+  '  fi',
+  '  if IFS= read -r ace_line; then',
+  '    ace_end',
+  '  else',
+  '    kill -s USR2 "$ace_owner" 2>/dev/null',
+  '    ace_die',
+  '  fi',
   ') <&0 &',
   'ace_guard=$!',
-  'wait "$ace_child"',
+  // If Ace died before the FIFO reader opened, end both owned jobs on a startup deadline.
+  'ace_tries=0',
+  'while [ -n "$ace_lifetime" ] && [ ! -e "$ace_lifetime.ready" ]; do',
+  '  ace_tries=$((ace_tries + 1))',
+  '  if [ "$ace_tries" -ge 100 ]; then',
+  '    ace_die',
+  '    kill -s KILL "$ace_guard" 2>/dev/null',
+  '    wait "$ace_guard" 2>/dev/null',
+  '    wait "$ace_child" 2>/dev/null',
+  '    exit 125',
+  '  fi',
+  '  PATH=/usr/bin:/bin sleep 0.01',
+  'done',
+  'if [ "$ace_mode" = terminal ]; then fg %1 >/dev/null; else wait "$ace_child"; fi',
   'ace_status=$?',
   '[ -z "$ace_ending" ] || wait "$ace_child" 2>/dev/null',
   'kill -s KILL "$ace_guard" 2>/dev/null',
   'wait "$ace_guard" 2>/dev/null',
+  // A client may exit before a plugin or input writer. End and reap the rest of its job too.
+  'ace_end',
   'wait',
   'exit "$ace_status"',
 ].join('\n');
@@ -476,7 +541,7 @@ export function createProcessRunner({
       output,
       timeoutMs,
       signal,
-      group = false,
+      group: requestedGroup = false,
       endGroup = false,
       foreground = false,
       linePrefix,
@@ -484,8 +549,12 @@ export function createProcessRunner({
       onInterrupt,
       onOutput,
       terminationGraceMs = 5000,
-      parentBound = false,
+      parentBound: requestedParentBound = false,
     }) {
+      const docker = basename(executable) === 'docker';
+      const parentBound = docker || requestedParentBound;
+      const group = docker || requestedGroup;
+
       const sink = linePrefix === undefined ? baseSink : prefixLines(baseSink, linePrefix);
 
       if (signal.aborted) {
@@ -503,6 +572,7 @@ export function createProcessRunner({
       // Lives as long as the shell: the group it holds is only of use to whoever started the job.
       let record = '';
       let held: Deno.FsFile | undefined;
+      let pipe: Awaited<ReturnType<typeof lifetimePipe>> | undefined;
 
       try {
         record = foreground ? await makeRecord() : '';
@@ -518,20 +588,26 @@ export function createProcessRunner({
             stderr: 'null',
           }).output();
 
-          if (!tty.success) {
-            return fail('process_unavailable');
+          if (tty.success) {
+            terminal = new TextDecoder().decode(tty.stdout).trim();
+          } else {
+            pipe = await lifetimePipe();
           }
-
-          terminal = new TextDecoder().decode(tty.stdout).trim();
         }
+
+        const inputMode = terminal ? 'terminal' : 'closed';
+        const supervisedInputMode = pipe ? 'native' : inputMode;
 
         const child = new Deno.Command(parentBound ? '/bin/sh' : executable, {
           args: parentBound
             ? [
                 '-c',
-                stdin instanceof Uint8Array ? parentBoundStart : taskBoundStart,
+                supervisedStart,
                 'app-observer',
+                stdin instanceof Uint8Array ? 'bytes' : supervisedInputMode,
                 stdin instanceof Uint8Array ? new TextDecoder().decode(stdin) : terminal,
+                String(Math.ceil(terminationGraceMs / 100)),
+                pipe?.path ?? '',
                 executable,
                 ...argv,
               ]
@@ -539,13 +615,13 @@ export function createProcessRunner({
           cwd,
           env: foreground ? jobEnvironment(env, record) : env,
           clearEnv: true,
-          detached: group,
-          stdin: parentBound ? 'piped' : resolveStdin(stdin),
+          detached: group && !parentBound,
+          stdin: parentBound && !pipe ? 'piped' : resolveStdin(stdin),
           stdout: output === 'inherit' ? 'inherit' : 'piped',
           stderr: output === 'inherit' ? 'inherit' : 'piped',
         }).spawn();
 
-        const lifetime = parentBound ? child.stdin.getWriter() : undefined;
+        const lifetime = pipe ?? (parentBound ? child.stdin.getWriter() : undefined);
 
         let timedOut = false;
         let cancelled = false;
@@ -563,6 +639,9 @@ export function createProcessRunner({
 
         const send = async (name: 'TERM' | 'KILL') => {
           if (lifetime) {
+            // An explicit stop keeps the normal TERM grace. Bare EOF means Ace died and the
+            // supervisor must force the group immediately, even on a terminal.
+            await lifetime.write(new TextEncoder().encode('stop\n')).catch(() => undefined);
             await lifetime.close().catch(() => undefined);
 
             return;
@@ -612,6 +691,11 @@ export function createProcessRunner({
         };
 
         signal.addEventListener('abort', abort, { once: true });
+
+        // Cancellation may arrive while the terminal or lifetime channel is being prepared.
+        if (signal.aborted) {
+          abort();
+        }
 
         const timer =
           timeoutMs === null
@@ -724,7 +808,11 @@ export function createProcessRunner({
           });
         } finally {
           await lifetime?.close().catch(() => undefined);
-          lifetime?.releaseLock();
+
+          if (lifetime && 'releaseLock' in lifetime) {
+            lifetime.releaseLock();
+          }
+
           clearTimeout(timer);
           clearTimeout(escalation);
           signal.removeEventListener('abort', abort);
@@ -736,6 +824,8 @@ export function createProcessRunner({
             : 'process_unavailable',
         );
       } finally {
+        await pipe?.close();
+        await pipe?.remove();
         held?.close();
 
         if (record) {
