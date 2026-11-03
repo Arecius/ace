@@ -37,6 +37,7 @@ export function createCompose({
     stdin = 'closed',
     timeoutMs = 120000,
     linePrefix,
+    until,
   }: {
     invocation: Omit<ComposeInvocation, 'model'>;
     argv: string[];
@@ -46,6 +47,8 @@ export function createCompose({
     stdin?: 'closed' | 'inherit';
     timeoutMs?: number | null;
     linePrefix?: string;
+    // Ends this command early, as a cancel does: a sharded run's task deadline.
+    until?: AbortSignal;
   }): Promise<OperationResult<ProcessOutcome>> {
     const result = await runner.run({
       executable: 'docker',
@@ -55,7 +58,7 @@ export function createCompose({
       stdin,
       output,
       timeoutMs,
-      signal,
+      signal: until ? AbortSignal.any([signal, until]) : signal,
       ...(linePrefix === undefined ? {} : { linePrefix }),
     });
 

@@ -116,6 +116,7 @@ const shardResultLabels: Record<ShardResult['result'], string> = {
   ok: 'ok',
   failed: 'failed',
   cancelled: 'cancelled',
+  timed_out: 'timed out',
   setup_failed: 'setup failed',
   teardown_failed: 'teardown failed',
 };
@@ -135,6 +136,12 @@ function shardFailure({ result, exitCode, errors }: ShardResult): string {
 
 // A row per shard, then `test failed: shard 4/6 (exit 1). 1m07s total`.
 export function renderShardRun(run: ShardRun, style: Style = plainStyle): string[] {
+  if (run.notStarted) {
+    return [
+      `${style.bold(run.task)} ${style.bad('failed')}: no shard started, because dependsOn task ${run.notStarted.task} failed.`,
+    ];
+  }
+
   const tag = (shard: number) => `${shard}/${run.count}`;
 
   const rows = run.results.map((entry) => [

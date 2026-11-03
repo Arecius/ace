@@ -119,17 +119,23 @@ tasks:
   min(`max`, what fits in the Docker engine's CPUs (and memory) minus what other Ace runs on the
   machine hold now). Run serially with `ace run test --shards 1`.
 - `shardSetup`/`shardTeardown` name declared tasks (`task_unknown`, `dependency_cycle` otherwise).
-  An `interactive` task cannot have `parallel` (`task_parallel_invalid`).
-- No fail-fast: every shard runs to the end. Ctrl-C or the timeout stops every shard, and teardowns
-  still run.
-- Output lines are prefixed `[k/n]`; then a table per shard and a total line. One exit code:
-  non-zero with `task_shard_failed` if any shard failed. `--json` carries per-shard results and how
-  n was chosen.
+  `task_parallel_invalid`: `parallel` on an `interactive` task or one with `mode: exec`, or an
+  interactive `shardSetup`/`shardTeardown`.
+- No fail-fast: every shard runs to the end. Ctrl-C or the task timeout ends every shard container
+  and still runs the teardowns (bounded by their own timeouts). `timeoutSeconds` is one deadline
+  for the whole sharded run: shards it ends show `timed out` with `operation_timeout` (exit `124`).
+- Output lines are prefixed `[k/n]`; then a table per shard (`ok`, `failed`, `setup failed`,
+  `teardown failed`, `cancelled`, `timed out`) and a total line. One exit code: non-zero with
+  `task_shard_failed` if a `dependsOn` task, any setup, shard or teardown failed. `--json` carries
+  per-shard results and how n was chosen; when `dependsOn` failed, no shard started and the shards
+  block names that task in `notStarted`.
 - Every Ace process shares one machine-wide budget through the folder `$XDG_RUNTIME_DIR/ace/slots`
   (else `ace-slots-<uid>` in the temp folder; `ACE_SLOTS_DIR` overrides). It keeps an empty
-  `pool.lock` and one socket file per process holding part of the budget now; a run removes its
-  socket when it ends, and one left by a killed process counts for nothing and is removed by the
-  next run that reads the folder. Never delete these files by hand.
+  `pool.lock`, one holder socket per shard while it runs and a short-lived binding file while a
+  holder starts; a shard removes its socket when it ends, and one left by a killed process counts
+  for nothing and is removed by the next run that reads the folder. Never delete these files by
+  hand. Without `XDG_RUNTIME_DIR` and `ACE_SLOTS_DIR`, finding the folder creates and deletes an
+  empty `ace-uid-*` file in the temp folder to learn the user id.
 - Shard containers get their `cpus`/`memory` limits from a temporary Compose override for that run;
   the project's Compose files are not changed.
 

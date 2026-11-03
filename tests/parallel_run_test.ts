@@ -80,6 +80,9 @@ type RunCall = {
   limits: unknown;
   limitsPath: string | null;
   linePrefix: string | undefined;
+  // The step's own deadline, as the runner was given it.
+  timeoutMs: number | null;
+  project: string;
   // Compose's own variables for the run, which tell it to ignore the other shards' containers.
   ignoresOrphans: boolean;
   signal: AbortSignal;
@@ -128,6 +131,8 @@ function parseRun(request: ProcessRequest): RunCall {
     limits: limitsPath ? parse(Deno.readTextFileSync(limitsPath)) : null,
     limitsPath,
     linePrefix: request.linePrefix,
+    timeoutMs: request.timeoutMs,
+    project: request.argv[request.argv.indexOf('--project-name') + 1],
     ignoresOrphans: request.env.COMPOSE_IGNORE_ORPHANS === 'true',
     signal: request.signal,
   };
@@ -667,6 +672,76 @@ Deno.test('ace run: a failed teardown fails the run', async () => {
   });
 });
 
+Deno.test('ace run: a failed dependsOn starts no shard and fails as a shard run', async () => {
+  await withShardFolders(async () => {
+    const tasks = (shards: string) => [
+      'tasks:',
+      '  prepare: { service: web, argv: [prepare] }',
+      '  setup: { service: web, argv: [setup] }',
+      '  teardown: { service: web, argv: [teardown] }',
+      '  test:',
+      '    service: web',
+      '    argv: [test]',
+      '    dependsOn: [prepare]',
+      `    parallel: { shards: ${shards}, shardSetup: setup, shardTeardown: teardown }`,
+    ];
+
+    const failing = () =>
+      shardStack({ respond: ({ command }) => (command[0] === 'prepare' ? { exitCode: 2 } : {}) });
+
+    const { project } = await createProject('shards-depends-failed', tasks('3'));
+    const stack = failing();
+
+    const json = await within(
+      20000,
+      runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+    );
+
+    assertEquals(json.code, 5, json.stdout);
+    assertEquals(envelope(json.stdout).result.errors, ['task_shard_failed', 'task_failed']);
+    assertEquals(
+      stack.calls.map(({ command }) => command[0]),
+      ['prepare'],
+    );
+
+    assertEquals(shardsOf(json.stdout), {
+      task: 'test',
+      count: 3,
+      choice: { by: 'fixed' },
+      cpus: 1,
+      memoryBytes: null,
+      durationMs: 0,
+      results: [],
+      notStarted: { reason: 'dependency_failed', task: 'prepare' },
+    });
+
+    const human = await within(
+      20000,
+      runAce({ args: ['run', 'test'], cwd: project, runner: failing().runner }),
+    );
+
+    assertEquals(human.code, 5);
+    assertStringIncludes(
+      human.stdout,
+      'test failed: no shard started, because dependsOn task prepare failed.\n',
+    );
+
+    assertStringIncludes(human.stdout, 'task_shard_failed: ');
+
+    // With auto the count needs the engine and the pool, which a run that stops here never asks.
+    const auto = await createProject('shards-depends-auto', tasks('auto'));
+
+    const automatic = await within(
+      20000,
+      runAce({ args: ['run', 'test', '--json'], cwd: auto.project, runner: failing().runner }),
+    );
+
+    assertEquals(automatic.code, 5, automatic.stdout);
+    const run = shardsOf(automatic.stdout);
+    assertEquals([run.count, run.choice, run.results], [null, null, []]);
+  });
+});
+
 Deno.test('ace run: a cancel ends every shard container and still runs the teardowns', async () => {
   await withShardFolders(async ({ temp }) => {
     const { project } = await createProject(
@@ -739,6 +814,175 @@ Deno.test('ace run: a cancel ends every shard container and still runs the teard
   });
 });
 
+// A task step that runs until it is ended: by its signal (a cancel or the run's deadline), by its
+// own timeout as the real runner would, or by the fixture's deadline of 10 s at the latest.
+function runUntilEnded({ signal, timeoutMs }: RunCall): Promise<Partial<ProcessOutcome>> {
+  return new Promise((resolve) => {
+    const timers: number[] = [];
+    const listening = new AbortController();
+
+    const end = (result: Partial<ProcessOutcome>) => {
+      timers.forEach(clearTimeout);
+      listening.abort();
+      resolve(result);
+    };
+
+    if (signal.aborted) {
+      end({ cancelled: true, exitCode: null });
+
+      return;
+    }
+
+    signal.addEventListener('abort', () => end({ cancelled: true, exitCode: null }), {
+      once: true,
+      signal: listening.signal,
+    });
+
+    timers.push(setTimeout(() => end({ timedOut: true, exitCode: null }), timeoutMs ?? 10000));
+    timers.push(setTimeout(() => end({ exitCode: 0 }), 10000));
+  });
+}
+
+Deno.test(
+  'ace run: the task timeout is one deadline that ends every shard, and teardowns still run',
+  async () => {
+    await withShardFolders(async ({ temp }) => {
+      const tasks = (parallel: string) => [
+        'tasks:',
+        '  setup: { service: web, argv: [setup] }',
+        '  teardown: { service: web, argv: [teardown] }',
+        `  test: { service: web, argv: [test], timeoutSeconds: 1, parallel: ${parallel} }`,
+      ];
+
+      const respond = (call: RunCall) => (call.command[0] === 'test' ? runUntilEnded(call) : {});
+
+      // Three shards that all run end together when the deadline comes.
+      const { project } = await createProject(
+        'shards-deadline',
+        tasks('{ shards: 3, cpus: 0.5, shardSetup: setup, shardTeardown: teardown }'),
+      );
+
+      const stack = shardStack({ respond });
+      const started = performance.now();
+
+      const { code, stdout } = await within(
+        20000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      const elapsed = performance.now() - started;
+
+      assertEquals(code, 124, stdout);
+      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+      assert(elapsed < 4000, `the run took ${elapsed} ms`);
+
+      for (const shard of [1, 2, 3]) {
+        assertEquals(steps(stack.calls, shard), ['setup', 'test', 'teardown']);
+      }
+
+      // The deadline ended each task step; the teardowns ran on a signal it did not reach.
+      for (const call of stack.calls.filter(({ command }) => command[0] !== 'setup')) {
+        assertEquals(call.signal.aborted, call.command[0] === 'test', call.command[0]);
+      }
+
+      assertEquals(
+        [...stack.fake.containers.keys()].filter((name) => name.endsWith('-container')),
+        [],
+      );
+
+      assertEquals(
+        shardsOf(stdout).results.map(({ result, exitCode, errors }) => [result, exitCode, errors]),
+        [
+          ['timed_out', null, ['operation_timeout']],
+          ['timed_out', null, ['operation_timeout']],
+          ['timed_out', null, ['operation_timeout']],
+        ],
+      );
+
+      assertEquals([...Deno.readDirSync(temp)], []);
+
+      // With room for one shard at a time, the second still waits for slots at the deadline: it
+      // ends then too, without starting, instead of getting a deadline of its own afterwards.
+      const narrow = await createProject(
+        'shards-deadline-wait',
+        tasks('{ shards: 2, cpus: 1, shardSetup: setup, shardTeardown: teardown }'),
+      );
+
+      const queued = shardStack({ respond, capacity: { cpus: 1, memoryBytes: 1024 ** 3 } });
+
+      const human = await within(
+        20000,
+        runAce({ args: ['run', 'test'], cwd: narrow.project, runner: queued.runner }),
+      );
+
+      assertEquals(human.code, 124, human.stdout + human.stderr);
+      assertEquals(steps(queued.calls, 1), ['setup', 'test', 'teardown']);
+      assertEquals(steps(queued.calls, 2), []);
+      assertMatch(human.stdout, /^ {2}1\/2 +timed out +- +\d+s +0s$/m);
+      assertMatch(human.stdout, /^ {2}2\/2 +timed out +- +0s +\d+s$/m);
+      assertMatch(
+        human.stdout,
+        /^test failed: shard 1\/2 \(timed out\), shard 2\/2 \(timed out\)\. \d+s total$/m,
+      );
+    });
+  },
+);
+
+Deno.test(
+  'ace run: a shard container Docker finishes creating after its step ended is still removed',
+  async () => {
+    await withShardFolders(async () => {
+      const { project } = await createProject('shards-late-container', [
+        'tasks:',
+        '  setup: { service: web, argv: [setup] }',
+        '  teardown: { service: web, argv: [teardown] }',
+        '  test:',
+        '    service: web',
+        '    argv: [test]',
+        '    timeoutSeconds: 1',
+        '    parallel: { shards: 2, cpus: 0.5, shardSetup: setup, shardTeardown: teardown }',
+      ]);
+
+      // Docker was still creating each task container when the deadline ended its Compose
+      // client: the container shows up only after the step's own cleanup looked, by the teardown.
+      const stack = shardStack({
+        respond: (call) => {
+          if (call.command[0] === 'test') {
+            return runUntilEnded(call);
+          }
+
+          if (call.command[0] === 'teardown') {
+            const operation = call.operation.replace(/-teardown$/, '');
+
+            stack.fake.containers.set(`${operation}-late`, {
+              name: `${operation}-late`,
+              project: call.project,
+              service: 'web',
+              status: 'created',
+              hostPorts: {},
+              labels: { 'dev.ace.operation': operation },
+            });
+          }
+
+          return {};
+        },
+      });
+
+      const { code, stdout } = await within(
+        20000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      assertEquals(code, 124, stdout);
+      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+      assertEquals(
+        [...stack.fake.containers.keys()].filter((name) => name.endsWith('-late')),
+        [],
+      );
+    });
+  },
+);
+
 Deno.test('ace run: a shard that waits for slots says so on its own line', async () => {
   await withShardFolders(async ({ pool }) => {
     const { project } = await createProject('shards-wait', shardTasks('{ shards: 1, cpus: 2 }'));
@@ -803,6 +1047,29 @@ Deno.test('shard output: each line is prefixed, partial lines wait for their end
     ['stdout', '[2/6] two\n'],
     ['stderr', '[2/6] oops\n'],
   ]);
+});
+
+Deno.test('shard output: blank lines at the end of a step are dropped, not prefixed', async () => {
+  const written: string[] = [];
+
+  const sink = prefixLines(
+    {
+      write: (bytes) => Promise.resolve(written.push(new TextDecoder().decode(bytes))),
+      close: () => Promise.resolve(),
+    },
+    '[2/3] ',
+  );
+
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  // A blank line between two lines is kept; the blank lines a failed step ends with are not.
+  await sink.write(encode('one\n\ntwo\n'), 'stdout');
+  await sink.write(encode('\n\n'), 'stdout');
+  await sink.close!('stdout');
+  await sink.write(encode('boom\n\n'), 'stderr');
+  await sink.close!('stderr');
+
+  assertEquals(written, ['[2/3] one\n', '[2/3] \n', '[2/3] two\n', '[2/3] boom\n']);
 });
 
 Deno.test('shard output: a real child is prefixed on both streams', async () => {
@@ -928,7 +1195,7 @@ Deno.test('shard summary: a table per shard, then a total line', () => {
       '  6/6    teardown failed  4     9s     0s',
       'test failed: shard 3/6 (cancelled), shard 4/6 (exit 1), shard 5/6 (setup failed), ' +
         'shard 6/6 (teardown failed). 1m07s total',
-      "task_shard_failed: A shard, its setup or its teardown failed. See the table above and the shard's output.",
+      "task_shard_failed: A dependsOn task, a shard, its setup or its teardown failed. See the lines above and the shard's output.",
       '',
     ].join('\n'),
   );

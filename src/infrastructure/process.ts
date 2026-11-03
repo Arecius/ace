@@ -52,12 +52,30 @@ export type OutputSink = {
 
 // A sink that writes each whole line with the prefix before it. A partial line waits for its end,
 // so lines of children that run at once never mix; the last one is ended when its source closes.
+// Blank lines wait for the next line with text: those a step ends with are dropped, since a line
+// that is only a prefix says nothing.
 export function prefixLines(sink: OutputSink, prefix: string): OutputSink {
   const encoder = new TextEncoder();
 
-  const state: Record<OutputSource, { decoder: TextDecoder; pending: string }> = {
-    stdout: { decoder: new TextDecoder(), pending: '' },
-    stderr: { decoder: new TextDecoder(), pending: '' },
+  const state: Record<OutputSource, { decoder: TextDecoder; pending: string; blank: string[] }> = {
+    stdout: { decoder: new TextDecoder(), pending: '', blank: [] },
+    stderr: { decoder: new TextDecoder(), pending: '', blank: [] },
+  };
+
+  const writeLine = async (source: OutputSource, line: string) => {
+    const current = state[source];
+
+    if (!line.trim()) {
+      current.blank.push(line);
+
+      return;
+    }
+
+    for (const held of current.blank.splice(0)) {
+      await sink.write(encoder.encode(`${prefix}${held}\n`), source);
+    }
+
+    await sink.write(encoder.encode(`${prefix}${line}\n`), source);
   };
 
   return {
@@ -68,7 +86,7 @@ export function prefixLines(sink: OutputSink, prefix: string): OutputSink {
       current.pending = lines.pop()!;
 
       for (const line of lines) {
-        await sink.write(encoder.encode(`${prefix}${line}\n`), source);
+        await writeLine(source, line);
       }
     },
 
@@ -79,9 +97,10 @@ export function prefixLines(sink: OutputSink, prefix: string): OutputSink {
       current.pending = '';
 
       if (rest) {
-        await sink.write(encoder.encode(`${prefix}${rest}\n`), source);
+        await writeLine(source, rest);
       }
 
+      current.blank = [];
       await sink.close?.(source);
     },
   };

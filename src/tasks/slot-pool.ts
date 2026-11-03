@@ -310,6 +310,11 @@ export async function acquireSlots(
 
   while (!signal?.aborted) {
     const attempt = await withPoolMutex(dir, async () => {
+      // The mutex cannot be left while it is awaited, so a cancel that came meanwhile wins here.
+      if (signal?.aborted) {
+        return { granted: false as const, cancelled: true as const };
+      }
+
       await removeStaleBindings(dir);
       const held = await heldUnits(dir);
 
@@ -327,6 +332,10 @@ export async function acquireSlots(
       const waitedMs = reported ? Math.round(performance.now() - started) : 0;
 
       return succeed({ waitedMs, release: attempt.release });
+    }
+
+    if ('cancelled' in attempt) {
+      break;
     }
 
     if (!reported || !sameAmount(reported, attempt.held)) {

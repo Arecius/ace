@@ -16,6 +16,8 @@ type ExecInput = {
   timeoutMs: number;
   // Put before each line of its output, for a shard's setup or teardown.
   linePrefix?: string;
+  // Ends the exec early, as a cancel does: a sharded run's task deadline.
+  until?: AbortSignal;
 };
 
 const interruptions = ['operation_timeout', 'operation_cancelled'];
@@ -82,6 +84,7 @@ export function createExec({
             stream: true,
             timeoutMs: input.timeoutMs,
             linePrefix: input.linePrefix,
+            until: input.until,
           },
     );
 

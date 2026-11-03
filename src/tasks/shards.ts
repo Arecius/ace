@@ -8,7 +8,13 @@ export type ShardChoice =
   | { by: 'flag' | 'arguments' | 'fixed' }
   | { by: 'auto'; capacity: SlotAmount; held: SlotAmount };
 
-export type ShardOutcome = 'ok' | 'failed' | 'cancelled' | 'setup_failed' | 'teardown_failed';
+export type ShardOutcome =
+  | 'ok'
+  | 'failed'
+  | 'cancelled'
+  | 'timed_out'
+  | 'setup_failed'
+  | 'teardown_failed';
 
 export type ShardResult = {
   shard: number;
@@ -23,12 +29,15 @@ export type ShardResult = {
 // What a sharded run did, for --json and the summary. Nothing of it is kept after the run.
 export type ShardRun = {
   task: string;
-  count: number;
-  choice: ShardChoice;
+  // null when no shard started and `auto` was never asked what fits.
+  count: number | null;
+  choice: ShardChoice | null;
   cpus: number;
   memoryBytes: number | null;
   durationMs: number;
   results: ShardResult[];
+  // Why no shard started: a dependsOn task failed first.
+  notStarted?: { reason: 'dependency_failed'; task: string };
 };
 
 // Cpus are compared in thousandths, as the slot pool counts them, so half cpus add up exactly.

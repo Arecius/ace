@@ -1,6 +1,7 @@
 import { resolve } from '@std/path';
 import {
   fail,
+  type Failure,
   failWithDetails,
   type OperationResult,
   succeed,
@@ -140,7 +141,8 @@ function describeHeld(held: SlotAmount, capacity: SlotAmount, budgetsMemory: boo
 const exitOf = (result: OperationResult<void>): number | null =>
   result.success ? 0 : (result.details?.exitCode ?? null);
 
-// One shard's result from its steps: a cancel wins, then the first step that failed.
+// One shard's result from its steps: a cancel wins, then running out of time, then the first step
+// that failed.
 function shardOutcome(
   setup: OperationResult<void>,
   task: OperationResult<void> | null,
@@ -149,11 +151,18 @@ function shardOutcome(
   const steps = [setup, task, teardown].filter((step) => step !== null);
   const errors = [...new Set(steps.flatMap((step) => step.errors))];
 
-  const cancelled = (step: OperationResult<void> | null) =>
-    step !== null && !step.success && step.errors.includes('operation_cancelled');
+  const endedBy = (error: string) => (step: OperationResult<void> | null) =>
+    step !== null && !step.success && step.errors.includes(error);
+
+  const cancelled = endedBy('operation_cancelled');
+  const timedOut = endedBy('operation_timeout');
 
   if (cancelled(setup) || cancelled(task)) {
     return { result: 'cancelled', exitCode: null, errors };
+  }
+
+  if (timedOut(setup) || timedOut(task)) {
+    return { result: 'timed_out', exitCode: null, errors };
   }
 
   if (!setup.success) {
@@ -200,6 +209,8 @@ type StepOptions = {
   // The label value of the step's container, so ending it never ends another step's.
   operation?: string;
   linePrefix?: string;
+  // Ends the step early, as a cancel does: the sharded run's task deadline.
+  until?: AbortSignal;
 };
 
 export function createRun({
@@ -331,7 +342,7 @@ export function createRun({
     task: PlannedTask,
     environment: Record<string, string>,
     timeoutMs: number,
-    { steps = live, operation: operationLabel = operationId, linePrefix }: StepOptions = {},
+    { steps = live, operation: operationLabel = operationId, linePrefix, until }: StepOptions = {},
   ): Promise<OperationResult<void>> {
     const labelArguments = Object.entries(generateOperationLabels(operationLabel)).flatMap(
       ([key, value]) => ['--label', `${key}=${value}`],
@@ -351,7 +362,7 @@ export function createRun({
     const result = await steps.compose.command(
       task.interactive
         ? { invocation, argv, stdin: 'inherit', output: 'inherit', timeoutMs: null }
-        : { invocation, argv, stream: true, timeoutMs, linePrefix },
+        : { invocation, argv, stream: true, timeoutMs, linePrefix, until },
     );
 
     if (!result.success) {
@@ -428,6 +439,7 @@ export function createRun({
         interactive: task.interactive,
         timeoutMs,
         linePrefix: options.linePrefix,
+        until: options.until,
       });
     }
 
@@ -436,7 +448,8 @@ export function createRun({
 
   // A task with a parallel block runs as `count` shards at once, each in a one-off
   // container with its own limits, between its shard setup and teardown. Every shard runs to its
-  // end whatever the others do; a cancel ends them all and the teardowns still run.
+  // end whatever the others do; a cancel or the task's one deadline ends them all and the
+  // teardowns still run, each under its own timeout.
   async function runShards(
     context: DerivedContext,
     invocation: Invocation,
@@ -493,6 +506,29 @@ export function createRun({
       return fail('shard_limits_unwritable');
     }
 
+    // One deadline for the whole run, from now: when it comes, every shard still waiting for slots,
+    // in its setup or in its task ends at once and is reported as timed out.
+    const deadline = new AbortController();
+
+    const timer = setTimeout(
+      () => deadline.abort(),
+      context.manifest.tasks[task.id].timeoutSeconds * 1000,
+    );
+
+    const ending = host.signal ? AbortSignal.any([host.signal, deadline.signal]) : deadline.signal;
+    const timedOut = () => deadline.signal.aborted && !host.signal?.aborted;
+
+    // A step the deadline ended reads as cancelled; it ran out of time.
+    const ranOut = (step: OperationResult<void>): OperationResult<void> =>
+      !step.success && timedOut() && step.errors.includes('operation_cancelled')
+        ? {
+            ...step,
+            errors: step.errors.map((error) =>
+              error === 'operation_cancelled' ? 'operation_timeout' : error,
+            ),
+          }
+        : step;
+
     const slotCapacity = {
       cpus: capacity.cpus,
       ...(memoryBytes === null ? {} : { memoryBytes: capacity.memoryBytes }),
@@ -506,7 +542,7 @@ export function createRun({
         cpus,
         ...(memoryBytes === null ? {} : { memoryBytes }),
         capacity: slotCapacity,
-        signal: host.signal,
+        signal: ending,
         onWait: (others) =>
           host.notice(
             `[${tag}] waiting for slots: ${describeHeld(others, capacity, memoryBytes !== null)}`,
@@ -517,6 +553,12 @@ export function createRun({
 
       // A shard that never got its slots never started, so it has nothing to tear down.
       if (!lease.success) {
+        if (lease.errors.includes('slot_wait_cancelled') && timedOut()) {
+          const errors = ['operation_timeout'];
+
+          return { shard, result: 'timed_out', exitCode: null, durationMs: 0, slotWaitMs, errors };
+        }
+
         const result = lease.errors.includes('slot_wait_cancelled') ? 'cancelled' : 'failed';
 
         return { shard, result, exitCode: null, durationMs: 0, slotWaitMs, errors: lease.errors };
@@ -536,11 +578,12 @@ export function createRun({
         environment,
         operation: `${operationId}-${shard}${name ? `-${name}` : ''}`,
         linePrefix: `[${tag}${name ? ` ${name}` : ''}] `,
+        until: deadline.signal,
       });
 
       try {
         const setup = planned.shardSetup
-          ? await runTask(context, shardInvocation, planned.shardSetup, step('setup'))
+          ? ranOut(await runTask(context, shardInvocation, planned.shardSetup, step('setup')))
           : succeed(undefined);
 
         let ran: OperationResult<void> | null = null;
@@ -562,7 +605,7 @@ export function createRun({
                 prefix: [...invocation.prefix, ...limits.composeArguments],
               };
 
-              ran = await runTask(context, limited, task, step(null));
+              ran = ranOut(await runTask(context, limited, task, step(null)));
             } finally {
               await limits.remove().catch(() => {});
             }
@@ -573,6 +616,7 @@ export function createRun({
           ? await runTask(context, shardInvocation, planned.shardTeardown, {
               ...step('teardown'),
               steps: lasting,
+              until: undefined,
             })
           : succeed(undefined);
 
@@ -592,8 +636,27 @@ export function createRun({
 
       results.push(...(await Promise.all(shards.map(runShard))));
     } finally {
+      clearTimeout(timer);
       run.durationMs = Math.round(performance.now() - started);
       await Deno.remove(folder, { recursive: true }).catch(() => {});
+    }
+
+    // Docker can finish creating a container after the step that asked for it was ended, too late
+    // for that step's own cleanup to see it. Once every teardown has run, the steps of each ended
+    // shard are looked for once more.
+    const ended = results.filter(({ result }) => result === 'cancelled' || result === 'timed_out');
+
+    for (const { shard, errors } of ended) {
+      for (const step of ['-setup', '', '-teardown']) {
+        const label = `${operationId}-${shard}${step}`;
+
+        if (
+          !(await removeOwnedContainers(context.composeProject, label)) &&
+          !errors.includes('cleanup_incomplete')
+        ) {
+          errors.push('cleanup_incomplete');
+        }
+      }
     }
 
     const failed = results.filter(({ result }) => result !== 'ok');
@@ -609,14 +672,50 @@ export function createRun({
       report.cleanupComplete = false;
     }
 
+    const said: Record<string, ShardResult['result']> = {
+      operation_cancelled: 'cancelled',
+      operation_timeout: 'timed_out',
+    };
+
     return fail(
       'task_shard_failed',
-      ...['operation_cancelled', 'cleanup_incomplete'].filter(
-        (error) =>
-          errors.includes(error) ||
-          (error === 'operation_cancelled' && failed.some(({ result }) => result === 'cancelled')),
+      ...['operation_cancelled', 'operation_timeout', 'cleanup_incomplete'].filter(
+        (error) => errors.includes(error) || failed.some(({ result }) => result === said[error]),
       ),
     );
+  }
+
+  // A dependsOn task failed before any shard started: the run still fails as a shard run, and says
+  // how many shards it would have run when that was known without asking the engine.
+  function notStarted(
+    task: PlannedTask,
+    dependency: string,
+    flag: number | undefined,
+    forwarded: string[],
+    failure: Failure,
+  ): OperationResult<never> {
+    const parallel = task.parallel!;
+    const none = { cpus: 0, memoryBytes: 0 };
+
+    const known =
+      flag !== undefined || forwarded.length || parallel.shards !== 'auto'
+        ? chooseShards({ parallel, flag, forwarded, capacity: none, held: none })
+        : null;
+
+    const run: ShardRun = {
+      task: task.id,
+      count: known?.count ?? null,
+      choice: known?.choice ?? null,
+      cpus: parallel.cpus,
+      memoryBytes: parallel.memoryBytes,
+      durationMs: 0,
+      results: [],
+      notStarted: { reason: 'dependency_failed', task: dependency },
+    };
+
+    report.shards = run;
+
+    return { ...failure, errors: ['task_shard_failed', ...failure.errors] };
   }
 
   return operation<RunInput, RunOutput>('Tasks.Run', trace, async (input) => {
@@ -682,7 +781,9 @@ export function createRun({
       if (!result.success) {
         report.halted = order.slice(order.indexOf(entry.id) + 1);
 
-        return result;
+        const target = planned.data.tasks.find(({ id }) => id === task);
+
+        return target?.parallel ? notStarted(target, entry.id, shards, forwarded, result) : result;
       }
 
       completed.push(entry.id);

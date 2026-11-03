@@ -4,6 +4,7 @@ import { acquireSlots, readHeld } from '../../src/tasks/slot-pool.ts';
 //   hold <dir> <cpus> <deadlineMs>: takes a lease, prints its pid and holds the lease until the deadline.
 //   race <dir> <log> <holdMs> <deadlineMs>: waits for one cpu of a one-cpu pool, logs when it starts
 //   waiting and what the pool holds while it holds the cpu, and releases it after holdMs.
+//   lock <dir> <holdMs> <deadlineMs>: takes the pool mutex, prints its pid, lets go after holdMs.
 const [mode, dir, ...rest] = Deno.args;
 const deadlineMs = Number(rest.at(-1));
 
@@ -44,5 +45,18 @@ if (mode === 'race') {
   const ended = Date.now();
   await Deno.writeTextFile(log, `held ${started} ${ended} ${held.cpus}\n`, { append: true });
   await lease.data.release();
+  Deno.exit(0);
+}
+
+if (mode === 'lock') {
+  await Deno.mkdir(dir, { recursive: true, mode: 0o700 });
+  const mutex = await Deno.open(`${dir}/pool.lock`, { read: true, write: true, create: true });
+  await mutex.lock(true);
+  Deno.stdout.writeSync(new TextEncoder().encode(`${Deno.pid}\n`));
+  await new Promise((resolve) => {
+    setTimeout(resolve, Number(rest[0]));
+  });
+
+  mutex.close();
   Deno.exit(0);
 }

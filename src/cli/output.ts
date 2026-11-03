@@ -202,7 +202,7 @@ const messages: Record<string, string> = {
   task_parallel_invalid:
     'A task that runs in shards (parallel) needs mode run and cannot be interactive, nor can its shard setup or teardown.',
   task_shard_failed:
-    "A shard, its setup or its teardown failed. See the table above and the shard's output.",
+    "A dependsOn task, a shard, its setup or its teardown failed. See the lines above and the shard's output.",
   shard_limits_unwritable:
     'Ace could not write the shard limits file in the temporary folder. Point TMPDIR at a writable folder.',
   task_shards_invalid: '--shards goes with a task that declares parallel in ace.yaml.',

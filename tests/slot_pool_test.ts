@@ -458,3 +458,70 @@ cleanTest(
     });
   },
 );
+
+// More probes than any listen backlog (Linux 1024 here, macOS 128). Were a holder never to accept
+// them, its queue would fill: Linux then answers a connection with EAGAIN and macOS with a refusal,
+// which a reader takes for a holder that is gone.
+const probes = 1500;
+
+cleanTest('slot pool: a live holder answers every probe and its queue never fills', async () => {
+  await withPool(async (dir) => {
+    const child = spawnHolder(['hold', dir, '1', '30000']);
+    const printed = await within(15000, firstLine(child.stdout));
+    assertEquals(Number(printed), child.pid);
+
+    const [holder] = (await Array.fromAsync(Deno.readDir(dir)))
+      .map(({ name }) => name)
+      .filter((name) => name.startsWith('h-'));
+
+    await within(
+      20000,
+      (async () => {
+        for (let probe = 0; probe < probes; probe += 1) {
+          assertEquals(await readHeld(dir), { cpus: 1, memoryBytes: 0 }, `probe ${probe}`);
+        }
+      })(),
+    );
+
+    // readHeld counts a holder it cannot reach as held, so connect directly: the queue drained.
+    const connection = await within(
+      5000,
+      Deno.connect({ transport: 'unix', path: join(dir, holder) }),
+    );
+
+    connection.close();
+    assert(await Deno.lstat(join(dir, holder)), 'the live holder was removed');
+
+    child.kill('SIGKILL');
+    await within(5000, child.status);
+  });
+});
+
+cleanTest(
+  'slot pool: a cancel that comes while the pool mutex is busy grants nothing',
+  async () => {
+    await withPool(async (dir) => {
+      // The test's own child holds pool.lock for 1.5 s; the cancel comes while acquireSlots waits.
+      const child = spawnHolder(['lock', dir, '1500', '15000']);
+      assertEquals(Number(await within(15000, firstLine(child.stdout))), child.pid);
+
+      const controller = new AbortController();
+
+      const waiting = acquireSlots(dir, {
+        cpus: 1,
+        capacity: { cpus: 1 },
+        signal: controller.signal,
+      });
+
+      setTimeout(() => controller.abort(), 200);
+
+      assertEquals(await within(10000, waiting), {
+        success: false,
+        errors: ['slot_wait_cancelled'],
+      });
+
+      assertEquals((await within(5000, child.status)).code, 0);
+      assertEquals(await readHeld(dir), noMemory);
+    });
+  },
+);

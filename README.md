@@ -530,8 +530,10 @@ To run the suite serially, as before, use `ace run test --shards 1`.
 | `parallel.shardTeardown` | none    | A task run after each shard, with the same variables; it runs after a failure or Ctrl-C too.        |
 
 `shardSetup` and `shardTeardown` name other tasks, as `dependsOn` does (`task_unknown` when the task
-is missing, `dependency_cycle` when it leads back). An `interactive` task cannot have a `parallel`
-block (`task_parallel_invalid`): shards run side by side and none of them gets the terminal.
+is missing, `dependency_cycle` when it leads back). `task_parallel_invalid` refuses a `parallel`
+block on an `interactive` task or on one with `mode: exec`, and an `interactive` `shardSetup` or
+`shardTeardown`: each shard is a container of its own, and shards run side by side, so none of
+them gets the terminal.
 
 While the shards run:
 
@@ -539,21 +541,32 @@ While the shards run:
   together.
 - **No shard stops the others.** A failing shard does not cancel the rest, so one run shows every
   failure.
-- **Ctrl-C or the task's `timeoutSeconds` stops every shard**, and each shard's teardown still runs.
+- **Ctrl-C or the task timeout ends every shard container and still runs the teardowns**, each
+  bounded by its own timeout. The task's `timeoutSeconds` is one deadline for the whole run,
+  counted from when the shards start: when it comes, every shard still in its setup, its task or
+  waiting for slots ends at once and shows as `timed out`, with `operation_timeout`.
 - **Each shard's container gets its CPU and memory limits** through a temporary Compose override for
   that run; your Compose files are not changed.
 
-At the end Ace prints a table with each shard's result and a total line. The command has one exit
-code: `0` when every shard passed, otherwise non-zero with `task_shard_failed`. With `--json` the
-result holds each shard's outcome and how the number of shards was chosen.
+At the end Ace prints a table with each shard's result and a total line. A result is one of `ok`,
+`failed` (the task exited non-zero), `setup failed`, `teardown failed`, `cancelled` (Ctrl-C) or
+`timed out` (the task timeout). The command has one exit code: `0` when every shard passed,
+otherwise non-zero with `task_shard_failed` (`124` with `operation_timeout`, `130` after Ctrl-C).
+With `--json` the result holds each shard's outcome and how the number of shards was chosen.
+
+If a `dependsOn` task fails, no shard starts. The run still fails with `task_shard_failed`, next to
+the task's own error, and its last line says which task failed; with `--json` the shards block has
+no results and `notStarted` names that task. Its `count` and `choice` are `null` for `auto`, which
+is only worked out once the shards are about to start.
 
 All Ace processes on a machine share one CPU and memory budget, so two workspaces running their
 suites at the same time do not both take the whole machine. They share it through a folder,
 `$XDG_RUNTIME_DIR/ace/slots` (without that variable, an `ace-slots-<uid>` folder in the temporary
-folder; `ACE_SLOTS_DIR` overrides both). A run that holds part of the budget listens on a socket file
-there, named for what it holds, and removes it when it ends. If the process is killed first, its
-socket file stays, but it counts for nothing, because nobody listens on it any more, and the next Ace
-run that reads the folder removes it. An empty `pool.lock` file, which Ace locks for the moment it
+folder; `ACE_SLOTS_DIR` overrides both). Each shard, while it runs, listens on a holder socket
+there, named for what it holds, and removes it when it ends; it first binds under a short-lived
+binding name and renames it once it listens. If the process is killed first, its socket file stays,
+but it counts for nothing, because nobody listens on it any more, and the next Ace run that reads
+the folder removes it. An empty `pool.lock` file, which Ace locks for the moment it
 takes to count and add a holder, and the folder itself stay. Ace records no durations and no
 history of earlier runs.
 
@@ -947,11 +960,13 @@ processes hold now. Everything Ace writes:
   [the deploy tag](#the-deploy-tag)). It lives in your remote, not on your machine.
 - **The shard slot folder**, `$XDG_RUNTIME_DIR/ace/slots` (or `ace-slots-<uid>` in the temporary
   folder, or `ACE_SLOTS_DIR`), created by the first task that runs in shards. It keeps an empty
-  `pool.lock` file and one socket file per Ace process that holds part of the budget now. A run
-  removes its socket file when it ends; one left by a killed process counts for nothing and the
-  next run that reads the folder removes it. Nothing in it holds durations or history. A shard run
-  also writes a temporary Compose override with the shards' CPU and memory limits, removed when the
-  run ends.
+  `pool.lock` file and one holder socket per shard while that shard runs, plus a short-lived
+  binding file while a holder starts. A shard removes its socket when it ends; one left by a killed
+  process counts for nothing and the next run that reads the folder removes it. Nothing in it holds
+  durations or history. Without `XDG_RUNTIME_DIR` and `ACE_SLOTS_DIR`, finding the folder creates
+  and at once deletes an empty `ace-uid-*` file in the temporary folder, to learn the user id from
+  its owner. A shard run also writes a temporary Compose override with the shards' CPU and memory
+  limits, removed when the run ends.
 
 Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
 in the project root** except what is listed above, and no state or log files anywhere (the slot
