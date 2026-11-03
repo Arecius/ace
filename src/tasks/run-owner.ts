@@ -4,9 +4,39 @@ import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { slotPoolDir } from './slot-pool.ts';
 
+// Serialize owner admission with down's live-owner check and teardown. Runs release the mutex
+// once their owner is registered, so pulls, tasks and shard teardowns never hold it.
+export async function withRunAdmission<T>(project: string, work: () => Promise<T>): Promise<T> {
+  const folder = slotPoolDir();
+  await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(project));
+
+  const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  );
+
+  const mutex = await Deno.open(join(folder, `w-${key}.lock`), {
+    read: true,
+    write: true,
+    create: true,
+    mode: 0o600,
+  });
+
+  try {
+    await mutex.lock(true);
+
+    return await work();
+  } finally {
+    mutex.close();
+  }
+}
+
+type RunRegistration = { project: string; task: string; cancel: () => void };
+type LiveRun = { path: string; task: string };
+
 // Like slot holders, a run's socket becomes unconnectable on process death, including SIGKILL.
 // Its random path remains as local evidence; a missing socket is never proof of a dead owner.
-export async function openRunOwner(): Promise<{
+export async function openRunOwner(registration?: RunRegistration): Promise<{
   path: string;
   close(preserve: boolean): Promise<void>;
 }> {
@@ -15,10 +45,46 @@ export async function openRunOwner(): Promise<{
   const path = join(folder, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
   const listener = Deno.listen({ transport: 'unix', path });
 
+  if (registration) {
+    await Deno.writeTextFile(
+      `${path}.json`,
+      JSON.stringify({
+        project: registration.project,
+        task: registration.task,
+      }),
+      { mode: 0o600 },
+    );
+  }
+
+  const connections = new Set<Promise<void>>();
+
   const accepting = (async () => {
     try {
       for await (const connection of listener) {
-        connection.close();
+        const handling = (async () => {
+          const timer = setTimeout(() => connection.close(), 1000);
+
+          try {
+            const message = new Uint8Array(1);
+
+            if ((await connection.read(message)) === 1 && message[0] === 1) {
+              registration?.cancel();
+            }
+          } catch {
+            // A liveness probe closes without a message; cancellation is explicit.
+          } finally {
+            clearTimeout(timer);
+
+            try {
+              connection.close();
+            } catch {
+              /* Already closed by the read deadline. */
+            }
+          }
+        })();
+
+        connections.add(handling);
+        handling.finally(() => connections.delete(handling));
       }
     } catch (error) {
       if (!(error instanceof Deno.errors.BadResource)) {
@@ -32,19 +98,25 @@ export async function openRunOwner(): Promise<{
     async close(preserve) {
       listener.close();
       await accepting;
+      await Promise.all(connections);
 
       if (!preserve) {
         await Deno.remove(path).catch(() => {});
+        await Deno.remove(`${path}.json`).catch(() => {});
       }
     },
   };
 }
 
+function ownerPath(path: string): boolean {
+  return (
+    /^r-[0-9a-f]{8}\.sock$/.test(basename(path)) &&
+    resolve(dirname(path)) === resolve(slotPoolDir())
+  );
+}
+
 async function deadOwner(path: string): Promise<boolean> {
-  if (
-    !/^r-[0-9a-f]{8}\.sock$/.test(basename(path)) ||
-    resolve(dirname(path)) !== resolve(slotPoolDir())
-  ) {
+  if (!ownerPath(path)) {
     return false;
   }
 
@@ -66,7 +138,34 @@ async function deadOwner(path: string): Promise<boolean> {
 export async function liveTaskRuns(
   docker: Docker,
   project: string,
-): Promise<OperationResult<string[]>> {
+): Promise<OperationResult<LiveRun[]>> {
+  const runs = new Map<string, string>();
+  const folder = slotPoolDir();
+  await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
+
+  for await (const entry of Deno.readDir(folder)) {
+    if (/^r-[0-9a-f]{8}\.sock\.json$/.test(entry.name)) {
+      const path = join(folder, entry.name.slice(0, -5));
+      let record: { project?: unknown; task?: unknown } | null = null;
+
+      try {
+        record = JSON.parse(await Deno.readTextFile(`${path}.json`));
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) {
+          return fail('run_owner_invalid');
+        }
+      }
+
+      if (
+        record?.project === project &&
+        typeof record.task === 'string' &&
+        !(await deadOwner(path))
+      ) {
+        runs.set(path, record.task);
+      }
+    }
+  }
+
   const deadline = Date.now() + 20000;
 
   const listed = await docker.command(
@@ -89,8 +188,6 @@ export async function liveTaskRuns(
   if (!processSucceeded(listed.data)) {
     return toolFailure('docker', 'docker_inspect_failed', listed.data);
   }
-
-  const runs = new Map<string, string>();
 
   for (const id of listed.data.stdout
     .split('\n')
@@ -118,7 +215,72 @@ export async function liveTaskRuns(
     }
   }
 
-  return succeed([...runs.values()]);
+  return succeed([...runs].map(([path, task]) => ({ path, task })));
+}
+
+// Ask only the exact owner sockets discovered for this workspace. The owning process uses its
+// normal cancellation path, including teardown and cleanup, before closing its socket.
+export async function cancelTaskRuns(
+  runs: LiveRun[],
+  timeoutMs = 30000,
+): Promise<OperationResult<void>> {
+  for (const run of runs) {
+    if (!ownerPath(run.path)) {
+      return fail('run_owner_invalid');
+    }
+
+    try {
+      const connection = await Deno.connect({ transport: 'unix', path: run.path });
+
+      try {
+        await connection.write(new Uint8Array([1]));
+      } finally {
+        connection.close();
+      }
+    } catch {
+      // It may have ended since discovery; the bounded wait below verifies that.
+    }
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  let pending = runs;
+
+  while (pending.length) {
+    const live: LiveRun[] = [];
+
+    for (const run of pending) {
+      try {
+        await Deno.lstat(run.path);
+
+        if (!(await deadOwner(run.path))) {
+          live.push(run);
+        }
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) {
+          live.push(run);
+        }
+      }
+    }
+
+    pending = live;
+
+    if (!pending.length) {
+      return succeed(undefined);
+    }
+
+    if (Date.now() >= deadline) {
+      return fail(
+        'cleanup_incomplete',
+        ...pending.map(({ task }) => `stack_task_cancel_timeout:${task}`),
+      );
+    }
+
+    await new Promise<void>((done) => {
+      setTimeout(done, 50);
+    });
+  }
+
+  return succeed(undefined);
 }
 
 export async function recoverTaskRuns(
@@ -225,6 +387,7 @@ export async function recoverTaskRuns(
   }
 
   for (const owner of owners) {
+    await Deno.remove(`${owner}.json`).catch(() => {});
     await Deno.remove(owner).catch(() => {});
   }
 

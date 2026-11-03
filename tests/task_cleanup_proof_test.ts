@@ -1,6 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { createDocker } from '@/infrastructure/docker.ts';
+import { openRunOwner } from '@/tasks/run-owner.ts';
 import {
   createProcessRunner,
   type ProcessRequest,
@@ -710,74 +711,94 @@ for (const command of ['run', 'down']) {
 }
 
 for (const command of ['run', 'down']) {
-  cleanTest(`cleanup proof ${command} recovers a dead run and preserves a live run`, async () => {
-    const cwd = await project(`dead-${command}`);
-    const stack = fakeStack();
-    const root = await Deno.makeTempDir({ dir: testRoot });
-    const deadPath = join(root, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
-    const livePath = join(root, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
-    const dead = Deno.listen({ transport: 'unix', path: deadPath });
-    dead.close();
-    const live = Deno.listen({ transport: 'unix', path: livePath });
-    const previous = Deno.env.get('ACE_SLOTS_DIR');
-    Deno.env.set('ACE_SLOTS_DIR', root);
+  cleanTest(
+    `cleanup proof ${command} recovers a dead run and ${command === 'down' ? 'cancels' : 'preserves'} a live run`,
+    async () => {
+      const cwd = await project(`dead-${command}`);
+      const stack = fakeStack();
+      const root = await Deno.makeTempDir({ dir: testRoot });
+      const deadPath = join(root, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
+      const dead = Deno.listen({ transport: 'unix', path: deadPath });
+      dead.close();
+      const previous = Deno.env.get('ACE_SLOTS_DIR');
+      Deno.env.set('ACE_SLOTS_DIR', root);
+      let cancelled = false;
 
-    const runner: ProcessRunner = {
-      async run(request) {
-        const result = await stack.runner.run(request);
-
-        if (composeTail(request.argv)[0] === 'config') {
-          const own = request.argv[request.argv.indexOf('--project-name') + 1];
-
-          for (const [name, projectName, labels] of [
-            ['app-dead', own, { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
-            ['app-live', own, { 'dev.ace.operation': 'live', 'dev.ace.owner': livePath }],
-            ['app-foreign', 'app', { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
-            ['app-unlabelled', own, {}],
-          ] as const) {
-            stack.containers.set(name, {
-              name,
-              project: projectName,
-              labels,
-              service: '',
-              status: 'running',
-              hostPorts: {},
-            });
-          }
-        }
-
-        return result;
-      },
-    };
-
-    try {
-      const result = await runAce({
-        args: command === 'run' ? ['run', 'test', '--json'] : ['down', '--force', '--json'],
-        cwd,
-        runner,
+      const live = await openRunOwner({
+        project: 'app-unused',
+        task: 'test',
+        cancel: () => {
+          cancelled = true;
+          stack.containers.delete('app-live');
+          live.close(false);
+        },
       });
 
-      assertEquals(result.code, 0, result.stdout);
-      assert(stack.requests.some(({ argv }) => argv[0] === 'rm' && argv.at(-1) === 'cid-app-dead'));
-      assert(
-        !stack.requests.some(
-          ({ argv }) =>
-            argv[0] === 'rm' &&
-            ['cid-app-live', 'cid-app-foreign', 'cid-app-unlabelled'].includes(argv.at(-1)!),
-        ),
-      );
-    } finally {
-      live.close();
+      const livePath = live.path;
 
-      if (previous === undefined) {
-        Deno.env.delete('ACE_SLOTS_DIR');
-      } else {
-        Deno.env.set('ACE_SLOTS_DIR', previous);
+      const runner: ProcessRunner = {
+        async run(request) {
+          const result = await stack.runner.run(request);
+
+          if (composeTail(request.argv)[0] === 'config') {
+            const own = request.argv[request.argv.indexOf('--project-name') + 1];
+
+            for (const [name, projectName, labels] of [
+              ['app-dead', own, { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
+              ['app-live', own, { 'dev.ace.operation': 'live', 'dev.ace.owner': livePath }],
+              ['app-foreign', 'app', { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
+              ['app-unlabelled', own, {}],
+            ] as const) {
+              stack.containers.set(name, {
+                name,
+                project: projectName,
+                labels,
+                service: '',
+                status: 'running',
+                hostPorts: {},
+              });
+            }
+          }
+
+          return result;
+        },
+      };
+
+      try {
+        const result = await runAce({
+          args: command === 'run' ? ['run', 'test', '--json'] : ['down', '--force', '--json'],
+          cwd,
+          runner,
+        });
+
+        assertEquals(result.code, 0, result.stdout);
+        assertEquals(cancelled, command === 'down');
+        assert(
+          stack.requests.some(({ argv }) => argv[0] === 'rm' && argv.at(-1) === 'cid-app-dead'),
+        );
+
+        assert(
+          !stack.requests.some(
+            ({ argv }) =>
+              argv[0] === 'rm' &&
+              ['cid-app-live', 'cid-app-foreign', 'cid-app-unlabelled'].includes(argv.at(-1)!),
+          ),
+        );
+      } finally {
+        if (!cancelled) {
+          await live.close(false);
+        }
+
+        if (previous === undefined) {
+          Deno.env.delete('ACE_SLOTS_DIR');
+        } else {
+          Deno.env.set('ACE_SLOTS_DIR', previous);
+        }
+
+        await Deno.remove(root, { recursive: true });
       }
-
-      await Deno.remove(root, { recursive: true });
-    }
-  });
+    },
+  );
 }
 
 for (const interrupted of [false, true]) {

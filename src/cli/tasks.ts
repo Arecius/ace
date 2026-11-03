@@ -37,8 +37,15 @@ export function runTask({
   abandon: AbortSignal;
   notice: (line: string) => void;
 }): Promise<OperationResult<unknown>> {
-  const compose = createCompose({ runner, signal, trace });
-  const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
+  const cancellation = new AbortController();
+  const ending = AbortSignal.any([signal, cancellation.signal]);
+  const compose = createCompose({ runner, signal: ending, trace });
+
+  const inspection = createDockerInspection({
+    docker: createDocker({ runner, signal: ending }),
+    signal: ending,
+  });
+
   // Cleanup must still run after the caller's signal aborts the task.
   const cleanupDocker = createDocker({ runner, signal: new AbortController().signal });
   const teardownCompose = createCompose({ runner, signal: abandon, trace });
@@ -54,7 +61,7 @@ export function runTask({
       return slotPoolDir();
     },
     temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
-    signal,
+    signal: ending,
     notice,
   };
 
@@ -66,6 +73,7 @@ export function runTask({
     teardownCompose,
     teardownInspection,
     shardHost,
+    cancel: () => cancellation.abort(),
     trace,
   }).execute({
     context,

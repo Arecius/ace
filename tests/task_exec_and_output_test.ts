@@ -413,3 +413,10 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
   assertEquals(JSON.parse(result.data.stdout).result.errors, ['task_failed']);
   assertEquals(JSON.parse(result.data.stdout).report.childExitCode, 7);
 });
+
+Deno.test('owner cancellation timeout names colon tasks and explains the bound', () => {
+  const text = render('stack_task_cancel_timeout:test:unit');
+  assert(text.includes('test:unit'));
+  assert(text.includes('30 seconds'));
+  assertEquals(text.includes(fallback), false);
+});

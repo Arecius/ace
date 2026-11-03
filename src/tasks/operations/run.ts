@@ -23,7 +23,7 @@ import { planTask } from '@/tasks/plan.ts';
 import { writeShardLimits } from '@/tasks/shard-limits.ts';
 import { chooseShards, type ShardChoice, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
 import { acquireSlots, readHeld, type SlotAmount, slotPoolDir } from '@/tasks/slot-pool.ts';
-import { openRunOwner, recoverTaskRuns } from '@/tasks/run-owner.ts';
+import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/tasks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
@@ -236,6 +236,7 @@ export function createRun({
   teardownCompose,
   teardownInspection,
   shardHost,
+  cancel = () => {},
   trace,
 }: {
   compose: Compose;
@@ -249,6 +250,7 @@ export function createRun({
   teardownCompose?: Compose;
   teardownInspection?: DockerInspection;
   shardHost?: ShardHost;
+  cancel?: () => void;
   trace: Trace;
 }) {
   const operationId = trace.invocationId;
@@ -610,8 +612,7 @@ export function createRun({
     timeoutMs: number,
     { steps = live, operation: operationLabel = operationId, linePrefix, until }: StepOptions = {},
   ): Promise<OperationResult<void>> {
-    owner ??= openRunOwner();
-    const runOwner = await owner;
+    const runOwner = (await owner)!;
 
     const labelArguments = Object.entries({
       ...generateOperationLabels(operationLabel),
@@ -1207,6 +1208,11 @@ export function createRun({
       report.completed = completed;
       report.halted = order;
       report.cleanupComplete = true;
+
+      await withRunAdmission(context.composeProject, async () => {
+        owner = openRunOwner({ project: context.composeProject, task, cancel });
+        await owner;
+      });
 
       const recovered = await removeStandins(cleanupDocker, context.composeProject, report);
 

@@ -514,9 +514,11 @@ They never start and are removed in a `finally` block. If Ace dies while holding
 containers and images are left alone. A missing service image, an ownership mismatch, failed
 inspection or failed removal also makes cleanup incomplete.
 
-Plain `ace down` refuses with `stack_task_running` while a task run owns containers in the same
-workspace stack. The message names the task: stop it with Ctrl-C in its terminal, or use
-`ace down --force` to stop the stack including the run. Shards name their run once. Dead runs left
+Plain `ace down` refuses with `stack_task_running` while a task run is live in the same
+workspace, including while it waits for an image pull or container creation. Stop the named task
+with Ctrl-C in its terminal, or use `ace down --force` to cancel every run owner and wait for cleanup
+before removing the stack. If an owner has not ended within 30 seconds, down reports
+`stack_task_cancel_timeout` and leaves teardown pending. Shards name their run once. Dead runs left
 after SIGKILL are still swept by plain `ace down`; runs in other workspaces or projects do not block it.
 
 `ace exec` follows Docker exec semantics: killing Ace with SIGKILL leaves the command it started

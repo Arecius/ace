@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { openRunOwner } from '@/tasks/run-owner.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { createProject, runAce, testRoot } from './helpers/derived-project.ts';
+import { createProject, fixtureProjectName, runAce, testRoot } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 
@@ -12,15 +12,27 @@ for (const state of ['live', 'shards', 'dead', 'none', 'foreign', 'workspace', '
       const slots = await Deno.makeTempDir({ dir: testRoot, prefix: 'owners-' });
       const previous = Deno.env.get('ACE_SLOTS_DIR');
       Deno.env.set('ACE_SLOTS_DIR', slots);
-      const owner = await openRunOwner();
       let closed = false;
+
+      const owner = await openRunOwner({
+        project:
+          state === 'dead' ? await fixtureProjectName(`down-${state}-${json}`) : 'app-unused',
+        task: 'test',
+        cancel: () => {
+          closed = true;
+          owner.close(false);
+        },
+      });
+
       const stack = fakeStack();
+      let seeded = false;
 
       const runner: ProcessRunner = {
         async run(request) {
           const result = await stack.runner.run(request);
 
-          if (composeTail(request.argv)[0] === 'config' && state !== 'none') {
+          if (composeTail(request.argv)[0] === 'config' && state !== 'none' && !seeded) {
+            seeded = true;
             const own = request.argv[request.argv.indexOf('--project-name') + 1];
 
             let target = own;
@@ -96,6 +108,8 @@ for (const state of ['live', 'shards', 'dead', 'none', 'foreign', 'workspace', '
           );
 
           assertEquals(stack.containers.size, 0);
+          const again = await runAce({ args: ['down', '--json'], cwd: project, runner });
+          assertEquals(again.code, 0, again.stdout);
         }
 
         if (state === 'force') {

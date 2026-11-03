@@ -21,6 +21,10 @@ export type Envelope = {
 };
 
 const messages: Record<string, string> = {
+  run_owner_invalid:
+    'Ace could not verify a task owner. Inspect the runtime owner records before retrying down.',
+  stack_task_cancel_timeout:
+    'Task {1} did not end within 30 seconds of cancellation. Inspect its terminal and retry down after it ends.',
   stack_task_running:
     'Task {1} is still running. Stop it with Ctrl-C in the terminal running it, or use ace down --force.',
   arguments_invalid: 'Check the command and options with ace help.',
@@ -326,7 +330,7 @@ export function renderEnvelope(
     // with {1}, {2} placeholders is filled from the suffix parts and is shown under the bare id.
     const [id, ...parts] = error.split(':');
 
-    if (id === 'stack_task_running') {
+    if (id === 'stack_task_running' || id === 'stack_task_cancel_timeout') {
       parts.splice(0, parts.length, parts.join(':'));
     }
 

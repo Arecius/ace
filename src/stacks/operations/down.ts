@@ -3,7 +3,12 @@ import type { Compose } from '@/infrastructure/compose.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { liveTaskRuns, recoverTaskRuns } from '@/tasks/run-owner.ts';
+import {
+  cancelTaskRuns,
+  liveTaskRuns,
+  recoverTaskRuns,
+  withRunAdmission,
+} from '@/tasks/run-owner.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
@@ -61,58 +66,68 @@ export function createDown({
     return succeed({ preservedVolumes, missingVolumes });
   }
 
-  return operation<DownInput, DownOutput>('Stacks.Down', trace, async ({ context, force }) => {
-    const prepared = await compose.prepare({ context });
+  return operation<DownInput, DownOutput>('Stacks.Down', trace, ({ context, force }) =>
+    withRunAdmission(context.composeProject, async () => {
+      const prepared = await compose.prepare({ context });
 
-    if (!prepared.success) {
-      return prepared;
-    }
-
-    if (!force) {
-      const live = await liveTaskRuns(docker, context.composeProject);
-
-      if (!live.success) {
-        return live;
+      if (!prepared.success) {
+        return prepared;
       }
 
-      if (live.data.length) {
-        return fail(...live.data.map((task) => `stack_task_running:${task}`));
+      {
+        const live = await liveTaskRuns(docker, context.composeProject);
+
+        if (!live.success) {
+          return live;
+        }
+
+        if (live.data.length && !force) {
+          return fail(...live.data.map(({ task }) => `stack_task_running:${task}`));
+        }
+
+        if (force) {
+          const cancelled = await cancelTaskRuns(live.data);
+
+          if (!cancelled.success) {
+            return cancelled;
+          }
+        }
       }
-    }
 
-    const recovered = await removeStandins(docker, context.composeProject, report);
+      const recovered = await removeStandins(docker, context.composeProject, report);
 
-    if (!recovered.success) {
-      return recovered;
-    }
+      if (!recovered.success) {
+        return recovered;
+      }
 
-    const recoveredRuns = await recoverTaskRuns(docker, context.composeProject, report);
+      const recoveredRuns = await recoverTaskRuns(docker, context.composeProject, report);
 
-    if (!recoveredRuns.success) {
-      return recoveredRuns;
-    }
+      if (!recoveredRuns.success) {
+        return recoveredRuns;
+      }
 
-    const removed = await compose.command({ invocation: prepared.data, argv: downArguments });
+      const removed = await compose.command({ invocation: prepared.data, argv: downArguments });
 
-    if (!removed.success) {
-      return removed;
-    }
+      if (!removed.success) {
+        return removed;
+      }
 
-    if (!processSucceeded(removed.data)) {
-      report.childExitCode = removed.data.exitCode;
+      if (!processSucceeded(removed.data)) {
+        report.childExitCode = removed.data.exitCode;
 
-      return toolFailure('docker compose', 'compose_failed', removed.data);
-    }
+        return toolFailure('docker compose', 'compose_failed', removed.data);
+      }
 
-    const volumes = await diagnoseVolumes(persistentVolumes(context, prepared.data.model));
+      const volumes = await diagnoseVolumes(persistentVolumes(context, prepared.data.model));
 
-    if (volumes.success && volumes.data.missingVolumes.length) {
-      report.diagnostics = volumes.data.missingVolumes.map((volume) => ({
-        id: 'volume_missing',
-        volume,
-      }));
-    }
+      if (volumes.success && volumes.data.missingVolumes.length) {
+        report.diagnostics = volumes.data.missingVolumes.map((volume) => ({
+          id: 'volume_missing',
+          volume,
+        }));
+      }
 
-    return volumes;
-  });
+      return volumes;
+    }),
+  );
 }

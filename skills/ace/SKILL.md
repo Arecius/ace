@@ -326,9 +326,11 @@ that first line a script has no help. `ace help deploy <environment>` prints the
 header and its status script's. `ace doctor` warns, and does not fail, about a deploy, status or ops
 script with no header or that cannot be read, and an `argv` task with no `summary:`.
 
-`ace down` refuses with `stack_task_running` when a task run is live in that workspace stack.
-Stop the named task with Ctrl-C in its terminal, or use `ace down --force` to stop the stack and
-its live runs. Shards name their run once. Dead runs left by SIGKILL are swept by plain `ace down`;
+`ace down` refuses with `stack_task_running` when a task run is live in that workspace, including
+while waiting for an image pull or container creation. Stop it with Ctrl-C in its terminal, or
+use `ace down --force` to cancel every run owner and wait for cleanup before removing the stack.
+If an owner has not ended within 30 seconds, down reports `stack_task_cancel_timeout` and leaves
+teardown pending. Shards name their run once. Dead runs left by SIGKILL are swept by plain `ace down`;
 other workspaces and projects do not block it.
 
 `ace exec` uses Docker exec semantics: SIGKILL of Ace leaves its command inside the shared
