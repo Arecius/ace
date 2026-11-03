@@ -456,33 +456,43 @@ reusable name is left alone. A timeout exits `124` with `operation_timeout`; can
 `130` with `operation_cancelled`. Cleanup failure adds `cleanup_incomplete` and exits `6`, with
 `cleanupComplete: false` and the exact names in `cleanupPending` in the JSON report.
 
-Before starting each Compose client, Ace opens a Docker create-event watch filtered to that step's
-unique name, run label and project. It also checks these attributes in each event. On interruption
-Ace waits for the step's create event or the client's own exit before sending SIGTERM, escalating
-to SIGKILL after five seconds. This wait reserves six seconds of the shared 20-second cleanup
-budget for ending the client and removing containers. A create event identifies the single
-container that `compose run --no-deps` creates for this step; Ace verifies and removes its exact ID.
-The observer closes as soon as that single create is known. Its shutdown shares the cleanup
-deadline and uses immediate escalation, while Compose retains its five-second SIGTERM grace.
-A shell supervisor ties the observer to a pipe held open only by Ace. If Ace is killed, including
-SIGKILL before any event arrives, EOF makes the supervisor kill and reap its own observer child
-and exit. This does not depend on output from Docker or on Ace running a signal handler.
+Before starting each Compose client, Ace opens a live Docker events subscription filtered to the
+step's unique name, operation label and project, and validates those attributes in each event.
+It sends an HTTP/1.0 events request through `docker system dial-stdio`, which uses the selected
+Docker context/host transport. Ace waits for the daemon's successful response headers before
+starting Compose. There is no host-clock `--since` replay or event-history handshake assumption.
+If subscription establishment fails, the Compose client is not started and cleanup is incomplete.
 
-After a failed or interrupted client exits, Ace also reserves the step's name with a never-started
-stand-in made from the service's own image, verifies it and removes it by ID. Holding a name proves
-only a reservation at that moment. If the client exited without a witnessed create, Ace keeps the
-event watch open for a further 1.5 seconds after releasing the holder and removes any late create
-by verified ID. A failed watch or an exhausted deadline reports `cleanup_incomplete`. Ctrl-C can
-therefore take up to 20 seconds to finish cleanup; an early interruption can wait up to 14 seconds
-for creation before ending the client, and the no-create fallback adds a 1.5-second grace period.
+One-off Compose clients run in their own process groups, so terminal Ctrl-C reaches Ace without
+ending the client directly. On cancellation or timeout, Ace waits up to 14 seconds for the step's
+create event or the client's own exit. Only a witnessed create or expiry of that observation bound
+allows Ace to signal a still-live client. Ace then sends SIGTERM, with SIGKILL after five seconds;
+the shared cleanup budget is 20 seconds. An observed create supplies an immutable container ID:
+Ace verifies ownership and removes that ID, or witnesses its matching destroy event after `--rm`.
+The watch remains open through cleanup to observe destruction. Each shard follows the same rule.
 
-The event proof assumes Compose submits at most one create per step and Docker delivers its
-create event. The watch uses `--since` from before startup to cover subscription establishment;
-this assumes Docker's finite event history has not overflowed during that handshake. When no
-create is witnessed, the fallback assumes a submitted create reaches Docker within the name-hold
-and post-release grace interval. It cannot prove absence of a request delayed longer than that.
-A daemon outage, lost event, or arbitrary transport delay prevents an unconditional no-zombies
-guarantee; inspect `docker ps -a --filter label=dev.ace.operation=<invocationId>` when uncertain.
+If Ace has to end a client before witnessing its create, cleanup is always reported incomplete,
+with that step's exact name in `cleanupPending`, even if a container subsequently appears and is
+removed. Ace keeps the live watch until the remaining cleanup deadline and removes any witnessed
+ID within that bound. An arbitrary request delayed past the deadline may still create a container;
+Ace does not claim that a longer wait proves absence. An unavailable daemon, unhealthy watch,
+unverified destruction or exhausted cleanup deadline also prevents a completed-cleanup claim.
+Observer shutdown has a bounded allowance of up to one additional second after the cleanup bound.
+
+The one model assumption for a natural client exit is that Docker API create is synchronous:
+a Compose client that exits **on its own**, without Ace ending it, has received a response to every
+create it submitted. A resulting container exists and its create is on the established watch,
+or no create remains in flight. Under this model, a natural exit with no witnessed create can be
+complete after Ace successfully holds and releases the unique name with a never-started stand-in.
+There is no additional timed grace. A fake client that exits naturally and then submits or completes
+a create seconds later is outside this model; Ace does not promise to prove that case impossible
+by waiting. These guarantees require a functioning Docker event stream; failed observation is
+reported as incomplete. Inspect `docker ps -a --filter label=dev.ace.operation=<invocationId>` when
+cleanup is incomplete. SIGKILL of Ace bypasses container cleanup; run `ace down` for that project.
+
+A shell supervisor ties the observer to a pipe held open only by Ace. EOF after Ace dies, including
+SIGKILL, makes the supervisor kill and reap its own observer, input writer and guard, then exit.
+This does not depend on Docker producing events or on Ace running a signal handler.
 
 Stand-ins carry `dev.ace.standin=true`, `dev.ace.operation=<run id>` and the Compose project label.
 They never start and are removed in a `finally` block. If Ace dies while holding a name, the next

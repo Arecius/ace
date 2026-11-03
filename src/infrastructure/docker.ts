@@ -64,13 +64,22 @@ function unreadable(output: ProcessOutcome) {
 export function createDocker({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
   const environment = hostEnvironment();
 
-  // Start before the producer. `since` also covers the CLI/daemon subscription handshake.
+  // The HTTP response headers confirm a live subscription before the producer starts.
+  // dial-stdio uses the same Docker context/host/TLS transport as Compose.
   function watchCreates(project: string, operation: string, name: string) {
     const controller = new AbortController();
     let healthy = true;
     let stopping = false;
     let id: string | undefined;
     let pending = '';
+    let headers = false;
+    let destroyed = false;
+    let acknowledge!: (ready: boolean) => void;
+
+    const ready = new Promise<boolean>((resolve) => {
+      acknowledge = resolve;
+    });
+
     const decoder = new TextDecoder();
     let observed!: () => void;
 
@@ -81,37 +90,60 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
     const finished = runner
       .run({
         executable: 'docker',
-        argv: [
-          'events',
-          '--since',
-          String(Date.now() / 1000),
-          '--format',
-          '{{json .}}',
-          '--filter',
-          'type=container',
-          '--filter',
-          'event=create',
-          '--filter',
-          `container=${name}`,
-          '--filter',
-          `label=dev.ace.operation=${operation}`,
-          '--filter',
-          `label=com.docker.compose.project=${project}`,
-        ],
+        argv: ['system', 'dial-stdio'],
         cwd: Deno.cwd(),
         env: environment,
-        stdin: 'closed',
+        stdin: new TextEncoder().encode(
+          `GET /events?filters=${encodeURIComponent(
+            JSON.stringify({
+              type: ['container'],
+              event: ['create', 'destroy'],
+              container: [name],
+              label: [`dev.ace.operation=${operation}`, `com.docker.compose.project=${project}`],
+            }),
+          )} HTTP/1.0\r\nHost: docker\r\n\r\n`,
+        ),
         output: 'capture',
         timeoutMs: null,
         terminationGraceMs: 0,
         parentBound: true,
+        group: true,
         signal: controller.signal,
         onOutput(bytes, source) {
           if (source !== 'stdout') {
             return;
           }
 
-          const lines = (pending + decoder.decode(bytes, { stream: true })).split('\n');
+          pending += decoder.decode(bytes, { stream: true });
+
+          if (!headers) {
+            const end = pending.indexOf('\r\n\r\n');
+
+            if (end < 0) {
+              if (pending.length > 16384) {
+                healthy = false;
+                acknowledge(false);
+                controller.abort();
+              }
+
+              return;
+            }
+
+            headers = true;
+            healthy &&= /^HTTP\/1\.[01] 200 /.test(pending);
+            // HTTP/1.0 avoids chunk framing; refuse an unexpected transfer encoding.
+            healthy &&= !/transfer-encoding:/i.test(pending.slice(0, end));
+            acknowledge(healthy);
+            pending = pending.slice(end + 4);
+
+            if (!healthy) {
+              controller.abort();
+
+              return;
+            }
+          }
+
+          const lines = pending.split('\n');
           pending = lines.pop()!;
 
           for (const line of lines.filter((entry) => entry.trim())) {
@@ -120,7 +152,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
               const attributes = event.Actor?.Attributes;
 
               if (
-                event.Action === 'create' &&
+                (event.Action === 'create' || event.Action === 'destroy') &&
                 attributes?.name === name &&
                 attributes['dev.ace.operation'] === operation &&
                 attributes['com.docker.compose.project'] === project &&
@@ -128,15 +160,20 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
                 typeof event.Actor.ID === 'string' &&
                 event.Actor.ID
               ) {
-                id = event.Actor.ID;
-                // Compose submits only one create for this step. Do not leave an events client
-                // alive while cleanup runs (Ace itself might be killed during that cleanup).
-                stopping = true;
-                controller.abort();
-                observed();
+                if (event.Action === 'create') {
+                  if (id && id !== event.Actor.ID) {
+                    healthy = false;
+                  }
+
+                  id = event.Actor.ID;
+                  observed();
+                } else if (event.Actor.ID === id) {
+                  destroyed = true;
+                }
               }
             } catch {
               healthy = false;
+              acknowledge(false);
               observed();
             }
           }
@@ -152,16 +189,22 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
             healthy = false;
           }
 
+          acknowledge(false);
           observed();
         },
         () => {
           healthy = false;
+          acknowledge(false);
           observed();
         },
       );
 
     return {
       created,
+      ready,
+      get destroyed() {
+        return destroyed;
+      },
       get id() {
         return id;
       },
@@ -171,6 +214,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
       async stop(deadline = Date.now() + 20000) {
         stopping = true;
         controller.abort();
+        acknowledge(false);
         let timer: number | undefined;
 
         try {

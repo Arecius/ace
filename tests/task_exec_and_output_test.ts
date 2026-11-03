@@ -146,16 +146,13 @@ Deno.test(
     // The stack's own containers stay; the task's container is gone.
     assertEquals([...stack.containers.values()].map((c) => c.service).sort(), ['store', 'web']);
 
-    // Its own container, then the one Ace held its name with.
+    // A witnessed task container needs no name holder.
     const run = stack.requests.find((r) => composeTail(r.argv)[0] === 'run')!;
     const name = run.argv[run.argv.indexOf('--name') + 1];
 
     assertEquals(
       stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv),
-      [
-        ['rm', '--force', `cid-${name}`],
-        ['rm', '--force', 'standin-1'],
-      ],
+      [['rm', '--force', `cid-${name}`]],
     );
   },
 );
@@ -327,7 +324,7 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
       '#!/bin/sh',
       'case "$1" in',
       '  ps) exit 0 ;;',
-      '  events) exec sleep 25 ;;',
+      '  system) printf "HTTP/1.0 200 OK\\r\\n\\r\\n"; exec sleep 25 ;;',
       '  create)',
       '    for word in "$@"; do',
       '      case "$word" in',

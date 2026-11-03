@@ -689,6 +689,7 @@ Deno.test(
       args: ['run', 'fails', '--json'],
       cwd: project,
       runner: stack.runner,
+      cleanupTimeoutMs: 500,
     });
 
     const [name] = runNames(stack.requests);
@@ -850,14 +851,11 @@ Deno.test('a cancelled interactive run exits 130 and removes only its own contai
   assertEquals(code, 130);
   assertEquals([...stack.containers.keys()], [web.name]);
 
-  // Its own container, then the one Ace held its name with.
+  // A witnessed ID needs no name holder.
   const [name] = runNames(stack.requests);
   assertEquals(
     stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv),
-    [
-      ['rm', '--force', `cid-${name}`],
-      ['rm', '--force', 'standin-1'],
-    ],
+    [['rm', '--force', `cid-${name}`]],
   );
 });
 

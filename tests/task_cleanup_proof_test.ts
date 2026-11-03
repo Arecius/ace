@@ -143,9 +143,9 @@ cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup dead
 
   const runner: ProcessRunner = {
     run(request) {
-      if (request.argv[0] === 'events') {
+      if (request.argv[0] === 'system') {
         pending = new Promise((resolve) => {
-          setTimeout(() => resolve({ success: true, data: outcome(), errors: [] }), 21000);
+          setTimeout(() => resolve({ success: true, data: outcome(), errors: [] }), 1100);
         });
 
         return pending;
@@ -161,17 +161,18 @@ cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup dead
     args: ['run', 'test', '--json'],
     cwd: await project('events-bound'),
     runner,
+    cleanupTimeoutMs: 500,
   });
 
   const elapsed = Date.now() - start;
   await pending;
-  assert(elapsed < 20750, `events shutdown took ${elapsed}ms`);
+  assert(elapsed < 1000, `events shutdown took ${elapsed}ms`);
   assertEquals(result.code, 6, result.stdout);
   assertEquals(JSON.parse(result.stdout).report.cleanupComplete, false);
 });
 
 cleanTest('cleanup proof promptly reaps an events client that ignores TERM', async () => {
-  const event = `${JSON.stringify({
+  const event = `HTTP/1.0 200 OK\r\n\r\n${JSON.stringify({
     Action: 'create',
     Actor: {
       ID: 'id-web',
@@ -242,7 +243,7 @@ cleanTest(
     const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
     let created = false;
     let interruptedAfterCreate = false;
-    let watchClosedBeforeCleanup = false;
+    let watchOpenBeforeCleanup = false;
 
     const runner: ProcessRunner = {
       async run(request) {
@@ -289,9 +290,8 @@ cleanTest(
         try {
           await hook?.(exited);
           interruptedAfterCreate = created;
-          watchClosedBeforeCleanup = Boolean(
-            stack.requests.find(({ argv: args }) => args[0] === 'events')?.signal.aborted,
-          );
+          watchOpenBeforeCleanup = !stack.requests.find(({ argv: args }) => args[0] === 'system')
+            ?.signal.aborted;
 
           await appearance;
         } finally {
@@ -309,15 +309,12 @@ cleanTest(
     });
 
     assert(interruptedAfterCreate, 'the client was ended before its create event');
-    assert(
-      watchClosedBeforeCleanup,
-      'the single create should close its watch before cleanup can be interrupted',
-    );
+    assert(watchOpenBeforeCleanup, 'the watch must retain destroy events through cleanup');
 
     assertEquals(result.code, 130, result.stdout);
     assertEquals([...stack.containers.keys()], []);
     assertEquals(JSON.parse(result.stdout).report.cleanupComplete, true);
-    const events = stack.requests.findIndex(({ argv }) => argv[0] === 'events');
+    const events = stack.requests.findIndex(({ argv }) => argv[0] === 'system');
 
     const run = stack.requests.findIndex(
       ({ argv }) => argv[0] === 'compose' && composeTail(argv)[0] === 'run',
@@ -355,52 +352,57 @@ cleanTest('cleanup proof never removes a replacement by its reusable name', asyn
   assert(!stack.requests.some(({ argv }) => argv[0] === 'rm' && argv.at(-1) === replacement));
 });
 
-cleanTest('cleanup proof holds the name after an ordinary failure with late creation', async () => {
-  const stack = fakeStack({ runOutcome: { exitCode: 7 }, runLeavesNothing: true });
-  let pending: Promise<void> | undefined;
+cleanTest(
+  'cleanup proof removes a witnessed create before an ordinary failure completes',
+  async () => {
+    const stack = fakeStack({ runOutcome: { exitCode: 7 }, runLeavesNothing: true });
+    let pending: Promise<void> | undefined;
 
-  const runner: ProcessRunner = {
-    async run(request) {
-      const result = await stack.runner.run(request);
+    const runner: ProcessRunner = {
+      async run(request) {
+        const result = await stack.runner.run(request);
 
-      if (composeTail(request.argv)[0] === 'run') {
-        const { argv } = request;
-        pending = new Promise<void>((done) => {
-          setTimeout(() => {
-            const name = argv[argv.indexOf('--name') + 1];
-            stack.containers.set(name, {
-              name,
-              project: argv[argv.indexOf('--project-name') + 1],
-              service: 'web',
-              status: 'created',
-              hostPorts: {},
-              labels: {
-                'dev.ace.operation': argv
-                  .find((v) => v.startsWith('dev.ace.operation='))!
-                  .split('=')[1],
-              },
-            });
+        if (composeTail(request.argv)[0] === 'run') {
+          const { argv } = request;
+          pending = new Promise<void>((done) => {
+            setTimeout(() => {
+              const name = argv[argv.indexOf('--name') + 1];
+              stack.containers.set(name, {
+                name,
+                project: argv[argv.indexOf('--project-name') + 1],
+                service: 'web',
+                status: 'created',
+                hostPorts: {},
+                labels: {
+                  'dev.ace.operation': argv
+                    .find((v) => v.startsWith('dev.ace.operation='))!
+                    .split('=')[1],
+                },
+              });
 
-            done();
-          }, 800);
-        });
-      }
+              done();
+            }, 800);
+          });
+        }
 
-      return result;
-    },
-  };
+        await pending;
 
-  const result = await runAce({
-    args: ['run', 'test', '--json'],
-    cwd: await project('failure'),
-    runner,
-  });
+        return result;
+      },
+    };
 
-  await pending;
-  assertEquals(result.code, 5, result.stdout);
-  assertEquals([...stack.containers.keys()], []);
-  assert(stack.requests.some(({ argv }) => argv[0] === 'create'));
-});
+    const result = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: await project('failure'),
+      runner,
+    });
+
+    await pending;
+    assertEquals(result.code, 5, result.stdout);
+    assertEquals([...stack.containers.keys()], []);
+    assert(stack.requests.some(({ argv }) => argv[0] === 'rm'));
+  },
+);
 
 cleanTest(
   'cleanup proof removes a labelled stand-in even when create throws after creation',
@@ -433,7 +435,7 @@ cleanTest(
 );
 
 cleanTest(
-  'cleanup proof bounds a single Docker call by the remaining 20 second deadline',
+  'cleanup proof bounds a single Docker call by the remaining injected deadline',
   async () => {
     const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
     let requestSeen: ProcessRequest | undefined;
@@ -444,7 +446,7 @@ cleanTest(
           requestSeen = request;
           // An unresponsive adapter still has a finite fixture deadline.
           await new Promise((resolve) => {
-            setTimeout(resolve, 21000);
+            setTimeout(resolve, 1100);
           });
 
           return { success: true, data: outcome({ exitCode: 1 }), errors: [] };
@@ -460,16 +462,17 @@ cleanTest(
       args: ['run', 'test', '--json'],
       cwd: await project('deadline'),
       runner,
+      cleanupTimeoutMs: 500,
     });
 
     const elapsed = Date.now() - start;
     // Join the fixture before ending the test, including on a failed assertion.
     await new Promise((resolve) => {
-      setTimeout(resolve, Math.max(0, 21200 - (Date.now() - start)));
+      setTimeout(resolve, Math.max(0, 1200 - (Date.now() - start)));
     });
 
-    assert(elapsed < 20750, `cleanup took ${elapsed}ms`);
-    assert(requestSeen && requestSeen.timeoutMs !== null && requestSeen.timeoutMs <= 20000);
+    assert(elapsed < 1000, `cleanup took ${elapsed}ms`);
+    assert(requestSeen && requestSeen.timeoutMs !== null && requestSeen.timeoutMs <= 500);
     assert(requestSeen.signal.aborted);
     assertEquals(result.code, 6, result.stdout);
     assertEquals(JSON.parse(result.stdout).report.cleanupComplete, false);

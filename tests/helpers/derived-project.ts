@@ -119,6 +119,7 @@ export async function runAce({
   busy = [],
   signal = new AbortController().signal,
   now,
+  cleanupTimeoutMs,
 }: {
   args: string[];
   cwd: string;
@@ -126,6 +127,7 @@ export async function runAce({
   busy?: number[];
   signal?: AbortSignal;
   now?: () => Date;
+  cleanupTimeoutMs?: number;
 }): Promise<{ code: number; stdout: string; stderr: string; stateDirectory: string }> {
   let stdout = '';
   let stderr = '';
@@ -146,6 +148,7 @@ export async function runAce({
     signal,
     probe,
     now,
+    cleanupTimeoutMs,
     // A test run may sit on a terminal; only tests/ops_terminal_test.ts means to use one.
     holdsTerminal: () => Promise.resolve(false),
   });

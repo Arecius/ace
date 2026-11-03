@@ -29,8 +29,10 @@ export function runTask({
   signal,
   abandon,
   notice,
+  cleanupTimeoutMs,
 }: TaskCommand & {
   task: string;
+  cleanupTimeoutMs?: number;
   // Aborted by a second signal, which gives up the shard teardowns a cancel still runs.
   abandon: AbortSignal;
   notice: (line: string) => void;
@@ -60,6 +62,7 @@ export function runTask({
     compose,
     inspection,
     cleanupDocker,
+    cleanupTimeoutMs,
     teardownCompose,
     teardownInspection,
     shardHost,

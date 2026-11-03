@@ -119,7 +119,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
   const declared = options.services ?? ['web', 'store'];
   const requests: ProcessRequest[] = [];
   const containers = new Map<string, FakeContainer>();
-  const eventReaders = new Set<(container: FakeContainer) => void>();
+  const eventReaders = new Set<(container: FakeContainer, action?: string) => void>();
   const setContainer = containers.set.bind(containers);
   containers.set = (name, container) => {
     setContainer(name, container);
@@ -129,6 +129,20 @@ export function fakeStack(options: FakeStackOptions = {}) {
     }
 
     return containers;
+  };
+
+  const deleteContainer = containers.delete.bind(containers);
+  containers.delete = (name) => {
+    const container = containers.get(name);
+    const removed = deleteContainer(name);
+
+    if (container) {
+      for (const read of eventReaders) {
+        read(container, 'destroy');
+      }
+    }
+
+    return removed;
   };
 
   const objects: Record<string, Record<string, string>> = { ...options.objects };
@@ -528,13 +542,13 @@ export function fakeStack(options: FakeStackOptions = {}) {
     run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>> {
       requests.push(request);
 
-      if (request.argv[0] === 'events') {
+      if (request.argv[0] === 'system' && request.argv[1] === 'dial-stdio') {
         if (options.failDocker?.verb === 'events') {
           return Promise.resolve(succeed(outcome(options.failDocker)));
         }
 
         return new Promise((resolve) => {
-          const read = (container: FakeContainer) => {
+          const read = (container: FakeContainer, action = 'create') => {
             const extended = request as ProcessRequest & {
               onOutput?: (bytes: Uint8Array, source: 'stdout' | 'stderr') => void;
             };
@@ -542,7 +556,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
             extended.onOutput?.(
               new TextEncoder().encode(
                 `${JSON.stringify({
-                  Action: 'create',
+                  Action: action,
                   Actor: {
                     ID: container.id ?? `cid-${container.name}`,
                     Attributes: {
@@ -558,6 +572,10 @@ export function fakeStack(options: FakeStackOptions = {}) {
           };
 
           eventReaders.add(read);
+          request.onOutput?.(
+            new TextEncoder().encode('HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n'),
+            'stdout',
+          );
 
           const stop = () => {
             eventReaders.delete(read);

@@ -24,6 +24,8 @@ export type ProcessRequest = {
   linePrefix?: string;
   // A bounded opportunity to observe work already submitted before ending this child.
   beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
+  // Called only when Ace actually starts ending a live child.
+  onInterrupt?: () => void;
   // Observes captured output without sending it to the user-facing stream.
   onOutput?: (bytes: Uint8Array, source: OutputSource) => void;
   // Observers have no work to finish after TERM; ordinary children retain five seconds.
@@ -398,11 +400,20 @@ async function signalJob(shell: string, job: string, name: 'TERM' | 'KILL'): Pro
 
 // Only Ace owns the writer of stdin. EOF therefore means either an intentional stop or Ace's
 // death, including SIGKILL. The supervisor reaps both its child and its blocking pipe reader.
-// The observed program gets /dev/null, so it cannot keep the lifetime pipe open itself.
+// Only the supervisor and its input writer read the lifetime pipe. A request is sent through a
+// separate pipe to the observer; it cannot retain Ace's writer. Every child is reaped on exit.
 const parentBoundStart = [
   'trap "" INT TERM',
-  '"$@" </dev/null &',
+  'ace_input=$1',
+  'shift',
+  'ace_writer=',
+  'if [ -n "$ace_input" ]; then',
+  '  { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" &',
+  'else',
+  '  "$@" </dev/null &',
+  'fi',
   'ace_child=$!',
+  'if [ -n "$ace_input" ]; then ace_writer=$(jobs -p); fi',
   '(',
   '  IFS= read -r ace_line',
   '  kill -s KILL "$ace_child" 2>/dev/null',
@@ -412,6 +423,8 @@ const parentBoundStart = [
   'ace_status=$?',
   'kill -s KILL "$ace_guard" 2>/dev/null',
   'wait "$ace_guard" 2>/dev/null',
+  '[ -z "$ace_writer" ] || kill -s KILL "$ace_writer" 2>/dev/null',
+  'wait',
   'exit "$ace_status"',
 ].join('\n');
 
@@ -435,6 +448,7 @@ export function createProcessRunner({
       foreground = false,
       linePrefix,
       beforeInterrupt,
+      onInterrupt,
       onOutput,
       terminationGraceMs = 5000,
       parentBound = false,
@@ -462,7 +476,16 @@ export function createProcessRunner({
         held = foreground ? await Deno.open(record, { read: true }) : undefined;
 
         const child = new Deno.Command(parentBound ? '/bin/sh' : executable, {
-          args: parentBound ? ['-c', parentBoundStart, 'app-observer', executable, ...argv] : argv,
+          args: parentBound
+            ? [
+                '-c',
+                parentBoundStart,
+                'app-observer',
+                stdin instanceof Uint8Array ? new TextDecoder().decode(stdin) : '',
+                executable,
+                ...argv,
+              ]
+            : argv,
           cwd,
           env: foreground ? jobEnvironment(env, record) : env,
           clearEnv: true,
@@ -524,6 +547,7 @@ export function createProcessRunner({
               return;
             }
 
+            onInterrupt?.();
             await send('TERM');
 
             if (!parentBound) {
@@ -589,7 +613,7 @@ export function createProcessRunner({
           const stdout = output === 'inherit' ? Promise.resolve('') : read(child.stdout, 'stdout');
           const stderr = output === 'inherit' ? Promise.resolve('') : read(child.stderr, 'stderr');
 
-          if (stdin instanceof Uint8Array) {
+          if (stdin instanceof Uint8Array && !lifetime) {
             const writer = child.stdin.getWriter();
             await writer.write(stdin);
             await writer.close();

@@ -67,7 +67,6 @@ const claimDeadlineMs = 20000;
 const claimPauseMs = 100;
 // Observe the holder after queued Docker work has had a turn, before releasing its name.
 const claimObservationMs = 250;
-const createGraceMs = 1500;
 
 // What `docker rm` answers for a container Docker is already removing, as it does for a `--rm`
 // container whose task was ended: it is going, and its name is free once it has gone.
@@ -232,6 +231,7 @@ export function createRun({
   compose,
   inspection,
   cleanupDocker,
+  cleanupTimeoutMs = claimDeadlineMs,
   teardownCompose,
   teardownInspection,
   shardHost,
@@ -241,6 +241,8 @@ export function createRun({
   inspection: DockerInspection;
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
   cleanupDocker: Docker;
+  // Programmatic test seam: no manifest or environment override of the production bound.
+  cleanupTimeoutMs?: number;
   // Built on a signal a cancel does not reach, so shard teardowns still run after one; only a
   // second signal (or their own timeout) ends them.
   teardownCompose?: Compose;
@@ -257,7 +259,7 @@ export function createRun({
   const cleanupDeadlines = new Map<string, number>();
 
   function cleanupDeadline(label: string): number {
-    const deadline = cleanupDeadlines.get(label) ?? Date.now() + claimDeadlineMs;
+    const deadline = cleanupDeadlines.get(label) ?? Date.now() + cleanupTimeoutMs;
     cleanupDeadlines.set(label, deadline);
 
     return deadline;
@@ -625,7 +627,13 @@ export function createRun({
       ...task.argv,
     ];
 
+    cleanupDeadlines.delete(operationLabel);
     const watch = cleanupDocker.watchCreates(context.composeProject, operationLabel, name);
+    let killedWithoutCreate = false;
+
+    const onInterrupt = () => {
+      killedWithoutCreate ||= !watch.id;
+    };
 
     const beforeInterrupt = async (exited: Promise<unknown>) => {
       const deadline = cleanupDeadline(operationLabel);
@@ -634,7 +642,7 @@ export function createRun({
 
       try {
         await Promise.race([
-          watch.created,
+          watch.created.then(() => (watch.id ? undefined : exited)),
           exited,
           new Promise<void>((done) => {
             timer = setTimeout(done, Math.max(0, deadline - Date.now() - 6000));
@@ -646,6 +654,30 @@ export function createRun({
     };
 
     try {
+      // Do not submit a create until the daemon acknowledges its live events stream.
+      const startupDeadline = Date.now() + cleanupTimeoutMs;
+      let startupTimer: number | undefined;
+      let subscribed = false;
+
+      try {
+        subscribed = await Promise.race([
+          watch.ready,
+          new Promise<boolean>((done) => {
+            startupTimer = setTimeout(() => done(false), Math.max(0, startupDeadline - Date.now()));
+          }),
+        ]);
+      } finally {
+        clearTimeout(startupTimer);
+      }
+
+      if (!subscribed) {
+        cleanupDeadlines.set(operationLabel, startupDeadline);
+        report.cleanupComplete = false;
+        report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
+
+        return fail('cleanup_incomplete');
+      }
+
       const result = await steps.compose.command(
         task.interactive
           ? {
@@ -655,16 +687,30 @@ export function createRun({
               output: 'inherit',
               timeoutMs: null,
               beforeInterrupt,
+              onInterrupt,
             }
-          : { invocation, argv, stream: true, timeoutMs, linePrefix, until, beforeInterrupt },
+          : {
+              invocation,
+              argv,
+              stream: true,
+              timeoutMs,
+              linePrefix,
+              until,
+              beforeInterrupt,
+              onInterrupt,
+            },
       );
 
-      if (!result.success || !processSucceeded(result.data)) {
-        const failure = result.success
-          ? failWithDetails('task_failed', { stderr: '', exitCode: result.data.exitCode })
-          : result;
+      {
+        let failure: OperationResult<void> = succeed(undefined);
 
-        if (result.success) {
+        if (!result.success) {
+          failure = result;
+        } else if (!processSucceeded(result.data)) {
+          failure = failWithDetails('task_failed', { stderr: '', exitCode: result.data.exitCode });
+        }
+
+        if (result.success && !processSucceeded(result.data)) {
           report.childExitCode = result.data.exitCode;
         }
 
@@ -676,23 +722,18 @@ export function createRun({
 
         try {
           const deadline = cleanupDeadline(operationLabel);
-          const removed = await removeOwnedContainers(context.composeProject, operationLabel);
-          complete =
-            removed && (await claimName(context.composeProject, operationLabel, name, image));
+          complete = await removeOwnedContainers(context.composeProject, operationLabel);
 
-          if (complete && !watch.id) {
-            // The producer exited without a witnessed create. Observe after releasing the holder
-            // as well: a request still on its way to the daemon can acquire the released name.
+          if (killedWithoutCreate && !watch.id) {
+            // Killing a client can leave a submitted create in flight. Keep the confirmed live
+            // subscription until the bound, and remove an ID that appears during that time.
             let timer: number | undefined;
 
             try {
               await Promise.race([
                 watch.created,
                 new Promise<void>((done) => {
-                  timer = setTimeout(
-                    done,
-                    Math.max(0, Math.min(createGraceMs, deadline - Date.now())),
-                  );
+                  timer = setTimeout(done, Math.max(0, deadline - Date.now()));
                 }),
               ]);
             } finally {
@@ -700,16 +741,27 @@ export function createRun({
             }
           }
 
-          // Drain the watch before deciding which observed ID still needs removal.
-          const watched = await watch.stop(deadline);
-          complete &&= watched;
+          if (!watch.id && !killedWithoutCreate) {
+            // Model: a natural Compose exit has received a response to every synchronous create.
+            // Hold the name to exclude an existing/reserved container; no timed grace is proof.
+            complete &&= await claimName(context.composeProject, operationLabel, name, image);
+          }
 
           if (watch.id) {
-            const inspected = await cleanupDocker.inspect('container', watch.id, deadline);
+            let removed = false;
 
-            if (!inspected.success) {
-              complete = false;
-            } else if (inspected.data) {
+            while (Date.now() < deadline) {
+              const inspected = await cleanupDocker.inspect('container', watch.id, deadline);
+
+              if (!inspected.success) {
+                break;
+              }
+
+              if (!inspected.data) {
+                removed = watch.destroyed;
+                break;
+              }
+
               const labels = inspected.data.Config?.Labels ?? {};
 
               if (
@@ -718,19 +770,44 @@ export function createRun({
                 labels['com.docker.compose.project'] !== context.composeProject ||
                 labels['dev.ace.operation'] !== operationLabel
               ) {
-                complete = false;
-              } else {
-                const removal = await cleanupDocker.command(['rm', '--force', watch.id], deadline);
-                complete &&= removal.success && processSucceeded(removal.data);
+                break;
               }
+
+              const removal = await cleanupDocker.command(['rm', '--force', watch.id], deadline);
+
+              if (!removal.success) {
+                break;
+              }
+
+              if (processSucceeded(removal.data)) {
+                removed = true;
+                break;
+              }
+
+              if (!removing.test(removal.data.stderr)) {
+                break;
+              }
+
+              await pause(Math.min(claimPauseMs, Math.max(0, deadline - Date.now())));
             }
+
+            complete &&= removed;
+          }
+
+          if (killedWithoutCreate) {
+            await pause(Math.max(0, deadline - Date.now()));
+            complete = false;
           }
 
           complete &&= watch.healthy && Date.now() < deadline;
         } catch {
+          complete = false;
           // A Docker exception is no proof that the container or its name holder is gone.
         } finally {
-          const observed = await watch.stop(cleanupDeadlines.get(operationLabel));
+          const observed = await watch.stop(
+            Math.max(Date.now() + 1000, cleanupDeadlines.get(operationLabel) ?? 0),
+          );
+
           complete &&= observed;
         }
 
@@ -741,10 +818,10 @@ export function createRun({
         report.cleanupComplete = false;
         report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
 
-        return { ...failure, errors: [...failure.errors, 'cleanup_incomplete'] };
+        return failure.success
+          ? fail('cleanup_incomplete')
+          : { ...failure, errors: [...failure.errors, 'cleanup_incomplete'] };
       }
-
-      return succeed(undefined);
     } finally {
       await watch.stop(cleanupDeadlines.get(operationLabel));
     }

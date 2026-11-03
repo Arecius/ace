@@ -48,6 +48,7 @@ type RunOptions = {
   probe?: Probe;
   // The start time of a deploy names its tag; tests inject a clock so two never share a second.
   now?: () => Date;
+  cleanupTimeoutMs?: number;
   // Whether Ace is the terminal's foreground job, so an ops task can take its place.
   holdsTerminal?: () => Promise<boolean>;
 };
@@ -188,6 +189,7 @@ export async function runCli({
   abandon = new AbortController().signal,
   probe,
   now = () => new Date(),
+  cleanupTimeoutMs,
   holdsTerminal = foregroundOnTerminal,
 }: RunOptions): Promise<number> {
   const parsed = parseArguments(args);
@@ -275,6 +277,7 @@ export async function runCli({
         abandon,
         probe,
         now,
+        cleanupTimeoutMs,
         showHistory,
         warn,
         ask,
@@ -320,6 +323,7 @@ type DispatchOptions = {
   abandon: AbortSignal;
   probe?: Probe;
   now: () => Date;
+  cleanupTimeoutMs?: number;
   showHistory: (history: Parameters<typeof renderDeployHistory>[0]) => void;
   warn: (warning: string) => void;
   ask: (question: string) => void;
@@ -337,6 +341,7 @@ async function dispatch({
   abandon,
   probe,
   now,
+  cleanupTimeoutMs,
   showHistory,
   warn,
   ask,
@@ -716,7 +721,9 @@ async function dispatch({
 
     operationName = 'Tasks.Run';
 
-    return complete(await runTask({ ...taskCommand, task: action as string, abandon, notice }));
+    return complete(
+      await runTask({ ...taskCommand, task: action as string, abandon, notice, cleanupTimeoutMs }),
+    );
   }
 
   if (installingSkill) {

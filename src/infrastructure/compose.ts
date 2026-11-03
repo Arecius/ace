@@ -39,6 +39,7 @@ export function createCompose({
     linePrefix,
     until,
     beforeInterrupt,
+    onInterrupt,
   }: {
     invocation: Omit<ComposeInvocation, 'model'>;
     argv: string[];
@@ -51,6 +52,7 @@ export function createCompose({
     // Ends this command early, as a cancel does: a sharded run's task deadline.
     until?: AbortSignal;
     beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
+    onInterrupt?: () => void;
   }): Promise<OperationResult<ProcessOutcome>> {
     const result = await runner.run({
       executable: 'docker',
@@ -62,7 +64,8 @@ export function createCompose({
       timeoutMs,
       signal: until ? AbortSignal.any([signal, until]) : signal,
       ...(linePrefix === undefined ? {} : { linePrefix }),
-      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
+      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt, group: true }),
+      ...(onInterrupt === undefined ? {} : { onInterrupt }),
     });
 
     if (!result.success) {
