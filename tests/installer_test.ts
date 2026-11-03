@@ -169,6 +169,21 @@ Deno.test(
         assertEquals((await runInstalled(installed, ['--help'], elsewhere)).code, 0);
       });
 
+      // A UTF-8 locale makes grep treat the binary's invalid byte sequences as unmatchable.
+      await t.step('a UTF-8 locale still recognizes the earlier binary', async () => {
+        const before = (await Deno.stat(installed)).mtime;
+        const result = await install(checkout, [], {
+          ACE_INSTALL_PREFIX: prefix,
+          LANG: 'en_US.UTF-8',
+          LC_ALL: 'en_US.UTF-8',
+        });
+
+        assertEquals(result.code, 0, result.output);
+        assertStringIncludes(result.output, `installed ${installed}`);
+        assert(!result.output.includes('is not Ace'), result.output);
+        assert((await Deno.stat(installed)).mtime! > before!, 'the binary was replaced');
+      });
+
       await t.step(
         '--prefix wins over ACE_INSTALL_PREFIX and replaces a link to an Ace checkout',
         async () => {

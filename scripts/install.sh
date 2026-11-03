@@ -72,7 +72,8 @@ if [ -L "$_target" ]; then
     exit 2
   fi
 elif [ -e "$_target" ]; then
-  if [ ! -f "$_target" ] || ! grep -q -a 'Ace — isolated Docker Compose workspaces' "$_target"; then
+  # The C locale: under UTF-8, grep never matches past the binary's invalid byte sequences.
+  if [ ! -f "$_target" ] || ! LC_ALL=C grep -q -a 'Ace — isolated Docker Compose workspaces' "$_target"; then
     echo "ace install: '$_target' already exists and is not Ace" >&2
     echo "ace install: remove or rename it, or choose another destination with --prefix" >&2
     exit 2
