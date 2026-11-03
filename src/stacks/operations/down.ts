@@ -1,14 +1,14 @@
-import { type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
+import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
 import type { Compose } from '@/infrastructure/compose.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { recoverTaskRuns } from '@/tasks/run-owner.ts';
+import { liveTaskRuns, recoverTaskRuns } from '@/tasks/run-owner.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
-type DownInput = { context: DerivedContext };
+type DownInput = { context: DerivedContext; force?: boolean };
 
 type DownOutput = { preservedVolumes: string[]; missingVolumes: string[] };
 
@@ -61,11 +61,23 @@ export function createDown({
     return succeed({ preservedVolumes, missingVolumes });
   }
 
-  return operation<DownInput, DownOutput>('Stacks.Down', trace, async ({ context }) => {
+  return operation<DownInput, DownOutput>('Stacks.Down', trace, async ({ context, force }) => {
     const prepared = await compose.prepare({ context });
 
     if (!prepared.success) {
       return prepared;
+    }
+
+    if (!force) {
+      const live = await liveTaskRuns(docker, context.composeProject);
+
+      if (!live.success) {
+        return live;
+      }
+
+      if (live.data.length) {
+        return fail(...live.data.map((task) => `stack_task_running:${task}`));
+      }
     }
 
     const recovered = await removeStandins(docker, context.composeProject, report);

@@ -98,6 +98,8 @@ Deno.test(
       label,
       '--label',
       owner,
+      '--label',
+      'dev.ace.task=migrate',
       '--name',
       `${composeProject}-web-${label.slice('dev.ace.operation='.length)}-1`,
       'web',
@@ -118,6 +120,12 @@ Deno.test('ace run <task> starts the stack, then runs the dependency and the tas
   assertEquals(
     (await runAce({ args: ['run', 'seed'], cwd: project, runner: stack.runner })).code,
     0,
+  );
+
+  assert(
+    lifecycle(stack.requests)
+      .filter((request) => composeTail(request.argv)[0] === 'run')
+      .every((request) => request.argv.includes('dev.ace.task=seed')),
   );
 
   assertEquals(

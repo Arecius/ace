@@ -21,6 +21,8 @@ export type Envelope = {
 };
 
 const messages: Record<string, string> = {
+  stack_task_running:
+    'Task {1} is still running. Stop it with Ctrl-C in the terminal running it, or use ace down --force.',
   arguments_invalid: 'Check the command and options with ace help.',
   base_ref_unresolved:
     'The repository base ref could not be resolved. Check the remote and branch.',
@@ -323,6 +325,10 @@ export function renderEnvelope(
     // Some ids carry a ':kind:name' detail suffix; the prose is keyed by the bare id. A message
     // with {1}, {2} placeholders is filled from the suffix parts and is shown under the bare id.
     const [id, ...parts] = error.split(':');
+
+    if (id === 'stack_task_running') {
+      parts.splice(0, parts.length, parts.join(':'));
+    }
 
     const template =
       messages[`${id}:${parts.at(-1)}`] ??

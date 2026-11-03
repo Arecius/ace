@@ -1,5 +1,5 @@
 import { basename, dirname, join, resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { slotPoolDir } from './slot-pool.ts';
@@ -60,6 +60,65 @@ async function deadOwner(path: string): Promise<boolean> {
   } catch (error) {
     return error instanceof Deno.errors.ConnectionRefused;
   }
+}
+
+// Use the same conservative owner proof as recovery: only a refused owner socket is dead.
+export async function liveTaskRuns(
+  docker: Docker,
+  project: string,
+): Promise<OperationResult<string[]>> {
+  const deadline = Date.now() + 20000;
+
+  const listed = await docker.command(
+    [
+      'ps',
+      '--all',
+      '--quiet',
+      '--filter',
+      `label=com.docker.compose.project=${project}`,
+      '--filter',
+      'label=dev.ace.operation',
+    ],
+    deadline,
+  );
+
+  if (!listed.success) {
+    return listed;
+  }
+
+  if (!processSucceeded(listed.data)) {
+    return toolFailure('docker', 'docker_inspect_failed', listed.data);
+  }
+
+  const runs = new Map<string, string>();
+
+  for (const id of listed.data.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)) {
+    const inspected = await docker.inspect('container', id, deadline);
+
+    if (!inspected.success) {
+      return inspected;
+    }
+
+    const container = inspected.data;
+    const labels = container?.Config?.Labels ?? {};
+    const run = labels['dev.ace.operation'];
+    const owner = labels['dev.ace.owner'];
+
+    if (
+      container?.Id &&
+      labels['com.docker.compose.project'] === project &&
+      run &&
+      owner &&
+      !(await deadOwner(owner))
+    ) {
+      runs.set(owner, labels['dev.ace.task'] ?? run);
+    }
+  }
+
+  return succeed([...runs.values()]);
 }
 
 export async function recoverTaskRuns(

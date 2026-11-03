@@ -514,6 +514,16 @@ They never start and are removed in a `finally` block. If Ace dies while holding
 containers and images are left alone. A missing service image, an ownership mismatch, failed
 inspection or failed removal also makes cleanup incomplete.
 
+Plain `ace down` refuses with `stack_task_running` while a task run owns containers in the same
+workspace stack. The message names the task: stop it with Ctrl-C in its terminal, or use
+`ace down --force` to stop the stack including the run. Shards name their run once. Dead runs left
+after SIGKILL are still swept by plain `ace down`; runs in other workspaces or projects do not block it.
+
+`ace exec` follows Docker exec semantics: killing Ace with SIGKILL leaves the command it started
+inside the shared service container running. Ctrl-C also ends the Ace client without ending that
+container process. A command that exits normally ends its own process. Stop the command inside
+its container, wait for it to finish, or use `ace down` to remove the service container.
+
 ### Running a task in shards
 
 A test suite that grew to hundreds of tests can take long enough that you stop running it. Most of
@@ -1173,7 +1183,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
-| `ace down [-w <workspace>] [--json]`                                       | Remove containers and networks, keep data volumes.                                        |
+| `ace down [-w <workspace>] [--force] [--json]`                                       | Remove containers and networks, keep data volumes.                                        |
 | `ace status [-w <workspace>] [--json]`                                     | Show the state of each service.                                                           |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Show logs, pretty-printed; `--raw` as written. |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |

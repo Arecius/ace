@@ -475,6 +475,8 @@ Deno.test('ace up runs the startup tasks in order after the stack is up, every t
           (entry, index, all) =>
             !entry.startsWith('dev.ace.operation=') &&
             !entry.startsWith('dev.ace.owner=') &&
+            !entry.startsWith('dev.ace.task=') &&
+            !(entry === '--label' && all[index + 1]?.startsWith('dev.ace.task=')) &&
             !(entry === '--label' && all[index + 1]?.startsWith('dev.ace.owner=')) &&
             all[index - 1] !== '--name',
         ),

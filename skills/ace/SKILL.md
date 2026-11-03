@@ -70,7 +70,7 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Clone missing repositories (those with a `remote`) and copy missing environment files, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it fails with `stack_already_running` and does nothing. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                                                                                                                                                                                                                                                                                                                  |
-| `ace down [-w <workspace>] [--json]`                                       | Remove containers and networks; data volumes stay.                                                                                                                                                                                                                                                                                                                                |
+| `ace down [-w <workspace>] [--force] [--json]`                                       | Remove containers and networks; data volumes stay.                                                                                                                                                                                                                                                                                                                                |
 | `ace status [-w <workspace>] [--json]`                                     | State of each service.                                                                                                                                                                                                                                                                                                                                                            |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Logs; 200 lines by default. JSON log lines are shown as `time LEVEL message key=value`; `--raw` shows them exactly as written.                                                                                                                                                                                                                                                                                                                                                       |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                                                                                                                                                                                                                                                                                                               |
@@ -325,6 +325,16 @@ ends at the first line that is not a `#` comment, so any language with `#` comme
 that first line a script has no help. `ace help deploy <environment>` prints the deploy script's
 header and its status script's. `ace doctor` warns, and does not fail, about a deploy, status or ops
 script with no header or that cannot be read, and an `argv` task with no `summary:`.
+
+`ace down` refuses with `stack_task_running` when a task run is live in that workspace stack.
+Stop the named task with Ctrl-C in its terminal, or use `ace down --force` to stop the stack and
+its live runs. Shards name their run once. Dead runs left by SIGKILL are swept by plain `ace down`;
+other workspaces and projects do not block it.
+
+`ace exec` uses Docker exec semantics: SIGKILL of Ace leaves its command inside the shared
+service container running. Ctrl-C also ends the client without ending that container process.
+A command that exits normally ends its own process. Stop it inside the container, wait for it,
+or use `ace down` to remove the service container.
 
 ## Named workspaces
 

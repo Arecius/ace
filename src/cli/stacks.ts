@@ -87,7 +87,7 @@ export function runStack({
   }
 
   if (action === 'down') {
-    return createDown({ compose, docker, trace }).execute({ context });
+    return createDown({ compose, docker, trace }).execute({ context, force: input.force });
   }
 
   if (action === 'status') {

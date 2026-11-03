@@ -66,7 +66,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       ['restart [service ...]', 'Restart containers'],
       ['start [service ...]', 'Start in the foreground (no --json)'],
       ['stop [service ...]', 'Stop containers'],
-      ['down', 'Remove containers and networks, keep data volumes'],
+      ['down [--force]', 'Remove containers and networks; --force stops live tasks too'],
       ['status', 'Show the state of each service'],
       ['logs [service] [--tail <count>] [--follow]', 'Show logs'],
     ],
@@ -424,6 +424,10 @@ async function dispatch({
   const workspaceActions = ['create', 'list', 'path', 'remove'];
 
   if (command === 'project' || (command === 'workspace' && !workspaceActions.includes(action))) {
+    return complete(fail('arguments_invalid'));
+  }
+
+  if (input.force && command !== 'down') {
     return complete(fail('arguments_invalid'));
   }
 

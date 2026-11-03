@@ -252,6 +252,7 @@ export function createRun({
   trace: Trace;
 }) {
   const operationId = trace.invocationId;
+  let runTaskName = '';
   const { report } = trace;
   const Exec = createExec({ compose, inspection, trace });
   // Step containers started so far, which tells apart the names of a run's steps.
@@ -615,6 +616,7 @@ export function createRun({
     const labelArguments = Object.entries({
       ...generateOperationLabels(operationLabel),
       'dev.ace.owner': runOwner.path,
+      'dev.ace.task': runTaskName,
     }).flatMap(([key, value]) => ['--label', `${key}=${value}`]);
 
     containers += 1;
@@ -1175,6 +1177,8 @@ export function createRun({
   }
 
   return operation<RunInput, RunOutput>('Tasks.Run', trace, async (input) => {
+    runTaskName = input.task;
+
     try {
       const errors = validate(input);
 

@@ -752,7 +752,7 @@ for (const command of ['run', 'down']) {
 
     try {
       const result = await runAce({
-        args: command === 'run' ? ['run', 'test', '--json'] : ['down', '--json'],
+        args: command === 'run' ? ['run', 'test', '--json'] : ['down', '--force', '--json'],
         cwd,
         runner,
       });
