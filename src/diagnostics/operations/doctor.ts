@@ -11,6 +11,7 @@ import {
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { type HelpWarning, helpWarnings } from '@/ops/checks.ts';
+import type { Parallel } from '@/projects/schemas.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/workspaces/marker.ts';
 import { createDerive, createSelect } from '@/workspaces/operations/derive.ts';
 import type { Probe } from '@/cli/stacks.ts';
@@ -47,6 +48,8 @@ export type DoctorOutput = {
     invalidMarkers: { folder: string; error: string }[];
     // Scripts with no help, for a person to add it. They never fail the check.
     helpWarnings: HelpWarning[];
+    // Tasks that run as shards, with their parallel block as the manifest resolves it.
+    parallelTasks: { task: string; parallel: Parallel }[];
   };
 };
 
@@ -122,6 +125,7 @@ export function createDoctor({
           leftoverVolumes: [],
           invalidMarkers: [],
           helpWarnings: [],
+          parallelTasks: [],
         },
       });
     }
@@ -304,6 +308,9 @@ export function createDoctor({
         leftoverVolumes,
         invalidMarkers,
         helpWarnings: await helpWarnings(selected.data),
+        parallelTasks: Object.entries(manifest.tasks).flatMap(([task, { parallel }]) =>
+          parallel ? [{ task, parallel }] : [],
+        ),
       },
     });
   });

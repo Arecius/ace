@@ -1,5 +1,5 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import type { Manifest } from '@/projects/schemas.ts';
+import type { Manifest, Parallel } from '@/projects/schemas.ts';
 import { plan, type ComposeModel } from '@/stacks/plan.ts';
 import { closure } from '@/workspaces/selection.ts';
 
@@ -10,6 +10,8 @@ type PlannedTask = {
   interactive: boolean;
   argv: string[];
   prerequisites: string[];
+  // How the task runs as shards, or null when it runs once.
+  parallel: Parallel | null;
 };
 
 type TaskPlan = {
@@ -97,6 +99,7 @@ export function planTask(
       interactive: task.interactive ?? false,
       argv: [...command, ...extraArguments],
       prerequisites: prerequisites.data.runtime,
+      parallel: task.parallel ?? null,
     });
   }
 

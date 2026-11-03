@@ -618,6 +618,7 @@ Deno.test('doctor reports tools, workspace isolation, orphan stacks and bad mark
         { folder: join(base, 'shop-workspaces', 'broken'), error: 'workspace_marker_invalid' },
       ],
       helpWarnings: [],
+      parallelTasks: [],
     },
   });
 

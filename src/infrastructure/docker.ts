@@ -130,6 +130,38 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
 
 export type Docker = ReturnType<typeof createDocker>;
 
+const CapacitySchema = z.strictObject({
+  cpus: z.number().int().positive(),
+  memoryBytes: z.number().int().positive(),
+});
+
+export type EngineCapacity = z.infer<typeof CapacitySchema>;
+
+// The CPUs and memory of the Docker engine (its VM's on macOS), which is what shards share.
+export async function engineCapacity(docker: Docker): Promise<OperationResult<EngineCapacity>> {
+  const result = await docker.command([
+    'info',
+    '--format',
+    '{"cpus":{{json .NCPU}},"memoryBytes":{{json .MemTotal}}}',
+  ]);
+
+  if (!result.success) {
+    return result;
+  }
+
+  if (!processSucceeded(result.data)) {
+    return toolFailure('docker', 'docker_info_failed', result.data);
+  }
+
+  try {
+    const parsed = CapacitySchema.safeParse(JSON.parse(result.data.stdout));
+
+    return parsed.success ? succeed(parsed.data) : unreadable(result.data);
+  } catch {
+    return unreadable(result.data);
+  }
+}
+
 export type Readiness = { state: 'ready' | 'unverified' | 'exited'; exitCode: number | null };
 
 function classify(inspection: Inspection): {

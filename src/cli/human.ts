@@ -2,6 +2,7 @@ import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
 import type { HelpWarning } from '@/ops/checks.ts';
+import type { Parallel } from '@/projects/schemas.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -31,6 +32,7 @@ type Doctor = {
     }[];
     invalidMarkers: { folder: string; error: string }[];
     helpWarnings: HelpWarning[];
+    parallelTasks: { task: string; parallel: Parallel }[];
   };
 };
 
@@ -75,6 +77,21 @@ function table(rows: string[][]): string[] {
 
 function list(items: string[]): string {
   return items.length ? items.join(', ') : 'none';
+}
+
+// A parallel block in one line: `shards auto (max 6), 0.5 cpus and 1g memory each, setup test:db`.
+function describeParallel({ shards, max, cpus, memory, shardSetup, shardTeardown }: Parallel) {
+  const count = shards === 'auto' ? `shards auto (max ${max})` : `shards ${shards}`;
+  const budget = `${cpus} ${cpus === 1 ? 'cpu' : 'cpus'}${memory ? ` and ${memory} memory` : ''}`;
+
+  return [
+    count,
+    `${budget} each`,
+    shardSetup ? `setup ${shardSetup}` : '',
+    shardTeardown ? `teardown ${shardTeardown}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
 const stateLabels: Record<string, string> = {
@@ -266,12 +283,21 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function planTask(): string[] {
-    const planned = data.tasks as { id: string; service: string; mode: string; argv: string[] }[];
+    const planned = data.tasks as {
+      id: string;
+      service: string;
+      mode: string;
+      argv: string[];
+      parallel?: Parallel | null;
+    }[];
 
-    const lines = planned.map(({ id, service, mode, argv }) => {
+    const lines = planned.flatMap(({ id, service, mode, argv, parallel }) => {
       const where = `${mode === 'exec' ? 'exec in' : 'run in'} ${service}`;
+      const line = `${style.bold(id)}: ${where}: ${style.action(argv.map(shellQuote).join(' '))}`;
 
-      return `${style.bold(id)}: ${where}: ${style.action(argv.map(shellQuote).join(' '))}`;
+      return parallel
+        ? [line, `  ${style.dim('parallel:')} ${describeParallel(parallel)}`]
+        : [line];
     });
 
     if ((data.builds as string[]).length) {
@@ -458,6 +484,15 @@ function createViews(envelope: Envelope, style: Style) {
         `${heading} ${leftover.composeProject}: ${list(leftover.volumes)}`,
         `  ${style.dim(leftover.note)}`,
         `  delete their data: ${style.bad(leftover.deleteDataCommand)}`,
+      );
+    }
+
+    if (project.parallelTasks?.length) {
+      lines.push(
+        style.bold('Parallel tasks'),
+        ...table(
+          project.parallelTasks.map(({ task, parallel }) => [task, describeParallel(parallel)]),
+        ),
       );
     }
 

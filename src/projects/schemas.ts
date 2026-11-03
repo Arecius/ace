@@ -22,6 +22,41 @@ const RepositorySchema = z.strictObject({
     .default([]),
 });
 
+const memoryUnits: Record<string, number> = { '': 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+
+// A Docker-style size (`512`, `64m`, `1g`, `1.5GB`) in whole bytes, or null when it is not one or
+// comes to less than one byte.
+export function parseMemorySize(value: string): number | null {
+  const match = /^(\d+(?:\.\d+)?)([kmg]?)b?$/i.exec(value);
+
+  if (!match) {
+    return null;
+  }
+
+  const bytes = Math.floor(Number(match[1]) * memoryUnits[match[2].toLowerCase()]);
+
+  return bytes >= 1 ? bytes : null;
+}
+
+// How a task runs as shards at once: `shards` is a count or `auto` (as many as fit, up to `max`),
+// and each shard is budgeted `cpus` and, when set, `memory`. `shardSetup` runs before each shard
+// and `shardTeardown` after it, both with the shard's ACE_SHARD and ACE_SHARDS.
+const ParallelSchema = z
+  .strictObject({
+    shards: z.union([z.literal('auto'), z.number().int().min(1).max(64)]).default('auto'),
+    max: z.number().int().min(1).max(64).default(4),
+    cpus: z.number().positive().default(1),
+    memory: text.refine((value) => parseMemorySize(value) !== null).optional(),
+    shardSetup: text.optional(),
+    shardTeardown: text.optional(),
+  })
+  .transform((parallel) => ({
+    ...parallel,
+    memoryBytes: parallel.memory === undefined ? null : parseMemorySize(parallel.memory),
+  }));
+
+export type Parallel = z.infer<typeof ParallelSchema>;
+
 // A task runs either an `argv` or a `script`: a path to a file in the project, run inside the
 // service. A script takes the arguments after `--` unless `forwardArgs: none` says otherwise.
 export const TaskSchema = z
@@ -39,6 +74,7 @@ export const TaskSchema = z
     environmentFiles: strings,
     environment: z.record(text, text).default({}),
     timeoutSeconds: z.number().int().positive().max(86400).default(600),
+    parallel: ParallelSchema.optional(),
   })
   .transform((task) => ({
     ...task,

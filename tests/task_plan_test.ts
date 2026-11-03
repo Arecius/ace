@@ -46,6 +46,7 @@ Deno.test('task plan preserves argv and separates target from startup prerequisi
         argv: ['deno', 'test', 'one two', '--flag=three', '$(touch sentinel)'],
         prerequisites: ['test-db'],
         interactive: false,
+        parallel: null,
       },
     ]);
 

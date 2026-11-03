@@ -80,12 +80,19 @@ function validateDeployReferences(manifest: Manifest, errors: string[]): void {
   }
 }
 
+// The tasks a task needs: its dependencies, and the tasks its shards run before and after them.
+function taskEdges(task: Manifest['tasks'][string]): string[] {
+  const { shardSetup, shardTeardown } = task.parallel ?? {};
+
+  return [...task.dependsOn, ...[shardSetup, shardTeardown].filter((key) => key !== undefined)];
+}
+
 function validateTaskReferences(manifest: Manifest, errors: string[]): void {
   const taskGraph = Object.fromEntries(
-    Object.entries(manifest.tasks).map(([key, task]) => [key, task.dependsOn]),
+    Object.entries(manifest.tasks).map(([key, task]) => [key, taskEdges(task)]),
   );
 
-  if (Object.values(manifest.tasks).some((task) => task.dependsOn.some((key) => !taskGraph[key]))) {
+  if (Object.values(taskGraph).some((edges) => edges.some((key) => !taskGraph[key]))) {
     errors.push('task_unknown');
   }
 
@@ -96,6 +103,11 @@ function validateTaskReferences(manifest: Manifest, errors: string[]): void {
   for (const task of Object.values(manifest.tasks)) {
     if (!validTaskCommand(task)) {
       errors.push('task_command_invalid');
+    }
+
+    // Shards run unattended, side by side: none of them can have the terminal.
+    if (task.parallel && task.interactive) {
+      errors.push('task_parallel_invalid');
     }
 
     const serviceRepositories = manifest.services[task.service]?.repositories ?? [];

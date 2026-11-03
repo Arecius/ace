@@ -360,6 +360,7 @@ Deno.test('ace plan task prints the plan from the derived context and runs nothi
         interactive: false,
         argv: ['migrate'],
         prerequisites: ['store'],
+        parallel: null,
       },
     ],
     builds: [],
