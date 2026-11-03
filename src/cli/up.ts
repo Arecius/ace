@@ -46,10 +46,12 @@ export async function runUp({
   cwd,
   trace,
   runner,
-  signal,
+  signal: callerSignal,
   probe,
   onContext,
 }: UpDependencies): Promise<OperationResult<UpResult>> {
+  const cancellation = new AbortController();
+  const signal = AbortSignal.any([callerSignal, cancellation.signal]);
   const named = input.workspace !== undefined && input.workspace !== 'default';
 
   // A named workspace lives under the workspaces root, found from the project, not from --root;
@@ -127,6 +129,7 @@ export async function runUp({
   }
 
   const started = await createStackUp({
+    cancel: () => cancellation.abort(),
     compose,
     docker,
     inspection,

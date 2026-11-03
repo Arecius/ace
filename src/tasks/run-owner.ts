@@ -45,15 +45,27 @@ export async function openRunOwner(registration?: RunRegistration): Promise<{
   const path = join(folder, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
   const listener = Deno.listen({ transport: 'unix', path });
 
+  const recordPath = registration
+    ? `${path}.${encodeURIComponent(registration.project)}.json`
+    : `${path}.json`;
+
   if (registration) {
-    await Deno.writeTextFile(
-      `${path}.json`,
-      JSON.stringify({
-        project: registration.project,
-        task: registration.task,
-      }),
-      { mode: 0o600 },
-    );
+    const temporary = `${recordPath}.tmp`;
+
+    try {
+      await Deno.writeTextFile(
+        temporary,
+        JSON.stringify({ project: registration.project, task: registration.task }),
+        { mode: 0o600, createNew: true },
+      );
+
+      await Deno.rename(temporary, recordPath);
+    } catch (error) {
+      listener.close();
+      await Deno.remove(temporary).catch(() => {});
+      await Deno.remove(path).catch(() => {});
+      throw error;
+    }
   }
 
   const connections = new Set<Promise<void>>();
@@ -102,7 +114,7 @@ export async function openRunOwner(registration?: RunRegistration): Promise<{
 
       if (!preserve) {
         await Deno.remove(path).catch(() => {});
-        await Deno.remove(`${path}.json`).catch(() => {});
+        await Deno.remove(recordPath).catch(() => {});
       }
     },
   };
@@ -143,26 +155,56 @@ export async function liveTaskRuns(
   const folder = slotPoolDir();
   await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
 
+  async function readRecord(name: string): Promise<boolean> {
+    const matched = /^(r-[0-9a-f]{8}\.sock)(?:\.(.+))?\.json$/.exec(name);
+
+    if (!matched) {
+      return true;
+    }
+
+    const scoped = matched[2];
+
+    if (scoped && scoped !== encodeURIComponent(project)) {
+      return true;
+    }
+
+    const path = join(folder, matched[1]);
+    let record: { project?: unknown; task?: unknown } | null = null;
+
+    try {
+      record = JSON.parse(await Deno.readTextFile(join(folder, name)));
+    } catch (error) {
+      if (error instanceof Deno.errors.NotFound) {
+        return true;
+      }
+
+      // Legacy malformed records have no trustworthy workspace identity. Isolate them;
+      // Docker labels below still discover their containers. Scoped records fail closed.
+      if (!scoped && error instanceof SyntaxError) {
+        return true;
+      }
+
+      return false;
+    }
+
+    if (scoped && (record?.project !== project || typeof record.task !== 'string')) {
+      return false;
+    }
+
+    if (
+      record?.project === project &&
+      typeof record.task === 'string' &&
+      !(await deadOwner(path))
+    ) {
+      runs.set(path, record.task);
+    }
+
+    return true;
+  }
+
   for await (const entry of Deno.readDir(folder)) {
-    if (/^r-[0-9a-f]{8}\.sock\.json$/.test(entry.name)) {
-      const path = join(folder, entry.name.slice(0, -5));
-      let record: { project?: unknown; task?: unknown } | null = null;
-
-      try {
-        record = JSON.parse(await Deno.readTextFile(`${path}.json`));
-      } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) {
-          return fail('run_owner_invalid');
-        }
-      }
-
-      if (
-        record?.project === project &&
-        typeof record.task === 'string' &&
-        !(await deadOwner(path))
-      ) {
-        runs.set(path, record.task);
-      }
+    if (!(await readRecord(entry.name))) {
+      return fail('run_owner_invalid');
     }
   }
 
@@ -388,6 +430,7 @@ export async function recoverTaskRuns(
 
   for (const owner of owners) {
     await Deno.remove(`${owner}.json`).catch(() => {});
+    await Deno.remove(`${owner}.${encodeURIComponent(project)}.json`).catch(() => {});
     await Deno.remove(owner).catch(() => {});
   }
 

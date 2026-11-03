@@ -198,6 +198,7 @@ export function createUp({
   docker,
   inspection,
   cleanupDocker = docker,
+  cancel,
   trace,
 }: {
   compose: Compose;
@@ -205,10 +206,11 @@ export function createUp({
   inspection: DockerInspection;
   // Removes startup task containers; built on a signal the caller never aborts.
   cleanupDocker?: Docker;
+  cancel?: () => void;
   trace: Trace;
 }) {
   const { report } = trace;
-  const Run = createRun({ compose, inspection, cleanupDocker, trace });
+  const Run = createRun({ compose, inspection, cleanupDocker, cancel, trace });
 
   // A planned object that already exists under another Compose project is not this workspace's.
   async function refuseForeignObjects({

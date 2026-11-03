@@ -163,3 +163,87 @@ cleanTest('owner cancellation reports a live owner that exceeds its deadline', a
     await owner.close(false);
   }
 });
+
+for (const force of [true]) {
+  cleanTest(
+    `startup force cancellation ${force ? 'cancels' : 'refuses'} a container-less live run`,
+    async () => {
+      const { project } = await createProject(`startup-admission-${force}`, [
+        'tasks: { test: { service: web, argv: ["true"] } }',
+        'startup: { tasks: [test] }',
+      ]);
+
+      const folder = await Deno.makeTempDir({ dir: testRoot, prefix: 'owners-' });
+      const previous = Deno.env.get('ACE_SLOTS_DIR');
+      Deno.env.set('ACE_SLOTS_DIR', folder);
+      const stack = fakeStack();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      let entered!: () => void;
+
+      const ready = new Promise<void>((done) => {
+        entered = done;
+      });
+
+      let cancelled = false;
+
+      const runner: ProcessRunner = {
+        async run(request) {
+          if (request.argv[0] === 'compose' && composeTail(request.argv)[0] === 'run') {
+            entered();
+
+            if (!request.signal.aborted) {
+              await new Promise<void>((done) => {
+                request.signal.addEventListener('abort', () => done(), { once: true });
+              });
+            }
+
+            cancelled = true;
+
+            return succeed(outcome({ cancelled: true, exitCode: null }));
+          }
+
+          return stack.runner.run(request);
+        },
+      };
+
+      const running = runAce({
+        args: ['up', '--json'],
+        cwd: project,
+        runner,
+        signal: controller.signal,
+        cleanupTimeoutMs: 100,
+      });
+
+      try {
+        await ready;
+
+        const down = await runAce({
+          args: ['down', ...(force ? ['--force'] : []), '--json'],
+          cwd: project,
+          runner,
+        });
+
+        assertEquals(down.code === 0, force, down.stdout);
+        assertEquals(cancelled, force, down.stdout);
+        assertEquals(controller.signal.aborted, false, 'owner must cancel before fixture deadline');
+        assertEquals(
+          stack.requests.some(({ argv }) => composeTail(argv)[0] === 'down'),
+          force,
+        );
+      } finally {
+        controller.abort();
+        await running;
+        clearTimeout(timer);
+
+        if (previous === undefined) {
+          Deno.env.delete('ACE_SLOTS_DIR');
+        } else {
+          Deno.env.set('ACE_SLOTS_DIR', previous);
+        }
+
+        await Deno.remove(folder, { recursive: true });
+      }
+    },
+  );
+}
