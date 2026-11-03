@@ -85,18 +85,30 @@ const toUnits = ({ cpus, memoryBytes }: SlotAmount) => ({
 
 const fromUnits = ({ cpus, memoryBytes }: SlotAmount) => ({ cpus: cpus / cpuUnit, memoryBytes });
 
+// On macOS a live holder whose accept queue is momentarily full refuses like a dead one, so a refusal
+// counts as stale only once it persists after a few short pauses.
 async function isListening(path: string): Promise<boolean> {
-  try {
-    const connection = await Deno.connect({ transport: 'unix', path });
-    connection.close();
+  for (const wait of [0, 5, 20, 50]) {
+    await pause(wait);
 
-    return true;
-  } catch (error) {
-    // Anything but a refusal or a missing file may be a live holder, so it counts as held.
-    return !(
-      error instanceof Deno.errors.ConnectionRefused || error instanceof Deno.errors.NotFound
-    );
+    try {
+      const connection = await Deno.connect({ transport: 'unix', path });
+      connection.close();
+
+      return true;
+    } catch (error) {
+      if (error instanceof Deno.errors.NotFound) {
+        return false;
+      }
+
+      // Anything but a refusal or a missing file may be a live holder, so it counts as held.
+      if (!(error instanceof Deno.errors.ConnectionRefused)) {
+        return true;
+      }
+    }
   }
+
+  return false;
 }
 
 async function removeStale(path: string): Promise<void> {
@@ -212,19 +224,23 @@ async function addHolder(dir: string, units: SlotAmount): Promise<SlotLease['rel
     throw error;
   }
 
+  let released = false;
+
   // Holding slots never keeps the process alive by itself.
   listener.unref();
+  // A failed accept (macOS fails one for a prober that already hung up) must not end the loop:
+  // leaving it would close the listener, and readers would remove the live holder as stale.
   (async () => {
-    try {
-      for await (const connection of listener) {
-        connection.close();
+    while (!released) {
+      try {
+        (await listener.accept()).close();
+      } catch (error) {
+        if (released || error instanceof Deno.errors.BadResource) {
+          return;
+        }
       }
-    } catch {
-      /* Closed by release. */
     }
   })();
-
-  let released = false;
 
   return async () => {
     if (released) {

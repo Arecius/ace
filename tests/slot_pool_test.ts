@@ -464,36 +464,49 @@ cleanTest(
 // which a reader takes for a holder that is gone.
 const probes = 1500;
 
+// macOS now and then fails a connect to a live unix socket with EINVAL; one retry rules that out.
+async function connectDirectly(path: string): Promise<Deno.UnixConn> {
+  try {
+    return await Deno.connect({ transport: 'unix', path });
+  } catch (error) {
+    if (!(error instanceof TypeError) || !/os error 22/.test(error.message)) {
+      throw error;
+    }
+
+    return Deno.connect({ transport: 'unix', path });
+  }
+}
+
 cleanTest('slot pool: a live holder answers every probe and its queue never fills', async () => {
   await withPool(async (dir) => {
     const child = spawnHolder(['hold', dir, '1', '30000']);
-    const printed = await within(15000, firstLine(child.stdout));
-    assertEquals(Number(printed), child.pid);
 
-    const [holder] = (await Array.fromAsync(Deno.readDir(dir)))
-      .map(({ name }) => name)
-      .filter((name) => name.startsWith('h-'));
+    try {
+      const printed = await within(15000, firstLine(child.stdout));
+      assertEquals(Number(printed), child.pid);
 
-    await within(
-      20000,
-      (async () => {
-        for (let probe = 0; probe < probes; probe += 1) {
-          assertEquals(await readHeld(dir), { cpus: 1, memoryBytes: 0 }, `probe ${probe}`);
-        }
-      })(),
-    );
+      const [holder] = (await Array.fromAsync(Deno.readDir(dir)))
+        .map(({ name }) => name)
+        .filter((name) => name.startsWith('h-'));
 
-    // readHeld counts a holder it cannot reach as held, so connect directly: the queue drained.
-    const connection = await within(
-      5000,
-      Deno.connect({ transport: 'unix', path: join(dir, holder) }),
-    );
+      await within(
+        20000,
+        (async () => {
+          for (let probe = 0; probe < probes; probe += 1) {
+            assertEquals(await readHeld(dir), { cpus: 1, memoryBytes: 0 }, `probe ${probe}`);
+          }
+        })(),
+      );
 
-    connection.close();
-    assert(await Deno.lstat(join(dir, holder)), 'the live holder was removed');
+      // readHeld counts a holder it cannot reach as held, so connect directly: the queue drained.
+      const connection = await within(5000, connectDirectly(join(dir, holder)));
 
-    child.kill('SIGKILL');
-    await within(5000, child.status);
+      connection.close();
+      assert(await Deno.lstat(join(dir, holder)), 'the live holder was removed');
+    } finally {
+      child.kill('SIGKILL');
+      await within(5000, child.status);
+    }
   });
 });
 
