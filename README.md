@@ -449,35 +449,46 @@ A task runs one command in a container of one service. Give it **exactly one** o
 
 The environment reaches the container with `-e KEY=VALUE`.
 
-When a `mode: run` task (or one of its `dependsOn` tasks) times out, is stopped with Ctrl-C or
-fails, Ace removes the containers of that run. Each carries a label with the run's own id, and Ace
-removes only those that also belong to the workspace's Compose project, never another run's,
-another project's or an unlabelled one. On a timeout or Ctrl-C Ace sends `SIGTERM` to
-`docker compose run` (and `SIGKILL` five seconds later if it is still there). Compose exits at once
-without removing its container, and Docker can still finish creating that container after Compose
-is gone. So each task container gets a name of its own (`compose run --name`), and once Compose has
-exited Ace takes that exact name with a container of its own that never starts, made from the
-task service's own image (the one Compose resolves for it), then removes it. Container names are
-unique, so once Ace holds the name, nothing of the run can still appear. Until it can hold the
-name, Ace removes the run's container that has it, or waits while Docker is still creating or
-removing one, or while the service's image is not there yet (a pull that Ctrl-C ended), for up to
-20 seconds. A timeout exits `124` with `operation_timeout` and Ctrl-C `130`
-with `operation_cancelled`. When Ace cannot list or remove one of those containers, or cannot hold
-the name in time, or the name belongs to a container that is not the run's, the run adds
-`cleanup_incomplete` and exits `6` instead. The `--json` report then has `cleanupComplete: false`
-and lists the container names under `cleanupPending`.
-`docker ps -a --filter label=dev.ace.operation=<id>`, with the `invocationId` of the run's `--json`
-envelope, shows what is left.
+When a `mode: run` task (including a dependency or shard) times out, is cancelled with
+Ctrl-C or SIGTERM, or fails, Ace removes only containers whose inspected ownership labels match
+that run and Compose project. All removals use immutable container IDs, so a replacement under a
+reusable name is left alone. A timeout exits `124` with `operation_timeout`; cancellation exits
+`130` with `operation_cancelled`. Cleanup failure adds `cleanup_incomplete` and exits `6`, with
+`cleanupComplete: false` and the exact names in `cleanupPending` in the JSON report.
 
-Name holding also follows an ordinary failure of the Compose client. Every cleanup Docker call
-uses the remaining portion of the same 20-second deadline; expiry reports `cleanup_incomplete`.
-Ace verifies ownership labels and removes containers by their inspected immutable IDs, including
-the stand-in ID returned by `docker create`, so a replacement under the same name is left alone.
+Before starting each Compose client, Ace opens a Docker create-event watch filtered to that step's
+unique name, run label and project. It also checks these attributes in each event. On interruption
+Ace waits for the step's create event or the client's own exit before sending SIGTERM, escalating
+to SIGKILL after five seconds. This wait reserves six seconds of the shared 20-second cleanup
+budget for ending the client and removing containers. A create event identifies the single
+container that `compose run --no-deps` creates for this step; Ace verifies and removes its exact ID.
+The observer closes as soon as that single create is known. Its shutdown shares the cleanup
+deadline and uses immediate escalation, while Compose retains its five-second SIGTERM grace.
+A shell supervisor ties the observer to a pipe held open only by Ace. If Ace is killed, including
+SIGKILL before any event arrives, EOF makes the supervisor kill and reap its own observer child
+and exit. This does not depend on output from Docker or on Ace running a signal handler.
+
+After a failed or interrupted client exits, Ace also reserves the step's name with a never-started
+stand-in made from the service's own image, verifies it and removes it by ID. Holding a name proves
+only a reservation at that moment. If the client exited without a witnessed create, Ace keeps the
+event watch open for a further 1.5 seconds after releasing the holder and removes any late create
+by verified ID. A failed watch or an exhausted deadline reports `cleanup_incomplete`. Ctrl-C can
+therefore take up to 20 seconds to finish cleanup; an early interruption can wait up to 14 seconds
+for creation before ending the client, and the no-create fallback adds a 1.5-second grace period.
+
+The event proof assumes Compose submits at most one create per step and Docker delivers its
+create event. The watch uses `--since` from before startup to cover subscription establishment;
+this assumes Docker's finite event history has not overflowed during that handshake. When no
+create is witnessed, the fallback assumes a submitted create reaches Docker within the name-hold
+and post-release grace interval. It cannot prove absence of a request delayed longer than that.
+A daemon outage, lost event, or arbitrary transport delay prevents an unconditional no-zombies
+guarantee; inspect `docker ps -a --filter label=dev.ace.operation=<invocationId>` when uncertain.
+
 Stand-ins carry `dev.ace.standin=true`, `dev.ace.operation=<run id>` and the Compose project label.
-They never start and are removed in a `finally` block. If Ace itself dies between creating and
-removing one, the next `ace run` or `ace down` for that Compose project removes its labelled
-stand-ins by ID. Ace briefly observes each holder before releasing it; if its exact ID
-disappears, Ace retries the hold. Other projects' containers and images are left alone.
+They never start and are removed in a `finally` block. If Ace dies while holding a name, the next
+`ace run` or `ace down` for that project removes its labelled stand-ins by ID. Other projects'
+containers and images are left alone. A missing service image, an ownership mismatch, failed
+inspection or failed removal also makes cleanup incomplete.
 
 ### Running a task in shards
 

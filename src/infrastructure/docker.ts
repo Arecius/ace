@@ -64,6 +64,133 @@ function unreadable(output: ProcessOutcome) {
 export function createDocker({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
   const environment = hostEnvironment();
 
+  // Start before the producer. `since` also covers the CLI/daemon subscription handshake.
+  function watchCreates(project: string, operation: string, name: string) {
+    const controller = new AbortController();
+    let healthy = true;
+    let stopping = false;
+    let id: string | undefined;
+    let pending = '';
+    const decoder = new TextDecoder();
+    let observed!: () => void;
+
+    const created = new Promise<void>((resolve) => {
+      observed = resolve;
+    });
+
+    const finished = runner
+      .run({
+        executable: 'docker',
+        argv: [
+          'events',
+          '--since',
+          String(Date.now() / 1000),
+          '--format',
+          '{{json .}}',
+          '--filter',
+          'type=container',
+          '--filter',
+          'event=create',
+          '--filter',
+          `container=${name}`,
+          '--filter',
+          `label=dev.ace.operation=${operation}`,
+          '--filter',
+          `label=com.docker.compose.project=${project}`,
+        ],
+        cwd: Deno.cwd(),
+        env: environment,
+        stdin: 'closed',
+        output: 'capture',
+        timeoutMs: null,
+        terminationGraceMs: 0,
+        parentBound: true,
+        signal: controller.signal,
+        onOutput(bytes, source) {
+          if (source !== 'stdout') {
+            return;
+          }
+
+          const lines = (pending + decoder.decode(bytes, { stream: true })).split('\n');
+          pending = lines.pop()!;
+
+          for (const line of lines.filter((entry) => entry.trim())) {
+            try {
+              const event = JSON.parse(line);
+              const attributes = event.Actor?.Attributes;
+
+              if (
+                event.Action === 'create' &&
+                attributes?.name === name &&
+                attributes['dev.ace.operation'] === operation &&
+                attributes['com.docker.compose.project'] === project &&
+                attributes['dev.ace.standin'] !== 'true' &&
+                typeof event.Actor.ID === 'string' &&
+                event.Actor.ID
+              ) {
+                id = event.Actor.ID;
+                // Compose submits only one create for this step. Do not leave an events client
+                // alive while cleanup runs (Ace itself might be killed during that cleanup).
+                stopping = true;
+                controller.abort();
+                observed();
+              }
+            } catch {
+              healthy = false;
+              observed();
+            }
+          }
+        },
+      })
+      .then(
+        (result) => {
+          if (
+            !stopping ||
+            !result.success ||
+            (!result.data.cancelled && !processSucceeded(result.data))
+          ) {
+            healthy = false;
+          }
+
+          observed();
+        },
+        () => {
+          healthy = false;
+          observed();
+        },
+      );
+
+    return {
+      created,
+      get id() {
+        return id;
+      },
+      get healthy() {
+        return healthy;
+      },
+      async stop(deadline = Date.now() + 20000) {
+        stopping = true;
+        controller.abort();
+        let timer: number | undefined;
+
+        try {
+          const stopped = await Promise.race([
+            finished.then(() => true),
+            new Promise<boolean>((resolve) => {
+              timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+            }),
+          ]);
+
+          healthy &&= stopped;
+        } finally {
+          clearTimeout(timer);
+        }
+
+        return healthy && !pending.trim();
+      },
+    };
+  }
+
   async function command(
     argv: string[],
     deadline?: number,
@@ -169,7 +296,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
     }
   }
 
-  return { command, inspect };
+  return { command, inspect, watchCreates };
 }
 
 export type Docker = ReturnType<typeof createDocker>;

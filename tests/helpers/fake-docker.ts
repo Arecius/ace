@@ -119,6 +119,18 @@ export function fakeStack(options: FakeStackOptions = {}) {
   const declared = options.services ?? ['web', 'store'];
   const requests: ProcessRequest[] = [];
   const containers = new Map<string, FakeContainer>();
+  const eventReaders = new Set<(container: FakeContainer) => void>();
+  const setContainer = containers.set.bind(containers);
+  containers.set = (name, container) => {
+    setContainer(name, container);
+
+    for (const read of eventReaders) {
+      read(container);
+    }
+
+    return containers;
+  };
+
   const objects: Record<string, Record<string, string>> = { ...options.objects };
   // Containers still to appear, see lateContainerMs.
   const pending: Promise<void>[] = [];
@@ -515,6 +527,50 @@ export function fakeStack(options: FakeStackOptions = {}) {
   const runner: ProcessRunner = {
     run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>> {
       requests.push(request);
+
+      if (request.argv[0] === 'events') {
+        if (options.failDocker?.verb === 'events') {
+          return Promise.resolve(succeed(outcome(options.failDocker)));
+        }
+
+        return new Promise((resolve) => {
+          const read = (container: FakeContainer) => {
+            const extended = request as ProcessRequest & {
+              onOutput?: (bytes: Uint8Array, source: 'stdout' | 'stderr') => void;
+            };
+
+            extended.onOutput?.(
+              new TextEncoder().encode(
+                `${JSON.stringify({
+                  Action: 'create',
+                  Actor: {
+                    ID: container.id ?? `cid-${container.name}`,
+                    Attributes: {
+                      name: container.name,
+                      'com.docker.compose.project': container.project,
+                      ...container.labels,
+                    },
+                  },
+                })}\n`,
+              ),
+              'stdout',
+            );
+          };
+
+          eventReaders.add(read);
+
+          const stop = () => {
+            eventReaders.delete(read);
+            resolve(succeed(outcome({ cancelled: true })));
+          };
+
+          request.signal.addEventListener('abort', stop, { once: true });
+
+          if (request.signal.aborted) {
+            stop();
+          }
+        });
+      }
 
       return Promise.resolve(succeed(respond(request)));
     },

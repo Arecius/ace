@@ -22,6 +22,14 @@ export type ProcessRequest = {
   foreground?: boolean;
   // Put before every line of a `stream` request's output, to tell apart children that run at once.
   linePrefix?: string;
+  // A bounded opportunity to observe work already submitted before ending this child.
+  beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
+  // Observes captured output without sending it to the user-facing stream.
+  onOutput?: (bytes: Uint8Array, source: OutputSource) => void;
+  // Observers have no work to finish after TERM; ordinary children retain five seconds.
+  terminationGraceMs?: number;
+  // A closed-stdin observer must also end when this process dies without running its handlers.
+  parentBound?: boolean;
 };
 
 export type ProcessOutcome = {
@@ -388,6 +396,25 @@ async function signalJob(shell: string, job: string, name: 'TERM' | 'KILL'): Pro
   }).output();
 }
 
+// Only Ace owns the writer of stdin. EOF therefore means either an intentional stop or Ace's
+// death, including SIGKILL. The supervisor reaps both its child and its blocking pipe reader.
+// The observed program gets /dev/null, so it cannot keep the lifetime pipe open itself.
+const parentBoundStart = [
+  'trap "" INT TERM',
+  '"$@" </dev/null &',
+  'ace_child=$!',
+  '(',
+  '  IFS= read -r ace_line',
+  '  kill -s KILL "$ace_child" 2>/dev/null',
+  ') <&0 &',
+  'ace_guard=$!',
+  'wait "$ace_child"',
+  'ace_status=$?',
+  'kill -s KILL "$ace_guard" 2>/dev/null',
+  'wait "$ace_guard" 2>/dev/null',
+  'exit "$ace_status"',
+].join('\n');
+
 export function createProcessRunner({
   sink: baseSink = { write: (bytes: Uint8Array) => Deno.stderr.write(bytes) },
 }: {
@@ -407,6 +434,10 @@ export function createProcessRunner({
       endGroup = false,
       foreground = false,
       linePrefix,
+      beforeInterrupt,
+      onOutput,
+      terminationGraceMs = 5000,
+      parentBound = false,
     }) {
       const sink = linePrefix === undefined ? baseSink : prefixLines(baseSink, linePrefix);
 
@@ -430,16 +461,18 @@ export function createProcessRunner({
         record = foreground ? await makeRecord() : '';
         held = foreground ? await Deno.open(record, { read: true }) : undefined;
 
-        const child = new Deno.Command(executable, {
-          args: argv,
+        const child = new Deno.Command(parentBound ? '/bin/sh' : executable, {
+          args: parentBound ? ['-c', parentBoundStart, 'app-observer', executable, ...argv] : argv,
           cwd,
           env: foreground ? jobEnvironment(env, record) : env,
           clearEnv: true,
           detached: group,
-          stdin: resolveStdin(stdin),
+          stdin: parentBound ? 'piped' : resolveStdin(stdin),
           stdout: output === 'inherit' ? 'inherit' : 'piped',
           stderr: output === 'inherit' ? 'inherit' : 'piped',
         }).spawn();
+
+        const lifetime = parentBound ? child.stdin.getWriter() : undefined;
 
         let timedOut = false;
         let cancelled = false;
@@ -456,6 +489,12 @@ export function createProcessRunner({
           : Promise.resolve();
 
         const send = async (name: 'TERM' | 'KILL') => {
+          if (lifetime) {
+            await lifetime.close().catch(() => undefined);
+
+            return;
+          }
+
           if (foreground) {
             await signalJob(shellGone ? '' : String(child.pid), job, name);
 
@@ -475,9 +514,22 @@ export function createProcessRunner({
           }
         };
 
+        let ending: Promise<void> | undefined;
+
         const terminate = () => {
-          send('TERM');
-          escalation = setTimeout(() => send('KILL'), 5000);
+          ending ??= (async () => {
+            await beforeInterrupt?.(child.status);
+
+            if (shellGone) {
+              return;
+            }
+
+            await send('TERM');
+
+            if (!parentBound) {
+              escalation = setTimeout(() => send('KILL'), terminationGraceMs);
+            }
+          })();
         };
 
         const abort = () => {
@@ -518,6 +570,7 @@ export function createProcessRunner({
           readers.push(reader);
 
           for await (const chunk of chunks(reader)) {
+            onOutput?.(chunk, source);
             await deliver(() => sink.write(chunk, source));
 
             const combined = new Uint8Array(tail.length + chunk.length);
@@ -546,6 +599,7 @@ export function createProcessRunner({
           const status = await child.status;
 
           shellGone = true;
+          await ending;
           await taking;
 
           // The leader is gone: stop the clock, and let anything it left running keep the pipes
@@ -595,6 +649,8 @@ export function createProcessRunner({
             truncated,
           });
         } finally {
+          await lifetime?.close().catch(() => undefined);
+          lifetime?.releaseLock();
           clearTimeout(timer);
           clearTimeout(escalation);
           signal.removeEventListener('abort', abort);

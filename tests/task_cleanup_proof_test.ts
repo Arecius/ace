@@ -1,13 +1,331 @@
 import { assert, assertEquals } from '@std/assert';
-import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import { join } from '@std/path';
+import { createDocker } from '@/infrastructure/docker.ts';
+import {
+  createProcessRunner,
+  shellQuote,
+  type ProcessRequest,
+  type ProcessRunner,
+} from '@/infrastructure/process.ts';
 import { createProject, runAce } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
+import { testRoot } from './helpers/test-root.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
 
 async function project(name: string) {
   return (await createProject(`proof-${name}`, ['tasks: { test: { service: web, argv: [test] } }']))
     .project;
 }
+
+cleanTest('a silent events client exits when its owner is SIGKILLed', async () => {
+  if (Deno.build.os !== 'linux') {
+    return;
+  }
+
+  const root = await Deno.makeTempDir({ dir: testRoot });
+  const bin = join(root, 'bin');
+  await Deno.mkdir(bin);
+  await Deno.writeTextFile(
+    join(bin, 'docker'),
+    `#!/bin/sh\nprintf '%s' "$$" > ${shellQuote(join(root, 'events.pid'))}\nexec sleep 3\n`,
+    { mode: 0o755 },
+  );
+
+  const dockerModule = new URL('../src/infrastructure/docker.ts', import.meta.url).href;
+  const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+  await Deno.writeTextFile(
+    join(root, 'owner.ts'),
+    `
+    import { createDocker } from ${JSON.stringify(dockerModule)};
+    import { createProcessRunner } from ${JSON.stringify(processModule)};
+    setTimeout(() => Deno.exit(0), 6000);
+    createDocker({ runner: createProcessRunner(), signal: new AbortController().signal }).watchCreates('app', 'run', 'app-web');
+  `,
+  );
+
+  const owner = new Deno.Command(Deno.execPath(), {
+    args: [
+      'run',
+      '--no-check',
+      '-A',
+      '--config',
+      new URL('../deno.json', import.meta.url).pathname,
+      join(root, 'owner.ts'),
+    ],
+    cwd: root,
+    env: {
+      ...Deno.env.toObject(),
+      PATH: `${bin}:/usr/bin:/bin`,
+    },
+    stdin: 'null',
+    stdout: 'null',
+    stderr: 'null',
+  }).spawn();
+
+  const pause = (ms: number) =>
+    new Promise((done) => {
+      setTimeout(done, ms);
+    });
+
+  const stat = async (pid: number) => {
+    const result = await new Deno.Command('/bin/sh', {
+      args: ['-c', 'cat "/proc/$1/stat" 2>/dev/null', 'app', String(pid)],
+      stdout: 'piped',
+      stderr: 'null',
+    }).output();
+
+    return result.success ? new TextDecoder().decode(result.stdout) : '';
+  };
+
+  const exists = async (pid: number) => Boolean(await stat(pid));
+  let eventsPid = 0;
+  let killed = false;
+  let owned = false;
+
+  try {
+    const parent = Number((await stat(owner.pid)).split(') ')[1].split(' ')[1]);
+    assertEquals(parent, Deno.pid);
+    owned = true;
+    const readyUntil = Date.now() + 3000;
+
+    while (!eventsPid && Date.now() < readyUntil) {
+      eventsPid = Number(await Deno.readTextFile(join(root, 'events.pid')).catch(() => ''));
+
+      if (!eventsPid) {
+        await pause(20);
+      }
+    }
+
+    assert(eventsPid > 0, 'events fixture did not start');
+    let ancestor = eventsPid;
+
+    while (ancestor !== owner.pid && ancestor > 1) {
+      ancestor = Number((await stat(ancestor)).split(') ')[1].split(' ')[1]);
+    }
+
+    assertEquals(ancestor, owner.pid);
+    owner.kill('SIGKILL');
+    killed = true;
+    await owner.status;
+    const until = Date.now() + 1000;
+
+    while ((await exists(eventsPid)) && Date.now() < until) {
+      await pause(20);
+    }
+
+    assertEquals(await exists(eventsPid), false, 'silent events client survived the killed owner');
+  } finally {
+    if (!killed && owned) {
+      try {
+        owner.kill('SIGKILL');
+      } catch {
+        /* Already exited. */
+      }
+    }
+
+    await owner.status;
+    // Join the finite fixture even when the red assertion finds the orphan. Never signal it
+    // after it has ceased to be our descendant.
+    const until = Date.now() + 4000;
+
+    while (eventsPid && (await exists(eventsPid)) && Date.now() < until) {
+      await pause(20);
+    }
+
+    assert(!eventsPid || !(await exists(eventsPid)), 'events fixture exceeded its own deadline');
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup deadline', async () => {
+  const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
+  let pending: Promise<Awaited<ReturnType<ProcessRunner['run']>>> | undefined;
+
+  const runner: ProcessRunner = {
+    run(request) {
+      if (request.argv[0] === 'events') {
+        pending = new Promise((resolve) => {
+          setTimeout(() => resolve({ success: true, data: outcome(), errors: [] }), 21000);
+        });
+
+        return pending;
+      }
+
+      return stack.runner.run(request);
+    },
+  };
+
+  const start = Date.now();
+
+  const result = await runAce({
+    args: ['run', 'test', '--json'],
+    cwd: await project('events-bound'),
+    runner,
+  });
+
+  const elapsed = Date.now() - start;
+  await pending;
+  assert(elapsed < 20750, `events shutdown took ${elapsed}ms`);
+  assertEquals(result.code, 6, result.stdout);
+  assertEquals(JSON.parse(result.stdout).report.cleanupComplete, false);
+});
+
+cleanTest('cleanup proof promptly reaps an events client that ignores TERM', async () => {
+  const event = `${JSON.stringify({
+    Action: 'create',
+    Actor: {
+      ID: 'id-web',
+      Attributes: {
+        name: 'app-web',
+        'com.docker.compose.project': 'app',
+        'dev.ace.operation': 'run',
+      },
+    },
+  })}\n`;
+
+  const processRunner = createProcessRunner();
+
+  const runner: ProcessRunner = {
+    run(request) {
+      return processRunner.run({
+        ...request,
+        executable: Deno.execPath(),
+        argv: [
+          'eval',
+          '--no-config',
+          `Deno.addSignalListener('SIGTERM', () => {}); setTimeout(() => Deno.exit(0), 1500); Deno.stdout.writeSync(new TextEncoder().encode(${JSON.stringify(event)}));`,
+        ],
+      });
+    },
+  };
+
+  const watch = createDocker({ runner, signal: new AbortController().signal }).watchCreates(
+    'app',
+    'run',
+    'app-web',
+  );
+
+  const start = Date.now();
+
+  try {
+    await watch.created;
+    assertEquals(await watch.stop(), true);
+    assert(
+      Date.now() - start < 1000,
+      'the observer kept cleanup waiting for an unrelated TERM grace',
+    );
+  } finally {
+    await watch.stop();
+  }
+});
+
+cleanTest('cleanup proof reports a failed events watch as incomplete', async () => {
+  const stack = fakeStack({
+    runOutcome: { cancelled: true },
+    failDocker: { verb: 'events', exitCode: 1, stderr: 'events unavailable' },
+  });
+
+  const result = await runAce({
+    args: ['run', 'test', '--json'],
+    cwd: await project('events-failed'),
+    runner: stack.runner,
+  });
+
+  assertEquals(result.code, 6, result.stdout);
+  assertEquals(JSON.parse(result.stdout).report.cleanupComplete, false);
+  assert(JSON.parse(result.stdout).result.errors.includes('cleanup_incomplete'));
+});
+
+cleanTest(
+  'cleanup proof waits for a create after three seconds before ending a live client',
+  async () => {
+    const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
+    let created = false;
+    let interruptedAfterCreate = false;
+    let watchClosedBeforeCleanup = false;
+
+    const runner: ProcessRunner = {
+      async run(request) {
+        if (request.argv[0] !== 'compose' || composeTail(request.argv)[0] !== 'run') {
+          return stack.runner.run(request);
+        }
+
+        const { argv } = request;
+        const name = argv[argv.indexOf('--name') + 1];
+
+        const appearance = new Promise<void>((resolve) => {
+          setTimeout(() => {
+            created = true;
+            stack.containers.set(name, {
+              name,
+              project: argv[argv.indexOf('--project-name') + 1],
+              service: 'web',
+              status: 'created',
+              hostPorts: {},
+              labels: {
+                'dev.ace.operation': argv
+                  .find((v) => v.startsWith('dev.ace.operation='))!
+                  .split('=')[1],
+              },
+            });
+
+            resolve();
+          }, 3000);
+        });
+
+        const hook = (
+          request as ProcessRequest & {
+            beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
+          }
+        ).beforeInterrupt;
+
+        // The fixture's client exits by itself after four seconds at the latest.
+        let timer: number | undefined;
+
+        const exited = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 4000);
+        });
+
+        try {
+          await hook?.(exited);
+          interruptedAfterCreate = created;
+          watchClosedBeforeCleanup = Boolean(
+            stack.requests.find(({ argv: args }) => args[0] === 'events')?.signal.aborted,
+          );
+
+          await appearance;
+        } finally {
+          clearTimeout(timer);
+        }
+
+        return stack.runner.run(request);
+      },
+    };
+
+    const result = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: await project('events-live'),
+      runner,
+    });
+
+    assert(interruptedAfterCreate, 'the client was ended before its create event');
+    assert(
+      watchClosedBeforeCleanup,
+      'the single create should close its watch before cleanup can be interrupted',
+    );
+
+    assertEquals(result.code, 130, result.stdout);
+    assertEquals([...stack.containers.keys()], []);
+    assertEquals(JSON.parse(result.stdout).report.cleanupComplete, true);
+    const events = stack.requests.findIndex(({ argv }) => argv[0] === 'events');
+
+    const run = stack.requests.findIndex(
+      ({ argv }) => argv[0] === 'compose' && composeTail(argv)[0] === 'run',
+    );
+
+    assert(events >= 0 && events < run);
+  },
+);
 
 cleanTest('cleanup proof never removes a replacement by its reusable name', async () => {
   const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
@@ -64,7 +382,7 @@ cleanTest('cleanup proof holds the name after an ordinary failure with late crea
             });
 
             done();
-          }, 200);
+          }, 800);
         });
       }
 

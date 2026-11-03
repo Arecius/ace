@@ -61,13 +61,13 @@ type Invocation = ComposeInvocation;
 // Docker can finish creating a step's container after the Compose client that asked for it was
 // ended: on a real engine, Ctrl-C or SIGTERM ends `docker compose run` within a tenth of a second,
 // and the container appears later, in state Created, or stays running. So every step's container
-// has a name of its own, and an ended step's name is taken by a container Ace creates and never
-// starts: names are unique, so once Ace holds it nothing of the step can still appear. Ace tries
-// this long, pausing between tries while Docker is still creating the step's container.
+// has a name of its own and a create-event watch started before Compose. A name holder alone
+// cannot prove that an earlier create request will not reach Docker after its release.
 const claimDeadlineMs = 20000;
 const claimPauseMs = 100;
 // Observe the holder after queued Docker work has had a turn, before releasing its name.
 const claimObservationMs = 250;
+const createGraceMs = 1500;
 
 // What `docker rm` answers for a container Docker is already removing, as it does for a `--rm`
 // container whose task was ended: it is going, and its name is free once it has gone.
@@ -413,8 +413,8 @@ export function createRun({
   }
 
   // One try at holding the step's container name with a container of Ace's own, which never
-  // starts and is removed after observation: `held` is proof that Docker is not creating the step's container
-  // any more. It is made from the step's own service image, never another the engine has; while
+  // starts and is removed after observation. This establishes only a temporary reservation;
+  // runContainer also observes create events after release. It uses the step's own image; while
   // the engine does not have that image (a pull that was ended) the name is tried `again`, and
   // nothing is proven if it never comes. A container of the step that has the name is removed and
   // the name tried `again`, as it is while Docker is still creating or removing one. `refused`: the
@@ -625,46 +625,129 @@ export function createRun({
       ...task.argv,
     ];
 
-    const result = await steps.compose.command(
-      task.interactive
-        ? { invocation, argv, stdin: 'inherit', output: 'inherit', timeoutMs: null }
-        : { invocation, argv, stream: true, timeoutMs, linePrefix, until },
-    );
+    const watch = cleanupDocker.watchCreates(context.composeProject, operationLabel, name);
 
-    if (!result.success || !processSucceeded(result.data)) {
-      const failure = result.success
-        ? failWithDetails('task_failed', { stderr: '', exitCode: result.data.exitCode })
-        : result;
-
-      if (result.success) {
-        report.childExitCode = result.data.exitCode;
-      }
-
-      const image =
-        invocation.model.services[task.service]?.image ??
-        `${context.composeProject}-${task.service}`;
-
-      let complete = false;
+    const beforeInterrupt = async (exited: Promise<unknown>) => {
+      const deadline = cleanupDeadline(operationLabel);
+      // Leave time for SIGTERM/SIGKILL and ID-verified cleanup within the same bound.
+      let timer: number | undefined;
 
       try {
-        const removed = await removeOwnedContainers(context.composeProject, operationLabel);
-        complete =
-          removed && (await claimName(context.composeProject, operationLabel, name, image));
-      } catch {
-        // A Docker exception is no proof that the container or its name holder is gone.
+        await Promise.race([
+          watch.created,
+          exited,
+          new Promise<void>((done) => {
+            timer = setTimeout(done, Math.max(0, deadline - Date.now() - 6000));
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      const result = await steps.compose.command(
+        task.interactive
+          ? {
+              invocation,
+              argv,
+              stdin: 'inherit',
+              output: 'inherit',
+              timeoutMs: null,
+              beforeInterrupt,
+            }
+          : { invocation, argv, stream: true, timeoutMs, linePrefix, until, beforeInterrupt },
+      );
+
+      if (!result.success || !processSucceeded(result.data)) {
+        const failure = result.success
+          ? failWithDetails('task_failed', { stderr: '', exitCode: result.data.exitCode })
+          : result;
+
+        if (result.success) {
+          report.childExitCode = result.data.exitCode;
+        }
+
+        const image =
+          invocation.model.services[task.service]?.image ??
+          `${context.composeProject}-${task.service}`;
+
+        let complete = false;
+
+        try {
+          const deadline = cleanupDeadline(operationLabel);
+          const removed = await removeOwnedContainers(context.composeProject, operationLabel);
+          complete =
+            removed && (await claimName(context.composeProject, operationLabel, name, image));
+
+          if (complete && !watch.id) {
+            // The producer exited without a witnessed create. Observe after releasing the holder
+            // as well: a request still on its way to the daemon can acquire the released name.
+            let timer: number | undefined;
+
+            try {
+              await Promise.race([
+                watch.created,
+                new Promise<void>((done) => {
+                  timer = setTimeout(
+                    done,
+                    Math.max(0, Math.min(createGraceMs, deadline - Date.now())),
+                  );
+                }),
+              ]);
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+
+          // Drain the watch before deciding which observed ID still needs removal.
+          const watched = await watch.stop(deadline);
+          complete &&= watched;
+
+          if (watch.id) {
+            const inspected = await cleanupDocker.inspect('container', watch.id, deadline);
+
+            if (!inspected.success) {
+              complete = false;
+            } else if (inspected.data) {
+              const labels = inspected.data.Config?.Labels ?? {};
+
+              if (
+                inspected.data.Id !== watch.id ||
+                inspected.data.Name !== `/${name}` ||
+                labels['com.docker.compose.project'] !== context.composeProject ||
+                labels['dev.ace.operation'] !== operationLabel
+              ) {
+                complete = false;
+              } else {
+                const removal = await cleanupDocker.command(['rm', '--force', watch.id], deadline);
+                complete &&= removal.success && processSucceeded(removal.data);
+              }
+            }
+          }
+
+          complete &&= watch.healthy && Date.now() < deadline;
+        } catch {
+          // A Docker exception is no proof that the container or its name holder is gone.
+        } finally {
+          const observed = await watch.stop(cleanupDeadlines.get(operationLabel));
+          complete &&= observed;
+        }
+
+        if (complete) {
+          return failure;
+        }
+
+        report.cleanupComplete = false;
+        report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
+
+        return { ...failure, errors: [...failure.errors, 'cleanup_incomplete'] };
       }
 
-      if (complete) {
-        return failure;
-      }
-
-      report.cleanupComplete = false;
-      report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
-
-      return { ...failure, errors: [...failure.errors, 'cleanup_incomplete'] };
+      return succeed(undefined);
+    } finally {
+      await watch.stop(cleanupDeadlines.get(operationLabel));
     }
-
-    return succeed(undefined);
   }
 
   // The task's own environment: its files in order, then its inline values.
