@@ -397,6 +397,60 @@ cleanTest('cleanup proof promptly reaps an events client that ignores TERM', asy
   }
 });
 
+// Docker 29.8 answers the HTTP/1.0 events request with a chunked HTTP/1.1 response.
+cleanTest('the events watch reads a chunked response', async () => {
+  const create = (id: string, name: string) =>
+    `${JSON.stringify({
+      Action: 'create',
+      Actor: {
+        ID: id,
+        Attributes: { name, 'com.docker.compose.project': 'app', 'dev.ace.operation': 'run' },
+      },
+    })}\n`;
+
+  const unrelated = create('id-other', 'app-other');
+  const wanted = create('id-web', 'app-web');
+  const size = (text: string) => new TextEncoder().encode(text).length.toString(16);
+
+  const response =
+    'HTTP/1.1 200 OK\r\nContent-Type: application/jsonl\r\nTransfer-Encoding: chunked\r\nServer: Docker/29.8.2\r\n\r\n' +
+    `${size(unrelated)}\r\n${unrelated}\r\n${size(wanted)}\r\n${wanted}\r\n`;
+
+  const processRunner = createProcessRunner();
+
+  const runner: ProcessRunner = {
+    run(request) {
+      return processRunner.run({
+        ...request,
+        executable: Deno.execPath(),
+        argv: [
+          'eval',
+          '--no-config',
+          `Deno.stdout.writeSync(new TextEncoder().encode(${JSON.stringify(
+            response,
+          )})); setTimeout(() => {}, 5000);`,
+        ],
+      });
+    },
+  };
+
+  const watch = createDocker({ runner, signal: new AbortController().signal }).watchCreates(
+    'app',
+    'run',
+    'app-web',
+  );
+
+  try {
+    assertEquals(await watch.ready, true);
+    await watch.created;
+    assertEquals(watch.id, 'id-web');
+    assertEquals(watch.healthy, true);
+    assertEquals(await watch.stop(), true);
+  } finally {
+    await watch.stop();
+  }
+});
+
 cleanTest('cleanup proof reports a failed events watch as incomplete', async () => {
   const stack = fakeStack({
     runOutcome: { cancelled: true },

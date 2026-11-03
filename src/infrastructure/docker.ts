@@ -13,6 +13,7 @@ import {
   type ProcessRunner,
   type ProcessOutcome,
 } from './process.ts';
+import { createChunkedDecoder } from './http-chunks.ts';
 
 const InspectionSchema = z.array(
   z
@@ -62,6 +63,21 @@ function unreadable(output: ProcessOutcome) {
   );
 }
 
+// The status line and transfer encoding of an HTTP response head (without its final blank line).
+function readResponseHead(text: string): { ok: boolean; transferEncoding: string } {
+  const [status = '', ...fields] = text.split('\r\n');
+  const encoding = fields.find((field) => /^transfer-encoding:/i.test(field));
+
+  return {
+    ok: /^HTTP\/1\.[01] 200 /.test(status),
+    transferEncoding:
+      encoding
+        ?.slice(encoding.indexOf(':') + 1)
+        .trim()
+        .toLowerCase() ?? '',
+  };
+}
+
 export function createDocker({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
   const environment = hostEnvironment();
 
@@ -73,7 +89,8 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
     let stopping = false;
     let id: string | undefined;
     let pending = '';
-    let headers = false;
+    let head: Uint8Array = new Uint8Array(0);
+    let body: ((bytes: Uint8Array) => Uint8Array | null) | undefined;
     let destroyed = false;
     let acknowledge!: (ready: boolean) => void;
 
@@ -111,13 +128,14 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
           return;
         }
 
-        pending += decoder.decode(bytes, { stream: true });
+        let received = bytes;
 
-        if (!headers) {
-          const end = pending.indexOf('\r\n\r\n');
+        if (!body) {
+          head = new Uint8Array([...head, ...bytes]);
+          const end = new TextDecoder('latin1').decode(head).indexOf('\r\n\r\n');
 
           if (end < 0) {
-            if (pending.length > 16384) {
+            if (head.length > 16384) {
               healthy = false;
               acknowledge(false);
               controller.abort();
@@ -126,19 +144,36 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
             return;
           }
 
-          headers = true;
-          healthy &&= /^HTTP\/1\.[01] 200 /.test(pending);
-          // HTTP/1.0 avoids chunk framing; refuse an unexpected transfer encoding.
-          healthy &&= !/transfer-encoding:/i.test(pending.slice(0, end));
+          const response = readResponseHead(
+            new TextDecoder('latin1').decode(head.subarray(0, end)),
+          );
+
+          // Some daemons answer an HTTP/1.0 request with a chunked HTTP/1.1 response.
+          healthy &&= response.ok && ['', 'chunked'].includes(response.transferEncoding);
           acknowledge(healthy);
-          pending = pending.slice(end + 4);
+          received = head.subarray(end + 4);
+          head = new Uint8Array(0);
 
           if (!healthy) {
             controller.abort();
 
             return;
           }
+
+          body = response.transferEncoding === 'chunked' ? createChunkedDecoder() : (data) => data;
         }
+
+        const data = body(received);
+
+        if (data === null) {
+          healthy = false;
+          observed();
+          controller.abort();
+
+          return;
+        }
+
+        pending += decoder.decode(data, { stream: true });
 
         const lines = pending.split('\n');
         pending = lines.pop()!;
