@@ -64,17 +64,57 @@ function unreadable(output: ProcessOutcome) {
 export function createDocker({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
   const environment = hostEnvironment();
 
-  async function command(argv: string[]): Promise<OperationResult<ProcessOutcome>> {
-    const result = await runner.run({
-      executable: 'docker',
-      argv,
-      cwd: Deno.cwd(),
-      env: environment,
-      stdin: 'closed',
-      output: 'capture',
-      timeoutMs: 30000,
-      signal,
+  async function command(
+    argv: string[],
+    deadline?: number,
+  ): Promise<OperationResult<ProcessOutcome>> {
+    const remaining = deadline === undefined ? 30000 : deadline - Date.now();
+
+    if (remaining <= 0) {
+      return fail('operation_timeout');
+    }
+
+    const controller = new AbortController();
+
+    const childSignal =
+      deadline === undefined ? signal : AbortSignal.any([signal, controller.signal]);
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const expired = new Promise<OperationResult<ProcessOutcome>>((done) => {
+      if (deadline !== undefined) {
+        timer = setTimeout(() => {
+          controller.abort();
+          done(fail('operation_timeout'));
+        }, remaining);
+      }
     });
+
+    let result: OperationResult<ProcessOutcome>;
+
+    try {
+      result = await Promise.race([
+        runner.run({
+          executable: 'docker',
+          argv,
+          cwd: Deno.cwd(),
+          env: environment,
+          stdin: 'closed',
+          output: 'capture',
+          timeoutMs: remaining,
+          signal: childSignal,
+        }),
+        expired,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (deadline !== undefined && Date.now() >= deadline) {
+      controller.abort();
+
+      return fail('operation_timeout');
+    }
 
     if (!result.success) {
       return result;
@@ -94,8 +134,12 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
   async function inspect(
     kind: 'container' | 'volume' | 'network' | 'image',
     id: string,
+    deadline?: number,
   ): Promise<OperationResult<Inspection | null>> {
-    const result = await command([kind, 'inspect', '--format', inspectTemplates[kind], id]);
+    const result = await command(
+      [kind, 'inspect', '--format', inspectTemplates[kind], id],
+      deadline,
+    );
 
     if (!result.success) {
       return result;

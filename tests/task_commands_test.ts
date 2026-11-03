@@ -855,8 +855,8 @@ Deno.test('a cancelled interactive run exits 130 and removes only its own contai
   assertEquals(
     stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv),
     [
-      ['rm', '--force', name],
-      ['rm', '--force', name],
+      ['rm', '--force', `cid-${name}`],
+      ['rm', '--force', 'standin-1'],
     ],
   );
 });

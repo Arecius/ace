@@ -3,6 +3,7 @@ import type { Compose } from '@/infrastructure/compose.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { removeStandins } from '@/stacks/standins.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
@@ -64,6 +65,12 @@ export function createDown({
 
     if (!prepared.success) {
       return prepared;
+    }
+
+    const recovered = await removeStandins(docker, context.composeProject, report);
+
+    if (!recovered.success) {
+      return recovered;
     }
 
     const removed = await compose.command({ invocation: prepared.data, argv: downArguments });

@@ -104,6 +104,15 @@ container has it, the run adds `cleanup_incomplete` and exits `6` (it wins over 
 The `--json` report then has `cleanupComplete: false` and the names under `cleanupPending`. Check
 with `docker ps -a --filter label=dev.ace.operation=<run id>` (the envelope's `invocationId`).
 
+Name holding also follows an ordinary failure of the Compose client. Every cleanup Docker call
+uses the remaining portion of the same 20-second deadline; expiry reports `cleanup_incomplete`.
+Ace verifies ownership labels and removes containers by their inspected immutable IDs, including
+the stand-in ID returned by `docker create`, so a replacement under the same name is left alone.
+Stand-ins carry `dev.ace.standin=true`, `dev.ace.operation=<run id>` and the Compose project label.
+They never start and are removed in a `finally` block. If Ace itself dies between creating and
+removing one, the next `ace run` or `ace down` for that Compose project removes its labelled
+stand-ins by ID. Other projects' containers and images are left alone.
+
 ## Tasks in shards
 
 A task with a `parallel` block runs as N shards at once in the same workspace stack, each a one-off

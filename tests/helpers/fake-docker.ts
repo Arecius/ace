@@ -49,6 +49,7 @@ export function composeProjectOf(argv: string[]): string {
 
 export type FakeContainer = {
   name: string;
+  id?: string;
   project: string;
   service: string;
   status: string;
@@ -126,6 +127,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
   // Images the engine has; `images: []` is an engine with none.
   const images = options.images ?? [serviceImage];
   let composeFailures = 0;
+  let createdContainers = 0;
 
   for (const container of options.containers ?? []) {
     containers.set(container.name, container);
@@ -188,7 +190,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
   function describe(container: FakeContainer) {
     return {
-      Id: `cid-${container.name}`,
+      Id: container.id ?? `cid-${container.name}`,
       Name: `/${container.name}`,
       Config: {
         Labels: {
@@ -271,8 +273,12 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
     const { 'com.docker.compose.project': project = '', ...rest } = labels;
 
+    createdContainers += 1;
+    const id = `standin-${createdContainers}`;
+
     containers.set(name, {
       name,
+      id,
       project,
       service: '',
       status: 'created',
@@ -280,7 +286,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
       labels: rest,
     });
 
-    return outcome({ stdout: `cid-${name}\n` });
+    return outcome({ stdout: `${id}\n` });
   }
 
   function compose(argv: string[], env: Record<string, string>): ProcessOutcome {
@@ -461,7 +467,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
       const id = argv[argv.length - 1];
 
       for (const [name, container] of containers) {
-        if (`cid-${container.name}` === id || name === id) {
+        if ((container.id ?? `cid-${container.name}`) === id || name === id) {
           if (container.status === 'removing') {
             return outcome({
               exitCode: 1,
@@ -481,7 +487,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
       const id = argv[argv.length - 1];
 
       const container = [...containers.values()].find(
-        (entry) => entry.name === id || `cid-${entry.name}` === id,
+        (entry) => entry.name === id || (entry.id ?? `cid-${entry.name}`) === id,
       );
 
       if (kind === 'container' && container) {

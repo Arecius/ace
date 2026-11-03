@@ -469,6 +469,16 @@ and lists the container names under `cleanupPending`.
 `docker ps -a --filter label=dev.ace.operation=<id>`, with the `invocationId` of the run's `--json`
 envelope, shows what is left.
 
+Name holding also follows an ordinary failure of the Compose client. Every cleanup Docker call
+uses the remaining portion of the same 20-second deadline; expiry reports `cleanup_incomplete`.
+Ace verifies ownership labels and removes containers by their inspected immutable IDs, including
+the stand-in ID returned by `docker create`, so a replacement under the same name is left alone.
+Stand-ins carry `dev.ace.standin=true`, `dev.ace.operation=<run id>` and the Compose project label.
+They never start and are removed in a `finally` block. If Ace itself dies between creating and
+removing one, the next `ace run` or `ace down` for that Compose project removes its labelled
+stand-ins by ID. Ace briefly observes each holder before releasing it; if its exact ID
+disappears, Ace retries the hold. Other projects' containers and images are left alone.
+
 ### Running a task in shards
 
 A test suite that grew to hundreds of tests can take long enough that you stop running it. Most of

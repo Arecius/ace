@@ -322,3 +322,18 @@ for (const failure of [new Deno.errors.BrokenPipe('gone'), new Error('Input/outp
     assertEquals(attempts, 1);
   });
 }
+
+Deno.test(
+  'error details remain visible under distinct errors while a shard wrapper adds no copy',
+  () => {
+    const result = failWithDetails('task_failed', { stderr: 'app failed', exitCode: 7 });
+
+    const output = render({
+      ...result,
+      errors: ['task_shard_failed', 'task_failed', 'cleanup_incomplete'],
+    });
+
+    assertEquals(output.split('app failed').length - 1, 2);
+    assertEquals(output.includes('cleanup_incomplete'), true);
+  },
+);

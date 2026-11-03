@@ -153,8 +153,8 @@ Deno.test(
     assertEquals(
       stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv),
       [
-        ['rm', '--force', name],
-        ['rm', '--force', name],
+        ['rm', '--force', `cid-${name}`],
+        ['rm', '--force', 'standin-1'],
       ],
     );
   },
@@ -327,6 +327,22 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
       '#!/bin/sh',
       'case "$1" in',
       '  ps) exit 0 ;;',
+      '  create)',
+      '    for word in "$@"; do',
+      '      case "$word" in',
+      // eslint-disable-next-line no-template-curly-in-string -- POSIX shell parameter expansion
+      '        com.docker.compose.project=*) project=${word#*=} ;;',
+      // eslint-disable-next-line no-template-curly-in-string -- POSIX shell parameter expansion
+      '        dev.ace.operation=*) operation=${word#*=} ;;',
+      '      esac',
+      '    done',
+      '    printf "%s\\n%s\\n" "$project" "$operation" > "$0.holder"',
+      '    echo standin-1; exit 0 ;;',
+      '  container)',
+      '    { read -r project; read -r operation; } < "$0.holder"',
+      '    printf \'[{"Id":"standin-1","Config":{"Labels":{"com.docker.compose.project":"%s","dev.ace.operation":"%s","dev.ace.standin":"true"}}}]\' "$project" "$operation"',
+      '    exit 0 ;;',
+      '  rm) rm -f "$0.holder"; exit 0 ;;',
       '  compose)',
       '    project=; previous=',
       '    for word in "$@"; do',
