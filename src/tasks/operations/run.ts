@@ -757,9 +757,19 @@ export function createRun({
             !result.data.cancelled &&
             !result.data.timedOut;
 
-          // A natural client exit has received every synchronous create response. With no
-          // witnessed create, cleanup needs no placeholder or available service image.
-          if (!watch.id && !killedWithoutCreate && !exitedNaturally) {
+          // Only a reported pull failure before create proves that no create was submitted.
+          // An ordinary natural exit can still leave a transport request in flight.
+          const pullFailedBeforeCreate =
+            exitedNaturally &&
+            result.data.exitCode !== 0 &&
+            !result.data.truncated &&
+            (/^image pull failed$/i.test(result.data.stderr.trim()) ||
+              /^[ \t]*(?:Image[ \t]+)?(\S+)[ \t]+Pulling[ \t]*\r?$[\s\S]*?^[ \t]*(?:Image[ \t]+)?\1[ \t]+Error[ \t]+[^\n]+/m.test(
+                result.data.stderr,
+              )) &&
+            !/(?:^|\n)\s*Container\s+/.test(result.data.stderr);
+
+          if (!watch.id && !killedWithoutCreate && !pullFailedBeforeCreate) {
             complete &&= await claimName(context.composeProject, operationLabel, name, image);
           }
 

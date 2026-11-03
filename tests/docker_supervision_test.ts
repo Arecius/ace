@@ -1,8 +1,11 @@
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
-import { fakeStack } from './helpers/fake-docker.ts';
+import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { composeTail, fakeStack } from './helpers/fake-docker.ts';
+import { createProject, runAce } from './helpers/derived-project.ts';
+import { cleanTest } from './helpers/fixture-processes.ts';
 
 // Match the existing terminal tests: util-linux script provides the controlling terminal.
 const pty =
@@ -22,6 +25,9 @@ function bypassesSupervision(source: string): boolean {
       ([, value]) =>
         !['string', "'git'", "'/usr/bin/open'", "'/usr/bin/xdg-open'"].includes(value.trim()),
     ) ||
+    /(?:[{,]\s*)executable\s*(?=[,}])/.test(source) ||
+    /\[\s*(['"`])executable\1\s*\]\s*:/.test(source) ||
+    /\[[^\]\n]+\]\s*:\s*executable\b/.test(source) ||
     /\.spawn\s*\(/.test(source) ||
     /new\s+Deno\s*\.\s*Command\s*\(/.test(source)
   );
@@ -67,11 +73,150 @@ function checkedSource(source: string, path: string): string {
     assert(source.includes(`const readLine = 'IFS= read -r answer && printf %s "$answer"';`));
   }
 
+  if (path === 'deploys/operations/deploy.ts') {
+    // The allowed shell runs this generated file. Pin its contents as well as its argv.
+    assertEquals(
+      source.match(/await Deno\.writeTextFile\(probe,[\s\S]*?\);/g),
+      [String.raw`await Deno.writeTextFile(probe, '#!/bin/sh\n', { mode: 0o700 });`],
+      'the fixed host probe script needs guard review',
+    );
+  }
+
   for (const command of staticCommands[path] ?? []) {
     checked = checked.replace(command, '');
   }
 
   return checked;
+}
+
+Deno.test('the supervision guard rejects shorthand and computed executable properties', () => {
+  for (const properties of [
+    'executable',
+    "executable, argv: ['-c', 'docker version']",
+    'executable, argv',
+    "['executable']: executable, argv",
+    '[key]: executable, argv',
+  ]) {
+    const source = `const executable = 'sh'; runner.run({ ${properties} });`;
+    assert(bypassesSupervision(source), source);
+  }
+});
+
+Deno.test('the supervision guard checks the generated host probe script', async () => {
+  const path = 'deploys/operations/deploy.ts';
+  const source = await Deno.readTextFile(new URL(`../src/${path}`, import.meta.url));
+  assert(!bypassesSupervision(checkedSource(source, path)));
+  const changed = source.replace("'#!/bin/sh\\n'", "'#!/bin/sh\\ndocker version\\n'");
+  assert(changed !== source);
+  assertThrows(() => checkedSource(changed, path));
+});
+
+for (const failedPull of [true, false]) {
+  cleanTest(`only a reported pull failure skips the name hold: ${failedPull}`, async () => {
+    const stderr = failedPull
+      ? ' Image app:missing Pulling \n Image app:missing Error manifest not found\n'
+      : ' Image app:missing Pulling \n Image app:missing Pulled \nweb Error create response lost\nError response from daemon: create response lost\n';
+
+    const stack = fakeStack({
+      failCompose: { verb: 'run', exitCode: 1, stderr },
+      images: [],
+    });
+
+    const { project } = await createProject(`pull-${failedPull}`, [
+      'tasks: { test: { service: web, argv: [test] } }',
+    ]);
+
+    const started = Date.now();
+
+    const result = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: project,
+      runner: stack.runner,
+      cleanupTimeoutMs: 1200,
+    });
+
+    assertEquals(JSON.parse(result.stdout).report.cleanupComplete, failedPull, result.stdout);
+    assertEquals(result.code, failedPull ? 5 : 6, result.stdout);
+    assertEquals(
+      stack.requests.some(({ argv }) => argv[0] === 'create'),
+      !failedPull,
+    );
+
+    if (failedPull) {
+      assert(Date.now() - started < 1000, 'pull failure waited for the name hold');
+    }
+  });
+}
+
+for (const available of [true, false]) {
+  cleanTest(`natural exit retains cleanup proof with image available: ${available}`, async () => {
+    const stack = fakeStack({
+      runOutcome: { exitCode: 1 },
+      runLeavesNothing: true,
+      ...(available ? {} : { images: [] }),
+    });
+
+    let pending: Promise<void> | undefined;
+
+    const runner: ProcessRunner = {
+      async run(request) {
+        const result = await stack.runner.run(request);
+
+        if (request.argv[0] === 'compose' && composeTail(request.argv)[0] === 'run') {
+          const { argv } = request;
+
+          pending = new Promise<void>((done) => {
+            setTimeout(() => {
+              const name = argv[argv.indexOf('--name') + 1];
+              stack.containers.set(name, {
+                name,
+                project: argv[argv.indexOf('--project-name') + 1],
+                service: 'web',
+                status: 'created',
+                hostPorts: {},
+                labels: {
+                  'dev.ace.operation': argv
+                    .find((value) => value.startsWith('dev.ace.operation='))!
+                    .split('=')[1],
+                },
+              });
+
+              done();
+            }, 100);
+          });
+        }
+
+        return result;
+      },
+    };
+
+    const { project } = await createProject(`natural-${available}`, [
+      'tasks: { test: { service: web, argv: [test] } }',
+    ]);
+
+    const result = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: project,
+      runner,
+      cleanupTimeoutMs: 1200,
+    });
+
+    await pending;
+    const data = JSON.parse(result.stdout);
+    assert(stack.requests.some(({ argv }) => argv[0] === 'create'));
+
+    if (available) {
+      assertEquals(stack.containers.size, 0, result.stdout);
+      assertEquals(data.report.cleanupComplete, true);
+    } else {
+      // Without an image the name hold cannot succeed; report the pending cleanup honestly.
+      assertEquals(stack.containers.size, 1);
+      assertEquals(data.report.cleanupPending.length, 1);
+      assertEquals(result.code, 6, result.stdout);
+      assertEquals(data.report.cleanupComplete, false);
+      assert(data.result.errors.includes('cleanup_incomplete'));
+    }
+  });
 }
 
 Deno.test('the supervision guard rejects shell and environment wrappers', () => {
