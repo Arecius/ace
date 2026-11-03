@@ -506,6 +506,33 @@ Deno.test(
   },
 );
 
+Deno.test(
+  'a startup task container Docker finishes creating after the task was ended is still removed',
+  async () => {
+    const { project } = await createProject('taskup', startupTasks);
+
+    const stack = fakeStack({
+      runOutcome: { timedOut: true, exitCode: null },
+      lateContainerMs: 200,
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['up', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    await stack.settled();
+
+    assertEquals(code, 124, stdout);
+    assertEquals(envelope(stdout).result.errors, ['operation_timeout']);
+    assertEquals(
+      [...stack.containers.values()].filter(({ labels }) => labels?.['dev.ace.operation']),
+      [],
+    );
+  },
+);
+
 Deno.test('a failing compose up never reaches the startup tasks', async () => {
   const { project } = await createProject('taskup', startupTasks);
   const stack = fakeStack({ failCompose: { verb: 'up', exitCode: 1, stderr: 'boom' } });

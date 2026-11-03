@@ -449,6 +449,16 @@ A task runs one command in a container of one service. Give it **exactly one** o
 
 The environment reaches the container with `-e KEY=VALUE`.
 
+When a `mode: run` task (or one of its `dependsOn` tasks) times out, is stopped with Ctrl-C or
+fails, Ace removes the containers of that run. Each carries a label with the run's own id, and Ace
+removes only those that also belong to the workspace's Compose project, never another run's,
+another project's or an unlabelled one. Docker can finish creating a container just after Ace ended
+the command that asked for it, so after a timeout or Ctrl-C Ace looks again for a moment before it
+exits. A timeout exits `124` with `operation_timeout` and Ctrl-C `130` with `operation_cancelled`.
+When Ace cannot list or remove one of those containers, the run adds `cleanup_incomplete` and exits
+`6` instead: `docker ps -a --filter label=dev.ace.operation=<id>`, with the `invocationId` of the
+run's `--json` envelope, shows what is left.
+
 ### Running a task in shards
 
 A test suite that grew to hundreds of tests can take long enough that you stop running it. Most of
@@ -552,6 +562,9 @@ At the end Ace prints a table with each shard's result and a total line. A resul
 `failed` (the task exited non-zero), `setup failed`, `teardown failed`, `cancelled` (Ctrl-C) or
 `timed out` (the task timeout). The command has one exit code: `0` when every shard passed,
 otherwise non-zero with `task_shard_failed` (`124` with `operation_timeout`, `130` after Ctrl-C).
+After the teardowns Ace looks once more for containers of the shards that were ended, as for a
+plain task, and removes those it finds. If one cannot be listed or removed, the shard's errors and
+the run's hold `cleanup_incomplete` and the run exits `6`, whatever ended it.
 With `--json` the result holds each shard's outcome and how the number of shards was chosen.
 
 If a `dependsOn` task fails, no shard starts. The run still fails with `task_shard_failed`, next to

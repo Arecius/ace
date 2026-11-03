@@ -319,6 +319,10 @@ export function renderEnvelope(
       .map((line) => `\n    ${style.dim(line)}`)
       .join('');
 
+  // A step's exit is said once, under its own error: task_shard_failed only wraps the error of the
+  // dependsOn task that failed.
+  const detailed = envelope.result.errors.find((error) => error !== 'task_shard_failed');
+
   const lines = envelope.result.errors.map((error) => {
     // Some ids carry a ':kind:name' detail suffix; the prose is keyed by the bare id. A message
     // with {1}, {2} placeholders is filled from the suffix parts and is shown under the bare id.
@@ -350,6 +354,7 @@ export function renderEnvelope(
     }
 
     if (
+      error === detailed &&
       !envelope.result.success &&
       'details' in envelope.result &&
       envelope.result.details !== undefined

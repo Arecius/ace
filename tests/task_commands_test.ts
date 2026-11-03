@@ -414,6 +414,125 @@ Deno.test('a task container that cannot be removed is cleanup_incomplete with ex
   assertEquals(envelope(stdout).result.errors, ['operation_timeout', 'cleanup_incomplete']);
 });
 
+Deno.test(
+  'a task container Docker finishes creating after the run was ended is still removed',
+  async () => {
+    const { project } = await fixture();
+
+    // `seed` is ended in its dependsOn step `migrate`, `fails` in its own.
+    for (const [task, runOutcome, errors, code] of [
+      ['fails', { timedOut: true, exitCode: null }, ['operation_timeout'], 124],
+      ['fails', { cancelled: true, exitCode: null }, ['operation_cancelled'], 130],
+      ['seed', { timedOut: true, exitCode: null }, ['operation_timeout'], 124],
+      ['seed', { cancelled: true, exitCode: null }, ['operation_cancelled'], 130],
+    ] as const) {
+      const stack = fakeStack({ runOutcome, containers: [web], lateContainerMs: 200 });
+
+      const result = await runAce({
+        args: ['run', task, '--json'],
+        cwd: project,
+        runner: stack.runner,
+      });
+
+      await stack.settled();
+
+      assertEquals(result.code, code, result.stdout);
+      assertEquals(envelope(result.stdout).result.errors, [...errors]);
+      assertEquals(
+        [...stack.containers.values()].filter(({ labels }) => labels?.['dev.ace.operation']),
+        [],
+        `${task} ${JSON.stringify(runOutcome)}`,
+      );
+
+      assert(stack.containers.has(web.name));
+    }
+  },
+);
+
+Deno.test('a task that failed by itself still has its leftover container removed', async () => {
+  const { project } = await fixture();
+  const left = `${composeProject}-web-run-left`;
+
+  // `--rm` did not get to remove the container of a run that failed.
+  const stack = fakeStack({
+    runOutcome: { exitCode: 7 },
+    containers: [web],
+    onRun: ({ operation }, containers) =>
+      containers.set(left, {
+        name: left,
+        project: composeProject,
+        service: 'web',
+        status: 'exited',
+        hostPorts: {},
+        labels: { 'dev.ace.operation': operation },
+      }),
+  });
+
+  const { code, stdout } = await runAce({
+    args: ['run', 'fails', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 5, stdout);
+  assertEquals(envelope(stdout).result.errors, ['task_failed']);
+  assertEquals([...stack.containers.keys()], [web.name]);
+});
+
+Deno.test(
+  "the sweep after an ended run leaves other runs', other projects' and unlabelled containers",
+  async () => {
+    const { project } = await fixture();
+
+    const planted = (operation: string) => ({
+      // A label that starts like this run's: a shard of it would carry it.
+      [`${composeProject}-web-similar`]: { project: composeProject, operation: `${operation}-1` },
+      // Another project's container that carries this run's label.
+      'ace-other-web-run-1': { project: 'ace-other', operation },
+      [`${composeProject}-web-other-run`]: {
+        project: composeProject,
+        operation: '00000000-0000-4000-8000-000000000000',
+      },
+      [`${composeProject}-web-unlabelled`]: { project: composeProject, operation: null },
+    });
+
+    const names = Object.keys(planted(''));
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      lateContainerMs: 200,
+      onRun: ({ operation }, containers) => {
+        for (const [name, entry] of Object.entries(planted(operation))) {
+          containers.set(name, {
+            name,
+            project: entry.project,
+            service: 'web',
+            status: 'running',
+            hostPorts: {},
+            labels: entry.operation === null ? {} : { 'dev.ace.operation': entry.operation },
+          });
+        }
+      },
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'seed', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    await stack.settled();
+
+    assertEquals(code, 130, stdout);
+    assertEquals(stack.containers.has(`${composeProject}-web-run-1`), false);
+    assertEquals(
+      names.filter((name) => stack.containers.has(name)),
+      names,
+    );
+  },
+);
+
 Deno.test('task commands read and write nothing outside the project', async () => {
   const { base, project } = await fixture();
   const before = await listTree(base);

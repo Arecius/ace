@@ -76,6 +76,14 @@ export type FakeStackOptions = {
   containers?: FakeContainer[];
   // Outcome of `compose run` (a task); an interrupted one leaves its container behind.
   runOutcome?: Partial<ProcessOutcome>;
+  // The container an interrupted `compose run` leaves appears only this long after the run ended,
+  // as when Docker finishes creating it after its Compose client was ended.
+  lateContainerMs?: number;
+  // Called on each `compose run` with its operation label and project, to add containers then.
+  onRun?: (
+    run: { operation: string; project: string },
+    containers: Map<string, FakeContainer>,
+  ) => void;
   // `docker rm` exits 1, so a task container cannot be cleaned up.
   failRemove?: boolean;
   // Health status of the containers `compose up` creates, by service.
@@ -100,6 +108,8 @@ export function fakeStack(options: FakeStackOptions = {}) {
   const requests: ProcessRequest[] = [];
   const containers = new Map<string, FakeContainer>();
   const objects: Record<string, Record<string, string>> = { ...options.objects };
+  // Containers still to appear, see lateContainerMs.
+  const pending: Promise<void>[] = [];
   let composeFailures = 0;
 
   for (const container of options.containers ?? []) {
@@ -219,19 +229,34 @@ export function fakeStack(options: FakeStackOptions = {}) {
       }
 
       const result = outcome(options.runOutcome);
+      options.onRun?.({ operation, project }, containers);
 
       // `--rm` removes the container unless the run was interrupted.
       if (result.cancelled || result.timedOut) {
         const name = `${project}-${rest[index]}-run-1`;
 
-        containers.set(name, {
-          name,
-          project,
-          service: rest[index],
-          status: 'running',
-          hostPorts: {},
-          labels: { 'dev.ace.operation': operation },
-        });
+        const leave = () =>
+          containers.set(name, {
+            name,
+            project,
+            service: rest[index],
+            status: 'running',
+            hostPorts: {},
+            labels: { 'dev.ace.operation': operation },
+          });
+
+        if (options.lateContainerMs === undefined) {
+          leave();
+        } else {
+          pending.push(
+            new Promise((resolve) => {
+              setTimeout(() => {
+                leave();
+                resolve();
+              }, options.lateContainerMs);
+            }),
+          );
+        }
       }
 
       return result;
@@ -387,5 +412,8 @@ export function fakeStack(options: FakeStackOptions = {}) {
     },
   };
 
-  return { runner, requests, containers, objects };
+  // Resolves once every late container has appeared.
+  const settled = () => Promise.all(pending).then(() => {});
+
+  return { runner, requests, containers, objects, settled };
 }

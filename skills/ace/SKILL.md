@@ -90,6 +90,13 @@ progress events. Interactive tasks cannot be used with `--json`. Exit codes: `0`
 command or project files, `3` something refused, `4` Docker/Compose/program could not run, `5` a
 task, deploy or ops script failed, `6` cleanup incomplete, `7` deploy tag not pushed, `124` timeout, `130` cancelled.
 
+After a `mode: run` task (or a `dependsOn` task) times out, is cancelled or fails, Ace removes that
+run's containers: those labelled `dev.ace.operation=<run id>` in the workspace's Compose project,
+nothing else. After a timeout or Ctrl-C it looks again a moment later, because Docker can finish
+creating a container after its client was ended. If a container cannot be listed or removed the
+run adds `cleanup_incomplete` and exits `6` (it wins over `124` and `130`); check with
+`docker ps -a --filter label=dev.ace.operation=<run id>` (the envelope's `invocationId`).
+
 ## Tasks in shards
 
 A task with a `parallel` block runs as N shards at once in the same workspace stack, each a one-off
@@ -124,6 +131,8 @@ tasks:
 - No fail-fast: every shard runs to the end. Ctrl-C or the task timeout ends every shard container
   and still runs the teardowns (bounded by their own timeouts). `timeoutSeconds` is one deadline
   for the whole sharded run: shards it ends show `timed out` with `operation_timeout` (exit `124`).
+  After the teardowns the containers of ended shards are looked for once more and removed; if that
+  fails, `cleanup_incomplete` is added and the run exits `6`.
 - Output lines are prefixed `[k/n]`; then a table per shard (`ok`, `failed`, `setup failed`,
   `teardown failed`, `cancelled`, `timed out`) and a total line. One exit code: non-zero with
   `task_shard_failed` if a `dependsOn` task, any setup, shard or teardown failed. `--json` carries

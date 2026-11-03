@@ -59,6 +59,11 @@ type Invocation = Omit<ComposeInvocation, 'model'>;
 
 const interruptions = ['operation_timeout', 'operation_cancelled'];
 
+// Docker can finish creating a container after the Compose client that asked for it was ended, too
+// late for the step's own cleanup to see it, so the labels of ended steps are looked for again
+// after each of these pauses. A step that ended by itself left nothing being created: one look.
+const latePausesMs = [500, 1000];
+
 function validate({ context, task, forwarded, json = false, shards }: RunInput): string[] {
   const { manifest } = context;
   const definition = manifest.tasks[task];
@@ -334,6 +339,30 @@ export function createRun({
     }
 
     return true;
+  }
+
+  // Looks for containers of the given labels once more and removes them, as removeOwnedContainers
+  // does; answers the labels whose containers could not all be listed or removed.
+  async function sweepLate(
+    composeProject: string,
+    labels: string[],
+    ended: boolean,
+  ): Promise<Set<string>> {
+    const incomplete = new Set<string>();
+
+    for (const pause of ended ? latePausesMs : [0]) {
+      await new Promise((done) => {
+        setTimeout(done, pause);
+      });
+
+      for (const label of labels) {
+        if (!(await removeOwnedContainers(composeProject, label))) {
+          incomplete.add(label);
+        }
+      }
+    }
+
+    return incomplete;
   }
 
   async function runContainer(
@@ -641,21 +670,26 @@ export function createRun({
       await Deno.remove(folder, { recursive: true }).catch(() => {});
     }
 
-    // Docker can finish creating a container after the step that asked for it was ended, too late
-    // for that step's own cleanup to see it. Once every teardown has run, the steps of each ended
-    // shard are looked for once more.
+    // Once every teardown has run, the steps of each ended shard are looked for once more.
     const ended = results.filter(({ result }) => result === 'cancelled' || result === 'timed_out');
 
-    for (const { shard, errors } of ended) {
-      for (const step of ['-setup', '', '-teardown']) {
-        const label = `${operationId}-${shard}${step}`;
+    const labelsOf = (shard: number) =>
+      ['-setup', '', '-teardown'].map((step) => `${operationId}-${shard}${step}`);
 
-        if (
-          !(await removeOwnedContainers(context.composeProject, label)) &&
-          !errors.includes('cleanup_incomplete')
-        ) {
-          errors.push('cleanup_incomplete');
-        }
+    const incomplete = ended.length
+      ? await sweepLate(
+          context.composeProject,
+          ended.flatMap(({ shard }) => labelsOf(shard)),
+          true,
+        )
+      : new Set<string>();
+
+    for (const { shard, errors } of ended) {
+      if (
+        labelsOf(shard).some((label) => incomplete.has(label)) &&
+        !errors.includes('cleanup_incomplete')
+      ) {
+        errors.push('cleanup_incomplete');
       }
     }
 
@@ -776,10 +810,25 @@ export function createRun({
         return succeed({ task, completed, shards: sharded.data });
       }
 
-      const result = await runTask(context, invocation, entry);
+      const ran = await runTask(context, invocation, entry);
 
-      if (!result.success) {
+      if (!ran.success) {
         report.halted = order.slice(order.indexOf(entry.id) + 1);
+
+        // Every step of a plain run carries the run's own label, so one look finds them all.
+        const swept =
+          entry.mode === 'run'
+            ? await sweepLate(context.composeProject, [operationId], interrupted(ran.errors))
+            : new Set<string>();
+
+        const result =
+          swept.size && !ran.errors.includes('cleanup_incomplete')
+            ? { ...ran, errors: [...ran.errors, 'cleanup_incomplete'] }
+            : ran;
+
+        if (swept.size) {
+          report.cleanupComplete = false;
+        }
 
         const target = planned.data.tasks.find(({ id }) => id === task);
 

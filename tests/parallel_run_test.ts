@@ -19,8 +19,8 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { shardHeader } from '@/tasks/operations/run.ts';
 import { chooseShards, type ShardRun } from '@/tasks/shards.ts';
-import { acquireSlots } from '@/tasks/slot-pool.ts';
-import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
+import { acquireSlots, readHeld } from '@/tasks/slot-pool.ts';
+import { composeTail, type FakeContainer, fakeStack, outcome } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derived-project.ts';
 
 // ── Harness ───────────────────────────────────────────────────────────────
@@ -728,6 +728,10 @@ Deno.test('ace run: a failed dependsOn starts no shard and fails as a shard run'
 
     assertStringIncludes(human.stdout, 'task_shard_failed: ');
 
+    // The exit code of prepare is said once, under task_failed, not under both errors.
+    assertEquals(human.stdout.split('Exited with code 2.').length - 1, 1, human.stdout);
+    assertMatch(human.stdout, /^task_failed: .*\n {2}Exited with code 2\.$/m);
+
     // With auto the count needs the engine and the pool, which a run that stops here never asks.
     const auto = await createProject('shards-depends-auto', tasks('auto'));
 
@@ -916,10 +920,13 @@ Deno.test(
       );
 
       assertEquals(human.code, 124, human.stdout + human.stderr);
-      assertEquals(steps(queued.calls, 1), ['setup', 'test', 'teardown']);
-      assertEquals(steps(queued.calls, 2), []);
-      assertMatch(human.stdout, /^ {2}1\/2 +timed out +- +\d+s +0s$/m);
-      assertMatch(human.stdout, /^ {2}2\/2 +timed out +- +0s +\d+s$/m);
+
+      // Both shards ask for the one slot at once; either may get it first.
+      const [first, second] = steps(queued.calls, 1).length ? [1, 2] : [2, 1];
+      assertEquals(steps(queued.calls, first), ['setup', 'test', 'teardown']);
+      assertEquals(steps(queued.calls, second), []);
+      assertMatch(human.stdout, new RegExp(`^ {2}${first}/2 +timed out +- +\\d+s +0s$`, 'm'));
+      assertMatch(human.stdout, new RegExp(`^ {2}${second}/2 +timed out +- +0s +\\d+s$`, 'm'));
       assertMatch(
         human.stdout,
         /^test failed: shard 1\/2 \(timed out\), shard 2\/2 \(timed out\)\. \d+s total$/m,
@@ -977,6 +984,159 @@ Deno.test(
       assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
       assertEquals(
         [...stack.fake.containers.keys()].filter((name) => name.endsWith('-late')),
+        [],
+      );
+    });
+  },
+);
+
+Deno.test(
+  'ace run: the task deadline ends every shard in its setup, and teardowns still run on their own',
+  async () => {
+    await withShardFolders(async ({ pool, temp }) => {
+      const { project } = await createProject('shards-deadline-setup', [
+        'tasks:',
+        '  setup: { service: web, argv: [setup] }',
+        '  teardown: { service: web, argv: [teardown], timeoutSeconds: 7 }',
+        '  test:',
+        '    service: web',
+        '    argv: [test]',
+        '    timeoutSeconds: 1',
+        '    parallel: { shards: 2, cpus: 0.5, shardSetup: setup, shardTeardown: teardown }',
+      ]);
+
+      // Each setup runs until it is stopped; the deadline comes while both are still in it.
+      const stack = shardStack({
+        respond: (call) => (call.command[0] === 'setup' ? runUntilEnded(call) : {}),
+      });
+
+      const { code, stdout } = await within(
+        20000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      assertEquals(code, 124, stdout);
+      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+
+      for (const shard of [1, 2]) {
+        assertEquals(steps(stack.calls, shard), ['setup', 'teardown']);
+      }
+
+      // The teardowns ran under their own timeout, on a signal the deadline did not reach.
+      for (const call of stack.calls.filter(({ command }) => command[0] === 'teardown')) {
+        assertEquals([call.timeoutMs, call.signal.aborted], [7000, false]);
+      }
+
+      assertEquals(
+        shardsOf(stdout).results.map(({ result, exitCode, errors }) => [result, exitCode, errors]),
+        [
+          ['timed_out', null, ['operation_timeout']],
+          ['timed_out', null, ['operation_timeout']],
+        ],
+      );
+
+      // No lease is left in the pool and no limits file in the temporary folder.
+      assertEquals(await readHeld(pool), { cpus: 0, memoryBytes: 0 });
+      assertEquals(
+        [...Deno.readDirSync(pool)].filter(({ name }) => name.startsWith('h-')),
+        [],
+      );
+
+      assertEquals([...Deno.readDirSync(temp)], []);
+      assertEquals(
+        [...stack.fake.containers.keys()].filter((name) => name.endsWith('-container')),
+        [],
+      );
+    });
+  },
+);
+
+Deno.test(
+  "ace run: the shard sweep leaves other runs', other projects' and unlabelled containers",
+  async () => {
+    await withShardFolders(async () => {
+      const { project } = await createProject('shards-sweep-foreign', [
+        'tasks:',
+        '  teardown: { service: web, argv: [teardown] }',
+        '  test:',
+        '    service: web',
+        '    argv: [test]',
+        '    timeoutSeconds: 1',
+        '    parallel: { shards: 2, cpus: 0.5, shardTeardown: teardown }',
+      ]);
+
+      const planted: string[] = [];
+      const containers = new Map<string, FakeContainer>();
+
+      const plant = (name: string, owner: string, labels: Record<string, string>) => {
+        planted.push(name);
+        containers.set(name, {
+          name,
+          project: owner,
+          service: 'web',
+          status: 'running',
+          hostPorts: {},
+          labels,
+        });
+      };
+
+      const stack = shardStack({
+        respond: (call) => {
+          if (call.command[0] === 'test') {
+            const run = call.operation.replace(/-\d+$/, '');
+
+            // A label this shard's starts with (the run's own, without a shard), another
+            // project's container with this shard's label, another run's and an unlabelled one.
+            plant(`${call.operation}-similar`, call.project, { 'dev.ace.operation': run });
+            plant(`${call.operation}-elsewhere`, 'ace-other', {
+              'dev.ace.operation': call.operation,
+            });
+
+            plant(`${call.operation}-other-run`, call.project, {
+              'dev.ace.operation': `00000000-0000-4000-8000-00000000000${call.shard}-${call.shard}`,
+            });
+
+            plant(`${call.operation}-unlabelled`, call.project, {});
+
+            for (const [name, container] of containers) {
+              stack.fake.containers.set(name, container);
+            }
+
+            return runUntilEnded(call);
+          }
+
+          // This shard's own container, which shows up only after its step's cleanup looked.
+          const operation = call.operation.replace(/-teardown$/, '');
+
+          stack.fake.containers.set(`${operation}-late`, {
+            name: `${operation}-late`,
+            project: call.project,
+            service: 'web',
+            status: 'created',
+            hostPorts: {},
+            labels: { 'dev.ace.operation': operation },
+          });
+
+          return {};
+        },
+      });
+
+      const { code, stdout } = await within(
+        20000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      assertEquals(code, 124, stdout);
+      assertEquals(planted.length, 8);
+      assertEquals(
+        planted.filter((name) => stack.fake.containers.has(name)),
+        planted,
+      );
+
+      assertEquals(
+        [...stack.fake.containers.keys()].filter(
+          (name) => name.endsWith('-late') || name.endsWith('-container'),
+        ),
         [],
       );
     });
