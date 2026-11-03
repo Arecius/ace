@@ -382,27 +382,17 @@ export function createRun({
 
   // One try at holding the step's container name with a container of Ace's own, which never
   // starts and is removed at once: `held` is proof that Docker is not creating the step's container
-  // any more. Any image the engine has will do; an engine with none cannot be creating one. A
-  // container of the step that has the name is removed and the name tried `again`, as it is while
-  // Docker is still creating or removing one. `refused`: the name is another project's or another run's, or
-  // Docker could not do what was asked.
+  // any more. It is made from the step's own service image, never another the engine has; while
+  // the engine does not have that image (a pull that was ended) the name is tried `again`, and
+  // nothing is proven if it never comes. A container of the step that has the name is removed and
+  // the name tried `again`, as it is while Docker is still creating or removing one. `refused`: the
+  // name is another project's or another run's, or Docker could not do what was asked.
   async function tryClaim(
     composeProject: string,
     operationLabel: string,
     name: string,
+    image: string,
   ): Promise<'held' | 'again' | 'refused'> {
-    const images = await cleanupDocker.command(['image', 'ls', '--quiet']);
-
-    if (!images.success || !processSucceeded(images.data)) {
-      return 'refused';
-    }
-
-    const [image] = images.data.stdout.split('\n').filter((line) => line.trim());
-
-    if (!image) {
-      return 'held';
-    }
-
     const created = await cleanupDocker.command([
       'create',
       '--name',
@@ -430,8 +420,10 @@ export function createRun({
       return freed.success && processSucceeded(freed.data) ? 'held' : 'refused';
     }
 
-    // The image went between the two calls: they are listed again.
+    // Not pulled yet, or gone: the step's container cannot be told apart from one still coming.
     if (/no such image/i.test(created.data.stderr)) {
+      await pause(claimPauseMs);
+
       return 'again';
     }
 
@@ -497,12 +489,13 @@ export function createRun({
     composeProject: string,
     operationLabel: string,
     name: string,
+    image: string,
   ): Promise<boolean> {
     const deadline = Date.now() + claimDeadlineMs;
     let claim: 'held' | 'again' | 'refused' = 'again';
 
     while (claim === 'again' && Date.now() < deadline) {
-      claim = await tryClaim(composeProject, operationLabel, name);
+      claim = await tryClaim(composeProject, operationLabel, name, image);
     }
 
     return claim === 'held';
@@ -549,7 +542,13 @@ export function createRun({
 
       const removed = await removeOwnedContainers(context.composeProject, operationLabel);
 
-      if (removed && (await claimName(context.composeProject, operationLabel, name))) {
+      // The image Compose resolves for the service: the one it names, or for a service it only
+      // builds, the `<project>-<service>` tag Compose gives the build.
+      const image =
+        invocation.model.services[task.service]?.image ??
+        `${context.composeProject}-${task.service}`;
+
+      if (removed && (await claimName(context.composeProject, operationLabel, name, image))) {
         return result;
       }
 

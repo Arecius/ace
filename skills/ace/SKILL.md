@@ -95,8 +95,10 @@ run's containers: those labelled `dev.ace.operation=<run id>` in the workspace's
 nothing else. A timeout or Ctrl-C sends `SIGTERM` to `docker compose run`, which exits at once and
 leaves its container. Docker can still be creating that container after Compose is gone. Each task
 container has its own name (`--name`), and after Compose exits Ace takes that exact name with a
-container that never starts, then removes it. Once Ace holds the name, nothing of the run can still
-appear. It retries for up to 20 seconds while Docker is still creating or removing the run's container. If a
+container that never starts, made from the task service's own image, then removes it. Once Ace
+holds the name, nothing of the run can still appear. It retries for up to 20 seconds while Docker is
+still creating or removing the run's container, or while the service's image is not there (a pull
+that was cancelled). If a
 container cannot be listed or removed, the name cannot be held in time, or another project's
 container has it, the run adds `cleanup_incomplete` and exits `6` (it wins over `124` and `130`).
 The `--json` report then has `cleanupComplete: false` and the names under `cleanupPending`. Check

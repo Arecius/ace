@@ -456,10 +456,12 @@ another project's or an unlabelled one. On a timeout or Ctrl-C Ace sends `SIGTER
 `docker compose run` (and `SIGKILL` five seconds later if it is still there). Compose exits at once
 without removing its container, and Docker can still finish creating that container after Compose
 is gone. So each task container gets a name of its own (`compose run --name`), and once Compose has
-exited Ace takes that exact name with a container of its own that never starts, then removes it.
-Container names are unique, so once Ace holds the name, nothing of the run can still appear. Until
-it can hold the name, Ace removes the run's container that has it, or waits while Docker is still
-creating or removing one, for up to 20 seconds. A timeout exits `124` with `operation_timeout` and Ctrl-C `130`
+exited Ace takes that exact name with a container of its own that never starts, made from the
+task service's own image (the one Compose resolves for it), then removes it. Container names are
+unique, so once Ace holds the name, nothing of the run can still appear. Until it can hold the
+name, Ace removes the run's container that has it, or waits while Docker is still creating or
+removing one, or while the service's image is not there yet (a pull that Ctrl-C ended), for up to
+20 seconds. A timeout exits `124` with `operation_timeout` and Ctrl-C `130`
 with `operation_cancelled`. When Ace cannot list or remove one of those containers, or cannot hold
 the name in time, or the name belongs to a container that is not the run's, the run adds
 `cleanup_incomplete` and exits `6` instead. The `--json` report then has `cleanupComplete: false`

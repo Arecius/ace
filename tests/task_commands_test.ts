@@ -1,7 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
-import { composeTail, fakeStack } from './helpers/fake-docker.ts';
+import { composeTail, fakeStack, serviceImage } from './helpers/fake-docker.ts';
 import {
   createProject,
   envelope,
@@ -610,7 +610,7 @@ Deno.test(
 );
 
 Deno.test(
-  'the name is held with any image the engine has, one with no command of its own too',
+  "the name is held with the service's own image, though other images are listed first",
   async () => {
     const { project } = await fixture();
 
@@ -618,7 +618,7 @@ Deno.test(
       runOutcome: { cancelled: true, exitCode: null },
       containers: [web],
       lateContainerMs: 1000,
-      images: ['sha256-no-command', 'sha256-web'],
+      images: ['sha256-other', serviceImage],
     });
 
     const { code, stdout } = await runAce({
@@ -629,8 +629,20 @@ Deno.test(
 
     await stack.settled();
 
+    const [name] = runNames(stack.requests);
+
+    const standIns = stack.requests
+      .filter((request) => request.argv[0] === 'create')
+      .map(({ argv }) => [argv[argv.indexOf('--name') + 1], ...argv.slice(-2)]);
+
     assertEquals(code, 130, stdout);
     assertEquals(reportOf(stdout).cleanupComplete, true);
+    assert(standIns.length > 0);
+    assertEquals(
+      standIns,
+      standIns.map(() => [name, serviceImage, 'true']),
+    );
+
     assertEquals([...stack.containers.keys()], [web.name]);
   },
 );
@@ -662,7 +674,7 @@ Deno.test(
 );
 
 Deno.test(
-  'an engine with no image cannot be creating a task container: cleanup is complete',
+  'a service image the engine does not have is cleanup_incomplete, whatever other images it has',
   async () => {
     const { project } = await fixture();
 
@@ -670,7 +682,7 @@ Deno.test(
       runOutcome: { timedOut: true, exitCode: null },
       containers: [web],
       runLeavesNothing: true,
-      images: [],
+      images: ['sha256-other'],
     });
 
     const { code, stdout } = await runAce({
@@ -679,8 +691,17 @@ Deno.test(
       runner: stack.runner,
     });
 
-    assertEquals(code, 124, stdout);
-    assertEquals(reportOf(stdout).cleanupComplete, true);
+    const [name] = runNames(stack.requests);
+
+    const standIns = stack.requests.filter((request) => request.argv[0] === 'create');
+
+    assertEquals(code, 6, stdout);
+    assertEquals(envelope(stdout).result.errors, ['operation_timeout', 'cleanup_incomplete']);
+    assertEquals(reportOf(stdout).cleanupComplete, false);
+    assertEquals(reportOf(stdout).cleanupPending, [name]);
+    // Tried again within the bound, never with an image that is not the service's.
+    assert(standIns.length > 1);
+    assert(standIns.every((request) => request.argv.at(-2) === serviceImage));
   },
 );
 

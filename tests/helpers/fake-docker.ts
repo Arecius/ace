@@ -20,7 +20,9 @@ export function missingObject(id: string): ProcessOutcome {
   return outcome({ exitCode: 1, stderr: `Error response from daemon: No such object: ${id}` });
 }
 
-const digestImage = 'nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236';
+// The image the model gives every service.
+export const serviceImage =
+  'nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236';
 
 const composeValueOptions = new Set([
   '-f',
@@ -101,8 +103,8 @@ export type FakeStackOptions = {
   publishedPort?: string;
   // Objects that exist with the given labels, by `<kind>:<name>`.
   objects?: Record<string, Record<string, string>>;
-  // Image ids the engine has (`docker image ls --quiet`); one by default. One whose id says
-  // `no-command` has no command of its own.
+  // Images the engine has; the services' own by default. One that says `no-command` has no
+  // command of its own.
   images?: string[];
 };
 
@@ -121,8 +123,8 @@ export function fakeStack(options: FakeStackOptions = {}) {
   const pending: Promise<void>[] = [];
   // Names of containers Docker is still creating: taken, though no container has them yet.
   const reserved = new Set<string>();
-  // Images the engine has, by id; `images: []` is an engine with none.
-  const images = options.images ?? ['sha256-web'];
+  // Images the engine has; `images: []` is an engine with none.
+  const images = options.images ?? [serviceImage];
   let composeFailures = 0;
 
   for (const container of options.containers ?? []) {
@@ -150,12 +152,12 @@ export function fakeStack(options: FakeStackOptions = {}) {
     );
 
     if (oneShots.includes(name)) {
-      return { image: digestImage };
+      return { image: serviceImage };
     }
 
     const base = oneShots.length
-      ? { image: digestImage, depends_on: waits }
-      : { image: digestImage };
+      ? { image: serviceImage, depends_on: waits }
+      : { image: serviceImage };
 
     if (!published[name]) {
       return { ...base, volumes: [{ type: 'volume', source: 'records', target: '/data' }] };
@@ -429,10 +431,6 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
     if (argv[0] === 'create') {
       return create(argv);
-    }
-
-    if (argv[0] === 'image' && argv[1] === 'ls') {
-      return outcome({ stdout: images.map((image) => `${image}\n`).join('') });
     }
 
     if (argv[0] === 'ps') {
