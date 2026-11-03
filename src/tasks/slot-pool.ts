@@ -40,6 +40,8 @@ const cpuUnit = 1000;
 const defaultPollMs = 250;
 const holderName = /^h-[0-9a-f]{8}-([0-9a-z]+)-([0-9a-z]+)\.sock$/;
 const bindingName = /^b-[0-9a-f]{8}\.sock$/;
+// macOS allows socket paths of 104 bytes with the closing zero byte, Linux 108.
+const maxSocketPathBytes = 103;
 
 // The user id without the sys permission ace is not granted: the owner of a file it just made.
 function ownUid(folder: string): number | null {
@@ -182,16 +184,21 @@ async function withPoolMutex<T>(dir: string, work: () => Promise<T>): Promise<T>
   }
 }
 
+// Every id has the same length, so the paths of one holder are as long as those of any other.
+function holderPaths(dir: string, units: SlotAmount, id = '00000000') {
+  return {
+    binding: join(dir, `b-${id}.sock`),
+    holder: join(dir, `h-${id}-${units.cpus.toString(36)}-${units.memoryBytes.toString(36)}.sock`),
+  };
+}
+
+const fitsSocketPath = (path: string) =>
+  new TextEncoder().encode(path).length <= maxSocketPathBytes;
+
 // A holder binds under a name readers ignore and takes its counted name only once it listens, so no
 // reader can find it refused between the two and remove it as stale.
 async function addHolder(dir: string, units: SlotAmount): Promise<SlotLease['release']> {
-  const id = crypto.randomUUID().slice(0, 8);
-  const binding = join(dir, `b-${id}.sock`);
-
-  const holder = join(
-    dir,
-    `h-${id}-${units.cpus.toString(36)}-${units.memoryBytes.toString(36)}.sock`,
-  );
+  const { binding, holder } = holderPaths(dir, units, crypto.randomUUID().slice(0, 8));
 
   const listener = Deno.listen({ transport: 'unix', path: binding });
 
@@ -281,6 +288,13 @@ export async function acquireSlots(
 
   if (wanted.cpus > limit.cpus || (budgetsMemory && wanted.memoryBytes > limit.memoryBytes)) {
     return fail('slot_request_exceeds_capacity');
+  }
+
+  const { binding, holder } = holderPaths(dir, wanted);
+
+  // A socket cannot bind a longer path, and the bind would fail without saying why.
+  if (!fitsSocketPath(binding) || !fitsSocketPath(holder)) {
+    return fail('slot_pool_unusable:path_too_long');
   }
 
   if (!(await ensurePoolDir(dir))) {

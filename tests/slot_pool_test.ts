@@ -405,3 +405,56 @@ cleanTest('slot pool: a pool folder that is a file or open to others is refused'
     });
   });
 });
+
+// A pool folder that leaves the counted holder of one cpu a socket path of exactly `bytes` bytes.
+function poolFolderFor(root: string, bytes: number): string {
+  const holder = '/h-00000000-rs-0.sock';
+  const padding = bytes - root.length - '/'.length - holder.length;
+  assert(padding > 0, `the test root is too long for a ${bytes}-byte socket path`);
+
+  return join(root, 'p'.repeat(padding));
+}
+
+cleanTest(
+  'slot pool: a slot folder too long for a socket path is refused and still read',
+  async () => {
+    await withPool(async (dir) => {
+      const env = {
+        get: (name: string) => (name === 'ACE_SLOTS_DIR' ? join(dir, 'd'.repeat(120)) : undefined),
+      };
+
+      const longDir = slotPoolDir(env);
+
+      assertEquals(await within(5000, acquireSlots(longDir, { cpus: 1, capacity: { cpus: 1 } })), {
+        success: false,
+        errors: ['slot_pool_unusable:path_too_long'],
+      });
+
+      assertEquals(await within(5000, readHeld(longDir)), noMemory);
+
+      // A holder there cannot be reached to ask whether it lives, so it counts as held.
+      await Deno.mkdir(longDir, { recursive: true });
+      await Deno.writeTextFile(join(longDir, 'h-00000000-rs-0.sock'), '');
+      assertEquals(await within(5000, readHeld(longDir)), { cpus: 1, memoryBytes: 0 });
+    });
+  },
+);
+
+cleanTest(
+  'slot pool: a socket path of 103 bytes is taken and one of 104 bytes is refused',
+  async () => {
+    await withPool(async (dir) => {
+      const request = { cpus: 1, capacity: { cpus: 1 } };
+      const root = join(dir, '..');
+
+      const fits = await within(5000, acquireSlots(poolFolderFor(root, 103), request));
+      assert(fits.success);
+      await fits.data.release();
+
+      assertEquals(await within(5000, acquireSlots(poolFolderFor(root, 104), request)), {
+        success: false,
+        errors: ['slot_pool_unusable:path_too_long'],
+      });
+    });
+  },
+);

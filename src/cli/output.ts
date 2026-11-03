@@ -211,6 +211,8 @@ const messages: Record<string, string> = {
     'Docker could not remove an object of the workspace. Its own message is below.',
   slot_pool_unusable:
     'Ace could not use its slot folder. Make it a folder only you can open, or point ACE_SLOTS_DIR at one.',
+  'slot_pool_unusable:path_too_long':
+    'The slot folder path is too long for the sockets Ace keeps in it. Point ACE_SLOTS_DIR at a shorter folder only you can open.',
   slot_request_exceeds_capacity:
     'The shards ask for more cpus or memory than Docker has. Lower parallel.cpus or parallel.memory.',
   slot_request_invalid: 'Shard cpus must be above zero and memory cannot be negative.',
