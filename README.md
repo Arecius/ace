@@ -555,7 +555,7 @@ otherwise non-zero with `task_shard_failed` (`124` with `operation_timeout`, `13
 With `--json` the result holds each shard's outcome and how the number of shards was chosen.
 
 If a `dependsOn` task fails, no shard starts. The run still fails with `task_shard_failed`, next to
-the task's own error, and its last line says which task failed; with `--json` the shards block has
+the task's own error, and its first line says which task failed; with `--json` the shards block has
 no results and `notStarted` names that task. Its `count` and `choice` are `null` for `auto`, which
 is only worked out once the shards are about to start.
 
