@@ -1,0 +1,327 @@
+import { join } from '@std/path';
+import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+
+// The machine-wide pool of cpu and memory that parallel task shards hold while they run, shared by
+// every ace process of the user. It keeps no records: what is held is what live holders hold now.
+//
+// A holder is a Unix socket the holding process listens on, named for what it holds. While the
+// process lives, connecting to it succeeds; once it ends, crashed or not, the system closes the
+// socket and a connection is refused, so its slots are free without anyone cleaning up, and the
+// reader that finds it refused removes the file. Deno 2.4 has only a blocking file lock, which
+// cannot ask whether a lock is held without waiting for it, so the lock serves only as the pool
+// mutex: acquirers hold pool.lock for the moment it takes to count and add a holder, so two
+// processes never both take the last slot.
+//
+// Cpus are counted in thousandths, so half a cpu adds up exactly; memory in bytes. Both are written
+// in base 36 in the holder's name, which stays short because macOS allows socket paths of 104 bytes
+// at most and its temp folder is a long path.
+
+export type SlotAmount = { cpus: number; memoryBytes: number };
+
+export type SlotRequest = {
+  cpus: number;
+  memoryBytes?: number;
+  // Without a memory capacity, memory is not budgeted.
+  capacity: { cpus: number; memoryBytes?: number };
+  signal?: AbortSignal;
+  // Called when the request starts waiting, and again whenever what the others hold changes.
+  onWait?: (held: SlotAmount) => void;
+  pollMs?: number;
+};
+
+export type SlotLease = {
+  waitedMs: number;
+  release(): Promise<void>;
+};
+
+type SlotPoolEnv = { get(name: string): string | undefined };
+
+const cpuUnit = 1000;
+const defaultPollMs = 250;
+const holderName = /^h-[0-9a-f]{8}-([0-9a-z]+)-([0-9a-z]+)\.sock$/;
+const bindingName = /^b-[0-9a-f]{8}\.sock$/;
+
+// The user id without the sys permission ace is not granted: the owner of a file it just made.
+function ownUid(folder: string): number | null {
+  const probe = Deno.makeTempFileSync({ dir: folder, prefix: 'ace-uid-' });
+
+  try {
+    return Deno.statSync(probe).uid;
+  } finally {
+    Deno.removeSync(probe);
+  }
+}
+
+// ACE_SLOTS_DIR, else the user's runtime folder, else a folder of the user's own in the temp folder.
+export function slotPoolDir(
+  env: SlotPoolEnv = Deno.env,
+  uid: (tmp: string) => number | null = ownUid,
+): string {
+  const override = env.get('ACE_SLOTS_DIR');
+
+  if (override) {
+    return override;
+  }
+
+  const runtime = env.get('XDG_RUNTIME_DIR');
+
+  if (runtime) {
+    return join(runtime, 'ace', 'slots');
+  }
+
+  const tmp = env.get('TMPDIR') || '/tmp';
+
+  return join(tmp, `ace-slots-${uid(tmp)}`);
+}
+
+const toUnits = ({ cpus, memoryBytes }: SlotAmount) => ({
+  cpus: Math.round(cpus * cpuUnit),
+  memoryBytes: Math.round(memoryBytes),
+});
+
+const fromUnits = ({ cpus, memoryBytes }: SlotAmount) => ({ cpus: cpus / cpuUnit, memoryBytes });
+
+async function isListening(path: string): Promise<boolean> {
+  try {
+    const connection = await Deno.connect({ transport: 'unix', path });
+    connection.close();
+
+    return true;
+  } catch (error) {
+    // Anything but a refusal or a missing file may be a live holder, so it counts as held.
+    return !(
+      error instanceof Deno.errors.ConnectionRefused || error instanceof Deno.errors.NotFound
+    );
+  }
+}
+
+async function removeStale(path: string): Promise<void> {
+  await Deno.remove(path).catch(() => {});
+}
+
+async function heldUnits(dir: string): Promise<SlotAmount> {
+  let entries: Deno.DirEntry[];
+
+  try {
+    entries = await Array.fromAsync(Deno.readDir(dir));
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return { cpus: 0, memoryBytes: 0 };
+    }
+
+    throw error;
+  }
+
+  const holders = entries.flatMap(({ name }) => {
+    const match = holderName.exec(name);
+
+    return match
+      ? [
+          {
+            path: join(dir, name),
+            cpus: parseInt(match[1], 36),
+            memoryBytes: parseInt(match[2], 36),
+          },
+        ]
+      : [];
+  });
+
+  const live = await Promise.all(
+    holders.map(async (holder) => {
+      if (await isListening(holder.path)) {
+        return holder;
+      }
+
+      await removeStale(holder.path);
+
+      return { cpus: 0, memoryBytes: 0 };
+    }),
+  );
+
+  return live.reduce(
+    (sum, holder) => ({
+      cpus: sum.cpus + holder.cpus,
+      memoryBytes: sum.memoryBytes + holder.memoryBytes,
+    }),
+    { cpus: 0, memoryBytes: 0 },
+  );
+}
+
+// What all live holders hold now. It never waits for a holder or for the pool mutex.
+export async function readHeld(dir: string): Promise<SlotAmount> {
+  return fromUnits(await heldUnits(dir));
+}
+
+async function ensurePoolDir(dir: string): Promise<boolean> {
+  try {
+    await Deno.mkdir(dir, { recursive: true, mode: 0o700 });
+    const info = await Deno.lstat(dir);
+
+    // A folder others can enter could hold their holders, which would count against this user. No
+    // group or other permission bit means the mode is a multiple of 0o100.
+    return info.isDirectory && (info.mode === null || info.mode % 0o100 === 0);
+  } catch {
+    return false;
+  }
+}
+
+async function withPoolMutex<T>(dir: string, work: () => Promise<T>): Promise<T> {
+  const mutex = await Deno.open(join(dir, 'pool.lock'), {
+    read: true,
+    write: true,
+    create: true,
+    mode: 0o600,
+  });
+
+  try {
+    await mutex.lock(true);
+
+    return await work();
+  } finally {
+    mutex.close();
+  }
+}
+
+// A holder binds under a name readers ignore and takes its counted name only once it listens, so no
+// reader can find it refused between the two and remove it as stale.
+async function addHolder(dir: string, units: SlotAmount): Promise<SlotLease['release']> {
+  const id = crypto.randomUUID().slice(0, 8);
+  const binding = join(dir, `b-${id}.sock`);
+
+  const holder = join(
+    dir,
+    `h-${id}-${units.cpus.toString(36)}-${units.memoryBytes.toString(36)}.sock`,
+  );
+
+  const listener = Deno.listen({ transport: 'unix', path: binding });
+
+  try {
+    await Deno.rename(binding, holder);
+  } catch (error) {
+    listener.close();
+    await removeStale(binding);
+    throw error;
+  }
+
+  // Holding slots never keeps the process alive by itself.
+  listener.unref();
+  (async () => {
+    try {
+      for await (const connection of listener) {
+        connection.close();
+      }
+    } catch {
+      /* Closed by release. */
+    }
+  })();
+
+  let released = false;
+
+  return async () => {
+    if (released) {
+      return;
+    }
+
+    released = true;
+    listener.close();
+    await removeStale(holder);
+  };
+}
+
+// Under the pool mutex nobody is binding, so a binding left behind is one whose holder crashed.
+async function removeStaleBindings(dir: string): Promise<void> {
+  for await (const { name } of Deno.readDir(dir)) {
+    const path = join(dir, name);
+
+    if (bindingName.test(name) && !(await isListening(path))) {
+      await removeStale(path);
+    }
+  }
+}
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+
+      return;
+    }
+
+    let timer = 0;
+
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+
+    timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done);
+  });
+}
+
+const sameAmount = (a: SlotAmount, b: SlotAmount) =>
+  a.cpus === b.cpus && a.memoryBytes === b.memoryBytes;
+
+// Takes cpus (and memory) from the pool, waiting while the others hold too much of the capacity.
+export async function acquireSlots(
+  dir: string,
+  request: SlotRequest,
+): Promise<OperationResult<SlotLease>> {
+  const { capacity, signal, onWait } = request;
+  const memoryBytes = request.memoryBytes ?? 0;
+
+  if (!(request.cpus > 0) || !(memoryBytes >= 0) || !(capacity.cpus > 0)) {
+    return fail('slot_request_invalid');
+  }
+
+  const wanted = toUnits({ cpus: request.cpus, memoryBytes });
+  const limit = toUnits({ cpus: capacity.cpus, memoryBytes: capacity.memoryBytes ?? 0 });
+  const budgetsMemory = capacity.memoryBytes !== undefined;
+
+  if (wanted.cpus > limit.cpus || (budgetsMemory && wanted.memoryBytes > limit.memoryBytes)) {
+    return fail('slot_request_exceeds_capacity');
+  }
+
+  if (!(await ensurePoolDir(dir))) {
+    return fail('slot_pool_unusable');
+  }
+
+  const fits = (held: SlotAmount) =>
+    held.cpus + wanted.cpus <= limit.cpus &&
+    (!budgetsMemory || held.memoryBytes + wanted.memoryBytes <= limit.memoryBytes);
+
+  const started = performance.now();
+  let reported: SlotAmount | undefined;
+
+  while (!signal?.aborted) {
+    const attempt = await withPoolMutex(dir, async () => {
+      await removeStaleBindings(dir);
+      const held = await heldUnits(dir);
+
+      return fits(held)
+        ? { granted: true as const, release: await addHolder(dir, wanted) }
+        : { granted: false as const, held };
+    }).catch(() => undefined);
+
+    // The pool folder could not be read or a holder could not listen in it.
+    if (!attempt) {
+      return fail('slot_pool_unusable');
+    }
+
+    if (attempt.granted) {
+      const waitedMs = reported ? Math.round(performance.now() - started) : 0;
+
+      return succeed({ waitedMs, release: attempt.release });
+    }
+
+    if (!reported || !sameAmount(reported, attempt.held)) {
+      reported = attempt.held;
+      onWait?.(fromUnits(attempt.held));
+    }
+
+    await pause(request.pollMs ?? defaultPollMs, signal);
+  }
+
+  return fail('slot_wait_cancelled');
+}

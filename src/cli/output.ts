@@ -45,6 +45,7 @@ const messages: Record<string, string> = {
   endpoint_unavailable: 'The endpoint has no reserved port in this workspace.',
   docker_inspect_failed: 'Docker could not inspect a resource. Check the local Docker engine.',
   docker_output_invalid: 'Docker returned output Ace could not read. Check the Docker version.',
+  docker_info_failed: 'Docker could not report its CPUs and memory. Check the local Docker engine.',
   compose_output_invalid: 'Compose returned a model Ace could not read. Check Compose version.',
   compose_feature_unsupported: 'The Compose definition uses a feature Ace does not isolate.',
   build_image_not_isolated: 'Built images need a workspace-namespaced tag such as ACE_NAMESPACE.',
@@ -196,6 +197,7 @@ const messages: Record<string, string> = {
   ports_required: 'The manifest declares no managed ports to resolve.',
   task_command_invalid:
     'A task needs exactly one of argv or script; a script is a relative path without .. that goes with no targetedArgv.',
+  task_parallel_invalid: 'A task that runs in shards (parallel) cannot be interactive.',
   workspace_creation_failed:
     'The workspace folder could not be created. Re-run the command; it continues where it stopped.',
   permission_denied: 'A tool was refused access by the system. Its own message is below.',
@@ -207,6 +209,13 @@ const messages: Record<string, string> = {
   definition_missing: 'A Compose file of the definition is missing from the workspace.',
   docker_remove_failed:
     'Docker could not remove an object of the workspace. Its own message is below.',
+  slot_pool_unusable:
+    'Ace could not use its slot folder. Make it a folder only you can open, or point ACE_SLOTS_DIR at one.',
+  slot_request_exceeds_capacity:
+    'The shards ask for more cpus or memory than Docker has. Lower parallel.cpus or parallel.memory.',
+  slot_request_invalid: 'Shard cpus must be above zero and memory cannot be negative.',
+  slot_wait_cancelled:
+    'The run was cancelled while it waited for other shards to free cpus or memory.',
 };
 
 // Writes Ace's output to a standard stream. A reader can go away at any moment, as a closed pipe or

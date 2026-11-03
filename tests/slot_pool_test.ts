@@ -1,0 +1,407 @@
+import { assert, assertEquals } from '@std/assert';
+import { join } from '@std/path';
+import { acquireSlots, readHeld, slotPoolDir } from '@/tasks/slot-pool.ts';
+import { cleanTest, watchChild } from './helpers/fixture-processes.ts';
+import { testRoot } from './helpers/test-root.ts';
+
+const holderScript = new URL('./helpers/slot-holder.ts', import.meta.url).pathname;
+
+// Every test has a deadline of its own, so a pool that never lets go fails the test instead of the run.
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer = 0;
+
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+  });
+
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Each test works in a pool folder of its own, never the real one.
+async function withPool(body: (dir: string) => Promise<void>): Promise<void> {
+  await Deno.mkdir(testRoot, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: testRoot, prefix: 'slots-' });
+
+  try {
+    await body(join(root, 'pool'));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+function spawnHolder(args: string[]): Deno.ChildProcess {
+  const child = new Deno.Command(Deno.execPath(), {
+    args: ['run', '--quiet', '--allow-read', `--allow-write=${testRoot}`, holderScript, ...args],
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'inherit',
+  }).spawn();
+
+  watchChild(child);
+
+  return child;
+}
+
+async function firstLine(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+
+  while (!text.includes('\n')) {
+    const { value, done } = await reader.read();
+
+    if (done) {
+      break;
+    }
+
+    text += value;
+  }
+
+  await reader.cancel();
+
+  return text.split('\n')[0];
+}
+
+const noMemory = { cpus: 0, memoryBytes: 0 };
+
+cleanTest(
+  'slot pool: the pool folder comes from ACE_SLOTS_DIR, then XDG_RUNTIME_DIR, then the temp folder',
+  () => {
+    const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] });
+
+    assertEquals(
+      slotPoolDir(env({ ACE_SLOTS_DIR: '/srv/pool', XDG_RUNTIME_DIR: '/run/user/501' }), () => 501),
+      '/srv/pool',
+    );
+
+    assertEquals(
+      slotPoolDir(env({ XDG_RUNTIME_DIR: '/run/user/501' }), () => 501),
+      '/run/user/501/ace/slots',
+    );
+
+    assertEquals(
+      slotPoolDir(env({ TMPDIR: '/var/tmp/' }), () => 501),
+      '/var/tmp/ace-slots-501',
+    );
+
+    assertEquals(
+      slotPoolDir(env({}), () => 501),
+      '/tmp/ace-slots-501',
+    );
+  },
+);
+
+cleanTest(
+  'slot pool: the temp folder fallback is named for the user id, read without the sys permission',
+  async () => {
+    await Deno.mkdir(testRoot, { recursive: true });
+    const owner = (await Deno.stat(testRoot)).uid;
+
+    assertEquals(
+      slotPoolDir({ get: (name) => (name === 'TMPDIR' ? testRoot : undefined) }),
+      join(testRoot, `ace-slots-${owner}`),
+    );
+
+    const left = await Array.fromAsync(Deno.readDir(testRoot));
+    assertEquals(
+      left.filter(({ name }) => name.startsWith('ace-uid-')),
+      [],
+    );
+  },
+);
+
+cleanTest('slot pool: an empty or missing pool holds nothing', async () => {
+  await withPool(async (dir) => {
+    assertEquals(await within(5000, readHeld(dir)), noMemory);
+
+    await Deno.mkdir(dir, { mode: 0o700 });
+    assertEquals(await within(5000, readHeld(dir)), noMemory);
+  });
+});
+
+cleanTest('slot pool: a lease holds its cpus and memory until it is released', async () => {
+  await withPool(async (dir) => {
+    const lease = await within(
+      5000,
+      acquireSlots(dir, { cpus: 2, memoryBytes: 1024, capacity: { cpus: 4 } }),
+    );
+
+    assert(lease.success);
+    assertEquals(lease.data.waitedMs, 0);
+    assertEquals(await readHeld(dir), { cpus: 2, memoryBytes: 1024 });
+    assertEquals((await Deno.stat(dir)).mode! % 0o1000, 0o700);
+
+    await lease.data.release();
+    assertEquals(await readHeld(dir), noMemory);
+  });
+});
+
+cleanTest('slot pool: half cpus add up exactly and a third half waits', async () => {
+  await withPool(async (dir) => {
+    const capacity = { cpus: 1 };
+    const first = await within(5000, acquireSlots(dir, { cpus: 0.5, capacity }));
+    const second = await within(5000, acquireSlots(dir, { cpus: 0.5, capacity }));
+    assert(first.success && second.success);
+    assertEquals(await readHeld(dir), { cpus: 1, memoryBytes: 0 });
+
+    const controller = new AbortController();
+
+    const third = await within(
+      5000,
+      acquireSlots(dir, {
+        cpus: 0.5,
+        capacity,
+        signal: controller.signal,
+        onWait: () => controller.abort(),
+      }),
+    );
+
+    assertEquals(third, { success: false, errors: ['slot_wait_cancelled'] });
+
+    await first.data.release();
+    await second.data.release();
+  });
+});
+
+cleanTest('slot pool: memory is budgeted against the memory capacity', async () => {
+  await withPool(async (dir) => {
+    const capacity = { cpus: 8, memoryBytes: 1000 };
+    const first = await within(5000, acquireSlots(dir, { cpus: 1, memoryBytes: 600, capacity }));
+    assert(first.success);
+
+    const controller = new AbortController();
+    const seen: { cpus: number; memoryBytes: number }[] = [];
+
+    const tooMuch = await within(
+      5000,
+      acquireSlots(dir, {
+        cpus: 1,
+        memoryBytes: 600,
+        capacity,
+        signal: controller.signal,
+        onWait: (held) => {
+          seen.push(held);
+          controller.abort();
+        },
+      }),
+    );
+
+    assertEquals(tooMuch, { success: false, errors: ['slot_wait_cancelled'] });
+    assertEquals(seen, [{ cpus: 1, memoryBytes: 600 }]);
+
+    const fits = await within(5000, acquireSlots(dir, { cpus: 1, memoryBytes: 400, capacity }));
+    assert(fits.success);
+    assertEquals(fits.data.waitedMs, 0);
+    assertEquals(await readHeld(dir), { cpus: 2, memoryBytes: 1000 });
+
+    await first.data.release();
+    await fits.data.release();
+  });
+});
+
+cleanTest('slot pool: a request larger than the capacity fails instead of waiting', async () => {
+  await withPool(async (dir) => {
+    assertEquals(await within(5000, acquireSlots(dir, { cpus: 3, capacity: { cpus: 2 } })), {
+      success: false,
+      errors: ['slot_request_exceeds_capacity'],
+    });
+
+    assertEquals(
+      await within(
+        5000,
+        acquireSlots(dir, { cpus: 1, memoryBytes: 2000, capacity: { cpus: 2, memoryBytes: 1000 } }),
+      ),
+      { success: false, errors: ['slot_request_exceeds_capacity'] },
+    );
+
+    assertEquals(await within(5000, acquireSlots(dir, { cpus: 0, capacity: { cpus: 2 } })), {
+      success: false,
+      errors: ['slot_request_invalid'],
+    });
+
+    assertEquals(await readHeld(dir), noMemory);
+  });
+});
+
+cleanTest(
+  'slot pool: a second lease waits for the first, reports the wait and how long it took',
+  async () => {
+    await withPool(async (dir) => {
+      const capacity = { cpus: 1 };
+      const first = await within(5000, acquireSlots(dir, { cpus: 1, capacity }));
+      assert(first.success);
+
+      const waits: { cpus: number; memoryBytes: number }[] = [];
+      let releasedAt = 0;
+
+      const second = acquireSlots(dir, {
+        cpus: 1,
+        capacity,
+        pollMs: 20,
+        onWait: (held) => {
+          waits.push(held);
+          // The first lease lets go 150 ms after the second one started waiting.
+          setTimeout(async () => {
+            releasedAt = performance.now();
+            await first.data.release();
+          }, 150);
+        },
+      });
+
+      const outcome = await within(5000, second);
+      assert(outcome.success);
+      assert(releasedAt > 0, 'the second lease was granted before the first was released');
+      assertEquals(waits, [{ cpus: 1, memoryBytes: 0 }]);
+      assert(outcome.data.waitedMs >= 150, `waited ${outcome.data.waitedMs} ms`);
+      assertEquals(await readHeld(dir), { cpus: 1, memoryBytes: 0 });
+
+      await outcome.data.release();
+    });
+  },
+);
+
+cleanTest(
+  'slot pool: a wait ends when its signal aborts, and an aborted signal never waits',
+  async () => {
+    await withPool(async (dir) => {
+      const capacity = { cpus: 1 };
+      const first = await within(5000, acquireSlots(dir, { cpus: 1, capacity }));
+      assert(first.success);
+
+      const controller = new AbortController();
+
+      const waiting = acquireSlots(dir, {
+        cpus: 1,
+        capacity,
+        signal: controller.signal,
+        onWait: () => setTimeout(() => controller.abort(), 50),
+      });
+
+      assertEquals(await within(5000, waiting), {
+        success: false,
+        errors: ['slot_wait_cancelled'],
+      });
+
+      await first.data.release();
+      assertEquals(
+        await within(5000, acquireSlots(dir, { cpus: 1, capacity, signal: controller.signal })),
+        { success: false, errors: ['slot_wait_cancelled'] },
+      );
+
+      assertEquals(await readHeld(dir), noMemory);
+    });
+  },
+);
+
+cleanTest(
+  'slot pool: separate processes racing for one cpu never hold it at the same time',
+  async () => {
+    await withPool(async (dir) => {
+      const log = join(dir, '..', 'race.log');
+
+      const lines = async (kind: string) =>
+        (await Deno.readTextFile(log).catch(() => ''))
+          .split('\n')
+          .filter((line) => line.startsWith(kind));
+
+      // The test holds the only cpu until every child waits for it, so all of them race for it at once.
+      const blocker = await within(5000, acquireSlots(dir, { cpus: 1, capacity: { cpus: 1 } }));
+      assert(blocker.success);
+      const children = [1, 2, 3, 4].map(() => spawnHolder(['race', dir, log, '100', '20000']));
+      const statuses = Promise.all(children.map((child) => child.output()));
+
+      await within(
+        20000,
+        (async () => {
+          while (new Set(await lines('waiting')).size < children.length) {
+            await new Promise((resolve) => {
+              setTimeout(resolve, 20);
+            });
+          }
+        })(),
+      );
+
+      await blocker.data.release();
+
+      assertEquals(
+        (await within(20000, statuses)).map(({ code }) => code),
+        [0, 0, 0, 0],
+      );
+
+      const spans = (await lines('held'))
+        .map((line) => line.split(' ').slice(1).map(Number))
+        .sort((a, b) => a[0] - b[0]);
+
+      assertEquals(spans.length, 4);
+      assertEquals(
+        spans.map(([, , held]) => held),
+        [1, 1, 1, 1],
+      );
+
+      for (let index = 1; index < spans.length; index += 1) {
+        assert(
+          spans[index][0] >= spans[index - 1][1],
+          `leases overlapped: ${JSON.stringify(spans)}`,
+        );
+      }
+    });
+  },
+);
+
+cleanTest('slot pool: a killed holder frees its slot without anyone cleaning up', async () => {
+  await withPool(async (dir) => {
+    const child = spawnHolder(['hold', dir, '1', '20000']);
+    const printed = await within(15000, firstLine(child.stdout));
+
+    // Only the test's own child, by the pid it was started with.
+    assertEquals(Number(printed), child.pid);
+    assertEquals(await readHeld(dir), { cpus: 1, memoryBytes: 0 });
+
+    child.kill('SIGKILL');
+    const status = await within(5000, child.status);
+    assertEquals(status.signal, 'SIGKILL');
+
+    assertEquals(await within(5000, readHeld(dir)), noMemory);
+    let waited = false;
+
+    const lease = await within(
+      5000,
+      acquireSlots(dir, {
+        cpus: 1,
+        capacity: { cpus: 1 },
+        onWait: () => {
+          waited = true;
+        },
+      }),
+    );
+
+    assert(lease.success);
+    assertEquals(waited, false);
+    assertEquals(lease.data.waitedMs, 0);
+
+    await lease.data.release();
+  });
+});
+
+cleanTest('slot pool: a pool folder that is a file or open to others is refused', async () => {
+  await withPool(async (dir) => {
+    const request = { cpus: 1, capacity: { cpus: 1 } };
+
+    await Deno.writeTextFile(dir, '');
+    assertEquals(await within(5000, acquireSlots(dir, request)), {
+      success: false,
+      errors: ['slot_pool_unusable'],
+    });
+
+    await Deno.remove(dir);
+    await Deno.mkdir(dir);
+    await Deno.chmod(dir, 0o755);
+    assertEquals(await within(5000, acquireSlots(dir, request)), {
+      success: false,
+      errors: ['slot_pool_unusable'],
+    });
+  });
+});
