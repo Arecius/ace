@@ -146,9 +146,16 @@ Deno.test(
     // The stack's own containers stay; the task's container is gone.
     assertEquals([...stack.containers.values()].map((c) => c.service).sort(), ['store', 'web']);
 
+    // Its own container, then the one Ace held its name with.
+    const run = stack.requests.find((r) => composeTail(r.argv)[0] === 'run')!;
+    const name = run.argv[run.argv.indexOf('--name') + 1];
+
     assertEquals(
-      stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv.slice(0, 2)),
-      [['rm', '--force']],
+      stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv),
+      [
+        ['rm', '--force', name],
+        ['rm', '--force', name],
+      ],
     );
   },
 );

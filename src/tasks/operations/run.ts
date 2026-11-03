@@ -55,14 +55,27 @@ type TaskPlan = Extract<ReturnType<typeof planTask>, { success: true }>['data'];
 
 type PlannedTask = TaskPlan['tasks'][number];
 
-type Invocation = Omit<ComposeInvocation, 'model'>;
+type Invocation = ComposeInvocation;
 
 const interruptions = ['operation_timeout', 'operation_cancelled'];
 
-// Docker can finish creating a container after the Compose client that asked for it was ended, too
-// late for the step's own cleanup to see it, so the labels of ended steps are looked for again
-// after each of these pauses. A step that ended by itself left nothing being created: one look.
-const latePausesMs = [500, 1000];
+// Docker can finish creating a step's container after the Compose client that asked for it was
+// ended: on a real engine, Ctrl-C or SIGTERM ends `docker compose run` within a tenth of a second,
+// and the container appears later, in state Created, or stays running. So every step's container
+// has a name of its own, and an ended step's name is taken by a container Ace creates and never
+// starts: names are unique, so once Ace holds it nothing of the step can still appear. Ace tries
+// this long, pausing between tries while Docker is still creating the step's container.
+const claimDeadlineMs = 20000;
+const claimPauseMs = 100;
+
+// What `docker rm` answers for a container Docker is already removing, as it does for a `--rm`
+// container whose task was ended: it is going, and its name is free once it has gone.
+const removing = /removal of container .+ is already in progress/i;
+
+const pause = (ms: number) =>
+  new Promise((done) => {
+    setTimeout(done, ms);
+  });
 
 function validate({ context, task, forwarded, json = false, shards }: RunInput): string[] {
   const { manifest } = context;
@@ -241,6 +254,8 @@ export function createRun({
   const operationId = trace.invocationId;
   const { report } = trace;
   const Exec = createExec({ compose, inspection, trace });
+  // Step containers started so far, which tells apart the names of a run's steps.
+  let containers = 0;
   const live: Steps = { compose, Exec };
 
   const lasting: Steps = teardownCompose
@@ -330,39 +345,167 @@ export function createRun({
       if (labels['com.docker.compose.project'] === composeProject) {
         const removal = await cleanupDocker.command(['rm', '--force', id]);
 
-        if (!removal.success || !processSucceeded(removal.data)) {
+        if (!removal.success) {
           return false;
         }
 
-        removed.push(id);
+        const done = processSucceeded(removal.data);
+
+        // One Docker is already removing is left to it; a step's claim waits for its name.
+        if (!done && !removing.test(removal.data.stderr)) {
+          return false;
+        }
+
+        if (done) {
+          removed.push(id);
+        }
       }
     }
 
     return true;
   }
 
-  // Looks for containers of the given labels once more and removes them, as removeOwnedContainers
-  // does; answers the labels whose containers could not all be listed or removed.
-  async function sweepLate(
-    composeProject: string,
-    labels: string[],
-    ended: boolean,
-  ): Promise<Set<string>> {
+  // Looks once more for containers of the given labels and removes them, as removeOwnedContainers
+  // does: what a step left behind after its own cleanup. Answers the labels whose containers could
+  // not all be listed or removed.
+  async function sweep(composeProject: string, labels: string[]): Promise<Set<string>> {
     const incomplete = new Set<string>();
 
-    for (const pause of ended ? latePausesMs : [0]) {
-      await new Promise((done) => {
-        setTimeout(done, pause);
-      });
-
-      for (const label of labels) {
-        if (!(await removeOwnedContainers(composeProject, label))) {
-          incomplete.add(label);
-        }
+    for (const label of labels) {
+      if (!(await removeOwnedContainers(composeProject, label))) {
+        incomplete.add(label);
       }
     }
 
     return incomplete;
+  }
+
+  // One try at holding the step's container name with a container of Ace's own, which never
+  // starts and is removed at once: `held` is proof that Docker is not creating the step's container
+  // any more. Any image the engine has will do; an engine with none cannot be creating one. A
+  // container of the step that has the name is removed and the name tried `again`, as it is while
+  // Docker is still creating or removing one. `refused`: the name is another project's or another run's, or
+  // Docker could not do what was asked.
+  async function tryClaim(
+    composeProject: string,
+    operationLabel: string,
+    name: string,
+  ): Promise<'held' | 'again' | 'refused'> {
+    const images = await cleanupDocker.command(['image', 'ls', '--quiet']);
+
+    if (!images.success || !processSucceeded(images.data)) {
+      return 'refused';
+    }
+
+    const [image] = images.data.stdout.split('\n').filter((line) => line.trim());
+
+    if (!image) {
+      return 'held';
+    }
+
+    const created = await cleanupDocker.command([
+      'create',
+      '--name',
+      name,
+      '--label',
+      `com.docker.compose.project=${composeProject}`,
+      '--label',
+      `dev.ace.operation=${operationLabel}`,
+      '--network',
+      'none',
+      '--pull',
+      'never',
+      image,
+      // Never run, but an image with no command of its own refuses a container without one.
+      'true',
+    ]);
+
+    if (!created.success) {
+      return 'refused';
+    }
+
+    if (processSucceeded(created.data)) {
+      const freed = await cleanupDocker.command(['rm', '--force', name]);
+
+      return freed.success && processSucceeded(freed.data) ? 'held' : 'refused';
+    }
+
+    // The image went between the two calls: they are listed again.
+    if (/no such image/i.test(created.data.stderr)) {
+      return 'again';
+    }
+
+    if (!/already in use/i.test(created.data.stderr)) {
+      return 'refused';
+    }
+
+    const inspected = await cleanupDocker.inspect('container', name);
+
+    if (!inspected.success) {
+      return 'refused';
+    }
+
+    // Taken, though no container has the name yet: Docker is still creating it.
+    if (!inspected.data) {
+      await pause(claimPauseMs);
+
+      return 'again';
+    }
+
+    const labels = inspected.data.Config?.Labels ?? {};
+
+    const owned =
+      labels['com.docker.compose.project'] === composeProject &&
+      labels['dev.ace.operation'] === operationLabel;
+
+    if (!owned) {
+      return 'refused';
+    }
+
+    if (inspected.data.State?.Status === 'removing') {
+      await pause(claimPauseMs);
+
+      return 'again';
+    }
+
+    const removal = await cleanupDocker.command(['rm', '--force', name]);
+
+    if (!removal.success) {
+      return 'refused';
+    }
+
+    if (!processSucceeded(removal.data)) {
+      if (!removing.test(removal.data.stderr)) {
+        return 'refused';
+      }
+
+      await pause(claimPauseMs);
+
+      return 'again';
+    }
+
+    // The same list as removeOwnedContainers', which shards that end at once add to.
+    const removed = (report.removedContainers as string[] | undefined) ?? [];
+    report.removedContainers = removed;
+    removed.push(inspected.data.Id ?? name);
+
+    return 'again';
+  }
+
+  // Tries to hold the step's container name until it holds, is refused or claimDeadlineMs passes.
+  async function claimName(
+    composeProject: string,
+    operationLabel: string,
+    name: string,
+  ): Promise<boolean> {
+    const deadline = Date.now() + claimDeadlineMs;
+    let claim: 'held' | 'again' | 'refused' = 'again';
+
+    while (claim === 'again' && Date.now() < deadline) {
+      claim = await tryClaim(composeProject, operationLabel, name);
+    }
+
+    return claim === 'held';
   }
 
   async function runContainer(
@@ -377,6 +520,9 @@ export function createRun({
       ([key, value]) => ['--label', `${key}=${value}`],
     );
 
+    containers += 1;
+    const name = `${context.composeProject}-${task.service}-${operationLabel}-${containers}`;
+
     const argv = [
       'run',
       '--rm',
@@ -384,6 +530,8 @@ export function createRun({
       ...(task.interactive ? [] : ['-T']),
       ...environmentArguments(environment),
       ...labelArguments,
+      '--name',
+      name,
       task.service,
       ...task.argv,
     ];
@@ -399,11 +547,14 @@ export function createRun({
         return result;
       }
 
-      if (await removeOwnedContainers(context.composeProject, operationLabel)) {
+      const removed = await removeOwnedContainers(context.composeProject, operationLabel);
+
+      if (removed && (await claimName(context.composeProject, operationLabel, name))) {
         return result;
       }
 
       report.cleanupComplete = false;
+      report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
 
       return fail(...result.errors, 'cleanup_incomplete');
     }
@@ -677,10 +828,9 @@ export function createRun({
       ['-setup', '', '-teardown'].map((step) => `${operationId}-${shard}${step}`);
 
     const incomplete = ended.length
-      ? await sweepLate(
+      ? await sweep(
           context.composeProject,
           ended.flatMap(({ shard }) => labelsOf(shard)),
-          true,
         )
       : new Set<string>();
 
@@ -766,8 +916,8 @@ export function createRun({
       return prepared;
     }
 
-    const { model, ...invocation } = prepared.data;
-    const planned = planTask(context.manifest, model, task, forwarded);
+    const invocation = prepared.data;
+    const planned = planTask(context.manifest, invocation.model, task, forwarded);
 
     if (!planned.success) {
       return planned;
@@ -818,7 +968,7 @@ export function createRun({
         // Every step of a plain run carries the run's own label, so one look finds them all.
         const swept =
           entry.mode === 'run'
-            ? await sweepLate(context.composeProject, [operationId], interrupted(ran.errors))
+            ? await sweep(context.composeProject, [operationId])
             : new Set<string>();
 
         const result =

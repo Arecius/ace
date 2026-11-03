@@ -76,6 +76,8 @@ type RunCall = {
   shards: number | null;
   environment: Record<string, string>;
   operation: string;
+  // The step container's own name (`--name`).
+  name: string;
   // The shard limits Compose was given, read while the run was going on.
   limits: unknown;
   limitsPath: string | null;
@@ -92,16 +94,24 @@ type ShardStackOptions = {
   capacity?: { cpus: number; memoryBytes: number };
   // What a `compose run` ends with; it may wait, for a test that cancels.
   respond?: (call: RunCall) => Partial<ProcessOutcome> | Promise<Partial<ProcessOutcome>>;
+  // The container an ended step leaves appears only this long after its run ended, under the
+  // step's own name, as when Docker finishes creating it after its Compose client was ended.
+  lateContainerMs?: number;
 };
 
 function parseRun(request: ProcessRequest): RunCall {
   const tail = composeTail(request.argv);
   const environment: Record<string, string> = {};
   let operation = '';
+  let name = '';
   let index = 1;
 
   while (tail[index]?.startsWith('-')) {
     const [option, value] = [tail[index], tail[index + 1]];
+
+    if (option === '--name') {
+      name = value;
+    }
 
     if (option === '-e') {
       const separator = value.indexOf('=');
@@ -112,7 +122,7 @@ function parseRun(request: ProcessRequest): RunCall {
       operation = value.slice('dev.ace.operation='.length);
     }
 
-    index += option === '-e' || option === '--label' ? 2 : 1;
+    index += ['-e', '--label', '--name'].includes(option) ? 2 : 1;
   }
 
   // The project's own file comes first; a shard's limits come after it.
@@ -128,6 +138,7 @@ function parseRun(request: ProcessRequest): RunCall {
     shards: environment.ACE_SHARDS ? Number(environment.ACE_SHARDS) : null,
     environment,
     operation,
+    name,
     limits: limitsPath ? parse(Deno.readTextFileSync(limitsPath)) : null,
     limitsPath,
     linePrefix: request.linePrefix,
@@ -162,16 +173,23 @@ function shardStack(options: ShardStackOptions = {}) {
 
       // `--rm` removes the container unless the run was interrupted.
       if (result.cancelled || result.timedOut) {
-        const name = `${call.operation}-container`;
+        const late = options.lateContainerMs !== undefined;
+        const name = late ? call.name : `${call.operation}-container`;
 
-        fake.containers.set(name, {
+        const container = {
           name,
-          project: request.argv[request.argv.indexOf('--project-name') + 1],
+          project: call.project,
           service: 'web',
-          status: 'running',
+          status: late ? 'created' : 'running',
           hostPorts: {},
           labels: { 'dev.ace.operation': call.operation },
-        });
+        };
+
+        if (late) {
+          fake.appearLater(container, options.lateContainerMs!);
+        } else {
+          fake.containers.set(name, container);
+        }
       }
 
       return succeed(result);
@@ -1045,6 +1063,41 @@ Deno.test(
       assertEquals([...Deno.readDirSync(temp)], []);
       assertEquals(
         [...stack.fake.containers.keys()].filter((name) => name.endsWith('-container')),
+        [],
+      );
+    });
+  },
+);
+
+Deno.test(
+  'ace run: a shard container Docker creates 4 seconds after its step ended is still removed',
+  async () => {
+    await withShardFolders(async () => {
+      const { project } = await createProject('shards-late-named', [
+        'tasks:',
+        '  test:',
+        '    service: web',
+        '    argv: [test]',
+        '    timeoutSeconds: 1',
+        '    parallel: { shards: 2, cpus: 0.5 }',
+      ]);
+
+      const stack = shardStack({ respond: runUntilEnded, lateContainerMs: 4000 });
+
+      const { code, stdout } = await within(
+        30000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      await stack.fake.settled();
+
+      const names = stack.calls.map(({ name }) => name);
+
+      assertEquals(code, 124, stdout);
+      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+      assertEquals(new Set(names).size, 2);
+      assertEquals(
+        names.filter((name) => stack.fake.containers.has(name)),
         [],
       );
     });

@@ -471,13 +471,16 @@ Deno.test('ace up runs the startup tasks in order after the stack is up, every t
 
     assertEquals(
       lifecycle(stack.requests).map((r) =>
-        composeTail(r.argv).filter((entry) => !entry.startsWith('dev.ace.operation=')),
+        composeTail(r.argv).filter(
+          (entry, index, all) =>
+            !entry.startsWith('dev.ace.operation=') && all[index - 1] !== '--name',
+        ),
       ),
       [
         ['up', '-d', 'web', 'store'],
         ['up', '-d', '--wait', 'store'],
-        ['run', '--rm', '--no-deps', '-T', '--label', 'web', 'migrate'],
-        ['run', '--rm', '--no-deps', '-T', '--label', 'web', 'seed'],
+        ['run', '--rm', '--no-deps', '-T', '--label', '--name', 'web', 'migrate'],
+        ['run', '--rm', '--no-deps', '-T', '--label', '--name', 'web', 'seed'],
       ],
     );
 

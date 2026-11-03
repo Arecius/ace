@@ -91,6 +91,8 @@ Deno.test(
       'PRICE=$5',
       '--label',
       label,
+      '--name',
+      `${composeProject}-web-${label.slice('dev.ace.operation='.length)}-1`,
       'web',
       'migrate',
     ]);
@@ -449,6 +451,239 @@ Deno.test(
   },
 );
 
+type CleanupReport = { cleanupComplete?: boolean; cleanupPending?: string[] };
+
+const reportOf = (stdout: string) => (JSON.parse(stdout) as { report: CleanupReport }).report;
+
+// The container name the run gave Compose with `--name`.
+const runNames = (requests: ProcessRequest[]) =>
+  requests
+    .filter((request) => composeTail(request.argv)[0] === 'run')
+    .map((request) => request.argv[request.argv.indexOf('--name') + 1]);
+
+Deno.test(
+  'a task container Docker creates 4 seconds after its run ended is still removed, and only then is cleanup complete',
+  async () => {
+    const { project } = await fixture();
+
+    for (const [runOutcome, errors, code] of [
+      [{ timedOut: true, exitCode: null }, ['operation_timeout'], 124],
+      [{ cancelled: true, exitCode: null }, ['operation_cancelled'], 130],
+    ] as const) {
+      const stack = fakeStack({ runOutcome, containers: [web], lateContainerMs: 4000 });
+
+      const result = await runAce({
+        args: ['run', 'fails', '--json'],
+        cwd: project,
+        runner: stack.runner,
+      });
+
+      await stack.settled();
+
+      const [name] = runNames(stack.requests);
+
+      assertEquals(result.code, code, result.stdout);
+      assertEquals(envelope(result.stdout).result.errors, [...errors]);
+      assertEquals(reportOf(result.stdout).cleanupComplete, true);
+      assertEquals([...stack.containers.keys()], [web.name], name);
+    }
+  },
+);
+
+Deno.test(
+  'a run whose Compose client removed its own container leaves nothing, and Ace held its name',
+  async () => {
+    const { project } = await fixture();
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      runLeavesNothing: true,
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    const [name] = runNames(stack.requests);
+
+    const claims = stack.requests.filter(
+      ({ argv }) => argv[0] === 'create' && argv[argv.indexOf('--name') + 1] === name,
+    );
+
+    assertEquals(code, 130, stdout);
+    assertEquals(reportOf(stdout).cleanupComplete, true);
+    assertEquals(claims.length, 1);
+    assertEquals([...stack.containers.keys()], [web.name]);
+  },
+);
+
+Deno.test(
+  'a task container Docker is still removing is waited for, and then cleanup is complete',
+  async () => {
+    const { project } = await fixture();
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      removingMs: 3000,
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    await stack.settled();
+
+    assertEquals(code, 130, stdout);
+    assertEquals(envelope(stdout).result.errors, ['operation_cancelled']);
+    assertEquals(reportOf(stdout).cleanupComplete, true);
+    assertEquals([...stack.containers.keys()], [web.name]);
+  },
+);
+
+Deno.test(
+  'a late task container that cannot be removed is cleanup_incomplete and named in the report',
+  async () => {
+    const { project } = await fixture();
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      lateContainerMs: 4000,
+      failRemove: true,
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    await stack.settled();
+
+    const [name] = runNames(stack.requests);
+
+    assertEquals(code, 6, stdout);
+    assertEquals(envelope(stdout).result.errors, ['operation_cancelled', 'cleanup_incomplete']);
+    assertEquals(reportOf(stdout).cleanupComplete, false);
+    assertEquals(reportOf(stdout).cleanupPending, [name]);
+  },
+);
+
+Deno.test(
+  "another project's container with the run's exact name is left alone and the run is cleanup_incomplete",
+  async () => {
+    const { project } = await fixture();
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      runLeavesNothing: true,
+      onRun: ({ name }, containers) =>
+        containers.set(name, {
+          name,
+          project: 'ace-other',
+          service: 'web',
+          status: 'running',
+          hostPorts: {},
+        }),
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    const [name] = runNames(stack.requests);
+
+    assertEquals(code, 6, stdout);
+    assertEquals(envelope(stdout).result.errors, ['operation_cancelled', 'cleanup_incomplete']);
+    assertEquals(reportOf(stdout).cleanupPending, [name]);
+    assertEquals(stack.containers.get(name)?.project, 'ace-other');
+  },
+);
+
+Deno.test(
+  'the name is held with any image the engine has, one with no command of its own too',
+  async () => {
+    const { project } = await fixture();
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      lateContainerMs: 1000,
+      images: ['sha256-no-command', 'sha256-web'],
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    await stack.settled();
+
+    assertEquals(code, 130, stdout);
+    assertEquals(reportOf(stdout).cleanupComplete, true);
+    assertEquals([...stack.containers.keys()], [web.name]);
+  },
+);
+
+Deno.test(
+  'a placeholder Docker refuses for another reason is cleanup_incomplete at once',
+  async () => {
+    const { project } = await fixture();
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      runLeavesNothing: true,
+      failDocker: { verb: 'create', exitCode: 1, stderr: 'Error response from daemon: no space' },
+    });
+
+    const started = performance.now();
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 6, stdout);
+    assertEquals(envelope(stdout).result.errors, ['operation_cancelled', 'cleanup_incomplete']);
+    assert(performance.now() - started < 5000);
+  },
+);
+
+Deno.test(
+  'an engine with no image cannot be creating a task container: cleanup is complete',
+  async () => {
+    const { project } = await fixture();
+
+    const stack = fakeStack({
+      runOutcome: { timedOut: true, exitCode: null },
+      containers: [web],
+      runLeavesNothing: true,
+      images: [],
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 124, stdout);
+    assertEquals(reportOf(stdout).cleanupComplete, true);
+  },
+);
+
 Deno.test('a task that failed by itself still has its leftover container removed', async () => {
   const { project } = await fixture();
   const left = `${composeProject}-web-run-left`;
@@ -593,9 +828,15 @@ Deno.test('a cancelled interactive run exits 130 and removes only its own contai
 
   assertEquals(code, 130);
   assertEquals([...stack.containers.keys()], [web.name]);
+
+  // Its own container, then the one Ace held its name with.
+  const [name] = runNames(stack.requests);
   assertEquals(
-    stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv.slice(0, 2)),
-    [['rm', '--force']],
+    stack.requests.filter((r) => r.argv[0] === 'rm').map((r) => r.argv),
+    [
+      ['rm', '--force', name],
+      ['rm', '--force', name],
+    ],
   );
 });
 

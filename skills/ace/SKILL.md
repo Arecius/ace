@@ -92,10 +92,15 @@ task, deploy or ops script failed, `6` cleanup incomplete, `7` deploy tag not pu
 
 After a `mode: run` task (or a `dependsOn` task) times out, is cancelled or fails, Ace removes that
 run's containers: those labelled `dev.ace.operation=<run id>` in the workspace's Compose project,
-nothing else. After a timeout or Ctrl-C it looks again a moment later, because Docker can finish
-creating a container after its client was ended. If a container cannot be listed or removed the
-run adds `cleanup_incomplete` and exits `6` (it wins over `124` and `130`); check with
-`docker ps -a --filter label=dev.ace.operation=<run id>` (the envelope's `invocationId`).
+nothing else. A timeout or Ctrl-C sends `SIGTERM` to `docker compose run`, which exits at once and
+leaves its container. Docker can still be creating that container after Compose is gone. Each task
+container has its own name (`--name`), and after Compose exits Ace takes that exact name with a
+container that never starts, then removes it. Once Ace holds the name, nothing of the run can still
+appear. It retries for up to 20 seconds while Docker is still creating or removing the run's container. If a
+container cannot be listed or removed, the name cannot be held in time, or another project's
+container has it, the run adds `cleanup_incomplete` and exits `6` (it wins over `124` and `130`).
+The `--json` report then has `cleanupComplete: false` and the names under `cleanupPending`. Check
+with `docker ps -a --filter label=dev.ace.operation=<run id>` (the envelope's `invocationId`).
 
 ## Tasks in shards
 
@@ -131,8 +136,9 @@ tasks:
 - No fail-fast: every shard runs to the end. Ctrl-C or the task timeout ends every shard container
   and still runs the teardowns (bounded by their own timeouts). `timeoutSeconds` is one deadline
   for the whole sharded run: shards it ends show `timed out` with `operation_timeout` (exit `124`).
-  After the teardowns the containers of ended shards are looked for once more and removed; if that
-  fails, `cleanup_incomplete` is added and the run exits `6`.
+  Each ended shard step holds its container name as a plain task does. After the teardowns the
+  containers of ended shards are looked for once more and removed. If either fails,
+  `cleanup_incomplete` is added and the run exits `6`.
 - Output lines are prefixed `[k/n]`; then a table per shard (`ok`, `failed`, `setup failed`,
   `teardown failed`, `cancelled`, `timed out`) and a total line. One exit code: non-zero with
   `task_shard_failed` if a `dependsOn` task, any setup, shard or teardown failed. `--json` carries

@@ -79,9 +79,15 @@ export type FakeStackOptions = {
   // The container an interrupted `compose run` leaves appears only this long after the run ended,
   // as when Docker finishes creating it after its Compose client was ended.
   lateContainerMs?: number;
-  // Called on each `compose run` with its operation label and project, to add containers then.
+  // An interrupted `compose run` leaves no container, as when Compose removed it itself.
+  runLeavesNothing?: boolean;
+  // The container an interrupted `compose run` leaves is being removed by Docker for this long
+  // (state `removing`): `docker rm` answers that its removal is already in progress.
+  removingMs?: number;
+  // Called on each `compose run` with its operation label, project and container name (`--name`),
+  // to add containers then.
   onRun?: (
-    run: { operation: string; project: string },
+    run: { operation: string; project: string; name: string },
     containers: Map<string, FakeContainer>,
   ) => void;
   // `docker rm` exits 1, so a task container cannot be cleaned up.
@@ -95,6 +101,9 @@ export type FakeStackOptions = {
   publishedPort?: string;
   // Objects that exist with the given labels, by `<kind>:<name>`.
   objects?: Record<string, Record<string, string>>;
+  // Image ids the engine has (`docker image ls --quiet`); one by default. One whose id says
+  // `no-command` has no command of its own.
+  images?: string[];
 };
 
 /**
@@ -110,6 +119,10 @@ export function fakeStack(options: FakeStackOptions = {}) {
   const objects: Record<string, Record<string, string>> = { ...options.objects };
   // Containers still to appear, see lateContainerMs.
   const pending: Promise<void>[] = [];
+  // Names of containers Docker is still creating: taken, though no container has them yet.
+  const reserved = new Set<string>();
+  // Images the engine has, by id; `images: []` is an engine with none.
+  const images = options.images ?? ['sha256-web'];
   let composeFailures = 0;
 
   for (const container of options.containers ?? []) {
@@ -198,6 +211,76 @@ export function fakeStack(options: FakeStackOptions = {}) {
     };
   }
 
+  // Docker finishes creating this container only after `ms`; until then its name is taken.
+  function appearLater(container: FakeContainer, ms: number) {
+    reserved.add(container.name);
+
+    pending.push(
+      new Promise((resolve) => {
+        setTimeout(() => {
+          reserved.delete(container.name);
+          containers.set(container.name, container);
+          resolve();
+        }, ms);
+      }),
+    );
+  }
+
+  // `docker create --name <name> [--label key=value]... [options] <image> [command]`: one that never
+  // starts. A name already taken, by a container or one still being created, is a conflict.
+  function create(argv: string[]): ProcessOutcome {
+    const labels: Record<string, string> = {};
+    let name = '';
+    let index = 1;
+
+    while (argv[index]?.startsWith('-')) {
+      const [option, value] = [argv[index], argv[index + 1]];
+
+      if (option === '--name') {
+        name = value;
+      }
+
+      if (option === '--label') {
+        const separator = value.indexOf('=');
+        labels[value.slice(0, separator)] = value.slice(separator + 1);
+      }
+
+      index += 2;
+    }
+
+    if (!images.includes(argv[index])) {
+      return outcome({
+        exitCode: 1,
+        stderr: `Error response from daemon: No such image: ${argv[index]}`,
+      });
+    }
+
+    // An image with no command of its own, such as one built `FROM scratch` for data only.
+    if (argv[index].includes('no-command') && argv.length === index + 1) {
+      return outcome({ exitCode: 1, stderr: 'Error response from daemon: no command specified' });
+    }
+
+    if (containers.has(name) || reserved.has(name)) {
+      return outcome({
+        exitCode: 1,
+        stderr: `Error response from daemon: Conflict. The container name "/${name}" is already in use`,
+      });
+    }
+
+    const { 'com.docker.compose.project': project = '', ...rest } = labels;
+
+    containers.set(name, {
+      name,
+      project,
+      service: '',
+      status: 'created',
+      hostPorts: {},
+      labels: rest,
+    });
+
+    return outcome({ stdout: `cid-${name}\n` });
+  }
+
   function compose(argv: string[], env: Record<string, string>): ProcessOutcome {
     const [verb, ...rest] = composeTail(argv);
     const project = composeProjectOf(argv);
@@ -219,43 +302,49 @@ export function fakeStack(options: FakeStackOptions = {}) {
     if (verb === 'run') {
       let index = 0;
       let operation = '';
+      let given = '';
 
       while (rest[index]?.startsWith('-')) {
         if (rest[index] === '--label' && rest[index + 1].startsWith('dev.ace.operation=')) {
           operation = rest[index + 1].slice('dev.ace.operation='.length);
         }
 
-        index += rest[index] === '-e' || rest[index] === '--label' ? 2 : 1;
+        if (rest[index] === '--name') {
+          given = rest[index + 1];
+        }
+
+        index += ['-e', '--label', '--name'].includes(rest[index]) ? 2 : 1;
       }
 
+      const name = given || `${project}-${rest[index]}-run-1`;
       const result = outcome(options.runOutcome);
-      options.onRun?.({ operation, project }, containers);
+      options.onRun?.({ operation, project, name }, containers);
 
       // `--rm` removes the container unless the run was interrupted.
-      if (result.cancelled || result.timedOut) {
-        const name = `${project}-${rest[index]}-run-1`;
+      if ((result.cancelled || result.timedOut) && !options.runLeavesNothing) {
+        const container = {
+          name,
+          project,
+          service: rest[index],
+          status: 'running',
+          hostPorts: {},
+          labels: { 'dev.ace.operation': operation },
+        };
 
-        const leave = () =>
-          containers.set(name, {
-            name,
-            project,
-            service: rest[index],
-            status: 'running',
-            hostPorts: {},
-            labels: { 'dev.ace.operation': operation },
-          });
-
-        if (options.lateContainerMs === undefined) {
-          leave();
-        } else {
+        if (options.removingMs !== undefined) {
+          containers.set(name, { ...container, status: 'removing' });
           pending.push(
             new Promise((resolve) => {
               setTimeout(() => {
-                leave();
+                containers.delete(name);
                 resolve();
-              }, options.lateContainerMs);
+              }, options.removingMs);
             }),
           );
+        } else if (options.lateContainerMs === undefined) {
+          containers.set(name, container);
+        } else {
+          appearLater(container, options.lateContainerMs);
         }
       }
 
@@ -338,6 +427,14 @@ export function fakeStack(options: FakeStackOptions = {}) {
       return compose(argv, request.env);
     }
 
+    if (argv[0] === 'create') {
+      return create(argv);
+    }
+
+    if (argv[0] === 'image' && argv[1] === 'ls') {
+      return outcome({ stdout: images.map((image) => `${image}\n`).join('') });
+    }
+
     if (argv[0] === 'ps') {
       const label = argv[argv.indexOf('--filter') + 1].replace('label=', '');
 
@@ -367,6 +464,13 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
       for (const [name, container] of containers) {
         if (`cid-${container.name}` === id || name === id) {
+          if (container.status === 'removing') {
+            return outcome({
+              exitCode: 1,
+              stderr: `Error response from daemon: removal of container ${id} is already in progress`,
+            });
+          }
+
           containers.delete(name);
         }
       }
@@ -415,5 +519,5 @@ export function fakeStack(options: FakeStackOptions = {}) {
   // Resolves once every late container has appeared.
   const settled = () => Promise.all(pending).then(() => {});
 
-  return { runner, requests, containers, objects, settled };
+  return { runner, requests, containers, objects, settled, appearLater };
 }
