@@ -3,7 +3,7 @@ import type { Manifest, Parallel } from '@/projects/schemas.ts';
 import { plan, type ComposeModel } from '@/stacks/plan.ts';
 import { closure } from '@/workspaces/selection.ts';
 
-type PlannedTask = {
+export type PlannedTask = {
   id: string;
   service: string;
   mode: 'run' | 'exec';
@@ -15,7 +15,11 @@ type PlannedTask = {
 };
 
 type TaskPlan = {
+  // Run in this order, once; the requested task is last.
   tasks: PlannedTask[];
+  // For a requested task that runs in shards: what runs before and after each shard.
+  shardSetup: PlannedTask | null;
+  shardTeardown: PlannedTask | null;
   builds: string[];
   repositories: string[];
   startupRoots: string[];
@@ -58,18 +62,30 @@ export function planTask(
     Object.entries(manifest.tasks).map(([id, task]) => [id, task.dependsOn]),
   );
 
-  const order = closure([taskId], graph);
+  const { shardSetup, shardTeardown } = requested.parallel ?? {};
+  const shardSteps = [shardSetup, shardTeardown].filter((id) => id !== undefined);
+
+  // The dependencies of the shard setup and teardown run once with the task's own, before any
+  // shard, and the requested task stays last.
+  const order = closure(
+    [...shardSteps.flatMap((id) => manifest.tasks[id]?.dependsOn ?? []), taskId],
+    graph,
+  );
 
   if (!order.success) {
     return order;
   }
 
-  const tasks: PlannedTask[] = [];
   const builds = new Set<string>();
   const repositories = new Set<string>();
 
-  for (const id of order.data) {
+  function planned(id: string, extraArguments: string[]): OperationResult<PlannedTask> {
     const task = manifest.tasks[id];
+
+    if (!task) {
+      return fail('task_unknown');
+    }
+
     const prerequisites = plan(manifest, model, task.requires);
     const requirements = plan(manifest, model, [task.service, ...task.requires]);
 
@@ -89,10 +105,9 @@ export function planTask(
       repositories.add(repository);
     });
 
-    const extraArguments = id === taskId ? forwarded : [];
     const command = commandOf(task, extraArguments.length > 0);
 
-    tasks.push({
+    return succeed({
       id,
       service: task.service,
       mode: task.mode,
@@ -103,8 +118,36 @@ export function planTask(
     });
   }
 
+  const tasks: PlannedTask[] = [];
+
+  for (const id of [...order.data.filter((entry) => entry !== taskId), taskId]) {
+    const entry = planned(id, id === taskId ? forwarded : []);
+
+    if (!entry.success) {
+      return entry;
+    }
+
+    tasks.push(entry.data);
+  }
+
+  const shardStep = (id: string | undefined): OperationResult<PlannedTask | null> =>
+    id === undefined ? succeed(null) : planned(id, []);
+
+  const setup = shardStep(shardSetup);
+  const teardown = shardStep(shardTeardown);
+
+  if (!setup.success) {
+    return setup;
+  }
+
+  if (!teardown.success) {
+    return teardown;
+  }
+
   return succeed({
     tasks,
+    shardSetup: setup.data,
+    shardTeardown: teardown.data,
     builds: [...builds],
     repositories: [...repositories],
     startupRoots: [...manifest.defaults.services],

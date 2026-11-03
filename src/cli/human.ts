@@ -3,6 +3,7 @@ import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
 import type { HelpWarning } from '@/ops/checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
+import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -92,6 +93,73 @@ function describeParallel({ shards, max, cpus, memory, shardSetup, shardTeardown
   ]
     .filter(Boolean)
     .join(', ');
+}
+
+// `41s`, `1m02s`, `2h05m`.
+function formatDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+
+  const pad = (value: number) => String(value).padStart(2, '0');
+
+  if (seconds < 3600) {
+    return `${Math.floor(seconds / 60)}m${pad(seconds % 60)}s`;
+  }
+
+  return `${Math.floor(seconds / 3600)}h${pad(Math.floor(seconds / 60) % 60)}m`;
+}
+
+const shardResultLabels: Record<ShardResult['result'], string> = {
+  ok: 'ok',
+  failed: 'failed',
+  cancelled: 'cancelled',
+  setup_failed: 'setup failed',
+  teardown_failed: 'teardown failed',
+};
+
+// Why a shard did not pass, for the total line: `exit 1`, `timed out`, `setup failed`.
+function shardFailure({ result, exitCode, errors }: ShardResult): string {
+  if (result !== 'failed') {
+    return shardResultLabels[result];
+  }
+
+  if (exitCode !== null) {
+    return `exit ${exitCode}`;
+  }
+
+  return errors.includes('operation_timeout') ? 'timed out' : 'failed';
+}
+
+// A row per shard, then `test failed: shard 4/6 (exit 1). 1m07s total`.
+export function renderShardRun(run: ShardRun, style: Style = plainStyle): string[] {
+  const tag = (shard: number) => `${shard}/${run.count}`;
+
+  const rows = run.results.map((entry) => [
+    tag(entry.shard),
+    entry.result === 'ok'
+      ? style.good(shardResultLabels.ok)
+      : style.bad(shardResultLabels[entry.result]),
+    entry.exitCode === null ? '-' : String(entry.exitCode),
+    formatDuration(entry.durationMs),
+    formatDuration(entry.slotWaitMs),
+  ]);
+
+  const failed = run.results.filter(({ result }) => result !== 'ok');
+  const total = `${formatDuration(run.durationMs)} total`;
+
+  const outcome = failed.length
+    ? `${style.bold(run.task)} ${style.bad('failed')}: ${failed
+        .map((entry) => `shard ${tag(entry.shard)} (${shardFailure(entry)})`)
+        .join(', ')}. ${total}`
+    : `${style.bold(run.task)} ${style.good('ok')}: ${run.count} ${run.count === 1 ? 'shard' : 'shards'}. ${total}`;
+
+  return [
+    ...table([['shard', 'result', 'exit', 'time', 'slot wait'].map(style.dim), ...rows]),
+    outcome,
+  ];
 }
 
 const stateLabels: Record<string, string> = {
@@ -283,21 +351,40 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function planTask(): string[] {
-    const planned = data.tasks as {
+    type Step = {
       id: string;
       service: string;
       mode: string;
       argv: string[];
       parallel?: Parallel | null;
-    }[];
+    };
 
-    const lines = planned.flatMap(({ id, service, mode, argv, parallel }) => {
-      const where = `${mode === 'exec' ? 'exec in' : 'run in'} ${service}`;
-      const line = `${style.bold(id)}: ${where}: ${style.action(argv.map(shellQuote).join(' '))}`;
+    const planned = data.tasks as Step[];
+    const requested = planned.at(-1)?.id;
 
-      return parallel
-        ? [line, `  ${style.dim('parallel:')} ${describeParallel(parallel)}`]
-        : [line];
+    const where = ({ mode, service, argv }: Step) =>
+      `${mode === 'exec' ? 'exec in' : 'run in'} ${service}: ${style.action(argv.map(shellQuote).join(' '))}`;
+
+    // What runs before and after each shard of the requested task.
+    const shardSteps = (
+      [
+        ['shard setup', data.shardSetup],
+        ['shard teardown', data.shardTeardown],
+      ] as [string, Step | null | undefined][]
+    ).flatMap(([label, step]) => (step ? [`  ${style.dim(`${label}:`)} ${where(step)}`] : []));
+
+    const lines = planned.flatMap((step) => {
+      const line = `${style.bold(step.id)}: ${where(step)}`;
+
+      if (!step.parallel) {
+        return [line];
+      }
+
+      return [
+        line,
+        `  ${style.dim('parallel:')} ${describeParallel(step.parallel)}`,
+        ...(step.id === requested ? shardSteps : []),
+      ];
     });
 
     if ((data.builds as string[]).length) {
@@ -551,7 +638,8 @@ function createViews(envelope: Envelope, style: Style) {
     'Stacks.Open': () => [`Opened ${style.action(String(data.url))}`],
     'Stacks.Logs': () => (data.truncated ? [style.pending('(output cut at the size limit)')] : []),
     'Stacks.Start': () => [],
-    'Tasks.Run': () => [],
+    // A task that ran once prints nothing more than its own output; shards end with a summary.
+    'Tasks.Run': () => (data.shards ? renderShardRun(data.shards as ShardRun, style) : []),
     'Tasks.Exec': () => [],
     'Tasks.List': tasks,
     'Tasks.Plan': planTask,

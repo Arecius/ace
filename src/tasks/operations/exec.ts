@@ -14,6 +14,8 @@ type ExecInput = {
   // Interactive execution attaches the terminal and has no deadline.
   interactive?: boolean;
   timeoutMs: number;
+  // Put before each line of its output, for a shard's setup or teardown.
+  linePrefix?: string;
 };
 
 const interruptions = ['operation_timeout', 'operation_cancelled'];
@@ -79,6 +81,7 @@ export function createExec({
             argv: ['exec', '-T', ...environment, input.service, ...input.argv],
             stream: true,
             timeoutMs: input.timeoutMs,
+            linePrefix: input.linePrefix,
           },
     );
 

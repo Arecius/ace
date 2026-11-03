@@ -14,6 +14,11 @@ const ArgumentsSchema = z.object({
     .string()
     .regex(/^\d{1,9}$/)
     .optional(),
+  // A count from 1 to 64, the range of parallel.shards.
+  shards: z
+    .string()
+    .regex(/^(?:[1-9]|[1-5]\d|6[0-4])$/)
+    .optional(),
   print: z.boolean(),
   follow: z.boolean(),
   raw: z.boolean(),
@@ -35,6 +40,7 @@ export type Arguments = {
   branches: Record<string, string>;
   profiles: string[];
   tail?: number;
+  shards?: number;
   print: boolean;
   follow: boolean;
   raw: boolean;
@@ -51,7 +57,7 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
 
   const parsed = parseArgs(args, {
     // `_` keeps operands such as a `1.20` tag as text.
-    string: ['_', 'workspace', 'root', 'services', 'branch', 'profile', 'tail'],
+    string: ['_', 'workspace', 'root', 'services', 'branch', 'profile', 'tail', 'shards'],
     collect: ['services', 'branch', 'profile'],
     boolean: [
       'json',
@@ -90,6 +96,7 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     branch,
     profile,
     tail,
+    shards,
     print,
     follow,
     raw,
@@ -124,6 +131,7 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     branches,
     profiles: profile,
     tail: tail === undefined ? undefined : Number(tail),
+    shards: shards === undefined ? undefined : Number(shards),
     print,
     follow,
     raw,

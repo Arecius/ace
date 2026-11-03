@@ -5,6 +5,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
 import { createRun } from '@/tasks/operations/run.ts';
+import { slotPoolDir } from '@/tasks/slot-pool.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 
@@ -26,17 +27,49 @@ export function runTask({
   trace,
   runner,
   signal,
-}: TaskCommand & { task: string }): Promise<OperationResult<unknown>> {
+  abandon,
+  notice,
+}: TaskCommand & {
+  task: string;
+  // Aborted by a second signal, which gives up the shard teardowns a cancel still runs.
+  abandon: AbortSignal;
+  notice: (line: string) => void;
+}): Promise<OperationResult<unknown>> {
   const compose = createCompose({ runner, signal, trace });
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
   // Cleanup must still run after the caller's signal aborts the task.
   const cleanupDocker = createDocker({ runner, signal: new AbortController().signal });
+  const teardownCompose = createCompose({ runner, signal: abandon, trace });
 
-  return createRun({ compose, inspection, cleanupDocker, trace }).execute({
+  const teardownInspection = createDockerInspection({
+    docker: createDocker({ runner, signal: abandon }),
+    signal: abandon,
+  });
+
+  // Read only when the task runs in shards: finding the pool folder may write a probe file.
+  const shardHost = {
+    get slotsDir() {
+      return slotPoolDir();
+    },
+    temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
+    signal,
+    notice,
+  };
+
+  return createRun({
+    compose,
+    inspection,
+    cleanupDocker,
+    teardownCompose,
+    teardownInspection,
+    shardHost,
+    trace,
+  }).execute({
     context,
     task,
     forwarded: input.forwarded,
     json: input.json,
+    shards: input.shards,
   });
 }
 

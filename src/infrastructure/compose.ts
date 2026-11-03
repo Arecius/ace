@@ -36,6 +36,7 @@ export function createCompose({
     output = stream ? 'stream' : 'capture',
     stdin = 'closed',
     timeoutMs = 120000,
+    linePrefix,
   }: {
     invocation: Omit<ComposeInvocation, 'model'>;
     argv: string[];
@@ -44,6 +45,7 @@ export function createCompose({
     output?: 'capture' | 'stream' | 'inherit';
     stdin?: 'closed' | 'inherit';
     timeoutMs?: number | null;
+    linePrefix?: string;
   }): Promise<OperationResult<ProcessOutcome>> {
     const result = await runner.run({
       executable: 'docker',
@@ -54,6 +56,7 @@ export function createCompose({
       output,
       timeoutMs,
       signal,
+      ...(linePrefix === undefined ? {} : { linePrefix }),
     });
 
     if (!result.success) {

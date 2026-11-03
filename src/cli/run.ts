@@ -138,6 +138,7 @@ const helpOptions: Array<[string, string]> = [
   ['-w, --workspace <name>', 'Use a named workspace instead of the default one'],
   ['--json', 'Print one JSON envelope instead of readable output'],
   ['--raw', 'Show logs and tool output exactly as written'],
+  ['--shards <count>', 'With run, how many shards a parallel task runs'],
   ['--quiet', 'With --json, do not print progress events on stderr'],
   ['-h, --help', 'Show this help'],
 ];
@@ -277,6 +278,11 @@ export async function runCli({
         showHistory,
         warn,
         ask,
+        notice: (line: string) => {
+          if (!input.json) {
+            stderr(`${line}\n`);
+          }
+        },
         holdsTerminal,
       }),
     );
@@ -317,6 +323,8 @@ type DispatchOptions = {
   showHistory: (history: Parameters<typeof renderDeployHistory>[0]) => void;
   warn: (warning: string) => void;
   ask: (question: string) => void;
+  // A line of what Ace is doing, for a person; --json carries the same in its result.
+  notice: (line: string) => void;
   holdsTerminal: () => Promise<boolean>;
 };
 
@@ -332,6 +340,7 @@ async function dispatch({
   showHistory,
   warn,
   ask,
+  notice,
   holdsTerminal,
 }: DispatchOptions): Promise<Pick<Envelope, 'operation' | 'result' | 'projectId' | 'workspace'>> {
   let operationName = 'CLI.Execute';
@@ -422,7 +431,11 @@ async function dispatch({
     return complete(fail('arguments_invalid'));
   }
 
-  if ((input.print && !opening) || ((input.follow || input.tail !== undefined) && !readingLogs)) {
+  if (
+    (input.print && !opening) ||
+    ((input.follow || input.tail !== undefined) && !readingLogs) ||
+    (input.shards !== undefined && !runningTask)
+  ) {
     return complete(fail('arguments_invalid'));
   }
 
@@ -703,7 +716,7 @@ async function dispatch({
 
     operationName = 'Tasks.Run';
 
-    return complete(await runTask({ ...taskCommand, task: action as string }));
+    return complete(await runTask({ ...taskCommand, task: action as string, abandon, notice }));
   }
 
   if (installingSkill) {

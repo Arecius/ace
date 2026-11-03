@@ -1,0 +1,1079 @@
+import { assert, assertEquals, assertMatch, assertStringIncludes } from '@std/assert';
+import { join } from '@std/path';
+import { parse } from '@std/yaml';
+import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { renderHuman } from '@/cli/human.ts';
+import { createPresenter } from '@/cli/present.ts';
+import { plainStyle } from '@/cli/style.ts';
+import { exitCode as exitCodeOf, renderEnvelope } from '@/cli/output.ts';
+import { runCli } from '@/cli/run.ts';
+import {
+  createProcessRunner,
+  type OutputSource,
+  prefixLines,
+  type ProcessOutcome,
+  type ProcessRequest,
+  type ProcessRunner,
+} from '@/infrastructure/process.ts';
+import { ManifestSchema } from '@/projects/schemas.ts';
+import { validateReferences } from '@/projects/validation.ts';
+import { shardHeader } from '@/tasks/operations/run.ts';
+import { chooseShards, type ShardRun } from '@/tasks/shards.ts';
+import { acquireSlots } from '@/tasks/slot-pool.ts';
+import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
+import { createProject, envelope, runAce, testRoot } from './helpers/derived-project.ts';
+
+// ── Harness ───────────────────────────────────────────────────────────────
+
+// Every test has a deadline of its own, so a shard that never ends fails the test, not the run.
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer = 0;
+
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+  });
+
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Each test has a slot pool and a temporary folder of its own, never the real ones.
+async function withShardFolders(body: (folders: { pool: string; temp: string }) => Promise<void>) {
+  await Deno.mkdir(testRoot, { recursive: true });
+  const root = await Deno.makeTempDir({ dir: testRoot, prefix: 'shards-' });
+  const saved = { pool: Deno.env.get('ACE_SLOTS_DIR'), temp: Deno.env.get('TMPDIR') };
+  const folders = { pool: join(root, 'pool'), temp: join(root, 'temp') };
+
+  await Deno.mkdir(folders.temp);
+  Deno.env.set('ACE_SLOTS_DIR', folders.pool);
+  Deno.env.set('TMPDIR', folders.temp);
+
+  try {
+    await body(folders);
+  } finally {
+    for (const [name, value] of [
+      ['ACE_SLOTS_DIR', saved.pool],
+      ['TMPDIR', saved.temp],
+    ] as const) {
+      if (value === undefined) {
+        Deno.env.delete(name);
+      } else {
+        Deno.env.set(name, value);
+      }
+    }
+
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+// One `compose run` as the fake sees it: the step's command, its shard and what it was given.
+type RunCall = {
+  command: string[];
+  shard: number | null;
+  shards: number | null;
+  environment: Record<string, string>;
+  operation: string;
+  // The shard limits Compose was given, read while the run was going on.
+  limits: unknown;
+  limitsPath: string | null;
+  linePrefix: string | undefined;
+  // Compose's own variables for the run, which tell it to ignore the other shards' containers.
+  ignoresOrphans: boolean;
+  signal: AbortSignal;
+};
+
+type ShardStackOptions = {
+  capacity?: { cpus: number; memoryBytes: number };
+  // What a `compose run` ends with; it may wait, for a test that cancels.
+  respond?: (call: RunCall) => Partial<ProcessOutcome> | Promise<Partial<ProcessOutcome>>;
+};
+
+function parseRun(request: ProcessRequest): RunCall {
+  const tail = composeTail(request.argv);
+  const environment: Record<string, string> = {};
+  let operation = '';
+  let index = 1;
+
+  while (tail[index]?.startsWith('-')) {
+    const [option, value] = [tail[index], tail[index + 1]];
+
+    if (option === '-e') {
+      const separator = value.indexOf('=');
+      environment[value.slice(0, separator)] = value.slice(separator + 1);
+    }
+
+    if (option === '--label' && value.startsWith('dev.ace.operation=')) {
+      operation = value.slice('dev.ace.operation='.length);
+    }
+
+    index += option === '-e' || option === '--label' ? 2 : 1;
+  }
+
+  // The project's own file comes first; a shard's limits come after it.
+  const files = request.argv.flatMap((argument, position) =>
+    argument === '-f' ? [request.argv[position + 1]] : [],
+  );
+
+  const limitsPath = files.find((file) => file.includes('shard-limits-')) ?? null;
+
+  return {
+    command: tail.slice(index + 1),
+    shard: environment.ACE_SHARD ? Number(environment.ACE_SHARD) : null,
+    shards: environment.ACE_SHARDS ? Number(environment.ACE_SHARDS) : null,
+    environment,
+    operation,
+    limits: limitsPath ? parse(Deno.readTextFileSync(limitsPath)) : null,
+    limitsPath,
+    linePrefix: request.linePrefix,
+    ignoresOrphans: request.env.COMPOSE_IGNORE_ORPHANS === 'true',
+    signal: request.signal,
+  };
+}
+
+function shardStack(options: ShardStackOptions = {}) {
+  const fake = fakeStack();
+  const calls: RunCall[] = [];
+  const capacity = options.capacity ?? { cpus: 8, memoryBytes: 16 * 1024 ** 3 };
+
+  const runner: ProcessRunner = {
+    async run(request): Promise<OperationResult<ProcessOutcome>> {
+      if (request.executable === 'docker' && request.argv[0] === 'info') {
+        return succeed(outcome({ stdout: `${JSON.stringify(capacity)}\n` }));
+      }
+
+      const tail = request.argv[0] === 'compose' ? composeTail(request.argv) : [];
+
+      if (tail[0] !== 'run') {
+        return fake.runner.run(request);
+      }
+
+      const call = parseRun(request);
+      calls.push(call);
+
+      const result = outcome(await (options.respond?.(call) ?? {}));
+
+      // `--rm` removes the container unless the run was interrupted.
+      if (result.cancelled || result.timedOut) {
+        const name = `${call.operation}-container`;
+
+        fake.containers.set(name, {
+          name,
+          project: request.argv[request.argv.indexOf('--project-name') + 1],
+          service: 'web',
+          status: 'running',
+          hostPorts: {},
+          labels: { 'dev.ace.operation': call.operation },
+        });
+      }
+
+      return succeed(result);
+    },
+  };
+
+  return { runner, calls, fake };
+}
+
+const steps = (calls: RunCall[], shard: number) =>
+  calls.filter((call) => call.shard === shard).map((call) => call.command[0]);
+
+const shardTasks = (parallel: string) => [
+  'tasks:',
+  '  setup: { service: web, argv: [setup] }',
+  '  teardown: { service: web, argv: [teardown] }',
+  `  test: { service: web, argv: [test], parallel: ${parallel} }`,
+];
+
+type ShardData = { task: string; completed: string[]; shards: ShardRun };
+
+function shardsOf(stdout: string): ShardRun {
+  const parsed = envelope(stdout) as ReturnType<typeof envelope> & {
+    report: { shards?: ShardRun };
+  };
+
+  return parsed.result.success
+    ? (parsed.result.data as ShardData).shards
+    : (parsed.report.shards as ShardRun);
+}
+
+// ── How many shards ───────────────────────────────────────────────────────
+
+const parallelOf = (parallel: Record<string, unknown>) => {
+  const parsed = ManifestSchema.parse({
+    schemaVersion: 1,
+    project: { id: 'shop' },
+    compose: { files: ['compose.yaml'] },
+    defaults: { services: ['app'] },
+    tasks: { test: { service: 'app', argv: ['test'], parallel } },
+  });
+
+  return parsed.tasks.test.parallel!;
+};
+
+const free = { cpus: 0, memoryBytes: 0 };
+const engine = { cpus: 8, memoryBytes: 16 * 1024 ** 3 };
+
+Deno.test('shards: a fixed count is used as declared', () => {
+  assertEquals(
+    chooseShards({
+      parallel: parallelOf({ shards: 6 }),
+      forwarded: [],
+      capacity: engine,
+      held: { cpus: 8, memoryBytes: 0 },
+    }),
+    { count: 6, choice: { by: 'fixed' } },
+  );
+});
+
+Deno.test('shards: auto takes as many as fit in what nobody holds, up to max', () => {
+  const parallel = parallelOf({ max: 6, cpus: 1 });
+
+  assertEquals(chooseShards({ parallel, forwarded: [], capacity: engine, held: free }), {
+    count: 6,
+    choice: { by: 'auto', capacity: engine, held: free },
+  });
+
+  const held = { cpus: 4, memoryBytes: 0 };
+
+  assertEquals(chooseShards({ parallel, forwarded: [], capacity: engine, held }), {
+    count: 4,
+    choice: { by: 'auto', capacity: engine, held },
+  });
+
+  // Half cpus add up exactly: 2.5 free cpus fit five half-cpu shards.
+  assertEquals(
+    chooseShards({
+      parallel: parallelOf({ max: 8, cpus: 0.5 }),
+      forwarded: [],
+      capacity: engine,
+      held: { cpus: 5.5, memoryBytes: 0 },
+    }).count,
+    5,
+  );
+});
+
+Deno.test('shards: auto never goes below one, even when the pool is full', () => {
+  const held = { cpus: 8, memoryBytes: 0 };
+
+  assertEquals(
+    chooseShards({ parallel: parallelOf({ cpus: 2 }), forwarded: [], capacity: engine, held }),
+    { count: 1, choice: { by: 'auto', capacity: engine, held } },
+  );
+});
+
+Deno.test('shards: auto is also bound by memory when the shards declare it', () => {
+  const capacity = { cpus: 16, memoryBytes: 1024 ** 3 };
+  const parallel = parallelOf({ max: 8, cpus: 1, memory: '256m' });
+
+  assertEquals(chooseShards({ parallel, forwarded: [], capacity, held: free }).count, 4);
+
+  const held = { cpus: 0, memoryBytes: 512 * 1024 ** 2 };
+
+  assertEquals(chooseShards({ parallel, forwarded: [], capacity, held }).count, 2);
+});
+
+Deno.test('shards: --shards wins over the manifest, and arguments after -- mean one', () => {
+  const parallel = parallelOf({ shards: 6 });
+
+  assertEquals(
+    chooseShards({ parallel, flag: 2, forwarded: ['a'], capacity: engine, held: free }),
+    { count: 2, choice: { by: 'flag' } },
+  );
+
+  assertEquals(
+    chooseShards({ parallel, forwarded: ['tests/a_test.ts'], capacity: engine, held: free }),
+    { count: 1, choice: { by: 'arguments' } },
+  );
+});
+
+// ── The run ───────────────────────────────────────────────────────────────
+
+Deno.test(
+  'ace run: each shard gets its slot, ACE_SHARD and ACE_SHARDS, and its limits file',
+  async () => {
+    await withShardFolders(async ({ temp }) => {
+      const { project } = await createProject(
+        'shards-fixed',
+        shardTasks(
+          '{ shards: 3, cpus: 0.5, memory: 64m, shardSetup: setup, shardTeardown: teardown }',
+        ),
+      );
+
+      const stack = shardStack();
+
+      const { code, stdout } = await within(
+        20000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      assertEquals(code, 0, stdout);
+
+      for (const shard of [1, 2, 3]) {
+        assertEquals(steps(stack.calls, shard), ['setup', 'test', 'teardown']);
+      }
+
+      const tests = stack.calls.filter((call) => call.command[0] === 'test');
+
+      assertEquals(tests.map(({ shard, shards }) => [shard, shards]).sort(), [
+        [1, 3],
+        [2, 3],
+        [3, 3],
+      ]);
+
+      for (const call of tests) {
+        assertEquals(call.limits, {
+          services: {
+            web: {
+              cpus: 0.5,
+              mem_limit: 67108864,
+              deploy: { resources: { limits: { cpus: '0.5', memory: '67108864' } } },
+            },
+          },
+        });
+
+        assertEquals(call.linePrefix, `[${call.shard}/3] `);
+      }
+
+      // Setup and teardown run in the service as written: no limits of their own, marked lines.
+      for (const call of stack.calls.filter((entry) => entry.command[0] !== 'test')) {
+        assertEquals(call.limitsPath, null);
+        assertEquals(call.linePrefix, `[${call.shard}/3 ${call.command[0]}] `);
+      }
+
+      // The shards' containers run side by side in one Compose project: none is an orphan.
+      assert(stack.calls.every((call) => call.ignoresOrphans));
+
+      // Each container is labelled for its own step, so ending one never ends another.
+      assertEquals(new Set(stack.calls.map((call) => call.operation)).size, 9);
+
+      // The limits files are gone and nothing else was left in the temporary folder.
+      assertEquals([...Deno.readDirSync(temp)], []);
+
+      const shards = shardsOf(stdout);
+
+      assertEquals(shards.count, 3);
+      assertEquals(shards.choice, { by: 'fixed' });
+      assertEquals(
+        shards.results.map(({ shard, result, exitCode }) => ({ shard, result, exitCode })),
+        [
+          { shard: 1, result: 'ok', exitCode: 0 },
+          { shard: 2, result: 'ok', exitCode: 0 },
+          { shard: 3, result: 'ok', exitCode: 0 },
+        ],
+      );
+    });
+  },
+);
+
+Deno.test('ace run: auto counts the cpus another run holds now', async () => {
+  await withShardFolders(async ({ pool }) => {
+    const { project } = await createProject(
+      'shards-auto',
+      shardTasks('{ shards: auto, max: 4, cpus: 2 }'),
+    );
+
+    const other = await acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } });
+    assert(other.success);
+
+    try {
+      const stack = shardStack({ capacity: { cpus: 8, memoryBytes: 1024 ** 3 } });
+
+      const { code, stdout, stderr } = await within(
+        20000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      assertEquals(code, 0, stdout + stderr);
+
+      const shards = shardsOf(stdout);
+
+      assertEquals(shards.count, 3);
+      assertEquals(shards.choice, {
+        by: 'auto',
+        capacity: { cpus: 8, memoryBytes: 1024 ** 3 },
+        held: { cpus: 2, memoryBytes: 0 },
+      });
+
+      assertEquals(stack.calls.filter((call) => call.command[0] === 'test').length, 3);
+    } finally {
+      await other.data.release();
+    }
+  });
+});
+
+Deno.test('ace run: the plain-text header says how the count was chosen', async () => {
+  await withShardFolders(async ({ pool }) => {
+    const { project } = await createProject(
+      'shards-header',
+      shardTasks('{ shards: auto, max: 6, cpus: 1 }'),
+    );
+
+    const other = await acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } });
+    assert(other.success);
+
+    try {
+      const { code, stdout, stderr } = await within(
+        20000,
+        runAce({ args: ['run', 'test'], cwd: project, runner: shardStack().runner }),
+      );
+
+      assertEquals(code, 0, stdout + stderr);
+      assertStringIncludes(stderr, 'test  6 shards (auto: 8 CPUs, 2 held by other runs)\n');
+    } finally {
+      await other.data.release();
+    }
+  });
+});
+
+Deno.test('the header names each way the count is chosen, and memory when it is budgeted', () => {
+  const gib = 1024 ** 3;
+
+  assertEquals(shardHeader('test', 2, { by: 'flag' }, null), 'test  2 shards (--shards 2)');
+  assertEquals(
+    shardHeader('test', 1, { by: 'arguments' }, null),
+    'test  1 shard (arguments after --)',
+  );
+
+  assertEquals(shardHeader('test', 3, { by: 'fixed' }, null), 'test  3 shards (set in ace.yaml)');
+  assertEquals(
+    shardHeader(
+      'test',
+      2,
+      {
+        by: 'auto',
+        capacity: { cpus: 16, memoryBytes: gib },
+        held: { cpus: 0, memoryBytes: gib / 2 },
+      },
+      gib / 4,
+    ),
+    'test  2 shards (auto: 16 CPUs; 1g memory, 512m held by other runs)',
+  );
+});
+
+Deno.test(
+  'ace run --shards N wins; zero, text and a task without parallel are refused',
+  async () => {
+    await withShardFolders(async () => {
+      const { project } = await createProject('shards-flag', [
+        ...shardTasks('{ shards: 6 }'),
+        '  lint: { service: web, argv: [lint] }',
+      ]);
+
+      const stack = shardStack();
+
+      const { code, stdout } = await within(
+        20000,
+        runAce({
+          args: ['run', 'test', '--shards', '2', '--json'],
+          cwd: project,
+          runner: stack.runner,
+        }),
+      );
+
+      assertEquals(code, 0, stdout);
+      assertEquals(shardsOf(stdout).count, 2);
+      assertEquals(shardsOf(stdout).choice, { by: 'flag' });
+      assertEquals(stack.calls.length, 2);
+
+      for (const value of ['0', '65', 'two', '-1']) {
+        const refused = await runAce({
+          args: ['run', 'test', '--shards', value, '--json'],
+          cwd: project,
+          runner: shardStack().runner,
+        });
+
+        assertEquals(refused.code, 2, value);
+        assertEquals(envelope(refused.stdout).result.errors, ['arguments_invalid'], value);
+      }
+
+      const plain = await runAce({
+        args: ['run', 'lint', '--shards', '2', '--json'],
+        cwd: project,
+        runner: shardStack().runner,
+      });
+
+      assertEquals(plain.code, 2);
+      assertEquals(envelope(plain.stdout).result.errors, ['task_shards_invalid']);
+
+      const elsewhere = await runAce({
+        args: ['status', '--shards', '2', '--json'],
+        cwd: project,
+        runner: shardStack().runner,
+      });
+
+      assertEquals(envelope(elsewhere.stdout).result.errors, ['arguments_invalid']);
+    });
+  },
+);
+
+Deno.test('ace run: arguments after -- run one shard with those arguments', async () => {
+  await withShardFolders(async () => {
+    const { project } = await createProject('shards-arguments', [
+      'tasks:',
+      '  test: { service: web, argv: [test], forwardArgs: append, parallel: { shards: 4 } }',
+    ]);
+
+    const stack = shardStack();
+
+    const { code, stdout } = await within(
+      20000,
+      runAce({
+        args: ['run', 'test', '--json', '--', 'tests/a_test.ts'],
+        cwd: project,
+        runner: stack.runner,
+      }),
+    );
+
+    assertEquals(code, 0, stdout);
+    assertEquals(shardsOf(stdout).choice, { by: 'arguments' });
+    assertEquals(
+      stack.calls.map(({ command, shard, shards }) => ({ command, shard, shards })),
+      [{ command: ['test', 'tests/a_test.ts'], shard: 1, shards: 1 }],
+    );
+  });
+});
+
+Deno.test('ace run: one shard uses the same flow, setup and teardown included', async () => {
+  await withShardFolders(async () => {
+    const { project } = await createProject(
+      'shards-one',
+      shardTasks('{ shards: 1, shardSetup: setup, shardTeardown: teardown }'),
+    );
+
+    const stack = shardStack();
+
+    const { code, stdout } = await within(
+      20000,
+      runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+    );
+
+    assertEquals(code, 0, stdout);
+    assertEquals(steps(stack.calls, 1), ['setup', 'test', 'teardown']);
+    assertEquals(stack.calls[1].linePrefix, '[1/1] ');
+  });
+});
+
+Deno.test('ace run: a failed shard does not stop the others and every teardown runs', async () => {
+  await withShardFolders(async () => {
+    const { project } = await createProject(
+      'shards-failed',
+      shardTasks('{ shards: 3, shardSetup: setup, shardTeardown: teardown }'),
+    );
+
+    const stack = shardStack({
+      respond: ({ command, shard }) =>
+        command[0] === 'test' && shard === 2 ? { exitCode: 1 } : {},
+    });
+
+    const json = await within(
+      20000,
+      runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+    );
+
+    assertEquals(json.code, 5, json.stdout);
+    assertEquals(envelope(json.stdout).result.errors, ['task_shard_failed']);
+
+    for (const shard of [1, 2, 3]) {
+      assertEquals(steps(stack.calls, shard), ['setup', 'test', 'teardown']);
+    }
+
+    assertEquals(
+      shardsOf(json.stdout).results.map(({ result, exitCode }) => [result, exitCode]),
+      [
+        ['ok', 0],
+        ['failed', 1],
+        ['ok', 0],
+      ],
+    );
+
+    const human = await within(
+      20000,
+      runAce({
+        args: ['run', 'test'],
+        cwd: project,
+        runner: shardStack({
+          respond: ({ command, shard }) =>
+            command[0] === 'test' && shard === 2 ? { exitCode: 1 } : {},
+        }).runner,
+      }),
+    );
+
+    assertEquals(human.code, 5);
+    assertMatch(human.stdout, /^ {2}shard +result +exit +time +slot wait$/m);
+    assertMatch(human.stdout, /^ {2}2\/3 +failed +1 +\d+s +0s$/m);
+    assertMatch(human.stdout, /^test failed: shard 2\/3 \(exit 1\)\. \d+s total$/m);
+    assertStringIncludes(human.stdout, 'task_shard_failed: ');
+  });
+});
+
+Deno.test('ace run: a failed setup skips its shard but still runs its teardown', async () => {
+  await withShardFolders(async () => {
+    const { project } = await createProject(
+      'shards-setup-failed',
+      shardTasks('{ shards: 2, shardSetup: setup, shardTeardown: teardown }'),
+    );
+
+    const stack = shardStack({
+      respond: ({ command, shard }) =>
+        command[0] === 'setup' && shard === 1 ? { exitCode: 3 } : {},
+    });
+
+    const { code, stdout } = await within(
+      20000,
+      runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+    );
+
+    assertEquals(code, 5, stdout);
+    assertEquals(steps(stack.calls, 1), ['setup', 'teardown']);
+    assertEquals(steps(stack.calls, 2), ['setup', 'test', 'teardown']);
+    assertEquals(
+      shardsOf(stdout).results.map(({ result, exitCode }) => [result, exitCode]),
+      [
+        ['setup_failed', 3],
+        ['ok', 0],
+      ],
+    );
+  });
+});
+
+Deno.test('ace run: a failed teardown fails the run', async () => {
+  await withShardFolders(async () => {
+    const { project } = await createProject(
+      'shards-teardown-failed',
+      shardTasks('{ shards: 2, shardTeardown: teardown }'),
+    );
+
+    const stack = shardStack({
+      respond: ({ command, shard }) =>
+        command[0] === 'teardown' && shard === 2 ? { exitCode: 2 } : {},
+    });
+
+    const { code, stdout } = await within(
+      20000,
+      runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+    );
+
+    assertEquals(code, 5, stdout);
+    assertEquals(envelope(stdout).result.errors, ['task_shard_failed']);
+    assertEquals(
+      shardsOf(stdout).results.map(({ result, exitCode }) => [result, exitCode]),
+      [
+        ['ok', 0],
+        ['teardown_failed', 2],
+      ],
+    );
+  });
+});
+
+Deno.test('ace run: a cancel ends every shard container and still runs the teardowns', async () => {
+  await withShardFolders(async ({ temp }) => {
+    const { project } = await createProject(
+      'shards-cancelled',
+      shardTasks('{ shards: 3, shardSetup: setup, shardTeardown: teardown }'),
+    );
+
+    const controller = new AbortController();
+    let started = 0;
+
+    // Each shard's task runs until the cancel reaches it; the cancel comes once all three run.
+    const stack = shardStack({
+      respond: ({ command, signal }) => {
+        if (command[0] !== 'test') {
+          return signal.aborted ? { cancelled: true, exitCode: null } : {};
+        }
+
+        started += 1;
+
+        if (started === 3) {
+          controller.abort();
+        }
+
+        return new Promise((resolve) => {
+          const end = () => resolve({ cancelled: true, exitCode: null });
+
+          if (signal.aborted) {
+            end();
+          } else {
+            signal.addEventListener('abort', end, { once: true });
+          }
+        });
+      },
+    });
+
+    const { code, stdout } = await within(
+      20000,
+      runAce({
+        args: ['run', 'test', '--json'],
+        cwd: project,
+        runner: stack.runner,
+        signal: controller.signal,
+      }),
+    );
+
+    assertEquals(code, 130, stdout);
+    assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_cancelled']);
+
+    for (const shard of [1, 2, 3]) {
+      assertEquals(steps(stack.calls, shard), ['setup', 'test', 'teardown']);
+    }
+
+    // The teardowns ran on a signal the cancel did not reach.
+    for (const call of stack.calls.filter((entry) => entry.command[0] === 'teardown')) {
+      assert(!call.signal.aborted);
+    }
+
+    // Every interrupted shard container was removed, and nothing else.
+    assertEquals(
+      [...stack.fake.containers.keys()].filter((name) => name.endsWith('-container')),
+      [],
+    );
+
+    assertEquals(
+      shardsOf(stdout).results.map(({ result }) => result),
+      ['cancelled', 'cancelled', 'cancelled'],
+    );
+
+    assertEquals([...Deno.readDirSync(temp)], []);
+  });
+});
+
+Deno.test('ace run: a shard that waits for slots says so on its own line', async () => {
+  await withShardFolders(async ({ pool }) => {
+    const { project } = await createProject('shards-wait', shardTasks('{ shards: 1, cpus: 2 }'));
+
+    // Another run holds all eight cpus until the waiting line appears.
+    const other = await acquireSlots(pool, { cpus: 8, capacity: { cpus: 64 } });
+    assert(other.success);
+
+    let stderr = '';
+
+    const code = await within(
+      20000,
+      runCli({
+        args: ['run', 'test'],
+        cwd: project,
+        environment: {},
+        stdout: () => {},
+        stderr: (text) => {
+          stderr += text;
+
+          if (stderr.includes('waiting')) {
+            other.data.release();
+          }
+        },
+        runner: shardStack().runner,
+        probe: () => Promise.resolve(true),
+        holdsTerminal: () => Promise.resolve(false),
+      }),
+    );
+
+    await other.data.release();
+
+    assertEquals(code, 0, stderr);
+    assertStringIncludes(stderr, '[1/1] waiting for slots: 8 of 8 CPUs held by other runs\n');
+  });
+});
+
+// ── Output ────────────────────────────────────────────────────────────────
+
+Deno.test('shard output: each line is prefixed, partial lines wait for their end', async () => {
+  const written: Array<[OutputSource, string]> = [];
+
+  const sink = prefixLines(
+    {
+      write: (bytes, source) =>
+        Promise.resolve(written.push([source, new TextDecoder().decode(bytes)])),
+      close: () => Promise.resolve(),
+    },
+    '[2/6] ',
+  );
+
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  await sink.write(encode('one\ntw'), 'stdout');
+  await sink.write(encode('o\n'), 'stdout');
+  await sink.write(encode('oops'), 'stderr');
+  await sink.close!('stdout');
+  await sink.close!('stderr');
+
+  assertEquals(written, [
+    ['stdout', '[2/6] one\n'],
+    ['stdout', '[2/6] two\n'],
+    ['stderr', '[2/6] oops\n'],
+  ]);
+});
+
+Deno.test('shard output: a real child is prefixed on both streams', async () => {
+  const written: Record<OutputSource, string> = { stdout: '', stderr: '' };
+
+  const runner = createProcessRunner({
+    sink: {
+      write: (bytes, source) => {
+        written[source] += new TextDecoder().decode(bytes);
+
+        return Promise.resolve();
+      },
+    },
+  });
+
+  const result = await within(
+    10000,
+    runner.run({
+      executable: '/bin/sh',
+      argv: ['-c', 'printf "a\\nb"; printf "c\\n" >&2'],
+      cwd: testRoot,
+      env: {},
+      stdin: 'closed',
+      output: 'stream',
+      timeoutMs: 5000,
+      signal: new AbortController().signal,
+      linePrefix: '[1/2] ',
+    }),
+  );
+
+  assert(result.success);
+  assertEquals(written, { stdout: '[1/2] a\n[1/2] b\n', stderr: '[1/2] c\n' });
+});
+
+Deno.test('shard output: Compose progress lines are still tidied after the prefix', async () => {
+  let stderr = '';
+
+  const sink = createPresenter({
+    json: false,
+    raw: false,
+    logs: false,
+    styles: { stdout: plainStyle, stderr: plainStyle },
+    stdout: () => {},
+    stderr: (text) => {
+      stderr += text;
+    },
+  });
+
+  const line = ' Container ace-shop-default-6f4b3eaf-web-run-083c06957aa6 Created \n';
+
+  await sink.write(
+    new TextEncoder().encode(`[1/3] ${line}[2/3 setup] ${line}[3/3] said\n`),
+    'stderr',
+  );
+
+  assertEquals(
+    stderr,
+    '[1/3]   ✓ web (task)  created\n[2/3 setup]   ✓ web (task)  created\n[3/3] said\n',
+  );
+});
+
+const sampleRun: ShardRun = {
+  task: 'test',
+  count: 6,
+  choice: { by: 'auto', capacity: { cpus: 8, memoryBytes: 0 }, held: { cpus: 2, memoryBytes: 0 } },
+  cpus: 1,
+  memoryBytes: null,
+  durationMs: 67000,
+  results: [
+    { shard: 1, result: 'ok', exitCode: 0, durationMs: 41000, slotWaitMs: 0, errors: [] },
+    { shard: 2, result: 'ok', exitCode: 0, durationMs: 52000, slotWaitMs: 0, errors: [] },
+    { shard: 3, result: 'cancelled', exitCode: null, durationMs: 3000, slotWaitMs: 0, errors: [] },
+    {
+      shard: 4,
+      result: 'failed',
+      exitCode: 1,
+      durationMs: 62000,
+      slotWaitMs: 5000,
+      errors: ['task_failed'],
+    },
+    {
+      shard: 5,
+      result: 'setup_failed',
+      exitCode: 2,
+      durationMs: 1000,
+      slotWaitMs: 0,
+      errors: ['task_failed'],
+    },
+    {
+      shard: 6,
+      result: 'teardown_failed',
+      exitCode: 4,
+      durationMs: 9000,
+      slotWaitMs: 0,
+      errors: ['task_failed'],
+    },
+  ],
+};
+
+Deno.test('shard summary: a table per shard, then a total line', () => {
+  const rendered = renderEnvelope(
+    {
+      schemaVersion: 1,
+      invocationId: 'i',
+      projectId: 'shop',
+      workspace: 'default',
+      operation: 'Tasks.Run',
+      result: fail('task_shard_failed'),
+      report: { shards: sampleRun },
+    },
+    false,
+  );
+
+  assertEquals(
+    rendered,
+    [
+      '  shard  result           exit  time   slot wait',
+      '  1/6    ok               0     41s    0s',
+      '  2/6    ok               0     52s    0s',
+      '  3/6    cancelled        -     3s     0s',
+      '  4/6    failed           1     1m02s  5s',
+      '  5/6    setup failed     2     1s     0s',
+      '  6/6    teardown failed  4     9s     0s',
+      'test failed: shard 3/6 (cancelled), shard 4/6 (exit 1), shard 5/6 (setup failed), ' +
+        'shard 6/6 (teardown failed). 1m07s total',
+      "task_shard_failed: A shard, its setup or its teardown failed. See the table above and the shard's output.",
+      '',
+    ].join('\n'),
+  );
+
+  const ok: ShardRun = {
+    ...sampleRun,
+    count: 2,
+    results: sampleRun.results.slice(0, 2).map((entry) => ({ ...entry })),
+  };
+
+  assertEquals(
+    renderHuman({
+      schemaVersion: 1,
+      invocationId: 'i',
+      projectId: 'shop',
+      workspace: 'default',
+      operation: 'Tasks.Run',
+      result: succeed({ task: 'test', completed: ['test'], shards: ok }),
+      report: {},
+    }),
+    [
+      '  shard  result  exit  time  slot wait',
+      '  1/2    ok      0     41s   0s',
+      '  2/2    ok      0     52s   0s',
+      'test ok: 2 shards. 1m07s total',
+      '',
+    ].join('\n'),
+  );
+
+  // A task that runs once still prints nothing more than its own output.
+  assertEquals(
+    renderHuman({
+      schemaVersion: 1,
+      invocationId: 'i',
+      projectId: 'shop',
+      workspace: 'default',
+      operation: 'Tasks.Run',
+      result: succeed({ task: 'lint', completed: ['lint'] }),
+      report: {},
+    }),
+    '',
+  );
+});
+
+Deno.test('task_shard_failed exits like a failed task', () => {
+  assertEquals(exitCodeOf(fail('task_shard_failed')), 5);
+  assertEquals(exitCodeOf(fail('task_shard_failed', 'operation_cancelled')), 130);
+  assertEquals(exitCodeOf(fail('task_shards_invalid')), 2);
+});
+
+// ── Open points of the manifest ───────────────────────────────────────────
+
+const manifestWith = (tasks: Record<string, unknown>) => {
+  const parsed = ManifestSchema.parse({
+    schemaVersion: 1,
+    project: { id: 'shop' },
+    compose: { files: ['compose.yaml'] },
+    defaults: { services: ['app'] },
+    tasks,
+  });
+
+  return validateReferences(parsed);
+};
+
+Deno.test('an interactive shard setup or teardown is refused', () => {
+  for (const role of ['shardSetup', 'shardTeardown']) {
+    assertEquals(
+      manifestWith({
+        console: { service: 'app', argv: ['sh'], interactive: true },
+        test: { service: 'app', argv: ['t'], parallel: { [role]: 'console' } },
+      }),
+      ['task_parallel_invalid'],
+      role,
+    );
+  }
+});
+
+Deno.test('parallel on an exec-mode task is refused: shards are containers of their own', () => {
+  assertEquals(
+    manifestWith({ test: { service: 'app', argv: ['t'], mode: 'exec', parallel: {} } }),
+    ['task_parallel_invalid'],
+  );
+
+  // A setup may exec in a running service, such as one that creates the shard's database.
+  assertEquals(
+    manifestWith({
+      'db:create': { service: 'db', argv: ['createdb'], mode: 'exec' },
+      test: { service: 'app', argv: ['t'], parallel: { shardSetup: 'db:create' } },
+    }),
+    [],
+  );
+});
+
+Deno.test(
+  'ace plan task shows the shard setup and teardown, in plain text and --json',
+  async () => {
+    const { project } = await createProject('shards-plan', [
+      'tasks:',
+      '  db: { service: web, argv: [db] }',
+      '  setup: { service: web, argv: [setup], dependsOn: [db] }',
+      '  teardown: { service: store, argv: [teardown] }',
+      '  test: { service: web, argv: [test], parallel: { shards: 2, shardSetup: setup, shardTeardown: teardown } }',
+    ]);
+
+    const json = await runAce({
+      args: ['plan', 'task', 'test', '--json'],
+      cwd: project,
+      runner: fakeStack().runner,
+    });
+
+    assertEquals(json.code, 0, json.stdout);
+
+    const data = envelope(json.stdout).result.data as {
+      tasks: { id: string }[];
+      shardSetup: { id: string; argv: string[]; service: string } | null;
+      shardTeardown: { id: string; argv: string[]; service: string } | null;
+    };
+
+    // The setup's own dependencies run once, before any shard.
+    assertEquals(
+      data.tasks.map(({ id }) => id),
+      ['db', 'test'],
+    );
+
+    assertEquals(
+      [data.shardSetup?.id, data.shardSetup?.argv, data.shardTeardown?.service],
+      ['setup', ['setup'], 'store'],
+    );
+
+    const text = await runAce({
+      args: ['plan', 'task', 'test'],
+      cwd: project,
+      runner: fakeStack().runner,
+    });
+
+    assertEquals(
+      text.stdout,
+      [
+        'db: run in web: db',
+        'test: run in web: test',
+        '  parallel: shards 2, 1 cpu each, setup setup, teardown teardown',
+        '  shard setup: run in web: setup',
+        '  shard teardown: run in store: teardown',
+        '',
+      ].join('\n'),
+    );
+  },
+);

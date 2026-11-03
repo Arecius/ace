@@ -41,6 +41,8 @@ const doneVerbs = new Set([
 const failedVerbs = new Set(['error', 'unhealthy']);
 
 const progressLine = /^\s*(Container|Network|Volume|Image)\s+"?([^"\s]+)"?\s+(\w+)\s*$/;
+// The prefix of a shard's lines (`[2/6] `, `[2/6 setup] `), kept in front of the tidied line.
+const shardPrefix = /^(\[\d+\/\d+(?: [a-z]+)?\] )(.*)$/s;
 const pullLine = /^\s*(\S+)\s+(Pulling|Pulled)\s*$/;
 
 function shortName(kind: string, name: string): string {
@@ -257,7 +259,10 @@ export function createPresenter({
       return logs ? formatLogLine(line, styles.stdout, now()) : line;
     }
 
-    return formatProgress(line, styles.stderr) ?? line;
+    const [, prefix = '', rest = line] = shardPrefix.exec(line) ?? [];
+    const progress = formatProgress(rest, styles.stderr);
+
+    return progress === null ? line : `${prefix}${progress}`;
   };
 
   // stdout of a task or exec is the program's own output: passed through as bytes.

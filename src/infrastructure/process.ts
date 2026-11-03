@@ -20,6 +20,8 @@ export type ProcessRequest = {
   endGroup?: boolean;
   // The child is the shell of `foregroundStart`, in Ace's own session. Ending it ends its job.
   foreground?: boolean;
+  // Put before every line of a `stream` request's output, to tell apart children that run at once.
+  linePrefix?: string;
 };
 
 export type ProcessOutcome = {
@@ -47,6 +49,43 @@ export type OutputSink = {
   write(bytes: Uint8Array, source: OutputSource): Promise<unknown>;
   close?(source: OutputSource): Promise<unknown>;
 };
+
+// A sink that writes each whole line with the prefix before it. A partial line waits for its end,
+// so lines of children that run at once never mix; the last one is ended when its source closes.
+export function prefixLines(sink: OutputSink, prefix: string): OutputSink {
+  const encoder = new TextEncoder();
+
+  const state: Record<OutputSource, { decoder: TextDecoder; pending: string }> = {
+    stdout: { decoder: new TextDecoder(), pending: '' },
+    stderr: { decoder: new TextDecoder(), pending: '' },
+  };
+
+  return {
+    async write(bytes, source) {
+      const current = state[source];
+      const lines = (current.pending + current.decoder.decode(bytes, { stream: true })).split('\n');
+
+      current.pending = lines.pop()!;
+
+      for (const line of lines) {
+        await sink.write(encoder.encode(`${prefix}${line}\n`), source);
+      }
+    },
+
+    async close(source) {
+      const current = state[source];
+      const rest = current.pending + current.decoder.decode();
+
+      current.pending = '';
+
+      if (rest) {
+        await sink.write(encoder.encode(`${prefix}${rest}\n`), source);
+      }
+
+      await sink.close?.(source);
+    },
+  };
+}
 
 // How long output may stay open after a group's leader exits: long enough for the last lines of a
 // finished program, and past the SIGKILL that follows the SIGTERM of an interrupted one.
@@ -331,7 +370,7 @@ async function signalJob(shell: string, job: string, name: 'TERM' | 'KILL'): Pro
 }
 
 export function createProcessRunner({
-  sink = { write: (bytes: Uint8Array) => Deno.stderr.write(bytes) },
+  sink: baseSink = { write: (bytes: Uint8Array) => Deno.stderr.write(bytes) },
 }: {
   sink?: OutputSink;
 } = {}): ProcessRunner {
@@ -348,7 +387,10 @@ export function createProcessRunner({
       group = false,
       endGroup = false,
       foreground = false,
+      linePrefix,
     }) {
+      const sink = linePrefix === undefined ? baseSink : prefixLines(baseSink, linePrefix);
+
       if (signal.aborted) {
         return succeed({
           exitCode: null,

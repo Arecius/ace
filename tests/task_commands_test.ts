@@ -363,6 +363,8 @@ Deno.test('ace plan task prints the plan from the derived context and runs nothi
         parallel: null,
       },
     ],
+    shardSetup: null,
+    shardTeardown: null,
     builds: [],
     repositories: [],
     startupRoots: ['web', 'store'],

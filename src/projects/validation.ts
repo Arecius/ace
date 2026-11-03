@@ -105,8 +105,16 @@ function validateTaskReferences(manifest: Manifest, errors: string[]): void {
       errors.push('task_command_invalid');
     }
 
-    // Shards run unattended, side by side: none of them can have the terminal.
-    if (task.parallel && task.interactive) {
+    // Shards run unattended, side by side, each in a container of its own with its limits: none of
+    // them, their setup or teardown can have the terminal, and none can exec in a shared service.
+    const shardSteps = [task.parallel?.shardSetup, task.parallel?.shardTeardown];
+
+    if (
+      task.parallel &&
+      (task.interactive ||
+        task.mode === 'exec' ||
+        shardSteps.some((key) => key !== undefined && manifest.tasks[key]?.interactive))
+    ) {
       errors.push('task_parallel_invalid');
     }
 

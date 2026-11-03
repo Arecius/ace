@@ -12,12 +12,15 @@ import {
   resolveTaskEnvironment,
 } from '@/environment/precedence.ts';
 import type { Compose, ComposeInvocation } from '@/infrastructure/compose.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { generateOperationLabels } from '@/stacks/ownership.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
 import { planTask } from '@/tasks/plan.ts';
+import { writeShardLimits } from '@/tasks/shard-limits.ts';
+import { chooseShards, type ShardChoice, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
+import { acquireSlots, readHeld, type SlotAmount, slotPoolDir } from '@/tasks/slot-pool.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
@@ -27,11 +30,24 @@ type RunInput = {
   forwarded: string[];
   // The caller shares a JSON channel with the child, which a terminal task cannot do.
   json?: boolean;
+  // `--shards N`: how many shards a task with a parallel block runs, whatever ace.yaml says.
+  shards?: number;
 };
 
 export type RunOutput = {
   task: string;
   completed: string[];
+  // How the shards of a task with a parallel block went.
+  shards?: ShardRun;
+};
+
+// Where the shards of a run take their slots and write their limits, and where Ace says what it
+// does while they run (the count, a wait for slots).
+export type ShardHost = {
+  slotsDir: string;
+  temporaryFolder: string;
+  signal?: AbortSignal;
+  notice: (line: string) => void;
 };
 
 type TaskPlan = Extract<ReturnType<typeof planTask>, { success: true }>['data'];
@@ -42,12 +58,16 @@ type Invocation = Omit<ComposeInvocation, 'model'>;
 
 const interruptions = ['operation_timeout', 'operation_cancelled'];
 
-function validate({ context, task, forwarded, json = false }: RunInput): string[] {
+function validate({ context, task, forwarded, json = false, shards }: RunInput): string[] {
   const { manifest } = context;
   const definition = manifest.tasks[task];
 
   if (!definition) {
     return ['task_unknown'];
+  }
+
+  if (shards !== undefined && !definition.parallel) {
+    return ['task_shards_invalid'];
   }
 
   if (forwarded.length && definition.forwardArgs !== 'append') {
@@ -59,6 +79,104 @@ function validate({ context, task, forwarded, json = false }: RunInput): string[
 
 function interrupted(errors: string[]): boolean {
   return errors.some((error) => interruptions.includes(error));
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+// Bytes the way ace.yaml writes them: `512m`, `1.5g`.
+function formatBytes(bytes: number): string {
+  const [unit, size] = (
+    [
+      ['g', 1024 ** 3],
+      ['m', 1024 ** 2],
+      ['k', 1024],
+    ] as const
+  ).find(([, value]) => bytes >= value) ?? ['', 1];
+
+  return `${Math.round((bytes / size) * 10) / 10}${unit}`;
+}
+
+const formatCpus = (cpus: number) => String(Math.round(cpus * 1000) / 1000);
+
+// `test  6 shards (auto: 8 CPUs, 2 held by other runs)`; memory is named when the shards budget it.
+export function shardHeader(
+  task: string,
+  count: number,
+  choice: ShardChoice,
+  memoryBytes: number | null,
+): string {
+  const reasons: Record<ShardChoice['by'], () => string> = {
+    flag: () => `--shards ${count}`,
+    arguments: () => 'arguments after --',
+    fixed: () => 'set in ace.yaml',
+    auto: () => {
+      const { capacity, held } = choice as Extract<ShardChoice, { by: 'auto' }>;
+
+      return [
+        `auto: ${formatCpus(capacity.cpus)} CPUs`,
+        held.cpus ? `, ${formatCpus(held.cpus)} held by other runs` : '',
+        memoryBytes === null ? '' : `; ${formatBytes(capacity.memoryBytes)} memory`,
+        memoryBytes !== null && held.memoryBytes
+          ? `, ${formatBytes(held.memoryBytes)} held by other runs`
+          : '',
+      ].join('');
+    },
+  };
+
+  return `${task}  ${plural(count, 'shard')} (${reasons[choice.by]()})`;
+}
+
+// `8 of 8 CPUs held by other runs`, with memory when the shards budget it.
+function describeHeld(held: SlotAmount, capacity: SlotAmount, budgetsMemory: boolean): string {
+  const cpus = `${formatCpus(held.cpus)} of ${formatCpus(capacity.cpus)} CPUs`;
+
+  const memory = budgetsMemory
+    ? ` and ${formatBytes(held.memoryBytes)} of ${formatBytes(capacity.memoryBytes)} memory`
+    : '';
+
+  return `${cpus}${memory} held by other runs`;
+}
+
+const exitOf = (result: OperationResult<void>): number | null =>
+  result.success ? 0 : (result.details?.exitCode ?? null);
+
+// One shard's result from its steps: a cancel wins, then the first step that failed.
+function shardOutcome(
+  setup: OperationResult<void>,
+  task: OperationResult<void> | null,
+  teardown: OperationResult<void>,
+): Pick<ShardResult, 'result' | 'exitCode' | 'errors'> {
+  const steps = [setup, task, teardown].filter((step) => step !== null);
+  const errors = [...new Set(steps.flatMap((step) => step.errors))];
+
+  const cancelled = (step: OperationResult<void> | null) =>
+    step !== null && !step.success && step.errors.includes('operation_cancelled');
+
+  if (cancelled(setup) || cancelled(task)) {
+    return { result: 'cancelled', exitCode: null, errors };
+  }
+
+  if (!setup.success) {
+    return { result: 'setup_failed', exitCode: exitOf(setup), errors };
+  }
+
+  if (task && !task.success) {
+    return { result: 'failed', exitCode: exitOf(task), errors };
+  }
+
+  if (!teardown.success) {
+    return { result: 'teardown_failed', exitCode: exitOf(teardown), errors };
+  }
+
+  return { result: 'ok', exitCode: 0, errors };
+}
+
+function defaultShardHost(): ShardHost {
+  return {
+    slotsDir: slotPoolDir(),
+    temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
+    notice: () => {},
+  };
 }
 
 // design.md §15.2: task files are relative to the task repository, inferred only when exactly
@@ -73,21 +191,52 @@ function environmentDirectory({ project, manifest }: DerivedContext, taskId: str
     : project.directory;
 }
 
+type Steps = { compose: Compose; Exec: ReturnType<typeof createExec> };
+
+type StepOptions = {
+  steps?: Steps;
+  // Added to the task's own environment: a shard's ACE_SHARD and ACE_SHARDS.
+  environment?: Record<string, string>;
+  // The label value of the step's container, so ending it never ends another step's.
+  operation?: string;
+  linePrefix?: string;
+};
+
 export function createRun({
   compose,
   inspection,
   cleanupDocker,
+  teardownCompose,
+  teardownInspection,
+  shardHost,
   trace,
 }: {
   compose: Compose;
   inspection: DockerInspection;
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
   cleanupDocker: Docker;
+  // Built on a signal a cancel does not reach, so shard teardowns still run after one; only a
+  // second signal (or their own timeout) ends them.
+  teardownCompose?: Compose;
+  teardownInspection?: DockerInspection;
+  shardHost?: ShardHost;
   trace: Trace;
 }) {
   const operationId = trace.invocationId;
   const { report } = trace;
   const Exec = createExec({ compose, inspection, trace });
+  const live: Steps = { compose, Exec };
+
+  const lasting: Steps = teardownCompose
+    ? {
+        compose: teardownCompose,
+        Exec: createExec({
+          compose: teardownCompose,
+          inspection: teardownInspection ?? inspection,
+          trace,
+        }),
+      }
+    : live;
 
   async function runCompose(
     invocation: Invocation,
@@ -113,7 +262,9 @@ export function createRun({
     invocation: Invocation,
     planned: TaskPlan,
   ): Promise<OperationResult<void>> {
-    const prerequisites = [...new Set(planned.tasks.flatMap((task) => task.prerequisites))];
+    const steps = [...planned.tasks, planned.shardSetup, planned.shardTeardown];
+
+    const prerequisites = [...new Set(steps.flatMap((task) => (task ? task.prerequisites : [])))];
 
     if (planned.builds.length) {
       const built = await runCompose(invocation, ['build', ...planned.builds]);
@@ -131,8 +282,11 @@ export function createRun({
   }
 
   // Removes only containers that carry this operation's label and belong to the derived project.
-  async function removeOwnedContainers(composeProject: string): Promise<boolean> {
-    const filter = `label=dev.ace.operation=${operationId}`;
+  async function removeOwnedContainers(
+    composeProject: string,
+    operationLabel: string,
+  ): Promise<boolean> {
+    const filter = `label=dev.ace.operation=${operationLabel}`;
     const listed = await cleanupDocker.command(['ps', '--all', '--quiet', '--filter', filter]);
 
     if (!listed.success || !processSucceeded(listed.data)) {
@@ -144,7 +298,8 @@ export function createRun({
       .map((line) => line.trim())
       .filter(Boolean);
 
-    const removed: string[] = [];
+    // Shards that end at once add to the same list.
+    const removed = (report.removedContainers as string[] | undefined) ?? [];
     report.removedContainers = removed;
 
     for (const id of ids) {
@@ -176,8 +331,9 @@ export function createRun({
     task: PlannedTask,
     environment: Record<string, string>,
     timeoutMs: number,
+    { steps = live, operation: operationLabel = operationId, linePrefix }: StepOptions = {},
   ): Promise<OperationResult<void>> {
-    const labelArguments = Object.entries(generateOperationLabels(operationId)).flatMap(
+    const labelArguments = Object.entries(generateOperationLabels(operationLabel)).flatMap(
       ([key, value]) => ['--label', `${key}=${value}`],
     );
 
@@ -192,10 +348,10 @@ export function createRun({
       ...task.argv,
     ];
 
-    const result = await compose.command(
+    const result = await steps.compose.command(
       task.interactive
         ? { invocation, argv, stdin: 'inherit', output: 'inherit', timeoutMs: null }
-        : { invocation, argv, stream: true, timeoutMs },
+        : { invocation, argv, stream: true, timeoutMs, linePrefix },
     );
 
     if (!result.success) {
@@ -203,7 +359,7 @@ export function createRun({
         return result;
       }
 
-      if (await removeOwnedContainers(context.composeProject)) {
+      if (await removeOwnedContainers(context.composeProject, operationLabel)) {
         return result;
       }
 
@@ -251,6 +407,7 @@ export function createRun({
     context: DerivedContext,
     invocation: Invocation,
     task: PlannedTask,
+    options: StepOptions = {},
   ): Promise<OperationResult<void>> {
     const timeoutMs = context.manifest.tasks[task.id].timeoutSeconds * 1000;
     const environment = await taskEnvironment(context, task);
@@ -259,19 +416,207 @@ export function createRun({
       return environment;
     }
 
+    const variables = { ...environment.data, ...options.environment };
+
     if (task.mode === 'exec') {
-      return Exec.execute({
+      return (options.steps ?? live).Exec.execute({
         invocation,
         composeProject: context.composeProject,
         service: task.service,
         argv: task.argv,
-        environment: environment.data,
+        environment: variables,
         interactive: task.interactive,
         timeoutMs,
+        linePrefix: options.linePrefix,
       });
     }
 
-    return runContainer(context, invocation, task, environment.data, timeoutMs);
+    return runContainer(context, invocation, task, variables, timeoutMs, options);
+  }
+
+  // A task with a parallel block runs as `count` shards at once, each in a one-off
+  // container with its own limits, between its shard setup and teardown. Every shard runs to its
+  // end whatever the others do; a cancel ends them all and the teardowns still run.
+  async function runShards(
+    context: DerivedContext,
+    invocation: Invocation,
+    planned: TaskPlan,
+    task: PlannedTask,
+    flag: number | undefined,
+    forwarded: string[],
+  ): Promise<OperationResult<ShardRun>> {
+    const parallel = task.parallel!;
+    const host = shardHost ?? defaultShardHost();
+    const { slotsDir } = host;
+    const { cpus, memoryBytes } = parallel;
+    const engine = await engineCapacity(cleanupDocker);
+
+    if (!engine.success) {
+      return engine;
+    }
+
+    const capacity = engine.data;
+
+    if (cpus > capacity.cpus || (memoryBytes !== null && memoryBytes > capacity.memoryBytes)) {
+      return fail('slot_request_exceeds_capacity');
+    }
+
+    const held = await readHeld(slotsDir).catch(() => null);
+
+    if (!held) {
+      return fail('slot_pool_unusable');
+    }
+
+    const { count, choice } = chooseShards({ parallel, flag, forwarded, capacity, held });
+    const started = performance.now();
+    const results: ShardResult[] = [];
+
+    const run: ShardRun = {
+      task: task.id,
+      count,
+      choice,
+      cpus,
+      memoryBytes,
+      durationMs: 0,
+      results,
+    };
+
+    report.shards = run;
+    host.notice(shardHeader(task.id, count, choice, memoryBytes));
+
+    const folder = await Deno.makeTempDir({
+      dir: host.temporaryFolder,
+      prefix: 'ace-shards-',
+    }).catch(() => null);
+
+    if (!folder) {
+      return fail('shard_limits_unwritable');
+    }
+
+    const slotCapacity = {
+      cpus: capacity.cpus,
+      ...(memoryBytes === null ? {} : { memoryBytes: capacity.memoryBytes }),
+    };
+
+    async function runShard(shard: number): Promise<ShardResult> {
+      const tag = `${shard}/${count}`;
+      const waitStarted = performance.now();
+
+      const lease = await acquireSlots(slotsDir, {
+        cpus,
+        ...(memoryBytes === null ? {} : { memoryBytes }),
+        capacity: slotCapacity,
+        signal: host.signal,
+        onWait: (others) =>
+          host.notice(
+            `[${tag}] waiting for slots: ${describeHeld(others, capacity, memoryBytes !== null)}`,
+          ),
+      });
+
+      const slotWaitMs = Math.round(performance.now() - waitStarted);
+
+      // A shard that never got its slots never started, so it has nothing to tear down.
+      if (!lease.success) {
+        const result = lease.errors.includes('slot_wait_cancelled') ? 'cancelled' : 'failed';
+
+        return { shard, result, exitCode: null, durationMs: 0, slotWaitMs, errors: lease.errors };
+      }
+
+      const shardStarted = performance.now();
+      const environment = { ACE_SHARD: String(shard), ACE_SHARDS: String(count) };
+
+      // The shards' one-off containers run side by side in one Compose project, so Compose would
+      // warn that each sees the others as orphans.
+      const shardInvocation = {
+        ...invocation,
+        environment: { ...invocation.environment, COMPOSE_IGNORE_ORPHANS: 'true' },
+      };
+
+      const step = (name: string | null): StepOptions => ({
+        environment,
+        operation: `${operationId}-${shard}${name ? `-${name}` : ''}`,
+        linePrefix: `[${tag}${name ? ` ${name}` : ''}] `,
+      });
+
+      try {
+        const setup = planned.shardSetup
+          ? await runTask(context, shardInvocation, planned.shardSetup, step('setup'))
+          : succeed(undefined);
+
+        let ran: OperationResult<void> | null = null;
+
+        if (setup.success) {
+          const limits = await writeShardLimits({
+            directory: folder!,
+            service: task.service,
+            cpus,
+            memoryBytes,
+          }).catch(() => null);
+
+          if (!limits) {
+            ran = fail('shard_limits_unwritable');
+          } else {
+            try {
+              const limited = {
+                ...shardInvocation,
+                prefix: [...invocation.prefix, ...limits.composeArguments],
+              };
+
+              ran = await runTask(context, limited, task, step(null));
+            } finally {
+              await limits.remove().catch(() => {});
+            }
+          }
+        }
+
+        const teardown = planned.shardTeardown
+          ? await runTask(context, shardInvocation, planned.shardTeardown, {
+              ...step('teardown'),
+              steps: lasting,
+            })
+          : succeed(undefined);
+
+        return {
+          shard,
+          ...shardOutcome(setup, ran, teardown),
+          durationMs: Math.round(performance.now() - shardStarted),
+          slotWaitMs,
+        };
+      } finally {
+        await lease.data.release();
+      }
+    }
+
+    try {
+      const shards = Array.from({ length: count }, (_, index) => index + 1);
+
+      results.push(...(await Promise.all(shards.map(runShard))));
+    } finally {
+      run.durationMs = Math.round(performance.now() - started);
+      await Deno.remove(folder, { recursive: true }).catch(() => {});
+    }
+
+    const failed = results.filter(({ result }) => result !== 'ok');
+
+    if (!failed.length) {
+      return succeed(run);
+    }
+
+    const errors = results.flatMap((result) => result.errors);
+    report.childExitCode = failed.find(({ exitCode }) => exitCode !== null)?.exitCode ?? null;
+
+    if (errors.includes('cleanup_incomplete')) {
+      report.cleanupComplete = false;
+    }
+
+    return fail(
+      'task_shard_failed',
+      ...['operation_cancelled', 'cleanup_incomplete'].filter(
+        (error) =>
+          errors.includes(error) ||
+          (error === 'operation_cancelled' && failed.some(({ result }) => result === 'cancelled')),
+      ),
+    );
   }
 
   return operation<RunInput, RunOutput>('Tasks.Run', trace, async (input) => {
@@ -281,7 +626,7 @@ export function createRun({
       return fail(...errors);
     }
 
-    const { context, task, forwarded } = input;
+    const { context, task, forwarded, shards } = input;
     const prepared = await compose.prepare({ context });
 
     if (!prepared.success) {
@@ -310,6 +655,28 @@ export function createRun({
     }
 
     for (const entry of planned.data.tasks) {
+      if (entry.id === task && entry.parallel) {
+        const sharded = await runShards(
+          context,
+          invocation,
+          planned.data,
+          entry,
+          shards,
+          forwarded,
+        );
+
+        if (!sharded.success) {
+          report.halted = [];
+
+          return sharded;
+        }
+
+        completed.push(entry.id);
+        report.halted = [];
+
+        return succeed({ task, completed, shards: sharded.data });
+      }
+
       const result = await runTask(context, invocation, entry);
 
       if (!result.success) {

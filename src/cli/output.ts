@@ -5,7 +5,9 @@ import {
   renderDeployPlan,
   renderHuman,
   renderOpsPlan,
+  renderShardRun,
 } from '@/cli/human.ts';
+import type { ShardRun } from '@/tasks/shards.ts';
 import { plainStyle, type Style } from '@/cli/style.ts';
 
 export type Envelope = {
@@ -197,7 +199,13 @@ const messages: Record<string, string> = {
   ports_required: 'The manifest declares no managed ports to resolve.',
   task_command_invalid:
     'A task needs exactly one of argv or script; a script is a relative path without .. that goes with no targetedArgv.',
-  task_parallel_invalid: 'A task that runs in shards (parallel) cannot be interactive.',
+  task_parallel_invalid:
+    'A task that runs in shards (parallel) needs mode run and cannot be interactive, nor can its shard setup or teardown.',
+  task_shard_failed:
+    "A shard, its setup or its teardown failed. See the table above and the shard's output.",
+  shard_limits_unwritable:
+    'Ace could not write the shard limits file in the temporary folder. Point TMPDIR at a writable folder.',
+  task_shards_invalid: '--shards goes with a task that declares parallel in ace.yaml.',
   workspace_creation_failed:
     'The workspace folder could not be created. Re-run the command; it continues where it stopped.',
   permission_denied: 'A tool was refused access by the system. Its own message is below.',
@@ -255,7 +263,11 @@ export function exitCode(result: OperationResult<unknown>): number {
     return 124;
   }
 
-  if (['task_failed', 'deploy_failed', 'ops_failed'].some((error) => errors.includes(error))) {
+  if (
+    ['task_failed', 'task_shard_failed', 'deploy_failed', 'ops_failed'].some((error) =>
+      errors.includes(error),
+    )
+  ) {
     return 5;
   }
 
@@ -356,13 +368,17 @@ export function renderEnvelope(
   });
 
   // A plan that would be refused still shows the whole plan above the reasons.
-  const { plan, worktree } = envelope.report;
+  const { plan, worktree, shards } = envelope.report;
   const planned = envelope.operation === 'Deploys.Plan' && plan ? plan : null;
   const plannedOps = envelope.operation === 'Ops.Plan' && plan ? plan : null;
 
   const lead = [
     ...(planned ? renderDeployPlan(planned as DeployPlan, style) : []),
     ...(plannedOps ? renderOpsPlan(plannedOps as OpsPlan, style) : []),
+    // Shards that ran show how each went above the reasons.
+    ...(envelope.operation === 'Tasks.Run' && shards
+      ? renderShardRun(shards as ShardRun, style)
+      : []),
   ];
 
   const left =
