@@ -670,15 +670,18 @@ cleanTest(
   async () => {
     const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
     let requestSeen: ProcessRequest | undefined;
+    let unresponsive: Promise<unknown> = Promise.resolve();
 
     const runner: ProcessRunner = {
       async run(request) {
         if (request.argv[0] === 'create') {
           requestSeen = request;
           // An unresponsive adapter still has a finite fixture deadline.
-          await new Promise((resolve) => {
+          unresponsive = new Promise((resolve) => {
             setTimeout(resolve, 1100);
           });
+
+          await unresponsive;
 
           return { success: true, data: outcome({ exitCode: 1 }), errors: [] };
         }
@@ -697,10 +700,8 @@ cleanTest(
     });
 
     const elapsed = Date.now() - start;
-    // Join the fixture before ending the test, including on a failed assertion.
-    await new Promise((resolve) => {
-      setTimeout(resolve, Math.max(0, 1200 - (Date.now() - start)));
-    });
+    // Join the fixture's own timer before ending the test, however late the call started.
+    await unresponsive;
 
     assert(elapsed < 1000, `cleanup took ${elapsed}ms`);
     assert(requestSeen && requestSeen.timeoutMs !== null && requestSeen.timeoutMs <= 500);
