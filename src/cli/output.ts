@@ -5,6 +5,7 @@ import {
   renderDeployPlan,
   renderHuman,
   renderOpsPlan,
+  renderPendingDeploys,
   renderShardRun,
 } from '@/cli/human.ts';
 import type { ShardRun } from '@/tasks/shards.ts';
@@ -404,10 +405,19 @@ export function renderEnvelope(
       : []),
   ];
 
+  // Origin could not be read, but the deploys recorded here still show.
+  const { pendingDeploys } = envelope.report as {
+    pendingDeploys?: Parameters<typeof renderPendingDeploys>[0];
+  };
+
+  const pendingLines = envelope.result.errors.includes('deploy_history_unreachable')
+    ? renderPendingDeploys(pendingDeploys ?? [], style)
+    : [];
+
   const left =
     worktree && envelope.result.errors.includes('cleanup_incomplete')
       ? [`  Left behind: ${style.dim(String(worktree))}`]
       : [];
 
-  return `${[...lead, ...lines, ...left].join('\n')}\n`;
+  return `${[...lead, ...lines, ...pendingLines, ...left].join('\n')}\n`;
 }

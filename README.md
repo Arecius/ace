@@ -770,7 +770,8 @@ that one push. `ace plan deploy` shows the prefix and pushes nothing.
   runs after Ctrl-C and after a timeout; a second Ctrl-C abandons it.
 - If the push fails, the deploy has still happened. Alone that is `deploy_tag_push_failed`, exit `7`,
   with the exact command to push the tag by hand, and it says when the push was abandoned or hit its
-  deadline. After a failed, cancelled or timed-out script, the script's identifier and exit code
+  deadline. Ace also records the tag in that repository as `refs/ace/pending/<tag>`, which `git tag`,
+  a fetch and a push never see, so `ace deploys` still shows the deploy (see below). After a failed, cancelled or timed-out script, the script's identifier and exit code
   stay, and `deploy_tag_push_failed` is added.
 - Two deploys of one environment that start in the same second and end with the same result want the
   same tag. The second is `deploy_tag_push_failed`, of the same commit or another: Ace adds no suffix
@@ -792,7 +793,12 @@ first. Without an environment it reads every repository a deploy environment use
 and checkouts with the same `origin` URL count once.
 Tag names Ace cannot read are skipped and counted. If `origin` cannot be reached within 2 minutes the
 command stops with `deploy_history_unreachable` (exit `3`) and says which it was, Git's refusal or the
-deadline: there is no local copy to fall back to.
+deadline: there is no local copy of origin's history to fall back to.
+
+The one local addition is a deploy whose tag push failed. It is listed apart, under "Not on origin
+yet, recorded here", with the command that pushes its tag (`pending` in `--json`), and it is still
+listed when `origin` cannot be reached (`report.pendingDeploys`), though the command still fails.
+Once `origin` has that tag, the next `ace deploys` removes the local record.
 The history has no typed ref and no exit code: only the tag's name and commit.
 
 `ace deploys <environment>` then runs that environment's `status` script, if it declares one, to show
@@ -1035,6 +1041,8 @@ processes hold now. Everything Ace writes:
 - **Docker objects**, one Compose project per workspace, named
   `ace-<project>-<workspace>-<8 hex digits>`. The digits come from the workspace folder's path. Ace
   finds a workspace's containers, networks and volumes by Compose's own project label.
+- **Pending deploy tags**: `refs/ace/pending/deploy/...` refs in a deploy's repository, one per
+  deploy whose tag push failed, removed by `ace deploys` once `origin` has the tag.
 - **Temporary deploy worktrees**, in an `ace-deploy-*` folder of the temporary folder, removed when
   the deploy ends. Only a `kill -9` of Ace or a power loss can leave one behind: `git worktree list`
   shows it, and `git worktree remove --force <path>` clears it.

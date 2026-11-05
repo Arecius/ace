@@ -2415,6 +2415,7 @@ const deploys = (project: string, ...args: string[]) =>
 type Listed = {
   deploys: Record<string, unknown>[];
   skipped: number;
+  pending?: Record<string, unknown>[];
   status: { exitCode: number | null; warning?: string } | null;
 };
 
@@ -2471,6 +2472,7 @@ cleanTest('deploys lists origin newest first, with commit and version', async ()
       },
     ],
     skipped: 0,
+    pending: [],
     status: null,
   });
 
@@ -3063,4 +3065,106 @@ cleanTest('a status path need not exist when the manifest is read', async () => 
 
   // The manifest was read: all that stands in the way is its own uncommitted change.
   assertEquals(errorsOf(planned.stdout), ['deploy_tree_dirty']);
+});
+
+// ── a tag that could not be pushed ────────────────────────────────────────
+
+const pendingRefs = async (project: string) =>
+  (await git(project, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/ace/pending/'))
+    .split('\n')
+    .filter(Boolean);
+
+const reportOf = (stdout: string) =>
+  (envelope(stdout) as unknown as { report: Record<string, unknown> }).report;
+
+cleanTest('a tag the push missed is kept here and listed until origin has it', async () => {
+  const { project, origin, state } = await deployProject('deploy-pending');
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  const missed = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner: hungOn('push') }),
+  );
+
+  assertEquals(missed.code, 7, missed.stdout);
+
+  const { tag } = (reportOf(missed.stdout) as { tagPush: { tag: string } }).tagPush;
+
+  assertEquals(await pendingRefs(project), [`refs/ace/pending/${tag} ${commit}`]);
+  assertEquals(await deployTags(state), []);
+
+  const pushCommand = `git -C ${project} push origin ${commit}:refs/tags/${tag}`;
+
+  const listed = await withState(state, () => deploys(project, '--json'));
+
+  assertEquals(listed.code, 0, listed.stdout);
+
+  const startedAt = listing(listed.stdout).pending?.[0]?.startedAt;
+
+  assertEquals(listing(listed.stdout), {
+    deploys: [],
+    skipped: 0,
+    pending: [
+      {
+        startedAt,
+        environment: 'homelab',
+        result: 'succeeded',
+        commit,
+        version: 'v1.0',
+        tag,
+        push: pushCommand,
+      },
+    ],
+    status: null,
+  });
+
+  const human = await withState(state, () => deploys(project));
+
+  assertStringIncludes(human.stdout, 'Not on origin yet, recorded here:');
+  assertStringIncludes(human.stdout, pushCommand);
+
+  // Once the tag is on origin, the local record has done its job and goes.
+  await git(project, 'push', '-q', origin, `${commit}:refs/tags/${tag}`);
+
+  const pushed = await withState(state, () => deploys(project, '--json'));
+
+  assertEquals(listing(pushed.stdout).pending, []);
+  assertEquals(
+    listing(pushed.stdout).deploys.map((entry) => entry.tag),
+    [tag],
+  );
+
+  assertEquals(await pendingRefs(project), []);
+});
+
+cleanTest('an unreachable origin still shows the deploys recorded here', async () => {
+  const { project, state } = await deployProject('deploy-pending-unreachable');
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  const missed = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner: hungOn('push') }),
+  );
+
+  const { tag } = (reportOf(missed.stdout) as { tagPush: { tag: string } }).tagPush;
+  const runs = { cwd: project, runner: hungOn('ls-remote') };
+
+  const refused = await withState(state, () => ace({ args: ['deploys', '--json'], ...runs }));
+
+  assertEquals(refused.code, 3);
+  assertEquals(errorsOf(refused.stdout), ['deploy_history_unreachable']);
+
+  const { pendingDeploys } = reportOf(refused.stdout) as {
+    pendingDeploys: { tag: string; commit: string }[];
+  };
+
+  assertEquals(
+    pendingDeploys.map((entry) => [entry.tag, entry.commit]),
+    [[tag, commit]],
+  );
+
+  const human = await withState(state, () => ace({ args: ['deploys'], ...runs }));
+
+  assertStringIncludes(human.stdout, 'deploy_history_unreachable');
+  assertStringIncludes(human.stdout, 'Not on origin yet, recorded here:');
+  assertStringIncludes(human.stdout, commit.slice(0, 12));
+  assertEquals(await pendingRefs(project), [`refs/ace/pending/${tag} ${commit}`]);
 });

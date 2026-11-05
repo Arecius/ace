@@ -14,13 +14,12 @@ import {
   type InspectInput,
   shellStart,
 } from '@/deploys/checks.ts';
-import { type DeployResult, deployTagName } from '@/deploys/tags.ts';
+import { type DeployResult, deployTagName, pushTagCommand } from '@/deploys/tags.ts';
 import { type Git, tagTimeoutMs } from '@/infrastructure/git.ts';
 import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
-  shellQuote,
 } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 
@@ -222,11 +221,14 @@ export function createDeploy({
     }
 
     const reason = pushStops[pushed.errors[0]];
+    // Kept here so `ace deploys` still shows this deploy until the tag reaches origin.
+    const recorded = await cleanupGit.recordPendingTag(repository, tag, commit);
 
     report.tagPush = {
       tag,
-      command: `git -C ${shellQuote(repository)} push origin ${commit}:refs/tags/${tag}`,
+      command: pushTagCommand(repository, commit, tag),
       stderr: pushed.details?.stderr ?? '',
+      recorded: recorded.success,
       ...(reason ? { reason } : {}),
     };
 

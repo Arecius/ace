@@ -264,22 +264,24 @@ const deployResultStyles: Record<string, 'good' | 'bad' | 'pending'> = {
   cancelled: 'pending',
 };
 
+type DeployEntry = {
+  startedAt: string;
+  environment: string;
+  result: string;
+  commit: string;
+  version: string | null;
+};
+
 type DeployHistory = {
-  deploys: {
-    startedAt: string;
-    environment: string;
-    result: string;
-    commit: string;
-    version: string | null;
-  }[];
+  deploys: DeployEntry[];
   skipped: number;
+  // Deploys whose tag push failed, with the command that pushes the tag.
+  pending?: (DeployEntry & { push: string })[];
 };
 
 // What `ace deploys` shows, read from origin.
-export function renderDeployHistory({ deploys, skipped }: DeployHistory, style: Style): string[] {
-  const tags = skipped === 1 ? 'tag' : 'tags';
-
-  const rows = table(
+function deployRows(deploys: DeployHistory['deploys'], style: Style): string[] {
+  return table(
     deploys.map(({ startedAt, environment, result, commit, version }) => [
       style.dim(startedAt.replace('T', ' ')),
       style.bold(environment),
@@ -288,12 +290,37 @@ export function renderDeployHistory({ deploys, skipped }: DeployHistory, style: 
       version ?? '',
     ]),
   );
+}
+
+// The deploys whose tag push failed, each with the command that pushes its tag.
+export function renderPendingDeploys(
+  pending: NonNullable<DeployHistory['pending']>,
+  style: Style,
+): string[] {
+  if (!pending.length) {
+    return [];
+  }
+
+  const rows = deployRows(pending, style);
 
   return [
-    ...(deploys.length ? rows : ['No deploys on origin.']),
+    style.pending('Not on origin yet, recorded here:'),
+    ...pending.flatMap((entry, index) => [rows[index], `  ${style.action(entry.push)}`]),
+  ];
+}
+
+export function renderDeployHistory(
+  { deploys, skipped, pending }: DeployHistory,
+  style: Style,
+): string[] {
+  const tags = skipped === 1 ? 'tag' : 'tags';
+
+  return [
+    ...(deploys.length ? deployRows(deploys, style) : ['No deploys on origin.']),
     ...(skipped
       ? [style.pending(`Skipped ${skipped} ${tags} under deploy/ Ace cannot read.`)]
       : []),
+    ...renderPendingDeploys(pending ?? [], style),
   ];
 }
 

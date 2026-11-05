@@ -488,6 +488,56 @@ export function createGit({ runner, signal }: GitDependencies) {
     return listed.success ? succeed(parseRemoteTags(listed.data)) : listed;
   }
 
+  // A deploy tag the push missed is kept in its repository under `refs/ace/pending/`, so `ace
+  // deploys` shows it until origin has it. `git tag`, a fetch and a push never see these refs.
+  const pendingPrefix = 'refs/ace/pending/';
+
+  async function recordPendingTag(
+    path: string,
+    tag: string,
+    commit: string,
+  ): Promise<OperationResult<void>> {
+    const recorded = await execute(path, [
+      '-C',
+      path,
+      'update-ref',
+      `${pendingPrefix}${tag}`,
+      commit,
+    ]);
+
+    return recorded.success ? succeed(undefined) : recorded;
+  }
+
+  async function pendingTags(path: string): Promise<OperationResult<Map<string, string>>> {
+    const listed = await execute(path, [
+      '-C',
+      path,
+      'for-each-ref',
+      '--format=%(refname) %(objectname)',
+      `${pendingPrefix}deploy/`,
+    ]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    const pending = new Map<string, string>();
+
+    for (const line of listed.data.split('\n').filter(Boolean)) {
+      const [ref, commit] = line.split(' ');
+
+      pending.set(ref.slice(pendingPrefix.length), commit);
+    }
+
+    return succeed(pending);
+  }
+
+  async function dropPendingTag(path: string, tag: string): Promise<OperationResult<void>> {
+    const dropped = await execute(path, ['-C', path, 'update-ref', '-d', `${pendingPrefix}${tag}`]);
+
+    return dropped.success ? succeed(undefined) : dropped;
+  }
+
   // Git's own status lines for this tag in `push --porcelain`: `To <url>`, then flag, tab,
   // `<from>:<to>`, tab, summary. A pre-push hook writes to the same stdout before Git does and can
   // print anything, so only what follows the last `To` line counts.
@@ -748,6 +798,9 @@ export function createGit({ runner, signal }: GitDependencies) {
     originUrl,
     deployTags,
     pushTag,
+    recordPendingTag,
+    pendingTags,
+    dropPendingTag,
     refFormatValid,
     refExists,
     branchOnOrigin,

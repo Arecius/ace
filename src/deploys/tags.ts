@@ -1,3 +1,5 @@
+import { shellQuote } from '@/infrastructure/process.ts';
+
 // A deploy's history is one lightweight tag on origin, `deploy/<env>/<start time>-<result>`,
 // pointing at the commit that was deployed. The name holds everything but the commit.
 
@@ -40,4 +42,9 @@ export function parseDeployTag(name: string): DeployTag | null {
   }
 
   return { environment, startedAt, result: result as DeployResult };
+}
+
+// How to push a deploy tag by hand, as a failed push and the pending list print it.
+export function pushTagCommand(repository: string, commit: string, tag: string): string {
+  return `git -C ${shellQuote(repository)} push origin ${commit}:refs/tags/${tag}`;
 }
