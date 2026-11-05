@@ -13,12 +13,24 @@ import { removeStandins } from '@/stacks/standins.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
-type DownInput = { context: DerivedContext; force?: boolean };
+// `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
+type DownInput = { context: DerivedContext; force?: boolean; volumes?: boolean };
 
-type DownOutput = { preservedVolumes: string[]; missingVolumes: string[] };
+type DownOutput = {
+  preservedVolumes: string[];
+  missingVolumes: string[];
+  deletedVolumes: string[];
+};
 
-// Down removes containers and networks only. Volumes are never passed -v/--volumes.
+// Down removes containers and networks; volumes only on request, and never external ones.
 const downArguments = ['down', '--remove-orphans'];
+
+// Every volume of the stack Compose would delete: those it declares that are not external.
+function ownVolumes({ composeProject }: DerivedContext, model: ComposeModel): string[] {
+  return Object.entries(model.volumes)
+    .filter(([, volume]) => !volume.external)
+    .map(([key, volume]) => volume.name ?? `${composeProject}_${key}`);
+}
 
 function persistentVolumes(
   { manifest, composeProject }: DerivedContext,
@@ -44,10 +56,12 @@ export function createDown({
 }) {
   const { report } = trace;
 
-  // Read-only diagnosis: a missing persistent volume is reported, never recreated.
-  async function diagnoseVolumes(names: string[]): Promise<OperationResult<DownOutput>> {
-    const preservedVolumes: string[] = [];
-    const missingVolumes: string[] = [];
+  // Which of these volumes exist now, and which do not.
+  async function presence(
+    names: string[],
+  ): Promise<OperationResult<{ present: string[]; absent: string[] }>> {
+    const present: string[] = [];
+    const absent: string[] = [];
 
     for (const name of names) {
       const inspected = await docker.inspect('volume', name);
@@ -56,17 +70,28 @@ export function createDown({
         return inspected;
       }
 
-      if (inspected.data) {
-        preservedVolumes.push(name);
-      } else {
-        missingVolumes.push(name);
-      }
+      (inspected.data ? present : absent).push(name);
     }
 
-    return succeed({ preservedVolumes, missingVolumes });
+    return succeed({ present, absent });
   }
 
-  return operation<DownInput, DownOutput>('Stacks.Down', trace, ({ context, force }) =>
+  // Read-only diagnosis: a missing persistent volume is reported, never recreated.
+  async function diagnoseVolumes(names: string[]): Promise<OperationResult<DownOutput>> {
+    const found = await presence(names);
+
+    if (!found.success) {
+      return found;
+    }
+
+    return succeed({
+      preservedVolumes: found.data.present,
+      missingVolumes: found.data.absent,
+      deletedVolumes: [],
+    });
+  }
+
+  return operation<DownInput, DownOutput>('Stacks.Down', trace, ({ context, force, volumes }) =>
     withRunAdmission(context.composeProject, async () => {
       const prepared = await compose.prepare({ context });
 
@@ -106,7 +131,17 @@ export function createDown({
         return recoveredRuns;
       }
 
-      const removed = await compose.command({ invocation: prepared.data, argv: downArguments });
+      // The volumes there before, so the result can say which ones went.
+      const before = volumes ? await presence(ownVolumes(context, prepared.data.model)) : null;
+
+      if (before && !before.success) {
+        return before;
+      }
+
+      const removed = await compose.command({
+        invocation: prepared.data,
+        argv: volumes ? [...downArguments, '--volumes'] : downArguments,
+      });
 
       if (!removed.success) {
         return removed;
@@ -118,16 +153,30 @@ export function createDown({
         return toolFailure('docker compose', 'compose_failed', removed.data);
       }
 
-      const volumes = await diagnoseVolumes(persistentVolumes(context, prepared.data.model));
+      if (before) {
+        const after = await presence(before.data.present);
 
-      if (volumes.success && volumes.data.missingVolumes.length) {
-        report.diagnostics = volumes.data.missingVolumes.map((volume) => ({
+        if (!after.success) {
+          return after;
+        }
+
+        return succeed({
+          preservedVolumes: after.data.present,
+          missingVolumes: [],
+          deletedVolumes: after.data.absent,
+        });
+      }
+
+      const diagnosed = await diagnoseVolumes(persistentVolumes(context, prepared.data.model));
+
+      if (diagnosed.success && diagnosed.data.missingVolumes.length) {
+        report.diagnostics = diagnosed.data.missingVolumes.map((volume) => ({
           id: 'volume_missing',
           volume,
         }));
       }
 
-      return volumes;
+      return diagnosed;
     }),
   );
 }

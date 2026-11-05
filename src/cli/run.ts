@@ -9,7 +9,13 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createDeployHelp, createOpsHelp } from '@/ops/operations/help.ts';
 import { createList as createOpsList } from '@/ops/operations/list.ts';
-import { createWorkspace, listWorkspaces, removeWorkspace, workspacePath } from './workspaces.ts';
+import {
+  createWorkspace,
+  listWorkspaces,
+  pruneWorkspaces,
+  removeWorkspace,
+  workspacePath,
+} from './workspaces.ts';
 import {
   deriveContext,
   type Probe,
@@ -67,7 +73,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       ['restart [service ...]', 'Restart containers'],
       ['start [service ...]', 'Start in the foreground (no --json)'],
       ['stop [service ...]', 'Stop containers'],
-      ['down [--force]', 'Remove containers and networks; --force stops live tasks too'],
+      [
+        'down [--volumes] [--force]',
+        'Remove containers and networks; -v, --volumes deletes the volumes too, --force stops live tasks',
+      ],
       ['status', 'Show the state of each service'],
       ['logs [service] [--tail <count>] [--follow]', 'Show logs'],
     ],
@@ -110,6 +119,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       [
         'workspace remove <name> [--delete-data] [--discard-source] [--yes]',
         'Remove a named workspace',
+      ],
+      [
+        'workspace prune [--volumes] [-f]',
+        "Remove this project's stacks whose folder is gone; --volumes deletes leftover volumes too",
       ],
     ],
   ],
@@ -187,7 +200,7 @@ function usageOf([command, action]: string[]): string | null {
 const missingFirst: Record<string, string> = {
   deploy: 'The environment to deploy to is missing.',
   exec: 'The service to run the command in is missing.',
-  workspace: 'The workspace action is missing: use create, list, path or remove.',
+  workspace: 'The workspace action is missing: use create, list, path, remove or prune.',
   plan: 'What to plan is missing: use up, task, deploy or ops.',
   skill: 'The skill action is missing: use install.',
 };
@@ -474,14 +487,19 @@ async function dispatch({
   }
 
   // Only these workspace actions exist.
-  const workspaceActions = ['create', 'list', 'path', 'remove'];
+  const workspaceActions = ['create', 'list', 'path', 'remove', 'prune'];
+  const pruning = command === 'workspace' && action === 'prune';
 
   if (command === 'workspace' && !workspaceActions.includes(action)) {
-    return refuse(`Unknown workspace action ${action}: use create, list, path or remove.`);
+    return refuse(`Unknown workspace action ${action}: use create, list, path, remove or prune.`);
   }
 
-  if (input.force && command !== 'down') {
-    return refuse('--force only goes with down.');
+  if (input.force && command !== 'down' && !pruning) {
+    return refuse('--force only goes with down and workspace prune.');
+  }
+
+  if (input.volumes && command !== 'down' && !pruning) {
+    return refuse('--volumes only goes with down and workspace prune.');
   }
 
   // The removal flags belong to `workspace remove` alone.
@@ -854,6 +872,14 @@ async function dispatch({
       workspaceName = operands[0] ?? null;
 
       return complete(await createWorkspace(workspaceCommand));
+    }
+
+    if (pruning) {
+      return complete(
+        operands.length
+          ? refuse(`Unexpected argument ${operands[0]}.`).result
+          : await pruneWorkspaces(workspaceCommand),
+      );
     }
 
     if (removing) {

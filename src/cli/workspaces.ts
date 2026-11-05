@@ -6,6 +6,7 @@ import { createSelect } from '@/workspaces/operations/derive.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
 import { createList } from '@/workspaces/operations/list.ts';
 import { createRemove } from '@/workspaces/operations/remove.ts';
+import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import type { Arguments } from './arguments.ts';
 import { refuseArguments } from './refusal.ts';
 
@@ -181,4 +182,87 @@ export function removeWorkspace({
     deleteData: input['delete-data'] === true,
     discardSource: input['discard-source'] === true,
   });
+}
+
+// What prune would remove, one line per stack, for the question.
+function pruneListing(stacks: PrunedStack[]): string {
+  return stacks
+    .map(({ composeProject, folder, containers, networks, volumes }) => {
+      const parts = [
+        containers.length ? `${containers.length} container(s)` : '',
+        networks.length ? `${networks.length} network(s)` : '',
+        volumes.length ? `volumes ${volumes.join(', ')}` : '',
+      ].filter(Boolean);
+
+      return `  ${composeProject} (${folder ?? 'no folder recorded'}): ${parts.join(', ')}\n`;
+    })
+    .join('');
+}
+
+// Asks on the terminal, as `docker system prune` does; -f answers yes. A script without -f gets
+// `confirmation_required` and the listing in the report.
+function pruneConfirmed(input: Arguments, stacks: PrunedStack[]): boolean {
+  if (input.force) {
+    return true;
+  }
+
+  try {
+    if (input.json || !Deno.stdin.isTerminal()) {
+      return false;
+    }
+
+    const encoder = new TextEncoder();
+
+    Deno.stderr.writeSync(encoder.encode(`Ace will remove:\n${pruneListing(stacks)}`));
+    Deno.stderr.writeSync(encoder.encode('Are you sure you want to continue? [y/N]: '));
+
+    const buffer = new Uint8Array(32);
+    const read = Deno.stdin.readSync(buffer);
+
+    const answer = new TextDecoder()
+      .decode(buffer.subarray(0, read ?? 0))
+      .trim()
+      .toLowerCase();
+
+    return answer === 'y' || answer === 'yes';
+  } catch {
+    return false;
+  }
+}
+
+export async function pruneWorkspaces({
+  input,
+  cwd,
+  trace,
+  runner,
+  signal,
+}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  if (input.workspace) {
+    return refuseArguments(trace, 'workspace prune covers every workspace: drop -w.');
+  }
+
+  const docker = createDocker({ runner, signal });
+
+  const Prune = createPrune({
+    docker,
+    inspection: createDockerInspection({ docker, signal }),
+    trace,
+  });
+
+  const request = { directory: cwd, volumes: input.volumes === true };
+  const listed = await Prune.execute({ ...request, apply: false });
+
+  if (!listed.success || !listed.data.stacks.length) {
+    return listed;
+  }
+
+  if (!pruneConfirmed(input, listed.data.stacks)) {
+    const { report } = trace;
+
+    report.prune = listed.data.stacks;
+
+    return fail('confirmation_required');
+  }
+
+  return Prune.execute({ ...request, apply: true });
 }

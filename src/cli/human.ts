@@ -526,11 +526,39 @@ function createViews(envelope: Envelope, style: Style) {
     return lines;
   }
 
+  function pruned(): string[] {
+    const stacks = data.stacks as {
+      composeProject: string;
+      containers: string[];
+      networks: string[];
+      volumes: string[];
+    }[];
+
+    if (!stacks.length) {
+      return ['Nothing to prune.'];
+    }
+
+    return stacks.map(({ composeProject, containers, networks, volumes }) => {
+      const parts = [
+        containers.length ? `${containers.length} container(s)` : '',
+        networks.length ? `${networks.length} network(s)` : '',
+        volumes.length ? `volumes ${list(volumes)}` : '',
+      ].filter(Boolean);
+
+      return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;
+    });
+  }
+
   function down(): string[] {
     const preserved = data.preservedVolumes as string[];
     const missing = data.missingVolumes as string[];
+    const deleted = (data.deletedVolumes as string[] | undefined) ?? [];
 
     const lines = [`${title()} is ${style.dim('down')}`];
+
+    if (deleted.length) {
+      lines.push(`Deleted volumes: ${style.dim(list(deleted))}`);
+    }
 
     if (preserved.length) {
       lines.push(`Kept volumes: ${style.dim(list(preserved))}`);
@@ -690,6 +718,7 @@ function createViews(envelope: Envelope, style: Style) {
     'Workspaces.List': workspaces,
     'Workspaces.Create': created,
     'Workspaces.Remove': remove,
+    'Workspaces.Prune': pruned,
     'Diagnostics.Doctor': doctor,
     'Skills.Install': skill,
   };

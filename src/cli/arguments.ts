@@ -20,6 +20,7 @@ const ArgumentsSchema = z.object({
     .regex(/^(?:[1-9]|[1-5]\d|6[0-4])$/)
     .optional(),
   force: z.boolean().optional(),
+  volumes: z.boolean().optional(),
   print: z.boolean(),
   follow: z.boolean(),
   raw: z.boolean(),
@@ -43,6 +44,7 @@ export type Arguments = {
   tail?: number;
   shards?: number;
   force?: boolean;
+  volumes?: boolean;
   print: boolean;
   follow: boolean;
   raw: boolean;
@@ -80,6 +82,7 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
     collect: ['services', 'branch', 'profile'],
     boolean: [
       'force',
+      'volumes',
       'json',
       'quiet',
       'help',
@@ -90,7 +93,7 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
       'discard-source',
       'yes',
     ],
-    alias: { w: 'workspace', h: 'help' },
+    alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force' },
     '--': true,
     unknown: (argument) => {
       if (argument.startsWith('-') && unknownOption === null) {
@@ -125,6 +128,7 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
     tail,
     shards,
     force,
+    volumes,
     print,
     follow,
     raw,
@@ -165,6 +169,7 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
     tail: tail === undefined ? undefined : Number(tail),
     shards: shards === undefined ? undefined : Number(shards),
     force,
+    volumes,
     print,
     follow,
     raw,

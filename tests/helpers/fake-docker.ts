@@ -416,6 +416,14 @@ export function fakeStack(options: FakeStackOptions = {}) {
           containers.delete(name);
         }
       }
+
+      if (rest.includes('--volumes')) {
+        for (const [id, labels] of Object.entries(objects)) {
+          if (id.startsWith('volume:') && labels['com.docker.compose.project'] === project) {
+            delete objects[id];
+          }
+        }
+      }
     }
 
     return outcome();

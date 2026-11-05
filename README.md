@@ -953,7 +953,13 @@ ace restart web           # restart containers
 ace start                 # start in the foreground, attached, until you press Ctrl-C
 ace stop                  # stop containers, keep them
 ace down                  # remove containers and networks, keep data volumes
+ace down --volumes        # the same, and delete this stack's volumes (-v for short)
 ```
+
+`ace down --volumes` is `docker compose down --volumes`: it deletes the volumes the Compose file
+declares for this stack, and never one marked `external`. It asks nothing, so scripts can call it;
+`--json` lists the deleted volumes in `deletedVolumes`. Run it in a checkout before you delete the
+folder, as nothing can find that folder's volumes once it is gone (`ace doctor` lists what is left).
 
 `ace up` clones missing repositories that have a `remote`, copies missing environment files, starts
 `defaults.services` (or the services you name: `ace up web`), waits until they are ready and runs
@@ -1152,13 +1158,34 @@ The Git branch is left in place, and the output lists the branches left (`branch
 branch yourself with `git branch -D ace/feature` when you no longer want it. Running the command
 again after an interruption finishes the job.
 
+### Stacks whose folder is gone
+
+```sh
+ace workspace prune             # lists, asks, then removes; -f skips the question
+ace workspace prune --volumes   # also deletes the volumes left behind
+```
+
+Like `docker system prune`, for this project's stacks only, from any checkout of it (a clone
+elsewhere, a deleted named workspace):
+
+- a stack whose containers ran from a folder that no longer exists loses its containers and
+  networks, and with `--volumes` its volumes;
+- a stack with no container left (only networks, or volumes) that is not a workspace of this checkout
+  loses its networks, and with `--volumes` its volumes. Nothing records where such a stack ran, so a
+  checkout elsewhere that is only `down` looks the same: read the list before you answer.
+
+This checkout's own workspaces are never touched, nor a stack whose folder is still there, nor an
+external volume. Another project whose id starts with this one's can have names of the same shape
+(`ace-shop-…` and `ace-shop-api-…`); the list shows each stack's name. Without `-f`, a script or
+`--json` gets `confirmation_required` (exit 2) with the list in `report.prune`; `--json -f` lists
+what was removed in `stacks`.
+
 ### Ace from a project
 
 1. `ace down` in the default workspace and in every named workspace (`-w <name>`).
 2. `ace workspace remove <name> --yes` for each named workspace (add `--delete-data` to delete its
    volumes, `--discard-source` to drop unsaved work). `ace workspace list` shows them.
-3. Delete the data volumes of the default workspace if you want them gone (`docker volume ls`,
-   `docker volume rm`).
+3. Delete the data volumes of the default workspace if you want them gone: `ace down --volumes`.
 4. Delete the leftover `ace/*` branches and the empty `../<project id>-workspaces` folder.
 5. Delete `ace.yaml`, and the `.env` files Ace copied if you do not want them.
 
@@ -1194,7 +1221,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
-| `ace down [-w <workspace>] [--force] [--json]`                                       | Remove containers and networks, keep data volumes.                                        |
+| `ace down [-w <workspace>] [--volumes] [--force] [--json]`                           | Remove containers and networks; keep data volumes unless `--volumes` (`-v`).              |
 | `ace status [-w <workspace>] [--json]`                                     | Show the state of each service.                                                           |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Show logs, pretty-printed; `--raw` as written. |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |
@@ -1206,6 +1233,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks.                    |
 | `ace workspace path <name>`                                                | Print a workspace's folder.                                                               |
 | `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace.                                                                 |
+| `ace workspace prune [--volumes] [-f]`                                     | Remove this project's stacks whose folder is gone; `--volumes` deletes their volumes.     |
 | `ace plan up [service ...] [--json]`                                       | Show what `ace up` would clone, copy and start, with the ports.                           |
 | `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]` | Run the project's deploy script for that published commit.                                |

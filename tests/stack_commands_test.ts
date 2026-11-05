@@ -289,12 +289,68 @@ Deno.test('down removes only the derived project and never passes a volume flag'
   assertEquals(envelope(stdout).result.data, {
     preservedVolumes: [`${composeProject}_records`],
     missingVolumes: [],
+    deletedVolumes: [],
   });
 
   const [down] = lifecycle(stack.requests);
 
   assertEquals(composeTail(down.argv), ['down', '--remove-orphans']);
   assertEquals([...stack.containers.keys()], ['ace-shop-feature-11111111-web-1']);
+});
+
+// As `docker compose down --volumes`: the stack's own volumes go, external ones stay.
+Deno.test('down --volumes deletes the volumes of this stack only and says which', async () => {
+  const { project } = await fixture();
+
+  for (const flag of ['--volumes', '-v']) {
+    const stack = fakeStack({
+      objects: {
+        [`volume:${composeProject}_records`]: { 'com.docker.compose.project': composeProject },
+        'volume:ace-shop-feature-11111111_records': {
+          'com.docker.compose.project': 'ace-shop-feature-11111111',
+        },
+      },
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['down', flag, '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 0, stdout);
+
+    assertEquals(envelope(stdout).result.data, {
+      preservedVolumes: [],
+      missingVolumes: [],
+      deletedVolumes: [`${composeProject}_records`],
+    });
+
+    const [down] = lifecycle(stack.requests);
+
+    assertEquals(composeTail(down.argv), ['down', '--remove-orphans', '--volumes']);
+    assertEquals(Object.keys(stack.objects), ['volume:ace-shop-feature-11111111_records']);
+  }
+
+  const human = await runAce({
+    args: ['down', '--volumes'],
+    cwd: project,
+    runner: fakeStack({
+      objects: {
+        [`volume:${composeProject}_records`]: { 'com.docker.compose.project': composeProject },
+      },
+    }).runner,
+  });
+
+  assertEquals(human.stdout.includes(`Deleted volumes: ${composeProject}_records`), true);
+
+  const elsewhere = await runAce({
+    args: ['stop', '--volumes', '--json'],
+    cwd: project,
+    runner: fakeStack().runner,
+  });
+
+  assertEquals(envelope(elsewhere.stdout).result.errors, ['arguments_invalid']);
 });
 
 Deno.test('down reports a missing persistent volume without recreating it', async () => {
@@ -310,6 +366,7 @@ Deno.test('down reports a missing persistent volume without recreating it', asyn
   assertEquals(envelope(stdout).result.data, {
     preservedVolumes: [],
     missingVolumes: [`${composeProject}_records`],
+    deletedVolumes: [],
   });
 
   assertEquals(
