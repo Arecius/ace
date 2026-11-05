@@ -31,7 +31,12 @@ Deno.test(
       assert(usages.includes(usage), usage);
     }
 
-    for (const option of ['-w, --workspace <name>', '--json', '--quiet', '-h, --help']) {
+    for (const option of [
+      '-w, --workspace <name>',
+      '--json, --format json',
+      '--quiet',
+      '-h, --help',
+    ]) {
       assert(usages.includes(option), option);
     }
   },

@@ -30,7 +30,8 @@ type DeployOutput = {
   version: string;
   result: DeployResult;
   exitCode: number | null;
-  tag: string;
+  // Null with `tags: off`.
+  tag: string | null;
 };
 
 type Prepared = Inspection & { commit: string; version: string; command: string[] };
@@ -235,6 +236,29 @@ export function createDeploy({
     return false;
   }
 
+  // The outcome tag as the environment's `tags` asks; the identifier of a failure, or null.
+  async function recordTag(
+    input: InspectInput,
+    prepared: Prepared,
+    tag: string,
+  ): Promise<string | null> {
+    const mode = input.context.manifest.deploy[input.environment].tags;
+
+    if (mode === 'push') {
+      return (await pushTag(prepared, tag)) ? null : 'deploy_tag_push_failed';
+    }
+
+    const created = await cleanupGit.createLocalTag(prepared.repository, tag, prepared.commit);
+
+    if (created.success) {
+      return null;
+    }
+
+    report.tagLocal = { tag, stderr: created.details?.stderr ?? '' };
+
+    return 'deploy_tag_failed';
+  }
+
   async function runThenTag(
     input: InspectInput,
     prepared: Prepared,
@@ -257,16 +281,17 @@ export function createDeploy({
 
     const result = resultOf(outcome.data);
     const { exitCode } = outcome.data;
-    const tag = deployTagName(environment, started, result);
+    const tagged = input.context.manifest.deploy[environment].tags !== 'off';
+    const tag = tagged ? deployTagName(environment, started, result) : null;
     const output = { environment, ref, commit, version, result, exitCode, tag };
 
     report.childExitCode = exitCode;
     report.deploy = output;
 
-    const pushed = await pushTag(prepared, tag);
+    const tagFailure = tag ? await recordTag(input, prepared, tag) : null;
 
     if (result === 'succeeded') {
-      return pushed ? succeed(output) : fail('deploy_tag_push_failed');
+      return tagFailure ? fail(tagFailure) : succeed(output);
     }
 
     const failure: Failure =
@@ -274,7 +299,7 @@ export function createDeploy({
         ? failWithDetails('deploy_failed', { stderr: '', exitCode })
         : fail(interruptions[result]);
 
-    return pushed ? failure : { ...failure, errors: [...failure.errors, 'deploy_tag_push_failed'] };
+    return tagFailure ? { ...failure, errors: [...failure.errors, tagFailure] } : failure;
   }
 
   return operation<InspectInput, DeployOutput>('Deploys.Run', trace, async (input) => {

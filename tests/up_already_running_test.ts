@@ -17,7 +17,14 @@ const verbs = (stack: ReturnType<typeof fakeStack>, verb: string) =>
 const lifecycle = (stack: ReturnType<typeof fakeStack>) =>
   stack.requests.filter((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] !== 'config');
 
-const alreadyRunning = 'stack_already_running:default:web,store';
+// As `docker compose up` on a running stack: success, and nothing was started.
+const already = (workspace: string, services: string[]) => ({
+  alreadyRunning: true,
+  workspace,
+  services,
+});
+
+const alreadyRunning = already('default', ['web', 'store']);
 
 // A stack that has been brought up once through the real command.
 async function runningStack(name: string, extra: string[] = []) {
@@ -31,7 +38,7 @@ async function runningStack(name: string, extra: string[] = []) {
 }
 
 Deno.test(
-  'ace up of a stack that is already running is refused and Compose is not called',
+  'ace up of a stack that is already running succeeds and Compose is not called',
   async () => {
     const { project, stack } = await runningStack('running');
     const before = stack.requests.length;
@@ -42,8 +49,8 @@ Deno.test(
       runner: stack.runner,
     });
 
-    assertEquals(code, 3);
-    assertEquals(refusal(stdout), { success: false, errors: [alreadyRunning] });
+    assertEquals(code, 0);
+    assertEquals(envelope(stdout).result.data, alreadyRunning);
     assertEquals(verbs(stack, 'up').length, 1);
     assertEquals(lifecycle(stack).length, 1);
 
@@ -58,17 +65,16 @@ Deno.test(
 );
 
 Deno.test(
-  'the refusal names the workspace, lists the running services and says what to use',
+  'already up names the workspace, lists the running services and says what to use',
   async () => {
     const { project, stack } = await runningStack('running');
     const { code, stdout } = await runAce({ args: ['up'], cwd: project, runner: stack.runner });
 
-    assertEquals(code, 3);
+    assertEquals(code, 0);
     assertEquals(
       stdout,
-      'stack_already_running: Workspace default is already running (services: web, store), so ' +
-        'nothing was started and no setup or startup task ran. Use ace status to see it, ' +
-        'ace restart to restart it or ace open to open it.\n',
+      'shop · default is already up (services: web, store). Nothing was started and no setup or ' +
+        'startup task ran; ace restart restarts it.\n',
     );
   },
 );
@@ -98,8 +104,8 @@ Deno.test('ace up of a running stack runs neither setup nor startup tasks', asyn
 
   const { code, stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner });
 
-  assertEquals(code, 3, stdout);
-  assertEquals(refusal(stdout).errors, [alreadyRunning]);
+  assertEquals(code, 0, stdout);
+  assertEquals(envelope(stdout).result.data, alreadyRunning);
   assertEquals(runs(), before);
   assertEquals(await Deno.stat(join(project, '.env')).catch(() => null), null);
 });
@@ -131,8 +137,8 @@ Deno.test('ace up -w of a running named workspace names that workspace', async (
     runner,
   });
 
-  assertEquals(code, 3);
-  assertEquals(refusal(stdout).errors, ['stack_already_running:feature:web,store']);
+  assertEquals(code, 0);
+  assertEquals(envelope(stdout).result.data, already('feature', ['web', 'store']));
   assertEquals(verbs(stack, 'up').length, 1);
 });
 
@@ -184,8 +190,8 @@ Deno.test('only the services the command would start have to be running', async 
     runner: stack.runner,
   });
 
-  assertEquals(code, 3);
-  assertEquals(refusal(stdout).errors, ['stack_already_running:default:web']);
+  assertEquals(code, 0);
+  assertEquals(envelope(stdout).result.data, already('default', ['web']));
   assertEquals(verbs(stack, 'up').length, 1);
 });
 
@@ -204,8 +210,8 @@ Deno.test('a one-shot dependency that finished counts as done', async () => {
     runner: stack.runner,
   });
 
-  assertEquals(code, 3);
-  assertEquals(refusal(stdout).errors, ['stack_already_running:default:store,web']);
+  assertEquals(code, 0);
+  assertEquals(envelope(stdout).result.data, already('default', ['store', 'web']));
   assertEquals(verbs(stack, 'up').length, 1);
 });
 
@@ -248,7 +254,7 @@ function racing(stack: ReturnType<typeof fakeStack>, { winsOnCall }: { winsOnCal
 }
 
 Deno.test(
-  'a name conflict after which the other command is running fails with stack_already_running',
+  'a name conflict after which the other command is running ends as already up',
   async () => {
     const { project } = await createProject('running');
     const stack = fakeStack();
@@ -256,8 +262,8 @@ Deno.test(
 
     const { code, stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner });
 
-    assertEquals(code, 3);
-    assertEquals(refusal(stdout), { success: false, errors: [alreadyRunning] });
+    assertEquals(code, 0);
+    assertEquals(envelope(stdout).result.data, alreadyRunning);
     assertEquals(verbs(stack, 'up').length, 0);
   },
 );
@@ -286,8 +292,8 @@ Deno.test(
       runner: counting,
     });
 
-    assertEquals(code, 3);
-    assertEquals(refusal(stdout).errors, [alreadyRunning]);
+    assertEquals(code, 0);
+    assertEquals(envelope(stdout).result.data, alreadyRunning);
     assertEquals(upCalls, ['up', 'up']);
   },
 );

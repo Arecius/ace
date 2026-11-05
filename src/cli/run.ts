@@ -9,6 +9,8 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createDeployHelp, createOpsHelp } from '@/ops/operations/help.ts';
 import { createList as createOpsList } from '@/ops/operations/list.ts';
+import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
+import denoConfig from '../../deno.json' with { type: 'json' };
 import {
   createWorkspace,
   listWorkspaces,
@@ -77,7 +79,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'down [--volumes] [--force]',
         'Remove containers and networks; -v, --volumes deletes the volumes too, --force stops live tasks',
       ],
-      ['status', 'Show the state of each service'],
+      ['status', 'Show the state of each service (also: ps)'],
       ['logs [service] [--tail <count>] [--follow]', 'Show logs'],
     ],
   ],
@@ -85,7 +87,8 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     'Tasks',
     [
       ['run [task] [-- args...]', 'List the tasks, or run one'],
-      ['exec <service> -- command [args...]', 'Run a command in a running service'],
+      ['exec <service> command [args...]', 'Run a command in a running service'],
+      ['compose <command> [args...]', "Run any docker compose command on this workspace's stack"],
     ],
   ],
   [
@@ -114,11 +117,11 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'workspace create <name> [--branch repo:branch]',
         'Create a named workspace, do not start it',
       ],
-      ['workspace list', 'List the workspaces and the state of their stacks'],
+      ['workspace list', 'List the workspaces and the state of their stacks (also: ls)'],
       ['workspace path <name>', "Print a workspace's folder (no --json)"],
       [
         'workspace remove <name> [--delete-data] [--discard-source] [--yes]',
-        'Remove a named workspace',
+        'Remove a named workspace (also: rm, with -v for --delete-data and -f for --yes)',
       ],
       [
         'workspace prune [--volumes] [-f]',
@@ -151,11 +154,12 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
 
 const helpOptions: Array<[string, string]> = [
   ['-w, --workspace <name>', 'Use a named workspace instead of the default one'],
-  ['--json', 'Print one JSON envelope instead of readable output'],
+  ['--json, --format json', 'Print one JSON envelope instead of readable output'],
   ['--raw', 'Show logs and tool output exactly as written'],
   ['--shards <count>', 'With run, how many shards a parallel task runs'],
   ['--quiet', 'With --json, do not print progress events on stderr'],
   ['-h, --help', 'Show this help'],
+  ['--version', 'Print the Ace version'],
 ];
 
 function renderHelp(style: Style): string {
@@ -196,6 +200,20 @@ function usageOf([command, action]: string[]): string | null {
   return usage ? `ace ${usage}` : null;
 }
 
+// As `docker compose up` on a running stack: nothing to do is a success. The operation still
+// refuses, so nothing is set up or started; only the command's answer changes.
+function alreadyUpIsSuccess(result: OperationResult<unknown>): OperationResult<unknown> {
+  const [error] = result.errors;
+
+  if (result.success || result.errors.length !== 1 || !error.startsWith('stack_already_running:')) {
+    return result;
+  }
+
+  const [, workspace, services] = error.split(':');
+
+  return succeed({ alreadyRunning: true, workspace, services: services.split(',') });
+}
+
 // What a command needs first, when it was given nothing after its name.
 const missingFirst: Record<string, string> = {
   deploy: 'The environment to deploy to is missing.',
@@ -227,7 +245,14 @@ export async function runCli({
   holdsTerminal = foregroundOnTerminal,
 }: RunOptions): Promise<number> {
   const parsed = parseArguments(args);
-  const style = createStyle(color.stdout && !args.includes('--json'));
+
+  // Before parsing, as a refused command line is shown in the same form.
+  const jsonWanted =
+    args.includes('--json') ||
+    args.includes('--format=json') ||
+    args.some((word, index) => word === '--format' && args[index + 1] === 'json');
+
+  const style = createStyle(color.stdout && !jsonWanted);
   const invocationId = crypto.randomUUID();
 
   const envelope: Envelope = {
@@ -243,12 +268,24 @@ export async function runCli({
   if (!parsed.success) {
     envelope.result = fail(...parsed.errors);
     envelope.report.arguments = { problem: parsed.problem, usage: usageOf(parsed.command) };
-    stdout(renderEnvelope(envelope, args.includes('--json'), style));
+    stdout(renderEnvelope(envelope, jsonWanted, style));
 
     return exitCode(parsed);
   }
 
   const input = parsed.data;
+
+  if (input.version && input.command.length === 0) {
+    const { version } = denoConfig;
+
+    stdout(
+      input.json
+        ? renderEnvelope({ ...envelope, result: succeed({ version }) }, true)
+        : `ace ${version}\n`,
+    );
+
+    return 0;
+  }
 
   const generalHelp = input.command[0] === 'help' && !readsScriptHelp(input.command);
 
@@ -425,6 +462,7 @@ async function dispatch({
   const runningTask = command === 'run' && action !== undefined;
   const listingActions = command === 'run' && action === undefined;
   const executing = command === 'exec';
+  const composing = command === 'compose';
   const creating = command === 'workspace' && action === 'create';
   const opening = command === 'open';
   // `ace stop`, `down`, `status` and `logs`: the stack commands, each a top-level command.
@@ -460,10 +498,12 @@ async function dispatch({
     planningOps ||
     runningTask ||
     executing ||
+    composing ||
     deploying ||
     (opsing && operands.length === 1);
 
   const standalone =
+    composing ||
     stacking ||
     opening ||
     diagnosing ||
@@ -494,12 +534,20 @@ async function dispatch({
     return refuse(`Unknown workspace action ${action}: use create, list, path, remove or prune.`);
   }
 
-  if (input.force && command !== 'down' && !pruning) {
-    return refuse('--force only goes with down and workspace prune.');
+  if (input.version) {
+    return refuse('--version goes alone: ace --version.');
   }
 
-  if (input.volumes && command !== 'down' && !pruning) {
-    return refuse('--volumes only goes with down and workspace prune.');
+  if (input.detach && !upping) {
+    return refuse('--detach only goes with up, which always runs detached.');
+  }
+
+  if (input.force && command !== 'down' && !pruning && !removing) {
+    return refuse('--force only goes with down, workspace remove and workspace prune.');
+  }
+
+  if (input.volumes && command !== 'down' && !pruning && !removing) {
+    return refuse('--volumes only goes with down, workspace remove and workspace prune.');
   }
 
   // The removal flags belong to `workspace remove` alone.
@@ -507,6 +555,21 @@ async function dispatch({
     const flag = input['delete-data'] ? '--delete-data' : '--discard-source';
 
     return refuse(`${flag} only goes with workspace remove.`);
+  }
+
+  if (composing && !input.forwarded.length) {
+    return refuse('The Compose command is missing, for example: ace compose ps.');
+  }
+
+  // A global option there (-p, -f, --project-directory) would point Compose at another stack.
+  if (composing && input.forwarded[0].startsWith('-')) {
+    return refuse(
+      "Compose's own options before the command (such as -p or -f) cannot be given: Ace sets them for this workspace.",
+    );
+  }
+
+  if (composing && input.json) {
+    return refuse("ace compose prints Compose's own output: drop --json.");
   }
 
   if (executing && operands.length !== 0) {
@@ -689,6 +752,26 @@ async function dispatch({
     );
   }
 
+  if (composing) {
+    operationName = 'Stacks.Compose';
+
+    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
+
+    if (!derived.success) {
+      return complete(derived);
+    }
+
+    projectId = derived.data.manifest.project.id;
+    workspaceName = derived.data.workspaceName;
+
+    return complete(
+      await createComposeCommand({
+        compose: createCompose({ runner, signal, trace }),
+        trace,
+      }).execute({ context: derived.data, argv: input.forwarded }),
+    );
+  }
+
   // The stack commands run on a context derived from the directory.
   if (upping || stacking || opening || restarting || starting) {
     const stackOperands = input.command.slice(1);
@@ -716,17 +799,17 @@ async function dispatch({
       // `ace up [service ...]`: operands after the command are services to start.
       const positional = action === undefined ? [] : [action, ...operands];
 
-      return complete(
-        await runUp({
-          input: { ...input, services: [...input.services, ...positional] },
-          cwd,
-          trace,
-          runner,
-          signal,
-          probe,
-          onContext,
-        }),
-      );
+      const started = await runUp({
+        input: { ...input, services: [...input.services, ...positional] },
+        cwd,
+        trace,
+        runner,
+        signal,
+        probe,
+        onContext,
+      });
+
+      return complete(alreadyUpIsSuccess(started));
     }
 
     const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });

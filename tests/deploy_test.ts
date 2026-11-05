@@ -3168,3 +3168,107 @@ cleanTest('an unreachable origin still shows the deploys recorded here', async (
   assertStringIncludes(human.stdout, commit.slice(0, 12));
   assertEquals(await pendingRefs(project), [`refs/ace/pending/${tag} ${commit}`]);
 });
+
+// ── tags: local and off ───────────────────────────────────────────────────
+
+async function setTags(project: string, mode: string): Promise<void> {
+  const path = join(project, 'ace.yaml');
+
+  await Deno.writeTextFile(
+    path,
+    (await Deno.readTextFile(path)).replace(
+      '    script: scripts/deploy.sh\n',
+      `    script: scripts/deploy.sh\n    tags: ${mode}\n`,
+    ),
+  );
+
+  await git(project, 'commit', '-q', '-am', `tags ${mode}`);
+  await git(project, 'push', '-q', 'origin', 'main');
+}
+
+// Every request, so a test can show origin was never asked.
+function recordingRunner(): { runner: ProcessRunner; requests: ProcessRequest[] } {
+  const requests: ProcessRequest[] = [];
+
+  return {
+    requests,
+    runner: {
+      run: (request) => {
+        requests.push(request);
+
+        return runner.run(request);
+      },
+    },
+  };
+}
+
+// The deploy still fetches the ref and reads version tags from origin; only the deploy tag stays off it.
+const reachesOrigin = (requests: ProcessRequest[]) =>
+  requests.filter(({ argv }) => argv.includes('push') || argv.includes('refs/tags/deploy/*'))
+    .length;
+
+cleanTest('tags: local keeps the tag in the checkout and never reaches origin for it', async () => {
+  const { project, state } = await deployProject('deploy-tags-local');
+
+  await setTags(project, 'local');
+
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  const recorded = recordingRunner();
+
+  const done = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner: recorded.runner }),
+  );
+
+  assertEquals(done.code, 0, done.stdout);
+
+  const { tag } = envelope(done.stdout).result.data as { tag: string };
+
+  assertEquals(await git(project, 'rev-parse', `refs/tags/${tag}`), commit);
+  assertEquals(await deployTags(state), []);
+  assertEquals(reachesOrigin(recorded.requests), 0);
+  assertEquals(done.stderr.includes('Pushing the deploy tag'), false);
+
+  const listed = await withState(state, () =>
+    ace({ args: ['deploys', 'homelab', '--json'], cwd: project, runner: recorded.runner }),
+  );
+
+  assertEquals(listed.code, 0, listed.stdout);
+  assertEquals(
+    listing(listed.stdout).deploys.map((entry) => [entry.tag, entry.commit]),
+    [[tag, commit]],
+  );
+
+  assertEquals(reachesOrigin(recorded.requests), 0);
+
+  const planned = await withState(state, () =>
+    ace({ args: ['plan', 'deploy', 'homelab', 'main', '--json'], cwd: project, runner }),
+  );
+
+  assertEquals((envelope(planned.stdout).result.data as { tags: string }).tags, 'local');
+});
+
+cleanTest('tags: off makes no tag and lists no history', async () => {
+  const { project, state } = await deployProject('deploy-tags-off');
+
+  await setTags(project, 'off');
+
+  const recorded = recordingRunner();
+
+  const done = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner: recorded.runner }),
+  );
+
+  assertEquals(done.code, 0, done.stdout);
+  assertEquals((envelope(done.stdout).result.data as { tag: string | null }).tag, null);
+  assertEquals(await git(project, 'tag', '--list', 'deploy/*'), '');
+  assertEquals(reachesOrigin(recorded.requests), 0);
+
+  const listed = await withState(state, () =>
+    ace({ args: ['deploys', 'homelab', '--json'], cwd: project, runner: recorded.runner }),
+  );
+
+  assertEquals(listed.code, 0, listed.stdout);
+  assertEquals(listing(listed.stdout).deploys, []);
+  assertEquals(reachesOrigin(recorded.requests), 0);
+});

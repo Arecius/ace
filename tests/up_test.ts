@@ -398,9 +398,14 @@ Deno.test('ace up -w with a repository adds a Git worktree on the prefixed branc
 
   const second = await runAce({ args: ['up', '-w', 'feature', '--json'], cwd: project, runner });
 
-  // The first `up` left the stack running, so the second one is refused and changes nothing.
-  assertEquals(second.code, 3);
-  assertEquals(envelope(second.stdout).result.errors, ['stack_already_running:feature:web,store']);
+  // The first `up` left the stack running, so the second one finds it up and changes nothing.
+  assertEquals(second.code, 0);
+  assertEquals(envelope(second.stdout).result.data, {
+    alreadyRunning: true,
+    workspace: 'feature',
+    services: ['web', 'store'],
+  });
+
   assertEquals(await Deno.readTextFile(join(workspace, '.ace', 'workspace.json')), marker);
   assertEquals(gitRequests.length, 0);
 });

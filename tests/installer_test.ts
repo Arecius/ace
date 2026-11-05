@@ -172,6 +172,7 @@ Deno.test(
       // A UTF-8 locale makes grep treat the binary's invalid byte sequences as unmatchable.
       await t.step('a UTF-8 locale still recognizes the earlier binary', async () => {
         const before = (await Deno.stat(installed)).mtime;
+
         const result = await install(checkout, [], {
           ACE_INSTALL_PREFIX: prefix,
           LANG: 'en_US.UTF-8',

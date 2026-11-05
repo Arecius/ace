@@ -119,9 +119,9 @@ export async function workspacePath({
   return selected.success ? succeed(selected.data.workspaceRoot) : selected;
 }
 
-// --yes acknowledges the removal; otherwise only an interactive terminal can confirm it.
+// --yes (or Docker's -f) acknowledges the removal; otherwise only a terminal can confirm it.
 function confirmed(input: Arguments, name: string): boolean {
-  if (input.yes) {
+  if (input.yes || input.force) {
     return true;
   }
 
@@ -179,7 +179,8 @@ export function removeWorkspace({
   }).execute({
     directory: cwd,
     name,
-    deleteData: input['delete-data'] === true,
+    // `-v`/`--volumes` is Docker's name for it.
+    deleteData: input['delete-data'] === true || input.volumes === true,
     discardSource: input['discard-source'] === true,
   });
 }

@@ -102,6 +102,8 @@ export const DeploySchema = z.strictObject({
   status: text.optional(),
   environmentFiles: strings,
   timeoutSeconds: z.number().int().positive().max(86400).default(3600),
+  // Where a deploy's outcome tag goes: pushed to origin, kept in this checkout, or not made.
+  tags: z.enum(['push', 'local', 'off']).default('push'),
   ops: z.record(taskName, OpsTaskSchema).default({}),
 });
 

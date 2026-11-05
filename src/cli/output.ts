@@ -117,6 +117,8 @@ const messages: Record<string, string> = {
   deploy_failed: 'The deploy script exited unsuccessfully. See the exit code and output above.',
   deploy_tag_push_failed:
     'The deploy ran, but Ace could not push its tag to origin, so ace deploys may not show it. To push it by hand:',
+  deploy_tag_failed:
+    'The deploy ran, but Ace could not make its tag in this checkout (tags: local), so ace deploys will not show it.',
   deploy_history_unreachable:
     'Ace could not read the deploy tags from origin, and it keeps no other copy. Fix the remote and try again.',
   deploy_status_invalid: 'A deploy status script is a relative path without ..',
@@ -179,6 +181,7 @@ const messages: Record<string, string> = {
     'workspaces.mode directory cannot be used together with repositories.',
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
+  compose_command_failed: 'docker compose ended with an error; its own output is above.',
   stack_already_running:
     'Workspace {1} is already running (services: {2}), so nothing was started and no setup or startup task ran. Use ace status to see it, ace restart to restart it or ace open to open it.',
   stack_start_conflict:
@@ -278,12 +281,17 @@ export function exitCode(result: OperationResult<unknown>): number {
     return 5;
   }
 
-  if (errors.includes('deploy_tag_push_failed')) {
+  if (errors.includes('deploy_tag_push_failed') || errors.includes('deploy_tag_failed')) {
     return 7;
   }
 
   if (errors.includes('internal_error')) {
     return 1;
+  }
+
+  // `ace compose` ends as Compose did.
+  if (errors.includes('compose_command_failed') && !result.success) {
+    return result.details?.exitCode ?? 1;
   }
 
   if (errors.some((error) => /^(compose|docker|process)_/.test(error))) {

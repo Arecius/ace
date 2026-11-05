@@ -249,6 +249,26 @@ Deno.test(
   },
 );
 
+// Docker's spellings: `rm`, `-v` for the volumes and `-f` for no question.
+Deno.test('workspace rm -f -v is workspace remove --yes --delete-data', async () => {
+  const { project, workspace } = await withWorkspace();
+  const stack = fakeStack({ containers: [container(featureProject)], objects: dockerObjects });
+
+  const { code, stdout } = await runAce({
+    args: ['workspace', 'rm', 'feature', '-f', '-v', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 0, stdout);
+  assertEquals(envelope(stdout).operation, 'Workspaces.Remove');
+  assertEquals((envelope(stdout).result.data as { volumes: string[] }).volumes, [
+    `${featureProject}_records`,
+  ]);
+
+  assertEquals(await Deno.stat(workspace).catch(() => null), null);
+});
+
 Deno.test(
   'workspace remove --delete-data removes containers, networks, volumes and the folder',
   async () => {

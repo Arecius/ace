@@ -47,6 +47,7 @@ export type DeployPlan = {
   environmentVariables: string[];
   timeoutSeconds: number | null;
   tagPrefix: string;
+  tags?: 'push' | 'local' | 'off';
   checks: { name: string; error: string | null; note?: string }[];
   changes: string[];
 };
@@ -199,6 +200,17 @@ function paintState(state: string, exitCode: number | null | undefined, style: S
 }
 
 // What `ace plan deploy` would do. The variables are names only: their values are never shown.
+const tagPlaces = {
+  push: 'pushed to origin',
+  local: 'kept in this checkout (tags: local)',
+};
+
+function planTag(plan: DeployPlan): string {
+  return plan.tags === 'off'
+    ? 'none (tags: off)'
+    : `${plan.tagPrefix}<start time>-<result>, ${tagPlaces[plan.tags ?? 'push']}`;
+}
+
 export function renderDeployPlan(plan: DeployPlan, style: Style): string[] {
   const { command, commit, version, environment, ref, environmentFiles } = plan;
   const none = style.dim('none');
@@ -209,7 +221,7 @@ export function renderDeployPlan(plan: DeployPlan, style: Style): string[] {
     [style.dim('files'), names(environmentFiles)],
     [style.dim('variables'), names(plan.environmentVariables)],
     [style.dim('timeout'), plan.timeoutSeconds === null ? none : `${plan.timeoutSeconds}s`],
-    [style.dim('tag'), `${plan.tagPrefix}<start time>-<result>, pushed to origin`],
+    [style.dim('tag'), planTag(plan)],
   ];
 
   return [
@@ -343,6 +355,14 @@ function createViews(envelope: Envelope, style: Style) {
   const names = (items: string[]) => (items.length ? items.join(', ') : style.dim('none'));
 
   function up(): string[] {
+    if (data.alreadyRunning) {
+      const running = (data.services as string[]).join(', ');
+
+      return [
+        `${title()} is already ${style.good('up')} (services: ${running}). Nothing was started and no setup or startup task ran; ${style.action('ace restart')} restarts it.`,
+      ];
+    }
+
     const report = envelope.report as {
       setup?: { cloned: string[]; environmentFiles: string[] };
       startupTasks?: string[];
@@ -714,6 +734,7 @@ function createViews(envelope: Envelope, style: Style) {
     'Ops.List': opsList,
     'Ops.Plan': () => renderOpsPlan(data as unknown as OpsPlan, style),
     'Ops.Run': () => [],
+    'Stacks.Compose': () => [],
     'Ops.Help': scriptHelp,
     'Workspaces.List': workspaces,
     'Workspaces.Create': created,

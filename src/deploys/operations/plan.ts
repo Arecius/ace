@@ -15,8 +15,9 @@ type DeployPlan = {
   // Names only: the values stay out of plan output, --json and trace events.
   environmentVariables: string[];
   timeoutSeconds: number | null;
-  // Where `ace deploy` would push its one tag; the plan pushes nothing.
+  // Where `ace deploy` would put its one tag; the plan makes none.
   tagPrefix: string;
+  tags: 'push' | 'local' | 'off';
   fetched: false;
   ready: boolean;
   checks: Check[];
@@ -61,6 +62,9 @@ export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
         environmentVariables: Object.keys(inspected.data.values).sort(),
         timeoutSeconds,
         tagPrefix: tagPrefix(input.environment),
+        tags: Object.hasOwn(input.context.manifest.deploy, input.environment)
+          ? input.context.manifest.deploy[input.environment].tags
+          : 'push',
         fetched: false,
         ready: errors.length === 0,
         checks,

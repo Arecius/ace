@@ -19,6 +19,10 @@ const ArgumentsSchema = z.object({
     .string()
     .regex(/^(?:[1-9]|[1-5]\d|6[0-4])$/)
     .optional(),
+  format: z.string().optional(),
+  version: z.boolean().optional(),
+  // Accepted for Docker habits: `ace up` always runs detached.
+  detach: z.boolean().optional(),
   force: z.boolean().optional(),
   volumes: z.boolean().optional(),
   print: z.boolean(),
@@ -43,6 +47,8 @@ export type Arguments = {
   profiles: string[];
   tail?: number;
   shards?: number;
+  version?: boolean;
+  detach?: boolean;
   force?: boolean;
   volumes?: boolean;
   print: boolean;
@@ -73,14 +79,74 @@ function refuse(problem: string, command: unknown): ArgumentsRefusal {
   return { ...fail('arguments_invalid'), problem, command: words };
 }
 
-export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRefusal {
+// The options that take a value, so the word after them is not an operand.
+const valueOptions = ['_', 'workspace', 'root', 'services', 'branch', 'profile', 'tail', 'shards'];
+
+// `ace exec web ls -la`, as `docker compose exec`: the command starts at the first word after the
+// service that is not an option, and runs to the end, options included; Ace's own options may sit
+// between the two. Everything after `ace compose` is Compose's. An explicit `--` decides alone.
+// Inserting `--` at the start of the command keeps the parser off it.
+function separateExecCommand(args: string[]): string[] {
+  const valued = new Set([...valueOptions.map((name) => `--${name}`), '-w', '--format']);
+  const operands: number[] = [];
+
+  for (let index = 0; index < args.length && operands.length < 3; index += 1) {
+    const word = args[index];
+
+    if (word === '--') {
+      return args;
+    }
+
+    if (valued.has(word)) {
+      index += 1;
+    } else if (!word.startsWith('-')) {
+      operands.push(index);
+    }
+
+    if (operands.length === 1 && args[operands[0]] === 'compose') {
+      const after = operands[0] + 1;
+
+      return args[after] === '--' ? args : [...args.slice(0, after), '--', ...args.slice(after)];
+    }
+  }
+
+  const [command, , start] = operands;
+
+  if (args[command] !== 'exec' || start === undefined) {
+    return args;
+  }
+
+  return [...args.slice(0, start), '--', ...args.slice(start)];
+}
+
+// Docker's names for the same commands.
+function canonicalCommand(words: string[]): string[] {
+  const [command, action, ...rest] = words;
+
+  if (command === 'ps') {
+    return ['status', ...words.slice(1)];
+  }
+
+  const workspaceAliases: Record<string, string> = { ls: 'list', rm: 'remove' };
+
+  if (command === 'workspace' && action !== undefined && workspaceAliases[action]) {
+    return [command, workspaceAliases[action], ...rest];
+  }
+
+  return words;
+}
+
+export function parseArguments(given: string[]): Success<Arguments> | ArgumentsRefusal {
   let unknownOption: string | null = null;
+  const args = separateExecCommand(given);
 
   const parsed = parseArgs(args, {
     // `_` keeps operands such as a `1.20` tag as text.
-    string: ['_', 'workspace', 'root', 'services', 'branch', 'profile', 'tail', 'shards'],
+    string: [...valueOptions, 'format'],
     collect: ['services', 'branch', 'profile'],
     boolean: [
+      'version',
+      'detach',
       'force',
       'volumes',
       'json',
@@ -93,7 +159,7 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
       'discard-source',
       'yes',
     ],
-    alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force' },
+    alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach' },
     '--': true,
     unknown: (argument) => {
       if (argument.startsWith('-') && unknownOption === null) {
@@ -127,6 +193,9 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
     profile,
     tail,
     shards,
+    format,
+    version,
+    detach,
     force,
     volumes,
     print,
@@ -139,6 +208,10 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
     'discard-source': discardSource,
     yes,
   } = result.data;
+
+  if (format !== undefined && format !== 'json') {
+    return refuse('--format only takes json.', _);
+  }
 
   const branches: Record<string, string> = {};
 
@@ -159,7 +232,7 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
   }
 
   return succeed({
-    command: _,
+    command: canonicalCommand(_),
     forwarded,
     workspace,
     root,
@@ -168,12 +241,14 @@ export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRe
     profiles: profile,
     tail: tail === undefined ? undefined : Number(tail),
     shards: shards === undefined ? undefined : Number(shards),
+    version,
+    detach,
     force,
     volumes,
     print,
     follow,
     raw,
-    json,
+    json: json || format === 'json',
     quiet,
     help,
     'delete-data': deleteData,

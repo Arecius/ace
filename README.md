@@ -678,6 +678,7 @@ must be committed executable.
 | `status`           | none    | A script `ace deploys <environment>` runs after the history, to show what is deployed now. Relative, with no `..` segment. See [the history](#the-deploy-history-and-the-status-script). |
 | `environmentFiles` | `[]`    | Files read from your checkout, in order, into the script's environment. They are gitignored, so they are not in the worktree. A missing one is refused. |
 | `timeoutSeconds`   | `3600`  | Longest run, up to 86400.                                                                                                                               |
+| `tags`             | `push`  | Where the deploy tag goes: `push` to origin, `local` in your checkout only, `off` for no tag. See [the deploy tag](#the-deploy-tag).                    |
 
 ```sh
 ace plan deploy homelab v1.2   # what would happen; nothing runs
@@ -784,6 +785,23 @@ that one push. `ace plan deploy` shows the prefix and pushes nothing.
 - A crash pushes no tag: after a `kill -9` of Ace or a power loss, `ace deploys` does not show that
   deploy. Nothing else remembers it.
 
+`tags: local` makes the same tag in your checkout with `git tag` and pushes nothing, so a deploy
+never waits on origin's key approval. The history is then this machine's only. A push of all your
+tags (`git push --tags`, or `push.followTags`) publishes them, so leave those off in that
+repository. `tags: off` makes no tag: the deploy leaves no record and `ace deploys` lists nothing for
+that environment. A failed local tag is `deploy_tag_failed`, exit `7`.
+
+With the default `push`, an SSH agent that asks for approval per use (1Password, for example) asks
+once per deploy, and `ace deploys` asks again. SSH connection sharing makes one approval last a
+while; in `~/.ssh/config`:
+
+```text
+Host github.com
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
+```
+
 #### The deploy history and the status script
 
 `ace deploys [environment]` reads `git ls-remote --tags origin 'refs/tags/deploy/*'` and nothing else,
@@ -791,7 +809,8 @@ so every machine sees the same history and a local tag never counts. It lists th
 result, short commit and, when the commit is in your checkout, its `git describe` version, newest
 first. Without an environment it reads every repository a deploy environment uses and merges them,
 and checkouts with the same `origin` URL count once.
-Tag names Ace cannot read are skipped and counted. If `origin` cannot be reached within 2 minutes the
+An environment with `tags: local` is read from your checkout's own `deploy/` tags instead, and
+one with `tags: off` has no history. Tag names Ace cannot read are skipped and counted. If `origin` cannot be reached within 2 minutes the
 command stops with `deploy_history_unreachable` (exit `3`) and says which it was, Git's refusal or the
 deadline: there is no local copy of origin's history to fall back to.
 
@@ -948,7 +967,7 @@ ace open                  # open the default endpoint in a browser (--print: onl
 ace run test              # run a task            (ace run alone lists them)
 ace run test -- --fast    # words after -- go to tasks that accept them
 ace run test --shards 1   # a task with a parallel block, run serially
-ace exec web -- ls /app   # a command in a running service
+ace exec web ls /app      # a command in a running service (`--` before it is optional)
 ace restart web           # restart containers
 ace start                 # start in the foreground, attached, until you press Ctrl-C
 ace stop                  # stop containers, keep them
@@ -970,12 +989,15 @@ one-shot service that finished).
 
 Before it does any of that, `ace up` looks at the workspace's containers. When
 every service it would start already has a running container, it starts nothing, sets nothing up and
-runs no startup task; it fails with `stack_already_running` (exit 3):
+runs no startup task, and says so. As with `docker compose up`, that is a success (exit 0);
+`--json` gives `{ "alreadyRunning": true, "workspace": …, "services": […] }`:
 
 ```console
 $ ace up
-stack_already_running: Workspace default is already running (services: web, tools), so nothing was started and no setup or startup task ran. Use ace status to see it, ace restart to restart it or ace open to open it.
+shop · default is already up (services: web, tools). Nothing was started and no setup or startup task ran; ace restart restarts it.
 ```
+
+`-d`/`--detach` is accepted and changes nothing: `ace up` always runs detached.
 
 When only some of those services are running, or their containers exist but are stopped (after
 `ace stop` or an interrupted run), `ace up` starts what is missing. The services listed are
@@ -1005,7 +1027,7 @@ ace run test -w feature   # any command takes -w
 Then it starts the stack. The stack has its own Compose project, its own containers, network and
 volumes, and its own host ports: the preferred port when it is free, otherwise the next free one.
 Running `ace up -w feature` again starts only what is not running; when all of it is running it
-fails with `stack_already_running`, as above.
+says it is already up, as above.
 
 Workspace names are lower case letters, digits, `-` and `_`, start with a letter, at most 40
 characters. `default` is not a name you can give: it always means the project's own checkout, and it
@@ -1202,11 +1224,9 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
   did not reach `origin`; `124` timed out; `130` cancelled.
 - Every command is safe to run again after an interruption (Ctrl-C, a closed terminal, a crash). It
   continues from what exists.
-- `ace up` on a stack that is already running fails with `stack_already_running` and changes nothing
-  (see Daily use). Two `ace up` for the **same** workspace started at the very same moment cannot
+- `ace up` on a stack that is already running says so, changes nothing and exits 0 (see Daily use). Two `ace up` for the **same** workspace started at the very same moment cannot
   see each other: both may call Compose, and Docker can refuse one with a name conflict. Ace looks
-  at the containers again then. If the other command's stack is running, you get
-  `stack_already_running`; if it is not, you get `stack_start_conflict` (exit 3) with Docker's own
+  at the containers again then. If the other command's stack is running, it is already up; if not, you get `stack_start_conflict` (exit 3) with Docker's own
   message: run `ace up` again. (In six real rounds of two simultaneous `ace up`, Docker never
   refused either; both succeeded.)
 - `ace doctor` is read-only. Inside a project it reports: the Docker, Compose and Git versions; the
@@ -1222,17 +1242,17 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
 | `ace down [-w <workspace>] [--volumes] [--force] [--json]`                           | Remove containers and networks; keep data volumes unless `--volumes` (`-v`).              |
-| `ace status [-w <workspace>] [--json]`                                     | Show the state of each service.                                                           |
+| `ace status [-w <workspace>] [--json]`                                     | Show the state of each service. `ace ps` is the same.                                     |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Show logs, pretty-printed; `--raw` as written. |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |
 | `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground.                                                                  |
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open an endpoint, or print its URL.                                                       |
 | `ace run [task] [--shards <n>] [-w <workspace>] [--json] [-- args...]`     | List the tasks, or run one; a task with a `parallel` block runs in shards.                |
-| `ace exec <service> [-w <workspace>] [--json] -- command [args...]`        | Run a command in a running service.                                                       |
+| `ace exec [-w <workspace>] [--json] <service> command [args...]`           | Run a command in a running service. Everything after the service is the command's.        |
 | `ace workspace create <name> [--branch repo:branch] [--json]`              | Create a named workspace without starting it.                                             |
-| `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks.                    |
+| `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks. Also `ls`.         |
 | `ace workspace path <name>`                                                | Print a workspace's folder.                                                               |
-| `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace.                                                                 |
+| `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace. Also `rm`, with `-v` for `--delete-data` and `-f` for `--yes`.  |
 | `ace workspace prune [--volumes] [-f]`                                     | Remove this project's stacks whose folder is gone; `--volumes` deletes their volumes.     |
 | `ace plan up [service ...] [--json]`                                       | Show what `ace up` would clone, copy and start, with the ports.                           |
 | `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
@@ -1246,6 +1266,15 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace help ops <environment> <task> [--json]`                               | Print the help in the header of the task's script.                                        |
 | `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers, and warn about scripts with no help. |
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
+
+Docker's spellings work too: `ace --version`, `--format json` for `--json`, `ace ps`, `workspace ls`
+and `workspace rm`.
+
+`ace compose <command> [args...]` runs any `docker compose` command on the workspace's stack (`ace
+compose images`, `ace compose build`, `ace compose exec web sh`): Ace adds the project name, files
+and environment, the terminal goes to Compose, and the exit code is Compose's. Compose's own options
+before the command (`-p`, `-f`) are refused, so it cannot reach another stack. It skips Ace's own
+checks (a live task run does not stop `ace compose down`): prefer the Ace command where one exists.
 
 `--quiet` works on every command. `--json` prints one envelope (`schemaVersion`, `invocationId`,
 `operation`, `projectId`, `workspace`, `result`, `report`) instead of readable output.

@@ -149,10 +149,21 @@ async function readRepository(
     return pending;
   }
 
-  const history: DeployHistory = { deploys: [], skipped: 0, pending: pending.data };
+  const entries = await entriesOf(git, repository, tags.data);
+
+  return entries.success ? succeed({ ...entries.data, pending: pending.data }) : entries;
+}
+
+// The deploys these tags name, with each commit's version; names Ace cannot read are counted.
+async function entriesOf(
+  git: Git,
+  repository: string,
+  tags: Map<string, string>,
+): Promise<OperationResult<{ deploys: DeployEntry[]; skipped: number }>> {
+  const found: { deploys: DeployEntry[]; skipped: number } = { deploys: [], skipped: 0 };
   const versionOf = createVersions(git, repository);
 
-  for (const [tag, commit] of tags.data) {
+  for (const [tag, commit] of tags) {
     const parsed = parseDeployTag(tag);
 
     if (parsed) {
@@ -162,13 +173,13 @@ async function readRepository(
         return version;
       }
 
-      history.deploys.push({ ...parsed, commit, version: version.data, tag });
+      found.deploys.push({ ...parsed, commit, version: version.data, tag });
     } else {
-      history.skipped += 1;
+      found.skipped += 1;
     }
   }
 
-  return succeed(history);
+  return succeed(found);
 }
 
 const newestFirst = (left: DeployEntry, right: DeployEntry) =>
@@ -189,41 +200,80 @@ export function createList({ git, trace }: { git: Git; trace: Trace }) {
       }
 
       const environments = environment ? [environment] : Object.keys(context.manifest.deploy);
-      const repositories = await repositoriesOf(git, context, environments);
 
-      if (!repositories.success) {
-        return repositories;
-      }
+      const withTags = (mode: string) =>
+        environments.filter((name) => context.manifest.deploy[name].tags === mode);
 
-      const ofEnvironment = (entry: DeployEntry) =>
-        !environment || entry.environment === environment;
+      // `tags: push` reads origin, `tags: local` this checkout's tags, `tags: off` nothing. Origin
+      // also lists the environments ace.yaml no longer names, as it always has.
+      const pushed = withTags('push');
+      const local = withTags('local');
 
+      const notPushed = Object.keys(context.manifest.deploy).filter(
+        (name) => context.manifest.deploy[name].tags !== 'push',
+      );
+
+      const asked = (entry: DeployEntry) => !environment || entry.environment === environment;
+
+      const inPushed = (entry: DeployEntry) =>
+        asked(entry) && !notPushed.includes(entry.environment);
+
+      const inLocal = (entry: DeployEntry) => local.includes(entry.environment);
       const merged: DeployHistory = { deploys: [], skipped: 0, pending: [] };
 
-      for (const repository of repositories.data) {
+      const fromOrigin = pushed.length
+        ? await repositoriesOf(git, context, pushed)
+        : succeed<string[]>([]);
+
+      if (!fromOrigin.success) {
+        return fromOrigin;
+      }
+
+      for (const repository of fromOrigin.data) {
         const history = await readRepository(git, repository);
 
         if (!history.success) {
           if (history.errors[0] === 'deploy_history_unreachable') {
-            report.pendingDeploys = await pendingWithoutOrigin(
-              git,
-              repositories.data,
-              ofEnvironment,
-            );
+            report.pendingDeploys = await pendingWithoutOrigin(git, fromOrigin.data, inPushed);
           }
 
           return history;
         }
 
-        merged.deploys.push(...history.data.deploys);
-        merged.pending.push(...history.data.pending);
+        merged.deploys.push(...history.data.deploys.filter(inPushed));
+        merged.pending.push(...history.data.pending.filter(inPushed));
         merged.skipped += history.data.skipped;
       }
 
+      const fromHere = local.length
+        ? await repositoriesOf(git, context, local)
+        : succeed<string[]>([]);
+
+      if (!fromHere.success) {
+        return fromHere;
+      }
+
+      for (const repository of fromHere.data) {
+        const tags = await git.localDeployTags(repository);
+
+        if (!tags.success) {
+          return tags;
+        }
+
+        const entries = await entriesOf(git, repository, tags.data);
+
+        if (!entries.success) {
+          return entries;
+        }
+
+        merged.deploys.push(...entries.data.deploys.filter(inLocal));
+        merged.skipped += entries.data.skipped;
+      }
+
       return succeed({
-        deploys: merged.deploys.filter(ofEnvironment).sort(newestFirst),
+        deploys: merged.deploys.sort(newestFirst),
         skipped: merged.skipped,
-        pending: merged.pending.filter(ofEnvironment).sort(newestFirst),
+        pending: merged.pending.sort(newestFirst),
       });
     },
   );

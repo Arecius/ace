@@ -68,20 +68,21 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 
 | Command                                                                    | What it does                                                                                                                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Clone missing repositories (those with a `remote`) and copy missing environment files, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it fails with `stack_already_running` and does nothing. |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Clone missing repositories (those with a `remote`) and copy missing environment files, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it says it is already up, does nothing and exits 0 (`alreadyRunning: true` in `--json`). |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                                                                                                                                                                                                                                                                                                                  |
-| `ace down [-w <workspace>] [--force] [--json]`                                       | Remove containers and networks; data volumes stay.                                                                                                                                                                                                                                                                                                                                |
-| `ace status [-w <workspace>] [--json]`                                     | State of each service.                                                                                                                                                                                                                                                                                                                                                            |
+| `ace down [-w <workspace>] [-v\|--volumes] [--force] [--json]` | Remove containers and networks; data volumes stay unless `--volumes` (as `docker compose down -v`; external volumes always stay, `deletedVolumes` in `--json`). `--force` cancels live task runs first. |
+| `ace status [-w <workspace>] [--json]`                                     | State of each service. `ace ps` is the same.                                                                                                                                                                                                                                                                                                                                                            |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Logs; 200 lines by default. JSON log lines are shown as `time LEVEL message key=value`; `--raw` shows them exactly as written.                                                                                                                                                                                                                                                                                                                                                       |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                                                                                                                                                                                                                                                                                                               |
 | `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground (attached).                                                                                                                                                                                                                                                                                                                                               |
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open the endpoint; `--print` prints the URL.                                                                                                                                                                                                                                                                                                                                      |
 | `ace run [task] [--shards <n>] [-w <workspace>] [--json] [-- args...]`     | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`). A task with a `parallel` block runs in shards; `--shards 1` runs it serially. |
-| `ace exec <service> [-w <workspace>] [--json] -- command [args...]`        | A command in a running service.                                                                                                                                                                                                                                                                                                                                                   |
+| `ace exec [-w <workspace>] [--json] <service> command [args...]`        | A command in a running service; everything after the service is the command (`--` optional).                                                                                                                                                                                                                                                                                                                                                   |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`      | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                              |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below. |
 | `ace ops [environment] [--json]`, `ace ops <environment> <task> [--yes] [--json] [-- args...]`, `ace plan ops <environment> <task> [--yes] [--json] [-- args...]` | List the tasks of the deploy environments; run one of the project's own scripts from the checkout as it is now; show what would run. See below. |
 | `ace help deploy <environment> [--json]`, `ace help ops <environment> <task> [--json]` | Print the help in a script's header. Runs nothing. `ace help` alone is `ace --help`. |
+| `ace compose <command> [args...]`                                          | Any `docker compose` command on this workspace's stack, with Ace's project name, files and env; Compose's exit code. No `-p`/`-f`, no `--json`. Prefer the Ace command where one exists. |
 | `ace doctor [--json]`                                                      | Read-only report (see below).                                                                                                                                                                                                                                                                                                                                                     |
 | `ace skill install [--json]`                                               | Write this skill into the Claude Code and Codex folders in the home directory (the copy built into Ace).                                                                                                                                                                                                                                                                          |
 
@@ -221,6 +222,7 @@ deploy:
     status: scripts/deploy-status.sh # optional; run by ace deploys <environment>
     environmentFiles: [.env.deploy] # read from the checkout; gitignored; missing is a refusal
     timeoutSeconds: 3600 # default 3600, at most 86400
+    tags: push # default; local keeps the tag in the checkout, off makes none
     # repository: api             # picks the repository when the project declares several
 ```
 
@@ -251,10 +253,13 @@ deploy:
   deployed commit, unforced. This is the only thing Ace pushes, and running `ace deploy` is the
   consent to it; a refusal pushes nothing, and `ace plan deploy` shows the prefix and pushes nothing.
   No local tag is made, but `git fetch` brings these tags into `git tag` lists. The push still runs
-  after Ctrl-C or a timeout, for 30 seconds; a second Ctrl-C abandons it. A failed push is
+  after Ctrl-C or a timeout, within 2 minutes; a second Ctrl-C abandons it. A failed push is
   `deploy_tag_push_failed`, exit `7`, with the command to run by hand; a script's own failure keeps
   its exit code, with this added. A crash pushes no tag. If Ace's own output goes away (a closed
   pipe), the rest of it is dropped and the deploy still runs to its tag and cleanup.
+- `tags: local` runs `git tag` in the checkout instead of the push (a failure is `deploy_tag_failed`,
+  exit `7`), and `ace deploys` reads those local tags for it; `git push --tags` would publish them.
+  `tags: off` makes no tag and lists no history. The plan's `tags` field says which.
 - `ace deploys [environment]` reads `git ls-remote --tags origin 'refs/tags/deploy/*'`, never local
   tags, so every machine sees the same history; `deploy_history_unreachable` means origin could not
   be read, with no fallback. Unreadable tag names are skipped and counted.
@@ -348,7 +353,8 @@ ace run test -w feature
 ace workspace create <name> [--branch repo:branch] [--json]   # create without starting
 ace workspace list [--json]                                    # default + named, with stack state
 ace workspace path <name>                                      # the folder
-ace workspace remove <name> [--delete-data] [--discard-source] [--yes]
+ace workspace remove <name> [--delete-data] [--discard-source] [--yes]   # also: rm, -v, -f
+ace workspace prune [--volumes] [-f]    # stacks of this project whose folder is gone; lists, asks
 ```
 
 - `-w default` is the main checkout; `default` is never created or removed as a named workspace
@@ -368,8 +374,8 @@ ace workspace remove <name> [--delete-data] [--discard-source] [--yes]
    `docker compose`) and the tool's own message. Fix what the message says.
 2. Run the command again. Every command is safe to re-run after an interruption and continues from
    what exists.
-3. `stack_already_running` means the stack is up and nothing was changed: use `ace status`,
-   `ace restart` or `ace open`. `stack_start_conflict` means two `ace up` for the same workspace ran
+3. `ace up` saying "already up" means nothing was changed: use `ace status`, `ace restart` or
+   `ace open`. `stack_start_conflict` means two `ace up` for the same workspace ran
    at the same moment and Docker refused a name: run it once more.
 4. `ace doctor` reports the tool versions, the manifest, the isolation checks of each workspace,
    stacks whose workspace folder is gone (with the command that removes their containers and

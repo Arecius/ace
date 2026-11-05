@@ -532,6 +532,43 @@ export function createGit({ runner, signal }: GitDependencies) {
     return succeed(pending);
   }
 
+  // `tags: local`: the outcome tag is made here and never pushed. `git tag` refuses a name that
+  // exists, so nothing is moved.
+  async function createLocalTag(
+    path: string,
+    tag: string,
+    commit: string,
+  ): Promise<OperationResult<void>> {
+    const created = await execute(path, ['-C', path, 'tag', tag, commit]);
+
+    return created.success ? succeed(undefined) : created;
+  }
+
+  // This checkout's own deploy tags, with the commit each names.
+  async function localDeployTags(path: string): Promise<OperationResult<Map<string, string>>> {
+    const listed = await execute(path, [
+      '-C',
+      path,
+      'for-each-ref',
+      '--format=%(refname:strip=2) %(objectname) %(*objectname)',
+      'refs/tags/deploy/',
+    ]);
+
+    if (!listed.success) {
+      return listed;
+    }
+
+    const tags = new Map<string, string>();
+
+    for (const line of listed.data.split('\n').filter(Boolean)) {
+      const [tag, object, peeled] = line.split(' ');
+
+      tags.set(tag, peeled || object);
+    }
+
+    return succeed(tags);
+  }
+
   async function dropPendingTag(path: string, tag: string): Promise<OperationResult<void>> {
     const dropped = await execute(path, ['-C', path, 'update-ref', '-d', `${pendingPrefix}${tag}`]);
 
@@ -800,6 +837,8 @@ export function createGit({ runner, signal }: GitDependencies) {
     pushTag,
     recordPendingTag,
     pendingTags,
+    createLocalTag,
+    localDeployTags,
     dropPendingTag,
     refFormatValid,
     refExists,
