@@ -994,6 +994,11 @@ volumes, and its own host ports: the preferred port when it is free, otherwise t
 Running `ace up -w feature` again starts only what is not running; when all of it is running it
 fails with `stack_already_running`, as above.
 
+Git works inside the workspace's containers too. A worktree's `.git` is a file that points into the
+main checkout's Git folder, which a container mounting only the workspace cannot reach. So for each
+service whose bind mount holds a worktree's root, Ace also mounts that Git folder read-only at its
+own path. Reading the commit, branch or tags works; writing (commit, fetch) does not.
+
 Workspace names are lower case letters, digits, `-` and `_`, start with a letter, at most 40
 characters. `default` is not a name you can give: it always means the project's own checkout, and it
 cannot be created or removed as a named workspace. Both are refused with
@@ -1024,8 +1029,9 @@ processes hold now. Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
 - **A `.ace/` folder inside each named workspace**: `workspace.json` (the project, the workspace
-  name and the main checkout's path) and a `.gitignore` containing `*`, so Git never sees it. Do not
-  edit it.
+  name and the main checkout's path), a `.gitignore` containing `*`, so Git never sees it, and,
+  when a service mounts a worktree, `git-mounts.json`: an extra Compose file with the read-only
+  Git mounts, rewritten by every command. Do not edit it.
 - **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository.
 - **Copied files**: environment files declared under `repositories`, and in a named workspace
   `ace.yaml` and the Compose files where no worktree provides them. `ace up` also
