@@ -1,0 +1,102 @@
+import { assertEquals } from '@std/assert';
+import { join } from '@std/path';
+import { createProcessRunner } from '@/infrastructure/process.ts';
+import { envelope, runAce, testRoot } from './helpers/derived-project.ts';
+
+type Refusal = { errors: string[]; problem?: string; usage?: string | null };
+
+async function refusal(args: string[]): Promise<Refusal> {
+  const cwd = join(testRoot, 'argument-problems');
+
+  await Deno.mkdir(cwd, { recursive: true });
+
+  const { stdout } = await runAce({
+    args: [...args, '--json'],
+    cwd,
+    runner: createProcessRunner(),
+  });
+
+  const parsed = envelope(stdout) as unknown as {
+    result: { errors: string[] };
+    report: { arguments?: { problem: string; usage: string | null } };
+  };
+
+  return { errors: parsed.result.errors, ...parsed.report.arguments };
+}
+
+// The identifier stays `arguments_invalid`; the report says what was wrong and how the command goes.
+Deno.test('a refused command says which argument was wrong and shows its usage', async () => {
+  const cases: [string[], string, string | null][] = [
+    [
+      ['deploy', 'homelab'],
+      'The version or branch to deploy is missing.',
+      'ace deploy <environment> <version|branch> [-- args...]',
+    ],
+    [
+      ['deploy'],
+      'The environment to deploy to is missing.',
+      'ace deploy <environment> <version|branch> [-- args...]',
+    ],
+    [['deploys', 'homelab', 'main'], 'Unexpected argument main.', 'ace deploys [environment]'],
+    [
+      ['up', '--project', 'shop'],
+      'Unknown option --project.',
+      'ace up [service ...] [--branch repo:branch]',
+    ],
+    [
+      ['up', '--project=shop'],
+      'Unknown option --project.',
+      'ace up [service ...] [--branch repo:branch]',
+    ],
+    [
+      ['logs', '--tail', 'many'],
+      '--tail needs a whole number of lines.',
+      'ace logs [service] [--tail <count>] [--follow]',
+    ],
+    [
+      ['workspace', 'create', 'red', '--branch', 'app'],
+      '--branch needs repo:branch, not app.',
+      'ace workspace create <name> [--branch repo:branch]',
+    ],
+    [['stop', '--force'], '--force only goes with down.', 'ace stop [service ...]'],
+    [['down', 'web'], 'down takes no service names, but got web.', 'ace down [--force]'],
+    [
+      ['workspace', 'rename', 'red'],
+      'Unknown workspace action rename: use create, list, path or remove.',
+      null,
+    ],
+    [['frobnicate'], 'Unknown command frobnicate.', null],
+    [['frobnicate', 'now'], 'Unknown command frobnicate.', null],
+  ];
+
+  for (const [args, problem, usage] of cases) {
+    assertEquals(
+      await refusal(args),
+      { errors: ['arguments_invalid'], problem, usage },
+      args.join(' '),
+    );
+  }
+});
+
+Deno.test('the readable refusal prints the problem and the usage line', async () => {
+  const cwd = join(testRoot, 'argument-problems');
+
+  await Deno.mkdir(cwd, { recursive: true });
+
+  const { code, stdout } = await runAce({
+    args: ['deploy', 'homelab'],
+    cwd,
+    runner: createProcessRunner(),
+  });
+
+  assertEquals(code, 2);
+
+  assertEquals(
+    stdout,
+    [
+      'arguments_invalid: The version or branch to deploy is missing.',
+      '  Usage: ace deploy <environment> <version|branch> [-- args...]',
+      '',
+    ].join('\n'),
+  );
+});

@@ -12,6 +12,7 @@ import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
 import { createDerive, type DerivedContext } from '@/workspaces/operations/derive.ts';
+import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
 
 export type Probe = Parameters<typeof createResolvePorts>[0]['probe'];
@@ -103,7 +104,7 @@ export function runStack({
     });
   }
 
-  return Promise.resolve(fail('arguments_invalid'));
+  return Promise.resolve(refuseArguments(trace, `Unknown command ${action}.`));
 }
 
 export async function runOpen({

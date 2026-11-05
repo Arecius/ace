@@ -1,6 +1,6 @@
 import { parseArgs } from '@std/cli/parse-args';
 import { z } from 'zod';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { type Failure, fail, type Success, succeed } from '@/core/operation.ts';
 
 const ArgumentsSchema = z.object({
   _: z.array(z.string()),
@@ -54,8 +54,25 @@ export type Arguments = {
   yes?: boolean;
 };
 
-export function parseArguments(args: string[]): OperationResult<Arguments> {
-  let unknownOption = false;
+// A refusal names what was wrong, in a sentence, and the command words read so far.
+export type ArgumentsRefusal = Failure & { problem: string; command: string[] };
+
+// Each option whose value can be malformed, and what its value must be.
+const valueProblems: Record<string, string> = {
+  workspace: '--workspace needs a name.',
+  root: '--root needs a folder.',
+  tail: '--tail needs a whole number of lines.',
+  shards: '--shards needs a count from 1 to 64.',
+};
+
+function refuse(problem: string, command: unknown): ArgumentsRefusal {
+  const words = Array.isArray(command) ? command.map(String) : [];
+
+  return { ...fail('arguments_invalid'), problem, command: words };
+}
+
+export function parseArguments(args: string[]): Success<Arguments> | ArgumentsRefusal {
+  let unknownOption: string | null = null;
 
   const parsed = parseArgs(args, {
     // `_` keeps operands such as a `1.20` tag as text.
@@ -76,8 +93,8 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     alias: { w: 'workspace', h: 'help' },
     '--': true,
     unknown: (argument) => {
-      if (argument.startsWith('-')) {
-        unknownOption = true;
+      if (argument.startsWith('-') && unknownOption === null) {
+        [unknownOption] = argument.split('=');
       }
 
       return true;
@@ -86,8 +103,15 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
 
   const result = ArgumentsSchema.safeParse(parsed);
 
-  if (unknownOption || !result.success) {
-    return fail('arguments_invalid');
+  if (unknownOption !== null) {
+    return refuse(`Unknown option ${unknownOption}.`, parsed._);
+  }
+
+  if (!result.success) {
+    const [issue] = result.error.issues;
+    const key = String(issue?.path[0] ?? '');
+
+    return refuse(valueProblems[key] ?? `--${key} has a value it cannot take.`, parsed._);
   }
 
   const {
@@ -119,8 +143,12 @@ export function parseArguments(args: string[]): OperationResult<Arguments> {
     const repository = selection.slice(0, separator);
     const name = selection.slice(separator + 1);
 
-    if (separator < 1 || !name || Object.hasOwn(branches, repository)) {
-      return fail('arguments_invalid');
+    if (separator < 1 || !name) {
+      return refuse(`--branch needs repo:branch, not ${selection}.`, _);
+    }
+
+    if (Object.hasOwn(branches, repository)) {
+      return refuse(`--branch names ${repository} twice.`, _);
     }
 
     branches[repository] = name;

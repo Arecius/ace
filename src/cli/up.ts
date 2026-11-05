@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -13,6 +13,7 @@ import { createEnsure } from '@/workspaces/operations/ensure.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 import { deriveContext, type Probe } from './stacks.ts';
+import { refuseArguments } from './refusal.ts';
 
 type UpResult = {
   created: boolean;
@@ -35,6 +36,8 @@ type UpDependencies = {
 };
 
 // Creation-only options: they pick how a new workspace is made, so an existing one rejects them.
+const branchProblem = '--branch only goes with up -w <name> when it creates that workspace.';
+
 function hasCreationOnlyOptions(input: Arguments): boolean {
   return Object.keys(input.branches).length > 0;
 }
@@ -57,11 +60,13 @@ export async function runUp({
   // A named workspace lives under the workspaces root, found from the project, not from --root;
   // profiles come from ace.yaml only.
   if (input.root !== undefined || input.profiles.length) {
-    return fail('arguments_invalid');
+    const flag = input.root !== undefined ? '--root' : '--profile';
+
+    return refuseArguments(trace, `${flag} does not go with up.`);
   }
 
   if (!named && hasCreationOnlyOptions(input)) {
-    return fail('arguments_invalid');
+    return refuseArguments(trace, branchProblem);
   }
 
   const dependencies = { cwd, trace, runner, signal, probe };
@@ -100,7 +105,7 @@ export async function runUp({
   onContext(context);
 
   if (!created && hasCreationOnlyOptions(input)) {
-    return fail('arguments_invalid');
+    return refuseArguments(trace, branchProblem);
   }
 
   const docker = createDocker({ runner, signal });

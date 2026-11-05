@@ -31,7 +31,12 @@ Deno.test('workspace options retain repository branch argv and reject ambiguous 
       '--branch',
       'backend:b',
     ]),
-    { success: false, errors: ['arguments_invalid'] },
+    {
+      success: false,
+      errors: ['arguments_invalid'],
+      problem: '--branch names backend twice.',
+      command: ['workspace', 'create', 'red'],
+    },
   );
 
   const literal = parseArguments(['plan', 'task', 'args', '--', '--unknown', '$(literal)']);
@@ -50,7 +55,12 @@ Deno.test('the removed project selectors are unknown options', () => {
   ]) {
     assertEquals(
       parseArguments(args),
-      { success: false, errors: ['arguments_invalid'] },
+      {
+        success: false,
+        errors: ['arguments_invalid'],
+        problem: args[1] === '-p' ? 'Unknown option -p.' : 'Unknown option --project.',
+        command: ['up'],
+      },
       args.join(' '),
     );
   }

@@ -348,6 +348,18 @@ export function renderEnvelope(
     const label = filled ? id : error;
     const heading = `${style.bad(style.bold(label))}: ${message}`;
 
+    // A refused command line says what was wrong, then how the command goes.
+    if (id === 'arguments_invalid' && envelope.report.arguments) {
+      const { problem, usage } = envelope.report.arguments as {
+        problem: string;
+        usage: string | null;
+      };
+
+      const how = usage ? `Usage: ${style.action(usage)}` : `See ${style.action('ace help')}.`;
+
+      return `${style.bad(style.bold(id))}: ${problem}\n  ${how}`;
+    }
+
     // The details of a failure are the script's: this error has Git's, and the way to finish it.
     if (id === 'deploy_tag_push_failed' && envelope.report.tagPush) {
       const { command, stderr, reason } = envelope.report.tagPush as {

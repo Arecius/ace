@@ -7,6 +7,7 @@ import { createEnsure } from '@/workspaces/operations/ensure.ts';
 import { createList } from '@/workspaces/operations/list.ts';
 import { createRemove } from '@/workspaces/operations/remove.ts';
 import type { Arguments } from './arguments.ts';
+import { refuseArguments } from './refusal.ts';
 
 type WorkspaceCommand = {
   input: Arguments;
@@ -15,6 +16,32 @@ type WorkspaceCommand = {
   runner: ProcessRunner;
   signal: AbortSignal;
 };
+
+function nameProblem(name: string | undefined, extra: string[]): string {
+  return name ? `Unexpected argument ${extra[0]}.` : 'The workspace name is missing.';
+}
+
+function creationProblem(
+  input: Arguments,
+  name: string | undefined,
+  extra: string[],
+): string | null {
+  if (!name || extra.length) {
+    return nameProblem(name, extra);
+  }
+
+  if (input.workspace) {
+    return 'workspace create takes the name as an argument, not -w.';
+  }
+
+  const [given] = [
+    input.root !== undefined && '--root',
+    input.services.length && '--services',
+    input.profiles.length && '--profile',
+  ].filter(Boolean);
+
+  return given ? `${given} does not go with workspace create.` : null;
+}
 
 // `ace workspace create <name> [--branch repo:branch]`: makes the workspace without starting it.
 // An existing workspace is left exactly as it is.
@@ -27,15 +54,10 @@ export async function createWorkspace({
 }: WorkspaceCommand): Promise<OperationResult<unknown>> {
   const [, , name, ...extra] = input.command;
 
-  if (
-    !name ||
-    extra.length ||
-    input.workspace ||
-    input.root !== undefined ||
-    input.services.length ||
-    input.profiles.length
-  ) {
-    return fail('arguments_invalid');
+  const problem = creationProblem(input, name, extra);
+
+  if (problem) {
+    return refuseArguments(trace, problem);
   }
 
   // `default` is the project's own checkout, never a named workspace.
@@ -88,7 +110,7 @@ export async function workspacePath({
   const [, , name, ...extra] = input.command;
 
   if (!name || extra.length) {
-    return fail('arguments_invalid');
+    return refuseArguments(trace, nameProblem(name, extra));
   }
 
   const selected = await createSelect({ trace }).execute({ directory: cwd, workspace: name });
@@ -134,7 +156,11 @@ export function removeWorkspace({
 
   // Removal never infers its target: the name is a required positional, as for create.
   if (!name || extra.length || input.workspace) {
-    return Promise.resolve(fail('arguments_invalid'));
+    const problem = input.workspace
+      ? 'workspace remove takes the name as an argument, not -w.'
+      : nameProblem(name, extra);
+
+    return Promise.resolve(refuseArguments(trace, problem));
   }
 
   if (name !== 'default' && !confirmed(input, name)) {

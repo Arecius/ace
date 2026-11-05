@@ -27,6 +27,7 @@ import { runExec, runTask } from './tasks.ts';
 import { runDoctor } from './doctor.ts';
 import { runSkillInstall } from './skill.ts';
 import { type Arguments, parseArguments } from './arguments.ts';
+import { refuseArguments } from './refusal.ts';
 import { renderDeployHistory } from './human.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
 import { createPresenter } from './present.ts';
@@ -171,6 +172,26 @@ function renderHelp(style: Style): string {
 }
 
 // `ace help deploy <environment>` and `ace help ops <environment> <task>` read a project.
+// Commands with several actions show a usage only for an action that exists.
+const usages = helpSections.flatMap(([, entries]) => entries.map(([usage]) => usage));
+
+function usageOf([command, action]: string[]): string | null {
+  const named = usages.filter((usage) => usage.split(' ')[0] === command);
+  const exact = named.find((usage) => usage.split(' ')[1] === action);
+  const usage = exact ?? (named.length === 1 ? named[0] : undefined);
+
+  return usage ? `ace ${usage}` : null;
+}
+
+// What a command needs first, when it was given nothing after its name.
+const missingFirst: Record<string, string> = {
+  deploy: 'The environment to deploy to is missing.',
+  exec: 'The service to run the command in is missing.',
+  workspace: 'The workspace action is missing: use create, list, path or remove.',
+  plan: 'What to plan is missing: use up, task, deploy or ops.',
+  skill: 'The skill action is missing: use install.',
+};
+
 function readsScriptHelp([command, kind, ...operands]: string[]): boolean {
   return (
     command === 'help' &&
@@ -207,7 +228,8 @@ export async function runCli({
   };
 
   if (!parsed.success) {
-    envelope.result = parsed;
+    envelope.result = fail(...parsed.errors);
+    envelope.report.arguments = { problem: parsed.problem, usage: usageOf(parsed.command) };
     stdout(renderEnvelope(envelope, args.includes('--json'), style));
 
     return exitCode(parsed);
@@ -300,6 +322,16 @@ export async function runCli({
     }
   }
 
+  // Every refused command line, wherever it was refused, shows how the command goes.
+  if (!envelope.result.success && envelope.result.errors.includes('arguments_invalid')) {
+    const { problem } = (envelope.report.arguments ?? {}) as { problem?: string };
+
+    envelope.report.arguments = {
+      problem: problem ?? 'These arguments do not fit the command.',
+      usage: usageOf(input.command),
+    };
+  }
+
   const printsPath = input.command[0] === 'workspace' && input.command[1] === 'path';
   const printsURL = input.command[0] === 'open' && input.print;
 
@@ -363,6 +395,12 @@ async function dispatch({
 
   const [command, action, ...operands] = input.command;
 
+  function refuse(problem: string) {
+    return complete(refuseArguments(trace, problem));
+  }
+
+  const knownCommands = new Set([...usages.map((usage) => usage.split(' ')[0]), 'help']);
+
   const planningTask = command === 'plan' && action === 'task';
   const planningUp = command === 'plan' && action === 'up';
   const planningDeploy = command === 'plan' && action === 'deploy';
@@ -393,7 +431,14 @@ async function dispatch({
     input.profiles.length;
 
   if (creationOptions && !creating && !upping) {
-    return complete(fail('arguments_invalid'));
+    const [given] = [
+      input.root && '--root',
+      input.services.length && '--services',
+      Object.keys(input.branches).length && '--branch',
+      input.profiles.length && '--profile',
+    ].filter(Boolean);
+
+    return refuse(`${given} does not go with ${command}.`);
   }
 
   const forwarding =
@@ -416,56 +461,97 @@ async function dispatch({
     listingDeploys ||
     opsing;
 
-  if ((input.forwarded.length && !forwarding) || (!action && !standalone && !listingActions)) {
-    return complete(fail('arguments_invalid'));
+  if (!knownCommands.has(command) || command === 'project') {
+    return refuse(`Unknown command ${command}.`);
+  }
+
+  if (input.forwarded.length && !forwarding) {
+    return refuse(`${command} takes no arguments after --.`);
+  }
+
+  if (!action && !standalone && !listingActions) {
+    return refuse(missingFirst[command] ?? `${command} needs more arguments.`);
   }
 
   // Only these workspace actions exist.
   const workspaceActions = ['create', 'list', 'path', 'remove'];
 
-  if (command === 'project' || (command === 'workspace' && !workspaceActions.includes(action))) {
-    return complete(fail('arguments_invalid'));
+  if (command === 'workspace' && !workspaceActions.includes(action)) {
+    return refuse(`Unknown workspace action ${action}: use create, list, path or remove.`);
   }
 
   if (input.force && command !== 'down') {
-    return complete(fail('arguments_invalid'));
+    return refuse('--force only goes with down.');
   }
 
   // The removal flags belong to `workspace remove` alone.
   if ((input['delete-data'] || input['discard-source']) && !removing) {
-    return complete(fail('arguments_invalid'));
+    const flag = input['delete-data'] ? '--delete-data' : '--discard-source';
+
+    return refuse(`${flag} only goes with workspace remove.`);
   }
 
-  if (executing && (operands.length !== 0 || !input.forwarded.length)) {
-    return complete(fail('arguments_invalid'));
+  if (executing && operands.length !== 0) {
+    return refuse(`Unexpected argument ${operands[0]}: the command goes after --.`);
   }
 
-  if (
-    (input.print && !opening) ||
-    ((input.follow || input.tail !== undefined) && !readingLogs) ||
-    (input.shards !== undefined && !runningTask)
-  ) {
-    return complete(fail('arguments_invalid'));
+  if (executing && !input.forwarded.length) {
+    return refuse('The command to run is missing after --.');
   }
 
-  if (
-    (diagnosing && action !== undefined) ||
-    (command === 'plan' && !planningUp && !planningTask && !planningDeploy && !planningOps)
-  ) {
-    return complete(fail('arguments_invalid'));
+  if (input.print && !opening) {
+    return refuse('--print only goes with open.');
+  }
+
+  if ((input.follow || input.tail !== undefined) && !readingLogs) {
+    return refuse(`${input.follow ? '--follow' : '--tail'} only goes with logs.`);
+  }
+
+  if (input.shards !== undefined && !runningTask) {
+    return refuse('--shards only goes with run <task>.');
+  }
+
+  if (diagnosing && action !== undefined) {
+    return refuse(`Unexpected argument ${action}.`);
+  }
+
+  if (command === 'plan' && !planningUp && !planningTask && !planningDeploy && !planningOps) {
+    return refuse(`Unknown plan ${action}: use up, task, deploy or ops.`);
   }
 
   // The skill roots belong to the user, not to a project or workspace.
-  if (command === 'skill' && (!installingSkill || operands.length !== 0 || input.workspace)) {
-    return complete(fail('arguments_invalid'));
+  if (command === 'skill' && !installingSkill) {
+    return refuse(`Unknown skill action ${action}: use install.`);
+  }
+
+  if (command === 'skill' && operands.length !== 0) {
+    return refuse(`Unexpected argument ${operands[0]}.`);
+  }
+
+  if (command === 'skill' && input.workspace) {
+    return refuse('skill install takes no -w: the skill is installed for you, not a workspace.');
   }
 
   // A deploy is of the project's checkout, whichever workspace it is run from.
   if (planningDeploy || deploying || listingDeploys) {
     const [environment, ref, ...rest] = planningDeploy ? operands : input.command.slice(1);
 
-    if (input.workspace || rest.length || (listingDeploys ? ref : !ref)) {
-      return complete(fail('arguments_invalid'));
+    if (input.workspace) {
+      return refuse(`${command} always uses the project's own checkout: drop -w.`);
+    }
+
+    const extra = listingDeploys ? [ref, ...rest].filter(Boolean) : rest;
+
+    if (extra.length) {
+      return refuse(`Unexpected argument ${extra[0]}.`);
+    }
+
+    if (!listingDeploys && !environment) {
+      return refuse(missingFirst.deploy);
+    }
+
+    if (!listingDeploys && !ref) {
+      return refuse('The version or branch to deploy is missing.');
     }
 
     operationName = {
@@ -511,8 +597,16 @@ async function dispatch({
   if (planningOps || opsing) {
     const [environment, task, ...rest] = planningOps ? operands : input.command.slice(1);
 
-    if (input.workspace || rest.length || (planningOps && !task)) {
-      return complete(fail('arguments_invalid'));
+    if (input.workspace) {
+      return refuse(`${command} always uses the project's own checkout: drop -w.`);
+    }
+
+    if (rest.length) {
+      return refuse(`Unexpected argument ${rest[0]}.`);
+    }
+
+    if (planningOps && !task) {
+      return refuse('The task to plan is missing.');
     }
 
     if (planningOps) {
@@ -581,11 +675,16 @@ async function dispatch({
   if (upping || stacking || opening || restarting || starting) {
     const stackOperands = input.command.slice(1);
 
-    if (
-      (stacking && !stackArgumentsValid(command, stackOperands)) ||
-      (opening && operands.length)
-    ) {
-      return complete(fail('arguments_invalid'));
+    if (stacking && !stackArgumentsValid(command, stackOperands)) {
+      return refuse(
+        command === 'logs'
+          ? `logs takes one service at most, but got ${stackOperands[1]} too.`
+          : `${command} takes no service names, but got ${stackOperands[0]}.`,
+      );
+    }
+
+    if (opening && operands.length) {
+      return refuse(`Unexpected argument ${operands[0]}.`);
     }
 
     const onContext = (derived: DerivedContext) => {
@@ -770,7 +869,9 @@ async function dispatch({
     }
 
     return complete(
-      operands.length ? fail('arguments_invalid') : await listWorkspaces(workspaceCommand),
+      operands.length
+        ? refuse(`Unexpected argument ${operands[0]}.`).result
+        : await listWorkspaces(workspaceCommand),
     );
   }
 
@@ -803,5 +904,5 @@ async function dispatch({
     return complete(setup.success ? succeed({ ...planned.data, setup: setup.data }) : setup);
   }
 
-  return complete(fail('arguments_invalid'));
+  return refuse(`Unknown command ${command}.`);
 }
