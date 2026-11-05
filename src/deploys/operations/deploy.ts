@@ -64,6 +64,7 @@ export function createDeploy({
   signal,
   trace,
   now,
+  notice,
 }: {
   git: Git;
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
@@ -74,6 +75,8 @@ export function createDeploy({
   signal: AbortSignal;
   trace: Trace;
   now: () => Date;
+  // A line for the person at the terminal; nothing with --json.
+  notice: (line: string) => void;
 }) {
   const { report } = trace;
 
@@ -209,6 +212,9 @@ export function createDeploy({
   // comes of this, so a failure here only adds to the result.
   async function pushTag(prepared: Prepared, tag: string): Promise<boolean> {
     const { repository, commit } = prepared;
+
+    notice(`Pushing the deploy tag ${tag} to origin; approve the SSH key if your agent asks.`);
+
     const pushed = await tagGit.pushTag(repository, commit, tag);
 
     if (pushed.success) {

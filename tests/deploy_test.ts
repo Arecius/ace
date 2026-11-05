@@ -2066,12 +2066,12 @@ cleanTest('the push and the history read have a deadline and never prompt', asyn
     ({ argv }) => argv.includes('ls-remote') && argv.includes('refs/tags/deploy/*'),
   );
 
-  assertEquals(push?.timeoutMs, 30000);
+  assertEquals(push?.timeoutMs, 120000);
   assertEquals(push?.signal.aborted, false);
   assertEquals(push?.group, true);
   assertEquals(push?.env.GIT_TERMINAL_PROMPT, '0');
   assertEquals(push?.cwd, project);
-  assertEquals(read?.timeoutMs, 30000);
+  assertEquals(read?.timeoutMs, 120000);
   assertEquals(read?.env.GIT_TERMINAL_PROMPT, '0');
 });
 
@@ -2127,7 +2127,11 @@ cleanTest('a push that hits its deadline says so and keeps the command', async (
   assertEquals(human.code, 7);
   assertStringIncludes(human.stdout, 'deploy_tag_push_failed');
   assertStringIncludes(human.stdout, ':refs/tags/deploy/homelab/');
-  assertStringIncludes(human.stdout, 'The push hit its deadline of 30 seconds.');
+  assertStringIncludes(human.stdout, 'The push hit its deadline of 120 seconds.');
+
+  // Said before the push, so a wait on the SSH agent's approval is not mistaken for a hang.
+  assertStringIncludes(human.stderr, 'Pushing the deploy tag deploy/homelab/');
+  assertStringIncludes(human.stderr, 'approve the SSH key if your agent asks');
 
   const parsed = await withState(state, () =>
     ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner: hungOn('push') }),
@@ -2137,8 +2141,9 @@ cleanTest('a push that hits its deadline says so and keeps the command', async (
     report: { tagPush: { reason: string; stderr: string } };
   };
 
-  assertEquals(report.tagPush.reason, 'The push hit its deadline of 30 seconds.');
+  assertEquals(report.tagPush.reason, 'The push hit its deadline of 120 seconds.');
   assertEquals(report.tagPush.stderr, '');
+  assertEquals(parsed.stderr.includes('Pushing the deploy tag'), false);
 });
 
 cleanTest('a Git refusal of the push gives no reason of its own', async () => {

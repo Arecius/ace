@@ -30,8 +30,9 @@ type GitDependencies = {
 // A fetch or a full checkout can take far longer than a look at the repository.
 const slowGitTimeoutMs = 600000;
 
-// A push of a deploy tag or a read of them must not hold the command up for long.
-export const tagTimeoutMs = 30000;
+// A push of a deploy tag or a read of them must not hold the command up for long, but an SSH agent
+// may wait for the user to approve the key first.
+export const tagTimeoutMs = 120000;
 
 // A refusal by git itself takes the caller's identifier and keeps git's own message; anything else
 // (a permission refusal, a spawn failure) keeps its own identifier.

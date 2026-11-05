@@ -502,7 +502,7 @@ async function dispatch({
     const target = { ...deployCommand, environment, ref, forwarded: input.forwarded };
 
     return complete(
-      await (deploying ? runDeploy({ ...target, abandon, now }) : planDeploy(target)),
+      await (deploying ? runDeploy({ ...target, abandon, now, notice }) : planDeploy(target)),
     );
   }
 

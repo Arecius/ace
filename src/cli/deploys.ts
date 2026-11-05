@@ -48,7 +48,12 @@ export function runDeploy({
   forwarded,
   abandon,
   now,
-}: DeployTarget & { abandon: AbortSignal; now: () => Date }): Promise<OperationResult<unknown>> {
+  notice,
+}: DeployTarget & {
+  abandon: AbortSignal;
+  now: () => Date;
+  notice: (line: string) => void;
+}): Promise<OperationResult<unknown>> {
   return untilHangup(signal, (cancelled) => {
     const git = createGit({ runner, signal: cancelled });
     // Cleanup must still run after the caller's signal aborts the deploy.
@@ -56,9 +61,16 @@ export function runDeploy({
     // So must the tag push, until the caller gives that up too.
     const tagGit = createGit({ runner, signal: abandon });
 
-    return createDeploy({ git, cleanupGit, tagGit, runner, signal: cancelled, trace, now }).execute(
-      { context, environment, ref, forwarded },
-    );
+    return createDeploy({
+      git,
+      cleanupGit,
+      tagGit,
+      runner,
+      signal: cancelled,
+      trace,
+      now,
+      notice,
+    }).execute({ context, environment, ref, forwarded });
   });
 }
 
