@@ -124,7 +124,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'Remove a named workspace (also: rm, with -v for --delete-data and -f for --yes)',
       ],
       [
-        'workspace prune [--volumes] [-f]',
+        'workspace prune [--volumes] [-a] [-f]',
         "Remove this project's stacks whose folder is gone; --volumes deletes leftover volumes too",
       ],
     ],
@@ -544,6 +544,10 @@ async function dispatch({
 
   if (input.force && command !== 'down' && !pruning && !removing) {
     return refuse('--force only goes with down, workspace remove and workspace prune.');
+  }
+
+  if (input.all && !pruning) {
+    return refuse('--all only goes with workspace prune.');
   }
 
   if (input.volumes && command !== 'down' && !pruning && !removing) {

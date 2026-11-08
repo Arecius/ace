@@ -552,17 +552,19 @@ function createViews(envelope: Envelope, style: Style) {
       containers: string[];
       networks: string[];
       volumes: string[];
+      images: string[];
     }[];
 
     if (!stacks.length) {
       return ['Nothing to prune.'];
     }
 
-    return stacks.map(({ composeProject, containers, networks, volumes }) => {
+    return stacks.map(({ composeProject, containers, networks, volumes, images }) => {
       const parts = [
         containers.length ? `${containers.length} container(s)` : '',
         networks.length ? `${networks.length} network(s)` : '',
         volumes.length ? `volumes ${list(volumes)}` : '',
+        images.length ? `images ${list(images)}` : '',
       ].filter(Boolean);
 
       return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;

@@ -188,11 +188,12 @@ export function removeWorkspace({
 // What prune would remove, one line per stack, for the question.
 function pruneListing(stacks: PrunedStack[]): string {
   return stacks
-    .map(({ composeProject, folder, containers, networks, volumes }) => {
+    .map(({ composeProject, folder, containers, networks, volumes, images }) => {
       const parts = [
         containers.length ? `${containers.length} container(s)` : '',
         networks.length ? `${networks.length} network(s)` : '',
         volumes.length ? `volumes ${volumes.join(', ')}` : '',
+        images.length ? `images ${images.join(', ')}` : '',
       ].filter(Boolean);
 
       return `  ${composeProject} (${folder ?? 'no folder recorded'}): ${parts.join(', ')}\n`;
@@ -250,7 +251,7 @@ export async function pruneWorkspaces({
     trace,
   });
 
-  const request = { directory: cwd, volumes: input.volumes === true };
+  const request = { directory: cwd, volumes: input.volumes === true, images: input.all === true };
   const listed = await Prune.execute({ ...request, apply: false });
 
   if (!listed.success || !listed.data.stacks.length) {

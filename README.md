@@ -1185,6 +1185,7 @@ again after an interruption finishes the job.
 ```sh
 ace workspace prune             # lists, asks, then removes; -f skips the question
 ace workspace prune --volumes   # also deletes the volumes left behind
+ace workspace prune -a          # also removes the images Compose built for them (--all)
 ```
 
 Like `docker system prune`, for this project's stacks only, from any checkout of it (a clone
@@ -1195,6 +1196,10 @@ elsewhere, a deleted named workspace):
 - a stack with no container left (only networks, or volumes) that is not a workspace of this checkout
   loses its networks, and with `--volumes` its volumes. Nothing records where such a stack ran, so a
   checkout elsewhere that is only `down` looks the same: read the list before you answer.
+- with `-a` (`--all`, as in `docker system prune -a`), both also lose the images Compose built for
+  them, and a stack of which only built images are left is removed too. Images carry the stack's
+  name but no folder, so the same caution holds; a removed image costs a rebuild, not data. An image
+  a container still uses stays, as Docker refuses to remove it.
 
 This checkout's own workspaces are never touched, nor a stack whose folder is still there, nor an
 external volume. Another project whose id starts with this one's can have names of the same shape
@@ -1253,7 +1258,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks. Also `ls`.         |
 | `ace workspace path <name>`                                                | Print a workspace's folder.                                                               |
 | `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace. Also `rm`, with `-v` for `--delete-data` and `-f` for `--yes`.  |
-| `ace workspace prune [--volumes] [-f]`                                     | Remove this project's stacks whose folder is gone; `--volumes` deletes their volumes.     |
+| `ace workspace prune [--volumes] [-a] [-f]`                                | Remove this project's stacks whose folder is gone; `--volumes` deletes their volumes, `-a` their built images. |
 | `ace plan up [service ...] [--json]`                                       | Show what `ace up` would clone, copy and start, with the ports.                           |
 | `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]` | Run the project's deploy script for that published commit.                                |

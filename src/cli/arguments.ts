@@ -25,6 +25,7 @@ const ArgumentsSchema = z.object({
   detach: z.boolean().optional(),
   force: z.boolean().optional(),
   volumes: z.boolean().optional(),
+  all: z.boolean().optional(),
   print: z.boolean(),
   follow: z.boolean(),
   raw: z.boolean(),
@@ -51,6 +52,7 @@ export type Arguments = {
   detach?: boolean;
   force?: boolean;
   volumes?: boolean;
+  all?: boolean;
   print: boolean;
   follow: boolean;
   raw: boolean;
@@ -149,6 +151,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
       'detach',
       'force',
       'volumes',
+      'all',
       'json',
       'quiet',
       'help',
@@ -159,7 +162,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
       'discard-source',
       'yes',
     ],
-    alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach' },
+    alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach', a: 'all' },
     '--': true,
     unknown: (argument) => {
       if (argument.startsWith('-') && unknownOption === null) {
@@ -198,6 +201,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     detach,
     force,
     volumes,
+    all,
     print,
     follow,
     raw,
@@ -245,6 +249,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     detach,
     force,
     volumes,
+    all,
     print,
     follow,
     raw,

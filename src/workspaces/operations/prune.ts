@@ -12,6 +12,8 @@ type PruneInput = {
   directory: string;
   // Also delete volumes, as `docker system prune --volumes` does.
   volumes: boolean;
+  // Also delete the stacks' built images, as `docker system prune -a` deletes unused ones.
+  images: boolean;
   // False lists what would go and removes nothing.
   apply: boolean;
 };
@@ -23,6 +25,8 @@ export type PrunedStack = {
   containers: string[];
   networks: string[];
   volumes: string[];
+  // Image tags, or the image ID when it has none.
+  images: string[];
 };
 
 export type PruneOutput = { stacks: PrunedStack[] };
@@ -32,6 +36,10 @@ const directoryLabel = 'com.docker.compose.project.working_dir';
 
 function identity(object: Inspection): string {
   return (object.Name ?? object.Id ?? '').replace(/^\//, '');
+}
+
+function imageNames(object: Inspection): string[] {
+  return object.RepoTags?.length ? object.RepoTags : [object.Id ?? ''];
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -51,7 +59,7 @@ async function exists(path: string): Promise<boolean> {
 // Removes what no workspace of this project uses any more, wherever its checkout was:
 //   - a stack with containers whose folder (Compose's working-directory label) is gone;
 //   - the networks of a stack that has no container left and is not a workspace of this checkout,
-//     and with `volumes` its volumes too. Nothing records where such a stack ran, so a checkout elsewhere
+//     and with `volumes` its volumes too; with `images` both kinds also lose their built images. Nothing records where such a stack ran, so a checkout elsewhere
 //     that is only `down` looks the same: the listing is shown before anything goes.
 // Stacks are told apart by Compose's project label, and only names of this project's shape count.
 export function createPrune({
@@ -107,7 +115,7 @@ export function createPrune({
 
   // Every object of this project's shape, grouped by stack.
   async function byStack(
-    kind: 'container' | 'network' | 'volume',
+    kind: 'container' | 'network' | 'volume' | 'image',
     project: string,
   ): Promise<OperationResult<Map<string, Inspection[]>>> {
     const listed = await inspection.listByLabel(kind, stackLabel);
@@ -119,7 +127,9 @@ export function createPrune({
     const grouped = new Map<string, Inspection[]>();
 
     for (const object of listed.data) {
-      const labels = (kind === 'container' ? object.Config?.Labels : object.Labels) ?? {};
+      const labels =
+        (kind === 'container' || kind === 'image' ? object.Config?.Labels : object.Labels) ?? {};
+
       const stack = labels[stackLabel];
 
       if (stack && hasComposeNameShape(project, stack)) {
@@ -151,6 +161,7 @@ export function createPrune({
       [['rm', '--force'], stack.containers],
       [['network', 'rm'], stack.networks],
       [['volume', 'rm'], stack.volumes],
+      [['image', 'rm'], stack.images],
     ];
 
     for (const [argv, ids] of steps) {
@@ -196,13 +207,18 @@ export function createPrune({
       return volumes;
     }
 
-    const names = new Set([...containers.data.keys(), ...networks.data.keys()]);
+    const images = input.images ? await byStack('image', project) : succeed(new Map());
 
-    if (input.volumes) {
-      for (const name of volumes.data.keys()) {
-        names.add(name);
-      }
+    if (!images.success) {
+      return images;
     }
+
+    const names = new Set([
+      ...containers.data.keys(),
+      ...networks.data.keys(),
+      ...(input.volumes ? volumes.data.keys() : []),
+      ...images.data.keys(),
+    ]);
 
     const stacks: PrunedStack[] = [];
 
@@ -222,6 +238,7 @@ export function createPrune({
           containers: running.map(identity),
           networks: (networks.data.get(composeProject) ?? []).map(identity),
           volumes: input.volumes ? (volumes.data.get(composeProject) ?? []).map(identity) : [],
+          images: ((images.data.get(composeProject) ?? []) as Inspection[]).flatMap(imageNames),
         });
       }
     }

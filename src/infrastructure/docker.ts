@@ -21,6 +21,7 @@ const InspectionSchema = z.array(
       Id: z.string().optional(),
       Name: z.string().optional(),
       Labels: z.record(z.string(), z.string()).nullable().optional(),
+      RepoTags: z.array(z.string()).nullable().optional(),
       Config: z
         .object({
           Labels: z.record(z.string(), z.string()).nullable().optional(),
@@ -49,7 +50,8 @@ const inspectTemplates = {
     '{{with index .State "Health"}},"Health":{"Status":{{json .Status}}}{{end}}}}]',
   network: '[{"Id":{{json .Id}},"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
   volume: '[{"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
-  image: '[{"Id":{{json .Id}}}]',
+  image:
+    '[{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"Config":{"Labels":{{json .Config.Labels}}}}]',
 };
 
 export type Inspection = z.infer<typeof InspectionSchema>[number];
@@ -458,13 +460,14 @@ export function createDockerInspection({
   signal: AbortSignal;
 }) {
   async function listByLabel(
-    kind: 'container' | 'volume' | 'network',
+    kind: 'container' | 'volume' | 'network' | 'image',
     label: string,
   ): Promise<OperationResult<Inspection[]>> {
     const listArgv: Record<typeof kind, string[]> = {
       container: ['ps', '--all', '--quiet', '--filter', `label=${label}`],
       volume: ['volume', 'ls', '--quiet', '--filter', `label=${label}`],
       network: ['network', 'ls', '--quiet', '--filter', `label=${label}`],
+      image: ['image', 'ls', '--quiet', '--no-trunc', '--filter', `label=${label}`],
     };
 
     const listed = await docker.command(listArgv[kind]);
@@ -477,10 +480,15 @@ export function createDockerInspection({
       return toolFailure('docker', 'docker_inspect_failed', listed.data);
     }
 
-    const ids = listed.data.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    // An image with several tags is listed once per tag.
+    const ids = [
+      ...new Set(
+        listed.data.stdout
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
+      ),
+    ];
 
     const inspections: Inspection[] = [];
 

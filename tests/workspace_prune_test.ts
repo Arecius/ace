@@ -12,6 +12,7 @@ type Pruned = {
   containers: string[];
   networks: string[];
   volumes: string[];
+  images: string[];
 };
 
 const container = (project: string, folder: string) => ({
@@ -76,6 +77,7 @@ Deno.test(
         containers: [`${gone}-web-1`],
         networks: [`${gone}_default`],
         volumes: [],
+        images: [],
       },
     ]);
 
@@ -110,6 +112,7 @@ Deno.test(
         containers: [],
         networks: [],
         volumes: [`${gone}_records`],
+        images: [],
       },
       {
         composeProject: leftover,
@@ -117,6 +120,7 @@ Deno.test(
         containers: [],
         networks: [],
         volumes: [`${leftover}_records`],
+        images: [],
       },
     ]);
 
@@ -140,3 +144,87 @@ Deno.test(
     assertEquals(human.stdout, 'Nothing to prune.\n');
   },
 );
+
+// Built images carry Compose's project label but no folder, so they go only with -a/--all, as
+// `docker system prune -a` takes unused images: a rebuild brings them back, data does not.
+Deno.test('workspace prune -a also removes the images of the stacks it prunes', async () => {
+  const { base, project } = await createProject('prune-images');
+  const own = await fixtureProjectName('prune-images');
+  const gone = 'ace-shop-default-aaaaaaaa';
+  const leftover = 'ace-shop-feature-dddddddd';
+  const foreign = 'ace-other-default-cccccccc';
+
+  const stack = fakeStack({
+    containers: [container(gone, join(base, 'deleted-copy')), container(own, project)],
+    objects: {
+      [`image:${gone}-web:latest`]: { [stackLabel]: gone },
+      [`image:${gone}-worker:latest`]: { [stackLabel]: gone },
+      [`image:${leftover}-web:latest`]: { [stackLabel]: leftover },
+      [`image:${own}-web:latest`]: { [stackLabel]: own },
+      [`image:${foreign}-web:latest`]: { [stackLabel]: foreign },
+    },
+  });
+
+  const prune = (...args: string[]) =>
+    runAce({ args: ['workspace', 'prune', ...args, '--json'], cwd: project, runner: stack.runner });
+
+  // Without -a the images stay, even those of a stack that goes.
+  const without = await prune('-f');
+
+  assertEquals(without.code, 0, without.stdout);
+  assertEquals(
+    (envelope(without.stdout).result.data as { stacks: Pruned[] }).stacks.map(
+      ({ composeProject, images }) => [composeProject, images],
+    ),
+    [[gone, []]],
+  );
+
+  assertEquals(Object.keys(stack.objects).length, 5);
+
+  // -a takes the images of the stack just pruned and of the image-only leftover, not its own or
+  // another project's.
+  const all = await prune('-f', '-a');
+
+  assertEquals(all.code, 0, all.stdout);
+
+  assertEquals((envelope(all.stdout).result.data as { stacks: Pruned[] }).stacks, [
+    {
+      composeProject: gone,
+      folder: null,
+      containers: [],
+      networks: [],
+      volumes: [],
+      images: [`${gone}-web:latest`, `${gone}-worker:latest`],
+    },
+    {
+      composeProject: leftover,
+      folder: null,
+      containers: [],
+      networks: [],
+      volumes: [],
+      images: [`${leftover}-web:latest`],
+    },
+  ]);
+
+  assertEquals(Object.keys(stack.objects).sort(), [
+    `image:${foreign}-web:latest`,
+    `image:${own}-web:latest`,
+  ]);
+
+  const human = await runAce({
+    args: ['workspace', 'prune', '--all', '-f'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(human.stdout, 'Nothing to prune.\n');
+
+  const refused = await runAce({
+    args: ['down', '-a', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(refused.code, 2, refused.stdout);
+  assertEquals(envelope(refused.stdout).result.errors, ['arguments_invalid']);
+});

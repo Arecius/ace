@@ -445,6 +445,27 @@ export function fakeStack(options: FakeStackOptions = {}) {
       return outcome({ exitCode: options.failDocker.exitCode, stderr: options.failDocker.stderr });
     }
 
+    if (argv[0] === 'image' && argv[1] === 'ls') {
+      const [key, value] = argv[argv.indexOf('--filter') + 1].replace('label=', '').split('=');
+
+      return outcome({
+        stdout: Object.entries(objects)
+          .filter(
+            ([id, labels]) =>
+              id.startsWith('image:') &&
+              (value === undefined ? key in labels : labels[key] === value),
+          )
+          .map(([id]) => `${id.slice('image:'.length)}\n`)
+          .join(''),
+      });
+    }
+
+    if (argv[0] === 'image' && argv[1] === 'rm') {
+      delete objects[`image:${argv[2]}`];
+
+      return outcome();
+    }
+
     if ((argv[0] === 'volume' || argv[0] === 'network') && argv[1] === 'ls') {
       const [key, value] = argv[argv.indexOf('--filter') + 1].replace('label=', '').split('=');
 
@@ -531,13 +552,14 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
       const labels = objects[`${kind}:${id}`];
 
+      const shapes: Record<string, () => unknown> = {
+        container: () => ({ Id: `cid-${id}`, Name: `/${id}`, Config: { Labels: labels } }),
+        image: () => ({ Id: id, RepoTags: [id], Config: { Labels: labels } }),
+      };
+
       if (labels) {
         return outcome({
-          stdout: JSON.stringify([
-            kind === 'container'
-              ? { Id: `cid-${id}`, Name: `/${id}`, Config: { Labels: labels } }
-              : { Name: id, Labels: labels },
-          ]),
+          stdout: JSON.stringify([shapes[kind]?.() ?? { Name: id, Labels: labels }]),
         });
       }
 
