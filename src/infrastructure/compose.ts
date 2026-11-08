@@ -3,6 +3,7 @@ import { fail, type OperationResult, succeed, toolFailure } from '@/core/operati
 import { ComposeSchema, type ComposeModel } from '@/stacks/plan.ts';
 import { checkIsolation } from '@/diagnostics/isolation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { writeGitMounts } from '@/workspaces/git-mounts.ts';
 import type { Trace } from './trace.ts';
 import {
   hostEnvironment,
@@ -105,7 +106,8 @@ export function createCompose({
     }
   }
 
-  // Argv and environment come from ace.yaml and the derived context only; nothing is written.
+  // Argv and environment come from ace.yaml and the derived context. The only file written is a named
+  // workspace's Git mounts, which Ace adds after checking the project's own model.
   async function prepare({
     context,
   }: {
@@ -158,7 +160,27 @@ export function createCompose({
       reservations: context.ports.map(({ key, port }) => ({ key, port, host: '127.0.0.1' })),
     });
 
-    return errors.length ? fail(...errors) : succeed({ ...invocation, model: normalized.data });
+    if (errors.length) {
+      return fail(...errors);
+    }
+
+    // A named workspace is a Git worktree whose `.git` names a folder outside it.
+    if (context.workspaceName !== 'default') {
+      const gitMounts = await writeGitMounts({
+        manifest,
+        projectRoot: project.root,
+        workspaceRoot: context.workspaceRoot,
+        model: normalized.data,
+      });
+
+      if (gitMounts) {
+        const files = prefix.lastIndexOf('-f') + 2;
+
+        prefix.splice(files, 0, '-f', gitMounts);
+      }
+    }
+
+    return succeed({ ...invocation, model: normalized.data });
   }
 
   return { prepare, command };
