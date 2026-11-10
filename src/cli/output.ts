@@ -232,10 +232,13 @@ const messages: Record<string, string> = {
   'slot_pool_unusable:path_too_long':
     'The slot folder path is too long for the sockets Ace keeps in it. Point ACE_SLOTS_DIR at a shorter folder only you can open.',
   slot_request_exceeds_capacity:
-    'The shards ask for more cpus or memory than Docker has. Lower parallel.cpus or parallel.memory.',
-  slot_request_invalid: 'Shard cpus must be above zero and memory cannot be negative.',
+    "The task asks for more cpus or memory than the machine's pool has (three quarters of Docker's cpus, or ACE_HOST_CPUS). Lower cpus or memory in ace.yaml, or raise ACE_HOST_CPUS.",
+  slot_request_invalid: 'Task cpus must be above zero and memory cannot be negative.',
   slot_wait_cancelled:
-    'The run was cancelled while it waited for other shards to free cpus or memory.',
+    'The run was cancelled while it waited for other runs to free cpus or memory.',
+  host_cpus_invalid: 'ACE_HOST_CPUS must be a number of cpus above zero.',
+  task_cost_invalid:
+    "A task's cpus and memory go on a task without parallel (a parallel block declares its shards' own), and memory needs cpus.",
 };
 
 // Writes Ace's output to a standard stream. A reader can go away at any moment, as a closed pipe or

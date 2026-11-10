@@ -1,7 +1,8 @@
 import { acquireSlots, readHeld } from '../../src/tasks/slot-pool.ts';
 
 // A child process for the slot pool tests. It ends by itself at its deadline whatever happens.
-//   hold <dir> <cpus> <deadlineMs>: takes a lease, prints its pid and holds the lease until the deadline.
+//   hold <dir> <cpus> [ownerJson] <deadlineMs>: takes a lease, as that owner when given, prints its pid
+//   and holds the lease until the deadline.
 //   race <dir> <log> <holdMs> <deadlineMs>: waits for one cpu of a one-cpu pool, logs when it starts
 //   waiting and what the pool holds while it holds the cpu, and releases it after holdMs.
 //   lock <dir> <holdMs> <deadlineMs>: takes the pool mutex, prints its pid, lets go after holdMs.
@@ -11,7 +12,13 @@ const deadlineMs = Number(rest.at(-1));
 setTimeout(() => Deno.exit(3), deadlineMs);
 
 if (mode === 'hold') {
-  const lease = await acquireSlots(dir, { cpus: Number(rest[0]), capacity: { cpus: 64 } });
+  const owner = rest.length === 3 ? JSON.parse(rest[1]) : undefined;
+
+  const lease = await acquireSlots(dir, {
+    cpus: Number(rest[0]),
+    capacity: { cpus: 64 },
+    owner,
+  });
 
   if (!lease.success) {
     Deno.stderr.writeSync(new TextEncoder().encode(`${lease.errors.join(',')}\n`));

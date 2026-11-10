@@ -9,7 +9,7 @@ Ace is a command-line tool for Docker Compose projects. One command, `ace up`, s
 stack. `ace up -w <name>` starts a second copy of the project, on its own Git branch, with its own
 containers and ports. Ace needs **Docker with Compose**; without it only a few read-only commands
 work. Ace keeps no state between runs: every command reads `ace.yaml`, the folders, Git and Docker.
-The one runtime exception: tasks that run in shards share a slot folder that says only what running
+The one runtime exception: heavy tasks and shards share a slot folder that says only what running
 Ace processes hold now (no durations, no history).
 
 ## When to use it
@@ -56,7 +56,8 @@ directory. Inside a named workspace's folder it uses that workspace without `-w`
    into the service. A task needs `service` and exactly one of `argv` or `script`. Other task keys:
    `mode` (`run` or `exec`), `requires` (services), `dependsOn` (tasks), `environment`,
    `environmentFiles`, `forwardArgs`, `interactive`, `timeoutSeconds`, `parallel` (see
-   [Tasks in shards](#tasks-in-shards)). `startup.tasks` lists tasks `ace up` runs after the stack is
+   [Tasks in shards](#tasks-in-shards)), `cpus` and `memory` (see
+   [Heavy tasks take turns](#heavy-tasks-take-turns)). `startup.tasks` lists tasks `ace up` runs after the stack is
    up.
 4. Check with `ace plan up` (what it would clone, copy and start, with ports) and
    `ace plan task <task>`; then `ace up`.
@@ -76,7 +77,8 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                                                                                                                                                                                                                                                                                                               |
 | `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground (attached).                                                                                                                                                                                                                                                                                                                                               |
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open the endpoint; `--print` prints the URL.                                                                                                                                                                                                                                                                                                                                      |
-| `ace run [task] [--shards <n>] [-w <workspace>] [--json] [-- args...]`     | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`). A task with a `parallel` block runs in shards; `--shards 1` runs it serially. |
+| `ace run [task] [--shards <n>] [--no-wait] [-w <workspace>] [--json] [-- args...]` | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`). A task with a `parallel` block runs in shards; `--shards 1` runs it serially. `--no-wait` starts without waiting for the machine's slots. |
+| `ace slots [--json]`                                                       | What the machine's pool holds now and which runs (stack/task, shard, pid) hold it. |
 | `ace exec [-w <workspace>] [--json] <service> command [args...]`        | A command in a running service; everything after the service is the command (`--` optional).                                                                                                                                                                                                                                                                                                                                                   |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`      | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                              |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below. |
@@ -182,14 +184,14 @@ tasks:
 ```
 
 - How many: `--shards N` wins; words after `--` mean 1 shard; else the fixed `shards`; else `auto` =
-  min(`max`, what fits in the Docker engine's CPUs (and memory) minus what other Ace runs on the
-  machine hold now). Run serially with `ace run test --shards 1`.
+  min(`max`, what fits in the machine's pool (below) and the engine's memory minus what other Ace
+  runs on the machine hold now). Run serially with `ace run test --shards 1`.
 - `shardSetup`/`shardTeardown` name declared tasks (`task_unknown`, `dependency_cycle` otherwise).
   `task_parallel_invalid`: `parallel` on an `interactive` task or one with `mode: exec`, or an
   interactive `shardSetup`/`shardTeardown`.
 - No fail-fast: every shard runs to the end. Ctrl-C or the task timeout ends every shard container
-  and still runs the teardowns (bounded by their own timeouts). `timeoutSeconds` is one deadline
-  for the whole sharded run: shards it ends show `timed out` with `operation_timeout` (exit `124`).
+  and still runs the teardowns (bounded by their own timeouts). Each shard's `timeoutSeconds` counts
+  from when it holds its slots: shards it ends show `timed out` with `operation_timeout` (exit `124`).
   Each ended shard step holds its container name as a plain task does. After the teardowns the
   containers of ended shards are looked for once more and removed. If either fails,
   `cleanup_incomplete` is added and the run exits `6`.
@@ -207,6 +209,25 @@ tasks:
   empty `ace-uid-*` file in the temp folder to learn the user id.
 - Shard containers get their `cpus`/`memory` limits from a temporary Compose override for that run;
   the project's Compose files are not changed.
+
+## Heavy tasks take turns
+
+A task with `cpus` (and optionally `memory`, which needs `cpus`) holds them from one pool shared by
+every Ace run of the user on the machine, whatever the project or workspace; a task without `cpus`
+never waits. Shards hold `parallel.cpus` each, so 4 shards at 3 CPUs hold 12. `cpus` beside
+`parallel`, or `memory` alone: `task_cost_invalid`. More than the whole pool:
+`slot_request_exceeds_capacity`.
+
+- The pool is three quarters of Docker's CPUs (12 of 16); `ACE_HOST_CPUS=<n>` in the environment
+  sets it (`host_cpus_invalid` if not a number above zero).
+- Declare what one run really uses, its services included (a test shard with its own database and
+  object storage uses more than its runner).
+- A waiting run prints `[task] waiting for a machine slot: 11 of 12 CPUs held by <stack>/<task> (4
+  shards), ...` on stderr, then `got a machine slot after Ns`. `--json` gives `slotWaits` per task;
+  shards keep their slot-wait column. The task timeout starts when the run holds its slots.
+- `--no-wait` or `ACE_NO_WAIT=1` starts at once, even over the pool; what it holds still counts.
+- `ace slots` shows the holders. A killed run holds nothing (the system closes its socket). As an
+  agent, prefer waiting over `--no-wait`: the wait is the machine taking turns, not a hang.
 
 ## Deploys
 

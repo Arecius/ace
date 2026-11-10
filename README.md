@@ -28,7 +28,7 @@ On top of Compose, Ace adds:
 
 The cost is a second file, `ace.yaml`, and one executable on your machine. Ace reads your Compose
 files; it never writes or rewrites them, and it keeps no state of its own between runs. The one
-exception is the folder of slot files that tasks running in shards share: it says only what running
+exception is the folder of slot files that heavy tasks and shards share: it says only what running
 Ace processes hold now (see [What Ace writes](#what-ace-writes)).
 
 ## What you need
@@ -446,6 +446,8 @@ A task runs one command in a container of one service. Give it **exactly one** o
 | `environment`            | `{}`                                     | Variables set for the task. They win over files.                                                           |
 | `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                  |
 | `parallel`               | none                                     | Run the task as several shards at once. See [Running a task in shards](#running-a-task-in-shards).         |
+| `cpus`                   | none                                     | Marks a heavy task: the CPUs it holds from the machine's pool while it runs. See [Heavy tasks take turns](#heavy-tasks-take-turns). |
+| `memory`                 | none                                     | With `cpus`: the memory it holds from the pool too (`2g`).                                                 |
 
 The environment reaches the container with `-e KEY=VALUE`.
 
@@ -592,8 +594,9 @@ How many shards run, first match wins:
 1. `ace run test --shards 3` runs 3.
 2. Words after `--` (`ace run test -- tests/cart_test.sh`) run 1 shard, since you named what to run.
 3. A number in `shards` runs that many.
-4. `auto` runs as many as fit, up to `max`: the Docker engine's CPUs divided by `cpus` (and its
-   memory divided by `memory`, when set), minus what other Ace runs on this machine hold right now.
+4. `auto` runs as many as fit, up to `max`: the machine's pool (see
+   [Heavy tasks take turns](#heavy-tasks-take-turns)) divided by `cpus` (and the engine's memory
+   divided by `memory`, when set), minus what other Ace runs on this machine hold right now.
 
 To run the suite serially, as before, use `ace run test --shards 1`.
 
@@ -619,9 +622,10 @@ While the shards run:
 - **No shard stops the others.** A failing shard does not cancel the rest, so one run shows every
   failure.
 - **Ctrl-C or the task timeout ends every shard container and still runs the teardowns**, each
-  bounded by its own timeout. The task's `timeoutSeconds` is one deadline for the whole run,
-  counted from when the shards start: when it comes, every shard still in its setup, its task or
-  waiting for slots ends at once and shows as `timed out`, with `operation_timeout`.
+  bounded by its own timeout. Each shard's `timeoutSeconds` counts from when it holds its slots, so
+  a shard waiting for other runs is not running out of time; when it comes, the shard's setup or
+  task ends and shows as `timed out`, with `operation_timeout`. Ctrl-C also ends shards still
+  waiting.
 - **Each shard's container gets its CPU and memory limits** through a temporary Compose override for
   that run; your Compose files are not changed.
 
@@ -650,6 +654,51 @@ but it counts for nothing, because nobody listens on it any more, and the next A
 the folder removes it. An empty `pool.lock` file, which Ace locks for the moment it
 takes to count and add a holder, and the folder itself stay. Ace records no durations and no
 history of earlier runs.
+
+### Heavy tasks take turns
+
+Several workspaces, worktrees or projects can each start their test suite or end-to-end run at
+the same moment, and together they ask more of the machine than it has: every run gets slower, none
+finishes sooner, and timeouts and port races follow. Give a heavy task `cpus` (and `memory`, if you
+like) and it takes turns with every other heavy run of yours on the machine, whichever project or
+workspace started it:
+
+```yaml
+tasks:
+  e2e:
+    service: desktop
+    script: bin/e2e.sh
+    cpus: 4 # what one run of it really uses, its services included
+  build:
+    service: app
+    argv: [npm, run, build]
+    cpus: 2
+  lint:
+    service: app
+    argv: [npm, run, lint] # no cpus: never waits
+```
+
+- **The pool** is three quarters of the Docker engine's CPUs (12 of 16), so the stack's own
+  services, the desktop and the engine keep room. `ACE_HOST_CPUS=10` sets it for every run started
+  from that shell; it is a setting of the machine, so it lives in the environment, not in
+  `ace.yaml`. Memory is budgeted only for tasks that declare `memory`, against the engine's memory.
+- **What a run holds:** a task with `cpus` holds them while it runs, its `dependsOn` tasks each
+  their own while they run. A task with a `parallel` block holds `parallel.cpus` per shard, so a run
+  of 4 shards at 3 CPUs holds 12. `cpus` beside `parallel`, or `memory` without `cpus`, is refused
+  with `task_cost_invalid`. A task asking for more than the whole pool is refused with
+  `slot_request_exceeds_capacity` before it waits.
+- **Count what the run really uses.** A test shard that also starts a database and object storage
+  uses more than its test runner: count them all. The pool is only as good as these numbers.
+- **A waiting run says so**, on stderr, with who holds the pool:
+  `[e2e] waiting for a machine slot: 11 of 12 CPUs held by shop-review/test (4 shards), shop/build`,
+  and `[e2e] got a machine slot after 42s` when it starts. Shards show the wait in their table's
+  slot-wait column; `--json` carries it as `slotWaits` (per task) or per shard.
+- **The timeout starts when the run holds its slots.** Waiting is not running; Ctrl-C ends a wait.
+- **`ace run e2e --no-wait`** (or `ACE_NO_WAIT=1` in the environment) starts at once, even over the
+  pool. What it holds still counts, so the next runs wait for it.
+- **`ace slots`** lists what the pool holds and who holds it: the stack (project and workspace), the
+  task, the shard, the CPUs and the process id. A run that was killed holds nothing: the system
+  closes its socket, and it drops out of the list.
 
 ### Deploys
 
@@ -1059,7 +1108,7 @@ ace workspace remove feature
 ## What Ace writes
 
 Ace keeps no state between runs. Each command looks at `ace.yaml`, the folders, Git and Docker.
-The one runtime exception is the shard slot folder below, which says only what running Ace
+The one runtime exception is the slot folder below, which says only what running Ace
 processes hold now. Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
@@ -1082,9 +1131,9 @@ processes hold now. Everything Ace writes:
   shows it, and `git worktree remove --force <path>` clears it.
 - **One Git tag per deploy on `origin`**, the only thing Ace pushes (see
   [the deploy tag](#the-deploy-tag)). It lives in your remote, not on your machine.
-- **The shard slot folder**, `$XDG_RUNTIME_DIR/ace/slots` (or `ace-slots-<uid>` in the temporary
-  folder, or `ACE_SLOTS_DIR`), created by the first task that runs in shards. It keeps an empty
-  `pool.lock` file and one holder socket per shard while that shard runs, plus a short-lived
+- **The slot folder**, `$XDG_RUNTIME_DIR/ace/slots` (or `ace-slots-<uid>` in the temporary
+  folder, or `ACE_SLOTS_DIR`), created by the first heavy task or shard. It keeps an empty
+  `pool.lock` file and one holder socket per heavy task or shard while it runs, plus a short-lived
   binding file while a holder starts. A shard removes its socket when it ends; one left by a killed
   process counts for nothing and the next run that reads the folder removes it. Nothing in it holds
   durations or history. Without `XDG_RUNTIME_DIR` and `ACE_SLOTS_DIR`, finding the folder creates
@@ -1258,7 +1307,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |
 | `ace start [service ...] [-w <workspace>]`                                 | Start in the foreground.                                                                  |
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open an endpoint, or print its URL.                                                       |
-| `ace run [task] [--shards <n>] [-w <workspace>] [--json] [-- args...]`     | List the tasks, or run one; a task with a `parallel` block runs in shards.                |
+| `ace run [task] [--shards <n>] [--no-wait] [-w <workspace>] [--json] [-- args...]` | List the tasks, or run one; a task with a `parallel` block runs in shards. `--no-wait` starts without waiting for the machine's slots. |
 | `ace exec [-w <workspace>] [--json] <service> command [args...]`           | Run a command in a running service. Everything after the service is the command's.        |
 | `ace workspace create <name> [--branch repo:branch] [--json]`              | Create a named workspace without starting it.                                             |
 | `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks. Also `ls`.         |
@@ -1277,6 +1326,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace help ops <environment> <task> [--json]`                               | Print the help in the header of the task's script.                                        |
 | `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers, and warn about scripts with no help. |
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
+| `ace slots [--json]`                                                       | Show the machine's CPUs that heavy tasks and shards hold, and which runs hold them.       |
 
 Docker's spellings work too: `ace --version`, `--format json` for `--json`, `ace ps`, `workspace ls`
 and `workspace rm`.

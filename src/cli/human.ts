@@ -4,6 +4,7 @@ import { shellQuote } from '@/infrastructure/process.ts';
 import type { HelpWarning } from '@/ops/checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
+import type { SlotsOutput } from '@/tasks/operations/slots.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -139,7 +140,9 @@ function shardFailure({ result, exitCode, errors }: ShardResult): string {
 export function renderShardRun(run: ShardRun, style: Style = plainStyle): string[] {
   if (run.notStarted) {
     return [
-      `${style.bold(run.task)} ${style.bad('failed')}: no shard started, because dependsOn task ${run.notStarted.task} failed.`,
+      `${style.bold(run.task)} ${style.bad(
+        'failed',
+      )}: no shard started, because dependsOn task ${run.notStarted.task} failed.`,
     ];
   }
 
@@ -162,7 +165,9 @@ export function renderShardRun(run: ShardRun, style: Style = plainStyle): string
     ? `${style.bold(run.task)} ${style.bad('failed')}: ${failed
         .map((entry) => `shard ${tag(entry.shard)} (${shardFailure(entry)})`)
         .join(', ')}. ${total}`
-    : `${style.bold(run.task)} ${style.good('ok')}: ${run.count} ${run.count === 1 ? 'shard' : 'shards'}. ${total}`;
+    : `${style.bold(run.task)} ${style.good('ok')}: ${run.count} ${
+        run.count === 1 ? 'shard' : 'shards'
+      }. ${total}`;
 
   return [
     ...table([['shard', 'result', 'exit', 'time', 'slot wait'].map(style.dim), ...rows]),
@@ -359,7 +364,11 @@ function createViews(envelope: Envelope, style: Style) {
       const running = (data.services as string[]).join(', ');
 
       return [
-        `${title()} is already ${style.good('up')} (services: ${running}). Nothing was started and no setup or startup task ran; ${style.action('ace restart')} restarts it.`,
+        `${title()} is already ${style.good(
+          'up',
+        )} (services: ${running}). Nothing was started and no setup or startup task ran; ${style.action(
+          'ace restart',
+        )} restarts it.`,
       ];
     }
 
@@ -417,7 +426,9 @@ function createViews(envelope: Envelope, style: Style) {
     const requested = planned.at(-1)?.id;
 
     const where = ({ mode, service, argv }: Step) =>
-      `${mode === 'exec' ? 'exec in' : 'run in'} ${service}: ${style.action(argv.map(shellQuote).join(' '))}`;
+      `${mode === 'exec' ? 'exec in' : 'run in'} ${service}: ${style.action(
+        argv.map(shellQuote).join(' '),
+      )}`;
 
     // What runs before and after each shard of the requested task.
     const shardSteps = (
@@ -684,6 +695,33 @@ function createViews(envelope: Envelope, style: Style) {
     return lines;
   }
 
+  function slots(): string[] {
+    const { capacity, held, holders } = data as unknown as SlotsOutput;
+    const cpus = (value: number) => String(Math.round(value * 1000) / 1000);
+    const of = capacity ? ` of ${cpus(capacity.cpus)}` : '';
+
+    const heading = `${style.bold('Machine slots')}: ${cpus(held.cpus)}${of} CPUs held${
+      capacity ? '' : style.dim(' (Docker did not say its CPUs)')
+    }`;
+
+    if (!holders.length) {
+      return [heading, style.dim('  Nothing holds a slot.')];
+    }
+
+    const rows = holders.map(({ owner, pid, cpus: holding, memoryBytes }) => [
+      owner ? `${owner.stack}/${owner.task}` : style.dim('unknown run'),
+      owner?.shard === undefined ? '' : `shard ${owner.shard}/${owner.shards}`,
+      `${cpus(holding)} ${holding === 1 ? 'CPU' : 'CPUs'}`,
+      memoryBytes ? `${Math.round(memoryBytes / 1024 ** 2)}m` : '',
+      pid === null ? '' : style.dim(`pid ${pid}`),
+    ]);
+
+    // A column no holder fills (no shards, no memory) is left out.
+    const filled = rows[0].map((_, column) => rows.some((row) => row[column] !== ''));
+
+    return [heading, ...table(rows.map((row) => row.filter((_, column) => filled[column])))];
+  }
+
   function skill(): string[] {
     const destinations = data.destinations as { agent: string; path: string; status: string }[];
 
@@ -744,6 +782,7 @@ function createViews(envelope: Envelope, style: Style) {
     'Workspaces.Prune': pruned,
     'Diagnostics.Doctor': doctor,
     'Skills.Install': skill,
+    'Slots.List': slots,
   };
 
   return { data, views };

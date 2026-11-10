@@ -75,10 +75,15 @@ export const TaskSchema = z
     environment: z.record(text, text).default({}),
     timeoutSeconds: z.number().int().positive().max(86400).default(600),
     parallel: ParallelSchema.optional(),
+    // What a heavy task holds from the machine's pool while it runs, shared with every Ace run of
+    // the user; a task without cpus never waits. A parallel task's shards declare their own.
+    cpus: z.number().positive().optional(),
+    memory: text.refine((value) => parseMemorySize(value) !== null).optional(),
   })
   .transform((task) => ({
     ...task,
     forwardArgs: task.forwardArgs ?? (task.script === undefined ? 'none' : 'append'),
+    ...(task.memory === undefined ? {} : { memoryBytes: parseMemorySize(task.memory) }),
   }));
 
 // A task of a deploy environment runs the project's own `argv` or `script` on the host, from the

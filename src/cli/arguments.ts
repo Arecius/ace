@@ -1,6 +1,6 @@
 import { parseArgs } from '@std/cli/parse-args';
 import { z } from 'zod';
-import { type Failure, fail, type Success, succeed } from '@/core/operation.ts';
+import { fail, type Failure, succeed, type Success } from '@/core/operation.ts';
 
 const ArgumentsSchema = z.object({
   _: z.array(z.string()),
@@ -35,6 +35,7 @@ const ArgumentsSchema = z.object({
   // parseArgs stores boolean flags under their declared name AND the raw kebab-case form.
   'delete-data': z.boolean().optional(),
   'discard-source': z.boolean().optional(),
+  'no-wait': z.boolean().optional(),
   yes: z.boolean().optional(),
 });
 
@@ -61,6 +62,7 @@ export type Arguments = {
   help: boolean;
   'delete-data'?: boolean;
   'discard-source'?: boolean;
+  'no-wait'?: boolean;
   yes?: boolean;
 };
 
@@ -160,6 +162,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
       'raw',
       'delete-data',
       'discard-source',
+      'no-wait',
       'yes',
     ],
     alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach', a: 'all' },
@@ -210,6 +213,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     help,
     'delete-data': deleteData,
     'discard-source': discardSource,
+    'no-wait': noWait,
     yes,
   } = result.data;
 
@@ -258,6 +262,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     help,
     'delete-data': deleteData,
     'discard-source': discardSource,
+    'no-wait': noWait,
     yes,
   });
 }
