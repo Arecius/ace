@@ -14,9 +14,16 @@ import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 //
 // Cpus are counted in thousandths, so half a cpu adds up exactly; memory in bytes. Both are written
 // in base 36 in the holder's name, which stays short because macOS allows socket paths of 104 bytes
-// at most and its temp folder is a long path.
+// at most and its temp folder is a long path. Who holds them is too long for the name, so a holder
+// answers every connection with it, as one line of JSON, and closes.
 
 export type SlotAmount = { cpus: number; memoryBytes: number };
+
+// Who holds slots: the Compose project of the stack (project and workspace), the task and, for a
+// shard, its number and count.
+export type SlotOwner = { stack: string; task: string; shard?: number; shards?: number };
+
+export type SlotHolder = SlotAmount & { owner: SlotOwner | null; pid: number | null };
 
 export type SlotRequest = {
   cpus: number;
@@ -24,9 +31,13 @@ export type SlotRequest = {
   // Without a memory capacity, memory is not budgeted.
   capacity: { cpus: number; memoryBytes?: number };
   signal?: AbortSignal;
-  // Called when the request starts waiting, and again whenever what the others hold changes.
-  onWait?: (held: SlotAmount) => void;
+  // Called when the request starts waiting, and again whenever what the others hold changes, with
+  // the holders as they answered then.
+  onWait?: (held: SlotAmount, holders: SlotHolder[]) => void;
   pollMs?: number;
+  owner?: SlotOwner;
+  // false takes the slots at once, over the capacity if need be; they still count for the others.
+  wait?: boolean;
 };
 
 export type SlotLease = {
@@ -115,14 +126,17 @@ async function removeStale(path: string): Promise<void> {
   await Deno.remove(path).catch(() => {});
 }
 
-async function heldUnits(dir: string): Promise<SlotAmount> {
+type LiveHolder = SlotAmount & { path: string };
+
+// The holders whose process still listens, in units; the files of the others are removed.
+async function liveHolders(dir: string): Promise<LiveHolder[]> {
   let entries: Deno.DirEntry[];
 
   try {
     entries = await Array.fromAsync(Deno.readDir(dir));
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) {
-      return { cpus: 0, memoryBytes: 0 };
+      return [];
     }
 
     throw error;
@@ -145,16 +159,20 @@ async function heldUnits(dir: string): Promise<SlotAmount> {
   const live = await Promise.all(
     holders.map(async (holder) => {
       if (await isListening(holder.path)) {
-        return holder;
+        return [holder];
       }
 
       await removeStale(holder.path);
 
-      return { cpus: 0, memoryBytes: 0 };
+      return [];
     }),
   );
 
-  return live.reduce(
+  return live.flat();
+}
+
+async function heldUnits(dir: string): Promise<SlotAmount> {
+  return (await liveHolders(dir)).reduce<SlotAmount>(
     (sum, holder) => ({
       cpus: sum.cpus + holder.cpus,
       memoryBytes: sum.memoryBytes + holder.memoryBytes,
@@ -166,6 +184,51 @@ async function heldUnits(dir: string): Promise<SlotAmount> {
 // What all live holders hold now. It never waits for a holder or for the pool mutex.
 export async function readHeld(dir: string): Promise<SlotAmount> {
   return fromUnits(await heldUnits(dir));
+}
+
+const ownerReadMs = 500;
+
+// What a holder answers when connected to: who it is, then it closes. A holder that does not
+// answer in time, or answers something else, is still counted, without an owner.
+async function askOwner(path: string): Promise<Pick<SlotHolder, 'owner' | 'pid'>> {
+  const unknown = { owner: null, pid: null };
+  let connection: Deno.UnixConn;
+
+  try {
+    connection = await Deno.connect({ transport: 'unix', path });
+  } catch {
+    return unknown;
+  }
+
+  const timer = setTimeout(() => connection.close(), ownerReadMs);
+
+  try {
+    const text = await new Response(connection.readable).text();
+    const answer = JSON.parse(text);
+    const owner = answer?.owner;
+
+    return {
+      owner:
+        owner && typeof owner.stack === 'string' && typeof owner.task === 'string' ? owner : null,
+      pid: typeof answer?.pid === 'number' ? answer.pid : null,
+    };
+  } catch {
+    return unknown;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The live holders and who each is. Like readHeld, it never waits for the pool mutex.
+export async function readHolders(dir: string): Promise<SlotHolder[]> {
+  const holders = await liveHolders(dir);
+
+  return Promise.all(
+    holders.map(async ({ path, ...units }) => ({
+      ...fromUnits(units),
+      ...(await askOwner(path)),
+    })),
+  );
 }
 
 async function ensurePoolDir(dir: string): Promise<boolean> {
@@ -211,7 +274,11 @@ const fitsSocketPath = (path: string) =>
 
 // A holder binds under a name readers ignore and takes its counted name only once it listens, so no
 // reader can find it refused between the two and remove it as stale.
-async function addHolder(dir: string, units: SlotAmount): Promise<SlotLease['release']> {
+async function addHolder(
+  dir: string,
+  units: SlotAmount,
+  owner: SlotOwner | undefined,
+): Promise<SlotLease['release']> {
   const { binding, holder } = holderPaths(dir, units, crypto.randomUUID().slice(0, 8));
 
   const listener = Deno.listen({ transport: 'unix', path: binding });
@@ -226,6 +293,25 @@ async function addHolder(dir: string, units: SlotAmount): Promise<SlotLease['rel
 
   let released = false;
 
+  const answer = new TextEncoder().encode(
+    `${JSON.stringify({ owner: owner ?? null, pid: Deno.pid })}\n`,
+  );
+
+  // A prober that only checks the holder lives has hung up already; its write fails, harmlessly.
+  const tell = async (connection: Deno.Conn) => {
+    try {
+      await connection.write(answer);
+    } catch {
+      // Nobody is reading.
+    } finally {
+      try {
+        connection.close();
+      } catch {
+        // Already closed.
+      }
+    }
+  };
+
   // Holding slots never keeps the process alive by itself.
   listener.unref();
   // A failed accept (macOS fails one for a prober that already hung up) must not end the loop:
@@ -233,7 +319,7 @@ async function addHolder(dir: string, units: SlotAmount): Promise<SlotLease['rel
   (async () => {
     while (!released) {
       try {
-        (await listener.accept()).close();
+        tell(await listener.accept());
       } catch (error) {
         if (released || error instanceof Deno.errors.BadResource) {
           return;
@@ -293,7 +379,8 @@ export async function acquireSlots(
   dir: string,
   request: SlotRequest,
 ): Promise<OperationResult<SlotLease>> {
-  const { capacity, signal, onWait } = request;
+  const { capacity, signal, onWait, owner } = request;
+  const waits = request.wait ?? true;
   const memoryBytes = request.memoryBytes ?? 0;
 
   if (!(request.cpus > 0) || !(memoryBytes >= 0) || !(capacity.cpus > 0)) {
@@ -304,7 +391,10 @@ export async function acquireSlots(
   const limit = toUnits({ cpus: capacity.cpus, memoryBytes: capacity.memoryBytes ?? 0 });
   const budgetsMemory = capacity.memoryBytes !== undefined;
 
-  if (wanted.cpus > limit.cpus || (budgetsMemory && wanted.memoryBytes > limit.memoryBytes)) {
+  if (
+    waits &&
+    (wanted.cpus > limit.cpus || (budgetsMemory && wanted.memoryBytes > limit.memoryBytes))
+  ) {
     return fail('slot_request_exceeds_capacity');
   }
 
@@ -336,8 +426,8 @@ export async function acquireSlots(
       await removeStaleBindings(dir);
       const held = await heldUnits(dir);
 
-      return fits(held)
-        ? { granted: true as const, release: await addHolder(dir, wanted) }
+      return !waits || fits(held)
+        ? { granted: true as const, release: await addHolder(dir, wanted, owner) }
         : { granted: false as const, held };
     }).catch(() => undefined);
 
@@ -358,11 +448,38 @@ export async function acquireSlots(
 
     if (!reported || !sameAmount(reported, attempt.held)) {
       reported = attempt.held;
-      onWait?.(fromUnits(attempt.held));
+
+      if (onWait) {
+        onWait(fromUnits(attempt.held), await readHolders(dir).catch(() => []));
+      }
     }
 
     await pause(request.pollMs ?? defaultPollMs, signal);
   }
 
   return fail('slot_wait_cancelled');
+}
+
+// The share of the engine's cpus Ace's runs may hold at once, so the services beside them (their
+// databases, the desktop, the engine itself) keep room.
+const defaultHostShare = 0.75;
+
+// ACE_HOST_CPUS, else three quarters of the engine's cpus, whole and at least one.
+export function hostCapacity(
+  engine: SlotAmount,
+  env: SlotPoolEnv = Deno.env,
+): OperationResult<SlotAmount> {
+  const given = env.get('ACE_HOST_CPUS');
+
+  if (given === undefined || given.trim() === '') {
+    const cpus = Math.max(1, Math.floor(engine.cpus * defaultHostShare));
+
+    return succeed({ cpus, memoryBytes: engine.memoryBytes });
+  }
+
+  const cpus = Number(given);
+
+  return Number.isFinite(cpus) && cpus > 0
+    ? succeed({ cpus, memoryBytes: engine.memoryBytes })
+    : fail('host_cpus_invalid');
 }

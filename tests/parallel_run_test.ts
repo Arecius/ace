@@ -401,7 +401,8 @@ Deno.test('ace run: auto counts the cpus another run holds now', async () => {
     assert(other.success);
 
     try {
-      const stack = shardStack({ capacity: { cpus: 8, memoryBytes: 1024 ** 3 } });
+      // Twelve engine cpus make a pool of nine: room for three more shards of two.
+      const stack = shardStack({ capacity: { cpus: 12, memoryBytes: 1024 ** 3 } });
 
       const { code, stdout, stderr } = await within(
         20000,
@@ -415,7 +416,7 @@ Deno.test('ace run: auto counts the cpus another run holds now', async () => {
       assertEquals(shards.count, 3);
       assertEquals(shards.choice, {
         by: 'auto',
-        capacity: { cpus: 8, memoryBytes: 1024 ** 3 },
+        capacity: { cpus: 9, memoryBytes: 1024 ** 3 },
         held: { cpus: 2, memoryBytes: 0 },
       });
 
@@ -443,7 +444,8 @@ Deno.test('ace run: the plain-text header says how the count was chosen', async 
       );
 
       assertEquals(code, 0, stdout + stderr);
-      assertStringIncludes(stderr, 'test  6 shards (auto: 8 CPUs, 2 held by other runs)\n');
+      // The fake engine's eight cpus make a pool of six.
+      assertStringIncludes(stderr, 'test  4 shards (auto: 6 CPUs, 2 held by other runs)\n');
     } finally {
       await other.data.release();
     }
@@ -866,7 +868,7 @@ function runUntilEnded({ signal, timeoutMs }: RunCall): Promise<Partial<ProcessO
 }
 
 Deno.test(
-  'ace run: the task timeout is one deadline that ends every shard, and teardowns still run',
+  'ace run: the task timeout ends every running shard, and teardowns still run',
   async () => {
     await withShardFolders(async ({ temp }) => {
       const tasks = (parallel: string) => [
@@ -923,8 +925,8 @@ Deno.test(
 
       assertEquals([...Deno.readDirSync(temp)], []);
 
-      // With room for one shard at a time, the second still waits for slots at the deadline: it
-      // ends then too, without starting, instead of getting a deadline of its own afterwards.
+      // With room for one shard at a time, the second waits for the first to end: its wait is not
+      // its work, so its own deadline starts once it holds the slot, and it runs all its steps.
       const narrow = await createProject(
         'shards-deadline-wait',
         tasks('{ shards: 2, cpus: 1, shardSetup: setup, shardTeardown: teardown }'),
@@ -940,11 +942,26 @@ Deno.test(
       assertEquals(human.code, 124, human.stdout + human.stderr);
 
       // Both shards ask for the one slot at once; either may get it first.
-      const [first, second] = steps(queued.calls, 1).length ? [1, 2] : [2, 1];
+      const first = queued.calls[0].shard!;
+      const second = first === 1 ? 2 : 1;
       assertEquals(steps(queued.calls, first), ['setup', 'test', 'teardown']);
-      assertEquals(steps(queued.calls, second), []);
+      assertEquals(steps(queued.calls, second), ['setup', 'test', 'teardown']);
+
+      const firstTeardown = queued.calls.findIndex(
+        ({ shard, command }) => shard === first && command[0] === 'teardown',
+      );
+
+      const secondSetup = queued.calls.findIndex(
+        ({ shard, command }) => shard === second && command[0] === 'setup',
+      );
+
+      assert(firstTeardown < secondSetup, 'the second shard started before the first released');
       assertMatch(human.stdout, new RegExp(`^ {2}${first}/2 +timed out +- +\\d+s +0s$`, 'm'));
-      assertMatch(human.stdout, new RegExp(`^ {2}${second}/2 +timed out +- +0s +\\d+s$`, 'm'));
+      assertMatch(
+        human.stdout,
+        new RegExp(`^ {2}${second}/2 +timed out +- +\\d+s +[1-9]\\d*s$`, 'm'),
+      );
+
       assertMatch(
         human.stdout,
         /^test failed: shard 1\/2 \(timed out\), shard 2\/2 \(timed out\)\. \d+s total$/m,
@@ -1200,8 +1217,13 @@ Deno.test('ace run: a shard that waits for slots says so on its own line', async
   await withShardFolders(async ({ pool }) => {
     const { project } = await createProject('shards-wait', shardTasks('{ shards: 1, cpus: 2 }'));
 
-    // Another run holds all eight cpus until the waiting line appears.
-    const other = await acquireSlots(pool, { cpus: 8, capacity: { cpus: 64 } });
+    // Another project's run holds all six cpus of the pool until the waiting line appears.
+    const other = await acquireSlots(pool, {
+      cpus: 6,
+      capacity: { cpus: 64 },
+      owner: { stack: 'other-project', task: 'e2e' },
+    });
+
     assert(other.success);
 
     let stderr = '';
@@ -1229,7 +1251,10 @@ Deno.test('ace run: a shard that waits for slots says so on its own line', async
     await other.data.release();
 
     assertEquals(code, 0, stderr);
-    assertStringIncludes(stderr, '[1/1] waiting for slots: 8 of 8 CPUs held by other runs\n');
+    assertStringIncludes(
+      stderr,
+      '[1/1] waiting for a machine slot: 6 of 6 CPUs held by other-project/e2e\n',
+    );
   });
 });
 
@@ -1557,3 +1582,258 @@ Deno.test(
     );
   },
 );
+
+// ── Machine slots for tasks that run once ─────────────────────────────────
+
+const heavyTasks = [
+  'tasks:',
+  '  lint: { service: web, argv: [lint] }',
+  '  e2e: { service: web, argv: [e2e], cpus: 2, timeoutSeconds: 1 }',
+];
+
+type RunData = { slotWaits?: { task: string; waitedMs: number }[] };
+
+// Holds the whole pool of the fake engine's eight cpus (six) as another project's run.
+async function holdWholePool(pool: string) {
+  const other = await acquireSlots(pool, {
+    cpus: 6,
+    capacity: { cpus: 64 },
+    owner: { stack: 'other-project', task: 'build' },
+  });
+
+  assert(other.success);
+
+  return other.data;
+}
+
+Deno.test(
+  'ace run: a task with cpus waits for a machine slot, says who holds it, and its timeout starts after',
+  async () => {
+    await withShardFolders(async ({ pool }) => {
+      const { project } = await createProject('heavy-wait', heavyTasks);
+      const other = await holdWholePool(pool);
+      const stack = shardStack();
+      let stderr = '';
+
+      // The other run lets go after longer than the task's own timeout of one second.
+      const released = new Promise<void>((resolve) => {
+        setTimeout(() => other.release().then(resolve), 1500);
+      });
+
+      const code = await within(
+        20000,
+        runCli({
+          args: ['run', 'e2e'],
+          cwd: project,
+          environment: {},
+          stdout: () => {},
+          stderr: (text) => {
+            stderr += text;
+          },
+          runner: stack.runner,
+          probe: () => Promise.resolve(true),
+          holdsTerminal: () => Promise.resolve(false),
+        }),
+      );
+
+      await released;
+
+      assertEquals(code, 0, stderr);
+      assertStringIncludes(
+        stderr,
+        '[e2e] waiting for a machine slot: 6 of 6 CPUs held by other-project/build\n',
+      );
+
+      assertMatch(stderr, /^\[e2e\] got a machine slot after [12]s$/m);
+      assertEquals(
+        stack.calls.map(({ command, timeoutMs }) => [command[0], timeoutMs]),
+        [['e2e', 1000]],
+      );
+
+      // Released after the run: nothing is left holding.
+      assertEquals(await readHeld(pool), { cpus: 0, memoryBytes: 0 });
+    });
+  },
+);
+
+Deno.test('ace run --json: the result says how long each step with cpus waited', async () => {
+  await withShardFolders(async ({ pool }) => {
+    const { project } = await createProject('heavy-wait-json', heavyTasks);
+    const other = await holdWholePool(pool);
+
+    const released = new Promise<void>((resolve) => {
+      setTimeout(() => other.release().then(resolve), 600);
+    });
+
+    const { code, stdout } = await within(
+      20000,
+      runAce({ args: ['run', 'e2e', '--json'], cwd: project, runner: shardStack().runner }),
+    );
+
+    await released;
+    assertEquals(code, 0, stdout);
+
+    const data = envelope(stdout).result.data as {
+      slotWaits: { task: string; waitedMs: number }[];
+    };
+
+    assertEquals(
+      data.slotWaits.map(({ task }) => task),
+      ['e2e'],
+    );
+
+    assert(data.slotWaits[0].waitedMs >= 500, `waited ${data.slotWaits[0].waitedMs} ms`);
+  });
+});
+
+Deno.test(
+  'ace run: --no-wait starts at once over a full pool, and a task without cpus never waits',
+  async () => {
+    await withShardFolders(async ({ pool }) => {
+      const { project } = await createProject('heavy-no-wait', heavyTasks);
+      const other = await holdWholePool(pool);
+
+      try {
+        const stack = shardStack();
+
+        const skipped = await within(
+          5000,
+          runAce({
+            args: ['run', 'e2e', '--no-wait', '--json'],
+            cwd: project,
+            runner: stack.runner,
+          }),
+        );
+
+        assertEquals(skipped.code, 0, skipped.stdout);
+        assertEquals((envelope(skipped.stdout).result.data as RunData).slotWaits, [
+          { task: 'e2e', waitedMs: 0 },
+        ]);
+
+        const light = await within(
+          5000,
+          runAce({ args: ['run', 'lint', '--json'], cwd: project, runner: stack.runner }),
+        );
+
+        assertEquals(light.code, 0, light.stdout);
+        assertEquals((envelope(light.stdout).result.data as RunData).slotWaits, undefined);
+        assertEquals(
+          stack.calls.map(({ command }) => command[0]),
+          ['e2e', 'lint'],
+        );
+
+        // The other run's slots are still the only ones held.
+        assertEquals(await readHeld(pool), { cpus: 6, memoryBytes: 0 });
+      } finally {
+        await other.release();
+      }
+    });
+  },
+);
+
+Deno.test('ace run: a task with more cpus than the pool is refused before it waits', async () => {
+  await withShardFolders(async () => {
+    const { project } = await createProject('heavy-too-big', [
+      'tasks:',
+      '  e2e: { service: web, argv: [e2e], cpus: 7 }',
+    ]);
+
+    const stack = shardStack();
+
+    const { code, stdout } = await within(
+      5000,
+      runAce({ args: ['run', 'e2e', '--json'], cwd: project, runner: stack.runner }),
+    );
+
+    assertEquals(code, exitCodeOf(fail('slot_request_exceeds_capacity')), stdout);
+    assertEquals(envelope(stdout).result.errors, ['slot_request_exceeds_capacity']);
+    assertEquals(stack.calls, []);
+  });
+});
+
+Deno.test('ace slots: lists who holds the machine slots, as a table and as JSON', async () => {
+  await withShardFolders(async ({ pool }) => {
+    const other = await holdWholePool(pool);
+
+    try {
+      const human = await within(
+        5000,
+        runAce({ args: ['slots'], cwd: testRoot, runner: shardStack().runner }),
+      );
+
+      assertEquals(human.code, 0, human.stdout + human.stderr);
+      assertMatch(
+        human.stdout,
+        new RegExp(
+          `^Machine slots: 6 of 6 CPUs held\\n {2}other-project/build {2}6 CPUs {2}pid ${Deno.pid}\\n$`,
+        ),
+      );
+
+      const json = await within(
+        5000,
+        runAce({ args: ['slots', '--json'], cwd: testRoot, runner: shardStack().runner }),
+      );
+
+      assertEquals(envelope(json.stdout).result.data, {
+        capacity: { cpus: 6, memoryBytes: 16 * 1024 ** 3 },
+        held: { cpus: 6, memoryBytes: 0 },
+        holders: [
+          {
+            cpus: 6,
+            memoryBytes: 0,
+            owner: { stack: 'other-project', task: 'build' },
+            pid: Deno.pid,
+          },
+        ],
+      });
+    } finally {
+      await other.release();
+    }
+
+    const empty = await within(
+      5000,
+      runAce({ args: ['slots'], cwd: testRoot, runner: shardStack().runner }),
+    );
+
+    assertEquals(empty.stdout, 'Machine slots: 0 of 6 CPUs held\n  Nothing holds a slot.\n');
+  });
+});
+
+Deno.test('task cpus and memory: refused beside parallel, and memory needs cpus', () => {
+  assertEquals(manifestWith({ e2e: { service: 'app', argv: ['e'], cpus: 4, memory: '2g' } }), []);
+  assertEquals(manifestWith({ test: { service: 'app', argv: ['t'], cpus: 2, parallel: {} } }), [
+    'task_cost_invalid',
+  ]);
+
+  assertEquals(manifestWith({ e2e: { service: 'app', argv: ['e'], memory: '2g' } }), [
+    'task_cost_invalid',
+  ]);
+});
+
+Deno.test('--no-wait goes only with run <task>, and ace slots takes no workspace', async () => {
+  const noWait = await runAce({
+    args: ['status', '--no-wait'],
+    cwd: testRoot,
+    runner: shardStack().runner,
+  });
+
+  assertEquals(noWait.code, exitCodeOf(fail('arguments_invalid')), noWait.stdout);
+  assertStringIncludes(noWait.stdout, '--no-wait only goes with run <task>.');
+
+  const slots = await runAce({
+    args: ['slots', '-w', 'review'],
+    cwd: testRoot,
+    runner: shardStack().runner,
+  });
+
+  assertEquals(slots.code, exitCodeOf(fail('arguments_invalid')), slots.stdout);
+  assertStringIncludes(slots.stdout, 'slots takes no -w');
+
+  const extra = await runAce({
+    args: ['slots', 'all'],
+    cwd: testRoot,
+    runner: shardStack().runner,
+  });
+
+  assertStringIncludes(extra.stdout, 'Unexpected argument all.');
+});

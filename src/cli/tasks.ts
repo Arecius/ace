@@ -17,6 +17,13 @@ type TaskCommand = {
   signal: AbortSignal;
 };
 
+// ACE_NO_WAIT=1 (or any value but empty, 0 or false) is --no-wait for every run of the shell.
+function noWaitFromEnvironment(): boolean {
+  const value = (Deno.env.get('ACE_NO_WAIT') ?? '').trim().toLowerCase();
+
+  return value !== '' && value !== '0' && value !== 'false';
+}
+
 // An ad-hoc exec is user-driven, so it gets the longest timeout a declared task may have.
 const execTimeoutMs = 86400 * 1000;
 
@@ -81,6 +88,7 @@ export function runTask({
     forwarded: input.forwarded,
     json: input.json,
     shards: input.shards,
+    wait: !input['no-wait'] && !noWaitFromEnvironment(),
   });
 }
 

@@ -1,6 +1,13 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { acquireSlots, readHeld, slotPoolDir } from '@/tasks/slot-pool.ts';
+import { succeed } from '@/core/operation.ts';
+import {
+  acquireSlots,
+  hostCapacity,
+  readHeld,
+  readHolders,
+  slotPoolDir,
+} from '@/tasks/slot-pool.ts';
 import { cleanTest, watchChild } from './helpers/fixture-processes.ts';
 import { testRoot } from './helpers/test-root.ts';
 
@@ -384,6 +391,119 @@ cleanTest('slot pool: a killed holder frees its slot without anyone cleaning up'
 
     await lease.data.release();
   });
+});
+
+cleanTest('slot pool: a holder says who holds its slots until it is killed', async () => {
+  await withPool(async (dir) => {
+    const owner = { stack: 'shop-review', task: 'test', shard: 2, shards: 4 };
+    const child = spawnHolder(['hold', dir, '3', JSON.stringify(owner), '20000']);
+    const printed = await within(15000, firstLine(child.stdout));
+
+    assertEquals(Number(printed), child.pid);
+    assertEquals(await within(5000, readHolders(dir)), [
+      { cpus: 3, memoryBytes: 0, owner, pid: child.pid },
+    ]);
+
+    child.kill('SIGKILL');
+    await within(5000, child.status);
+
+    assertEquals(await within(5000, readHolders(dir)), []);
+  });
+});
+
+cleanTest('slot pool: a request that does not wait takes its slots over the capacity', async () => {
+  await withPool(async (dir) => {
+    const first = await acquireSlots(dir, { cpus: 2, capacity: { cpus: 2 } });
+    assert(first.success);
+
+    let waited = false;
+
+    // Over the capacity alone and over it with the other holder: it neither waits nor is refused.
+    const second = await within(
+      5000,
+      acquireSlots(dir, {
+        cpus: 3,
+        capacity: { cpus: 2 },
+        wait: false,
+        owner: { stack: 'shop', task: 'e2e' },
+        onWait: () => {
+          waited = true;
+        },
+      }),
+    );
+
+    try {
+      assert(second.success);
+      assertEquals(waited, false);
+      assertEquals(second.data.waitedMs, 0);
+      assertEquals(await readHeld(dir), { cpus: 5, memoryBytes: 0 });
+
+      // The others still count what it holds.
+      const owners = (await readHolders(dir)).map(({ owner }) => owner?.task ?? null);
+      assertEquals(owners.sort(), ['e2e', null]);
+    } finally {
+      await first.data.release();
+
+      if (second.success) {
+        await second.data.release();
+      }
+    }
+  });
+});
+
+cleanTest('slot pool: a waiting request is told who holds the slots', async () => {
+  await withPool(async (dir) => {
+    const holder = await acquireSlots(dir, {
+      cpus: 1,
+      capacity: { cpus: 1 },
+      owner: { stack: 'shop-review', task: 'build' },
+    });
+
+    assert(holder.success);
+    const told: unknown[] = [];
+
+    const waiting = acquireSlots(dir, {
+      cpus: 1,
+      capacity: { cpus: 1 },
+      pollMs: 5,
+      onWait: (held, holders) => {
+        told.push({ held, owners: holders.map(({ owner }) => owner) });
+        holder.data.release();
+      },
+    });
+
+    const lease = await within(5000, waiting);
+    assert(lease.success);
+    await lease.data.release();
+
+    assertEquals(told, [
+      { held: { cpus: 1, memoryBytes: 0 }, owners: [{ stack: 'shop-review', task: 'build' }] },
+    ]);
+  });
+});
+
+Deno.test("host capacity: three quarters of the engine's cpus unless ACE_HOST_CPUS says", () => {
+  const env = (value?: string) => ({
+    get: (name: string) => (name === 'ACE_HOST_CPUS' ? value : undefined),
+  });
+
+  const engine = (cpus: number) => ({ cpus, memoryBytes: 1024 });
+
+  assertEquals(hostCapacity(engine(16), env()), succeed({ cpus: 12, memoryBytes: 1024 }));
+  assertEquals(hostCapacity(engine(10), env()), succeed({ cpus: 7, memoryBytes: 1024 }));
+  assertEquals(hostCapacity(engine(1), env()), succeed({ cpus: 1, memoryBytes: 1024 }));
+  assertEquals(hostCapacity(engine(16), env('')), succeed({ cpus: 12, memoryBytes: 1024 }));
+  assertEquals(hostCapacity(engine(16), env('6')), succeed({ cpus: 6, memoryBytes: 1024 }));
+  assertEquals(hostCapacity(engine(16), env('2.5')), succeed({ cpus: 2.5, memoryBytes: 1024 }));
+  // More than the engine has is allowed: the user decides how far to oversubscribe.
+  assertEquals(hostCapacity(engine(4), env('32')), succeed({ cpus: 32, memoryBytes: 1024 }));
+
+  for (const bad of ['0', '-2', 'many', 'Infinity']) {
+    assertEquals(hostCapacity(engine(16), env(bad)), {
+      success: false,
+      errors: ['host_cpus_invalid'],
+    });
+  }
 });
 
 cleanTest('slot pool: a pool folder that is a file or open to others is refused', async () => {

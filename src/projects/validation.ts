@@ -118,6 +118,15 @@ function validateTaskReferences(manifest: Manifest, errors: string[]): void {
       errors.push('task_parallel_invalid');
     }
 
+    // A shard holds its own cpus, so a parallel task declares them in its parallel block; memory
+    // alone takes nothing from the pool.
+    if (
+      (task.parallel && (task.cpus !== undefined || task.memory !== undefined)) ||
+      (task.memory !== undefined && task.cpus === undefined)
+    ) {
+      errors.push('task_cost_invalid');
+    }
+
     const serviceRepositories = manifest.services[task.service]?.repositories ?? [];
 
     if (task.repository && !manifest.repositories[task.repository]) {

@@ -10,6 +10,9 @@ import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createDeployHelp, createOpsHelp } from '@/ops/operations/help.ts';
 import { createList as createOpsList } from '@/ops/operations/list.ts';
 import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
+import { createDocker } from '@/infrastructure/docker.ts';
+import { createSlots } from '@/tasks/operations/slots.ts';
+import { slotPoolDir } from '@/tasks/slot-pool.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import {
   createWorkspace,
@@ -89,6 +92,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       ['run [task] [-- args...]', 'List the tasks, or run one'],
       ['exec <service> command [args...]', 'Run a command in a running service'],
       ['compose <command> [args...]', "Run any docker compose command on this workspace's stack"],
+      ['slots', "Show the machine's CPUs that heavy tasks hold, and which runs hold them"],
     ],
   ],
   [
@@ -157,6 +161,7 @@ const helpOptions: Array<[string, string]> = [
   ['--json, --format json', 'Print one JSON envelope instead of readable output'],
   ['--raw', 'Show logs and tool output exactly as written'],
   ['--shards <count>', 'With run, how many shards a parallel task runs'],
+  ['--no-wait', "With run, start now even when the machine's slots are taken"],
   ['--quiet', 'With --json, do not print progress events on stderr'],
   ['-h, --help', 'Show this help'],
   ['--version', 'Print the Ace version'],
@@ -474,6 +479,7 @@ async function dispatch({
   const restarting = command === 'restart';
   const starting = command === 'start';
   const installingSkill = command === 'skill' && action === 'install';
+  const listingSlots = command === 'slots';
 
   const creationOptions =
     input.root ||
@@ -511,6 +517,7 @@ async function dispatch({
     restarting ||
     starting ||
     installingSkill ||
+    listingSlots ||
     listingDeploys ||
     opsing;
 
@@ -596,7 +603,11 @@ async function dispatch({
     return refuse('--shards only goes with run <task>.');
   }
 
-  if (diagnosing && action !== undefined) {
+  if (input['no-wait'] && !runningTask) {
+    return refuse('--no-wait only goes with run <task>.');
+  }
+
+  if ((diagnosing || listingSlots) && action !== undefined) {
     return refuse(`Unexpected argument ${action}.`);
   }
 
@@ -942,6 +953,23 @@ async function dispatch({
         home: Deno.env.get('HOME'),
         codexHome: Deno.env.get('CODEX_HOME'),
       }),
+    );
+  }
+
+  // The pool belongs to the user, not to a project or workspace.
+  if (listingSlots) {
+    operationName = 'Slots.List';
+
+    if (input.workspace) {
+      return refuse('slots takes no -w: the slots are shared by every project and workspace.');
+    }
+
+    return complete(
+      await createSlots({
+        docker: createDocker({ runner, signal }),
+        slotsDir: () => slotPoolDir(),
+        trace,
+      }).execute(undefined),
     );
   }
 

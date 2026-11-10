@@ -22,7 +22,14 @@ import { createExec } from '@/tasks/operations/exec.ts';
 import { planTask } from '@/tasks/plan.ts';
 import { writeShardLimits } from '@/tasks/shard-limits.ts';
 import { chooseShards, type ShardChoice, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
-import { acquireSlots, readHeld, type SlotAmount, slotPoolDir } from '@/tasks/slot-pool.ts';
+import {
+  acquireSlots,
+  hostCapacity,
+  readHeld,
+  type SlotAmount,
+  type SlotHolder,
+  slotPoolDir,
+} from '@/tasks/slot-pool.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/tasks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
@@ -35,6 +42,8 @@ type RunInput = {
   json?: boolean;
   // `--shards N`: how many shards a task with a parallel block runs, whatever ace.yaml says.
   shards?: number;
+  // false (`--no-wait`, ACE_NO_WAIT) takes the machine's slots at once, even over its capacity.
+  wait?: boolean;
 };
 
 export type RunOutput = {
@@ -42,7 +51,11 @@ export type RunOutput = {
   completed: string[];
   // How the shards of a task with a parallel block went.
   shards?: ShardRun;
+  // How long each step that declares cpus waited for the machine's slots.
+  slotWaits?: SlotWait[];
 };
+
+export type SlotWait = { task: string; waitedMs: number };
 
 // Where the shards of a run take their slots and write their limits, and where Ace says what it
 // does while they run (the count, a wait for slots).
@@ -142,7 +155,45 @@ export function shardHeader(
   return `${task}  ${plural(count, 'shard')} (${reasons[choice.by]()})`;
 }
 
-// `8 of 8 CPUs held by other runs`, with memory when the shards budget it.
+// `shop-review/test (4 shards)`: who holds slots, one entry per run, in the order they answered.
+export function describeHolders(holders: SlotHolder[]): string {
+  const runs = new Map<string, number>();
+
+  for (const { owner, pid } of holders) {
+    const name = owner
+      ? `${owner.stack}/${owner.task}`
+      : `a run${pid === null ? '' : ` (pid ${pid})`}`;
+
+    const key = owner ? `${name}\0${pid}` : `${name}\0${runs.size}`;
+
+    runs.set(key, (runs.get(key) ?? 0) + (owner?.shard === undefined ? 0 : 1));
+  }
+
+  return [...runs]
+    .map(([key, shards]) => {
+      const name = key.split('\0')[0];
+
+      return shards ? `${name} (${plural(shards, 'shard')})` : name;
+    })
+    .join(', ');
+}
+
+function describeWait(
+  held: SlotAmount,
+  holders: SlotHolder[],
+  capacity: SlotAmount,
+  budgetsMemory: boolean,
+): string {
+  const named = describeHolders(holders) || 'other runs';
+
+  return `waiting for a machine slot: ${describeHeld(
+    held,
+    capacity,
+    budgetsMemory,
+  )} held by ${named}`;
+}
+
+// `8 of 8 CPUs`, with memory when the request budgets it.
 function describeHeld(held: SlotAmount, capacity: SlotAmount, budgetsMemory: boolean): string {
   const cpus = `${formatCpus(held.cpus)} of ${formatCpus(capacity.cpus)} CPUs`;
 
@@ -150,7 +201,7 @@ function describeHeld(held: SlotAmount, capacity: SlotAmount, budgetsMemory: boo
     ? ` and ${formatBytes(held.memoryBytes)} of ${formatBytes(capacity.memoryBytes)} memory`
     : '';
 
-  return `${cpus}${memory} held by other runs`;
+  return `${cpus}${memory}`;
 }
 
 const exitOf = (result: OperationResult<void>): number | null =>
@@ -911,6 +962,61 @@ export function createRun({
     return runContainer(context, invocation, task, variables, timeoutMs, options);
   }
 
+  // A step that declares cpus holds them from the machine's pool while it runs, waiting first while
+  // other runs hold too much; its timeout starts once it holds them.
+  async function holdSlots(
+    context: DerivedContext,
+    task: PlannedTask,
+    waits: boolean,
+  ): Promise<OperationResult<{ waitedMs: number; release: () => Promise<void> }>> {
+    const definition = context.manifest.tasks[task.id];
+    const cpus = definition.cpus!;
+    const memoryBytes = definition.memoryBytes ?? null;
+    const host = shardHost ?? defaultShardHost();
+    const engine = await engineCapacity(cleanupDocker);
+
+    if (!engine.success) {
+      return engine;
+    }
+
+    const pool = hostCapacity(engine.data);
+
+    if (!pool.success) {
+      return pool;
+    }
+
+    const capacity = pool.data;
+    const started = performance.now();
+
+    const lease = await acquireSlots(host.slotsDir, {
+      cpus,
+      ...(memoryBytes === null ? {} : { memoryBytes }),
+      capacity: {
+        cpus: capacity.cpus,
+        ...(memoryBytes === null ? {} : { memoryBytes: capacity.memoryBytes }),
+      },
+      signal: host.signal,
+      owner: { stack: context.composeProject, task: task.id },
+      wait: waits,
+      onWait: (others, holders) =>
+        host.notice(
+          `[${task.id}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`,
+        ),
+    });
+
+    if (!lease.success) {
+      return lease.errors.includes('slot_wait_cancelled') ? fail('operation_cancelled') : lease;
+    }
+
+    const waitedMs = Math.round(performance.now() - started);
+
+    if (lease.data.waitedMs) {
+      host.notice(`[${task.id}] got a machine slot after ${Math.round(waitedMs / 1000)}s`);
+    }
+
+    return succeed({ waitedMs: lease.data.waitedMs ? waitedMs : 0, release: lease.data.release });
+  }
+
   // A task with a parallel block runs as `count` shards at once, each in a one-off
   // container with its own limits, between its shard setup and teardown. Every shard runs to its
   // end whatever the others do; a cancel or the task's one deadline ends them all and the
@@ -922,9 +1028,11 @@ export function createRun({
     task: PlannedTask,
     flag: number | undefined,
     forwarded: string[],
+    waits: boolean,
   ): Promise<OperationResult<ShardRun>> {
     const parallel = task.parallel!;
     const host = shardHost ?? defaultShardHost();
+    const timeoutMs = context.manifest.tasks[task.id].timeoutSeconds * 1000;
     const { slotsDir } = host;
     const { cpus, memoryBytes } = parallel;
     const engine = await engineCapacity(cleanupDocker);
@@ -933,9 +1041,18 @@ export function createRun({
       return engine;
     }
 
-    const capacity = engine.data;
+    const pool = hostCapacity(engine.data);
 
-    if (cpus > capacity.cpus || (memoryBytes !== null && memoryBytes > capacity.memoryBytes)) {
+    if (!pool.success) {
+      return pool;
+    }
+
+    const capacity = pool.data;
+
+    if (
+      waits &&
+      (cpus > capacity.cpus || (memoryBytes !== null && memoryBytes > capacity.memoryBytes))
+    ) {
       return fail('slot_request_exceeds_capacity');
     }
 
@@ -971,21 +1088,16 @@ export function createRun({
       return fail('shard_limits_unwritable');
     }
 
-    // One deadline for the whole run, from now: when it comes, every shard still waiting for slots,
-    // in its setup or in its task ends at once and is reported as timed out.
-    const deadline = new AbortController();
+    // Each shard's deadline starts once it holds its slots: a shard waiting for other runs, maybe
+    // other projects', has not started its work. A cancel ends every shard, waiting or not.
+    const cancelled = host.signal ?? new AbortController().signal;
 
-    const timer = setTimeout(
-      () => deadline.abort(),
-      context.manifest.tasks[task.id].timeoutSeconds * 1000,
-    );
-
-    const ending = host.signal ? AbortSignal.any([host.signal, deadline.signal]) : deadline.signal;
-    const timedOut = () => deadline.signal.aborted && !host.signal?.aborted;
-
-    // A step the deadline ended reads as cancelled; it ran out of time.
-    const ranOut = (step: OperationResult<void>): OperationResult<void> =>
-      !step.success && timedOut() && step.errors.includes('operation_cancelled')
+    // A step its deadline ended reads as cancelled; it ran out of time.
+    const ranOut = (step: OperationResult<void>, deadline: AbortSignal): OperationResult<void> =>
+      !step.success &&
+      deadline.aborted &&
+      !cancelled.aborted &&
+      step.errors.includes('operation_cancelled')
         ? {
             ...step,
             errors: step.errors.map((error) =>
@@ -1007,28 +1119,24 @@ export function createRun({
         cpus,
         ...(memoryBytes === null ? {} : { memoryBytes }),
         capacity: slotCapacity,
-        signal: ending,
-        onWait: (others) =>
-          host.notice(
-            `[${tag}] waiting for slots: ${describeHeld(others, capacity, memoryBytes !== null)}`,
-          ),
+        signal: cancelled,
+        owner: { stack: context.composeProject, task: task.id, shard, shards: count },
+        wait: waits,
+        onWait: (others, holders) =>
+          host.notice(`[${tag}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`),
       });
 
       const slotWaitMs = Math.round(performance.now() - waitStarted);
 
       // A shard that never got its slots never started, so it has nothing to tear down.
       if (!lease.success) {
-        if (lease.errors.includes('slot_wait_cancelled') && timedOut()) {
-          const errors = ['operation_timeout'];
-
-          return { shard, result: 'timed_out', exitCode: null, durationMs: 0, slotWaitMs, errors };
-        }
-
         const result = lease.errors.includes('slot_wait_cancelled') ? 'cancelled' : 'failed';
 
         return { shard, result, exitCode: null, durationMs: 0, slotWaitMs, errors: lease.errors };
       }
 
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort(), timeoutMs);
       const shardStarted = performance.now();
       const environment = { ACE_SHARD: String(shard), ACE_SHARDS: String(count) };
 
@@ -1043,12 +1151,15 @@ export function createRun({
         environment,
         operation: `${operationId}-${shard}${name ? `-${name}` : ''}`,
         linePrefix: `[${tag}${name ? ` ${name}` : ''}] `,
-        until: deadline.signal,
+        until: AbortSignal.any([cancelled, deadline.signal]),
       });
 
       try {
         const setup = planned.shardSetup
-          ? ranOut(await runTask(context, shardInvocation, planned.shardSetup, step('setup')))
+          ? ranOut(
+              await runTask(context, shardInvocation, planned.shardSetup, step('setup')),
+              deadline.signal,
+            )
           : succeed(undefined);
 
         let ran: OperationResult<void> | null = null;
@@ -1070,7 +1181,7 @@ export function createRun({
                 prefix: [...invocation.prefix, ...limits.composeArguments],
               };
 
-              ran = ranOut(await runTask(context, limited, task, step(null)));
+              ran = ranOut(await runTask(context, limited, task, step(null)), deadline.signal);
             } finally {
               await limits.remove().catch(() => {});
             }
@@ -1092,6 +1203,7 @@ export function createRun({
           slotWaitMs,
         };
       } finally {
+        clearTimeout(timer);
         await lease.data.release();
       }
     }
@@ -1101,7 +1213,6 @@ export function createRun({
 
       results.push(...(await Promise.all(shards.map(runShard))));
     } finally {
-      clearTimeout(timer);
       run.durationMs = Math.round(performance.now() - started);
       await Deno.remove(folder, { recursive: true }).catch(() => {});
     }
@@ -1198,6 +1309,8 @@ export function createRun({
       }
 
       const { context, task, forwarded, shards } = input;
+      const waits = input.wait ?? true;
+      const slotWaits: SlotWait[] = [];
       const prepared = await compose.prepare({ context });
 
       if (!prepared.success) {
@@ -1251,6 +1364,7 @@ export function createRun({
             entry,
             shards,
             forwarded,
+            waits,
           );
 
           if (!sharded.success) {
@@ -1262,10 +1376,39 @@ export function createRun({
           completed.push(entry.id);
           report.halted = [];
 
-          return succeed({ task, completed, shards: sharded.data });
+          return succeed({
+            task,
+            completed,
+            shards: sharded.data,
+            ...(slotWaits.length ? { slotWaits } : {}),
+          });
         }
 
-        const ran = await runTask(context, invocation, entry);
+        const held =
+          context.manifest.tasks[entry.id].cpus === undefined
+            ? null
+            : await holdSlots(context, entry, waits);
+
+        if (held && !held.success) {
+          report.halted = order.slice(order.indexOf(entry.id));
+
+          const target = planned.data.tasks.find(({ id }) => id === task);
+
+          return target?.parallel ? notStarted(target, entry.id, shards, forwarded, held) : held;
+        }
+
+        if (held) {
+          slotWaits.push({ task: entry.id, waitedMs: held.data.waitedMs });
+          report.slotWaits = slotWaits;
+        }
+
+        let ran: OperationResult<void>;
+
+        try {
+          ran = await runTask(context, invocation, entry);
+        } finally {
+          await held?.data.release();
+        }
 
         if (!ran.success) {
           report.halted = order.slice(order.indexOf(entry.id) + 1);
@@ -1297,7 +1440,7 @@ export function createRun({
 
       report.halted = [];
 
-      return succeed({ task, completed });
+      return succeed({ task, completed, ...(slotWaits.length ? { slotWaits } : {}) });
     } finally {
       await (await owner)?.close(report.cleanupComplete !== true);
       owner = undefined;
