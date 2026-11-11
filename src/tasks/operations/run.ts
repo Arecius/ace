@@ -962,14 +962,21 @@ export function createRun({
     task: PlannedTask,
     options: StepOptions = {},
   ): Promise<OperationResult<void>> {
-    const timeoutMs = context.manifest.tasks[task.id].timeoutSeconds * 1000;
+    const definition = context.manifest.tasks[task.id];
+    const timeoutMs = definition.timeoutSeconds * 1000;
     const environment = await taskEnvironment(context, task);
 
     if (!environment.success) {
       return environment;
     }
 
-    const variables = { ...environment.data, ...options.environment };
+    const cpus = definition.parallel?.cpus ?? definition.cpus;
+
+    const variables = {
+      ...environment.data,
+      ...options.environment,
+      ...(cpus === undefined ? {} : { ACE_TASK_CPUS: String(Math.max(1, Math.floor(cpus))) }),
+    };
 
     if (task.mode === 'exec') {
       return (options.steps ?? live).Exec.execute({
@@ -985,7 +992,44 @@ export function createRun({
       });
     }
 
-    return runContainer(context, invocation, task, variables, timeoutMs, options);
+    // Shards already have their per-shard override. Ordinary run tasks need the same limits,
+    // isolated from the invocation used to start prerequisites and long-running services.
+    if (cpus === undefined || definition.parallel) {
+      return runContainer(context, invocation, task, variables, timeoutMs, options);
+    }
+
+    const folder = await Deno.makeTempDir({
+      dir: (shardHost ?? defaultShardHost()).temporaryFolder,
+      prefix: 'ace-task-limits-',
+    }).catch(() => null);
+
+    if (!folder) {
+      return fail('task_limits_unwritable');
+    }
+
+    try {
+      const limits = await writeShardLimits({
+        directory: folder,
+        service: task.service,
+        cpus,
+        memoryBytes: definition.memoryBytes ?? null,
+      }).catch(() => null);
+
+      if (!limits) {
+        return fail('task_limits_unwritable');
+      }
+
+      return await runContainer(
+        context,
+        { ...invocation, prefix: [...invocation.prefix, ...limits.composeArguments] },
+        task,
+        variables,
+        timeoutMs,
+        options,
+      );
+    } finally {
+      await Deno.remove(folder, { recursive: true }).catch(() => {});
+    }
   }
 
   // A step that declares cpus holds them from the machine's pool while it runs, waiting first while

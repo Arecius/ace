@@ -7,7 +7,7 @@ type ShardLimits = {
   memoryBytes: number | null;
 };
 
-// `docker compose run` takes no --cpus or --memory, so a shard's limits go in one more Compose
+// `docker compose run` takes no --cpus or --memory, so a task's limits go in one more Compose
 // file for that run only. It sets both the service keys and `deploy.resources.limits` to the same
 // values: Compose refuses the two forms with different values, and a definition may use either.
 export function shardLimitOverride({ service, cpus, memoryBytes }: ShardLimits): string {
@@ -32,8 +32,8 @@ export type ShardLimitFile = {
   remove: () => Promise<void>;
 };
 
-// Writes the override for one shard in `directory`, a folder the caller owns, and removes it when
-// asked. Compose reads the file when the run starts, so it is removed once the run has ended.
+// Writes the override for one task or shard in `directory`, a folder the caller owns. Compose
+// reads the file when the run starts, so it is removed once the run has ended.
 export async function writeShardLimits({
   directory,
   ...limits

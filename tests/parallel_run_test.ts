@@ -21,7 +21,13 @@ import { shardHeader } from '@/tasks/operations/run.ts';
 import { chooseShards, type ShardRun } from '@/tasks/shards.ts';
 import { acquireSlots, readHeld } from '@/tasks/slot-pool.ts';
 import { composeTail, type FakeContainer, fakeStack, outcome } from './helpers/fake-docker.ts';
-import { createProject, envelope, runAce, testRoot } from './helpers/derived-project.ts';
+import {
+  createProject,
+  envelope,
+  fixtureProjectName,
+  runAce,
+  testRoot,
+} from './helpers/derived-project.ts';
 
 // ── Harness ───────────────────────────────────────────────────────────────
 
@@ -346,6 +352,7 @@ Deno.test(
       ]);
 
       for (const call of tests) {
+        assertEquals(call.environment.ACE_TASK_CPUS, '1');
         assertEquals(call.limits, {
           services: {
             web: {
@@ -1836,4 +1843,144 @@ Deno.test('--no-wait goes only with run <task>, and ace slots takes no workspace
   });
 
   assertStringIncludes(extra.stdout, 'Unexpected argument all.');
+});
+
+Deno.test(
+  'ace run: ordinary tasks get CPU and memory limits, rounded job counts and cleanup',
+  async () => {
+    await withShardFolders(async ({ temp }) => {
+      for (const cpus of [2.9, 0.5]) {
+        const { project } = await createProject('ordinary-limits', [
+          'tasks:',
+          `  test: { service: web, argv: [test], cpus: ${cpus}${cpus < 1 ? '' : ', memory: 64m'} }`,
+        ]);
+
+        const stack = shardStack({ respond: () => ({ exitCode: cpus < 1 ? 7 : 0 }) });
+
+        const { code, stdout } = await runAce({
+          args: ['run', 'test', '--json'],
+          cwd: project,
+          runner: stack.runner,
+        });
+
+        assertEquals(code, cpus < 1 ? 5 : 0, stdout);
+        assertEquals(stack.calls.length, 1);
+        assertEquals(
+          stack.calls[0].environment.ACE_TASK_CPUS,
+          String(Math.max(1, Math.floor(cpus))),
+        );
+
+        assertEquals(stack.calls[0].limits, {
+          services: {
+            web: {
+              cpus,
+              ...(cpus < 1 ? {} : { mem_limit: 67108864 }),
+              deploy: {
+                resources: {
+                  limits: { cpus: String(cpus), ...(cpus < 1 ? {} : { memory: '67108864' }) },
+                },
+              },
+            },
+          },
+        });
+
+        assertEquals([...Deno.readDirSync(temp)], []);
+      }
+    });
+  },
+);
+
+Deno.test('ace run: no declared CPUs leaves the run unlimited and adds no job count', async () => {
+  await withShardFolders(async ({ temp }) => {
+    const { project } = await createProject('ordinary-unlimited', [
+      'tasks:',
+      '  test: { service: web, argv: [test] }',
+    ]);
+
+    const stack = shardStack();
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 0, stdout);
+    assertEquals(stack.calls[0].limits, null);
+    assertEquals(stack.calls[0].environment.ACE_TASK_CPUS, undefined);
+    assertEquals([...Deno.readDirSync(temp)], []);
+  });
+});
+
+Deno.test(
+  'ace run: exec CPU declarations remain bookkeeping and export the job count',
+  async () => {
+    await withShardFolders(async ({ temp }) => {
+      const { project } = await createProject('exec-cpu-budget', [
+        'tasks:',
+        '  test: { service: web, mode: exec, argv: [test], cpus: 2.9, memory: 64m }',
+      ]);
+
+      const stack = shardStack();
+      const name = await fixtureProjectName('exec-cpu-budget');
+      stack.fake.containers.set('exec-target', {
+        name: 'exec-target',
+        project: name,
+        service: 'web',
+        status: 'running',
+        hostPorts: {},
+      });
+
+      const requests: ProcessRequest[] = [];
+
+      const runner: ProcessRunner = {
+        run(request) {
+          requests.push(request);
+
+          return stack.runner.run(request);
+        },
+      };
+
+      const { code, stdout } = await runAce({
+        args: ['run', 'test', '--json'],
+        cwd: project,
+        runner,
+      });
+
+      assertEquals(code, 0, stdout);
+      const exec = requests.find((request) => composeTail(request.argv)[0] === 'exec');
+      assert(exec);
+      assert(exec.argv.includes('ACE_TASK_CPUS=2'));
+      assertEquals(exec.argv.filter((argument) => argument === '-f').length, 1);
+      assertEquals(stack.calls.length, 0);
+      assertEquals([...Deno.readDirSync(temp)], []);
+    });
+  },
+);
+
+Deno.test('ace run: parallel job counts round down separately in every shard', async () => {
+  await withShardFolders(async () => {
+    const { project } = await createProject(
+      'shard-job-counts',
+      shardTasks('{ shards: 2, cpus: 2.9 }'),
+    );
+
+    const stack = shardStack();
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 0, stdout);
+    assertEquals(stack.calls.length, 2);
+
+    for (const call of stack.calls) {
+      assertEquals(call.environment.ACE_TASK_CPUS, '2');
+      assertEquals(call.limits, {
+        services: { web: { cpus: 2.9, deploy: { resources: { limits: { cpus: '2.9' } } } } },
+      });
+    }
+  });
 });

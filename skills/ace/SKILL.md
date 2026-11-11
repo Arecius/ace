@@ -219,6 +219,16 @@ never waits. Shards hold `parallel.cpus` each, so 4 shards at 3 CPUs hold 12. `c
 `parallel`, or `memory` alone: `task_cost_invalid`. More than the whole pool:
 `slot_request_exceeds_capacity`.
 
+- For `mode: run`, declared `cpus` and `memory` also limit the one-off container through a
+  temporary Compose override used only for that run. Shards use `parallel.cpus` and
+  `parallel.memory`. Long-running services keep their Compose settings; a task without `cpus`
+  gets no additional limits.
+- `ACE_TASK_CPUS` is the declared CPUs rounded down, at least `1`, per shard for parallel tasks.
+  Use it in a task script, for example `export CARGO_BUILD_JOBS="$ACE_TASK_CPUS"`, to size build
+  jobs. Ace does not set tool-specific variables or provide this variable without declared CPUs.
+- `mode: exec` cannot limit an existing shared container: `cpus` and `memory` are bookkeeping
+  only there, and `ACE_TASK_CPUS` still helps size jobs. Existing manifests stay valid; use
+  `mode: run` for enforced container limits.
 - The pool is three quarters of Docker's CPUs (12 of 16); `ACE_HOST_CPUS=<n>` in the environment
   sets it (`host_cpus_invalid` if not a number above zero).
 - Declare what one run really uses, its services included (a test shard with its own database and
