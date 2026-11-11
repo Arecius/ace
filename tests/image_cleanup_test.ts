@@ -445,3 +445,40 @@ Deno.test('image inventory tolerates Docker images whose Config has no Labels ke
 
   assert(result.success);
 });
+
+Deno.test(
+  'build tag proves ownership of the labelled stack even when the project ID has hyphens',
+  async () => {
+    const stack = 'ace-shop-foo-default-22222222';
+    const tags = ['ace-build-shop-foo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-1s', `${stack}-app:latest`];
+    const fake = inventory([{ id: 'owned', tags, stack }]);
+
+    const result = await createImagesPrune({ docker: fake.docker, trace }).execute({
+      projectId: 'shop-foo',
+      composeProject: 'ace-shop-foo-default-11111111',
+    });
+
+    assert(result.success);
+    assertEquals(fake.removed, tags);
+  },
+);
+
+Deno.test('truncated Docker inventory is refused before any tags are removed', async () => {
+  const fake = inventory([{ id: 'unused', tags: [cache, `${other}-app:latest`], stack: other }]);
+  const { command } = fake.docker;
+  fake.docker.command = async (argv: string[]) => {
+    const result = await command(argv);
+
+    return result.success && argv[1] === 'ls'
+      ? succeed({ ...result.data, truncated: true })
+      : result;
+  };
+
+  const result = await createImagesPrune({ docker: fake.docker, trace }).execute({
+    projectId: 'shop',
+    composeProject: own,
+  });
+
+  assertEquals(result.success, false);
+  assertEquals(fake.removed, []);
+});

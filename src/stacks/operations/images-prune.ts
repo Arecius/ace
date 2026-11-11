@@ -86,7 +86,7 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
       return result;
     }
 
-    return processSucceeded(result.data)
+    return processSucceeded(result.data) && !result.data.truncated
       ? succeed(lines(result.data.stdout))
       : fail('image_list_failed');
   }
@@ -164,7 +164,11 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
 
           const match = /^(ace-.+-[0-9a-f]{8})-[^:]+(?::[^:]+)?$/.exec(tag);
 
-          return !!match && legacyOwner(projectId, match[1]) === 'own';
+          return (
+            !!match &&
+            (legacyOwner(projectId, match[1]) === 'own' ||
+              (owned && match[1] === stack && hasComposeNameShape(projectId, stack)))
+          );
         });
 
         const item: ImageDecision = {
