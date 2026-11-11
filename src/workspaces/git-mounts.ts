@@ -170,13 +170,15 @@ export async function alternateObjectDirectories(
       return;
     }
 
-    const alternate = await canonical(resolve(directory, entry));
+    // Git requests this spelling inside the container, even when the host path is a symlink.
+    const alternate = resolve(directory, entry);
+    const identity = await canonical(alternate);
 
-    if (visited.has(alternate)) {
+    if (visited.has(identity)) {
       return;
     }
 
-    visited.add(alternate);
+    visited.add(identity);
 
     const exists = await Deno.stat(alternate).catch((error) => {
       if (error instanceof Deno.errors.NotFound) {
@@ -204,7 +206,7 @@ export async function alternateObjectDirectories(
     }
   }
 
-  await visit(await canonical(objects));
+  await visit(resolve(objects));
 
   return directories;
 }

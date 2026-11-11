@@ -240,3 +240,40 @@ Deno.test('a default worktree without alternates keeps its Compose files unchang
   assertEquals(result.code, 0, result.stdout);
   assertEquals(await Deno.stat(join(worktree, '.ace')).catch(() => null), null);
 });
+
+for (const absolute of [true, false]) {
+  Deno.test(
+    `alternate mounts preserve a symlink path from ${absolute ? 'an absolute' : 'a relative'} entry`,
+    async () => {
+      const { base, project } = await createRepositoryProject(`alternates-symlink-${absolute}`);
+      const objects = join(project, '.git', 'objects');
+      const real = join(base, 'real-pool');
+      const lexical = join(base, 'external-link');
+      await Deno.mkdir(join(real, 'info'), { recursive: true });
+      const linked = await new Deno.Command('/bin/ln', { args: ['-s', real, lexical] }).output();
+      assertEquals(linked.code, 0);
+      await Deno.writeTextFile(
+        join(objects, 'info', 'alternates'),
+        `${absolute ? lexical : relative(objects, lexical)}\n`,
+      );
+
+      // The same identity reached through the link and real path must not recurse forever.
+      await Deno.writeTextFile(join(real, 'info', 'alternates'), `${lexical}\n${real}\n`);
+      assertEquals(await alternateObjectDirectories(objects), [lexical]);
+      const stack = fakeStack({ binds: { web: [project] } });
+
+      const result = await runAce({
+        args: ['up', '--json'],
+        cwd: project,
+        runner: withRealGit(stack.runner),
+      });
+
+      assertEquals(result.code, 0, result.stdout);
+      assertEquals(await readJson(join(project, '.ace', 'git-mounts.json')), {
+        services: {
+          web: { volumes: [{ type: 'bind', source: lexical, target: lexical, read_only: true }] },
+        },
+      });
+    },
+  );
+}
