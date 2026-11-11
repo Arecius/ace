@@ -365,10 +365,52 @@ export function createRun({
     composeProject: string,
   ): Promise<boolean> {
     try {
-      const hashes = await compose.command({
-        invocation,
-        argv: ['config', '--hash', services.join(',')],
-      });
+      const images = [
+        ...new Set(services.map((service) => invocation.model.services[service]?.image)),
+      ];
+
+      if (images.some((image) => !image)) {
+        return false;
+      }
+
+      // These read-only probes are independent. Wait for every result, including a thrown
+      // probe, before falling back to `up --wait` so no probe outlives this check.
+      const probes = await Promise.allSettled([
+        compose.command({
+          invocation,
+          argv: ['config', '--hash', services.join(',')],
+        }),
+        cleanupDocker.command([
+          'ps',
+          '--all',
+          '--quiet',
+          '--filter',
+          `label=com.docker.compose.project=${composeProject}`,
+          '--filter',
+          'label=com.docker.compose.oneoff=False',
+        ]),
+        cleanupDocker.command([
+          'image',
+          'inspect',
+          '--format',
+          '{{json .Id}}',
+          ...(images as string[]),
+        ]),
+      ]);
+
+      const [hashProbe, listProbe, imageProbe] = probes;
+
+      if (
+        hashProbe.status !== 'fulfilled' ||
+        listProbe.status !== 'fulfilled' ||
+        imageProbe.status !== 'fulfilled'
+      ) {
+        return false;
+      }
+
+      const hashes = hashProbe.value;
+      const listed = listProbe.value;
+      const resolved = imageProbe.value;
 
       if (!hashes.success || !processSucceeded(hashes.data) || hashes.data.truncated) {
         return false;
@@ -389,16 +431,6 @@ export function createRun({
       if (services.some((service) => !expected.has(service))) {
         return false;
       }
-
-      const listed = await cleanupDocker.command([
-        'ps',
-        '--all',
-        '--quiet',
-        '--filter',
-        `label=com.docker.compose.project=${composeProject}`,
-        '--filter',
-        'label=com.docker.compose.oneoff=False',
-      ]);
 
       if (!listed.success || !processSucceeded(listed.data)) {
         return false;
@@ -441,21 +473,9 @@ export function createRun({
         .split('\n')
         .map((line) => schema.parse(JSON.parse(line)));
 
-      const images = [
-        ...new Set(services.map((service) => invocation.model.services[service]?.image)),
-      ];
-
-      if (currentContainers.length !== ids.length || images.some((image) => !image)) {
+      if (currentContainers.length !== ids.length) {
         return false;
       }
-
-      const resolved = await cleanupDocker.command([
-        'image',
-        'inspect',
-        '--format',
-        '{{json .Id}}',
-        ...(images as string[]),
-      ]);
 
       if (!resolved.success || !processSucceeded(resolved.data)) {
         return false;

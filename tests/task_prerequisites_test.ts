@@ -11,6 +11,8 @@ const cases = [
   ['wrong project', true],
   ['oneoff container', true],
   ['throwing inspect', true],
+  ['throwing image inspect', true],
+  ['throwing hash', true],
   ['truncated hash', true],
   ['duplicate hash', true],
   ['unreadable image', true],
@@ -53,6 +55,11 @@ for (const [scenario, starts] of cases) {
 
           if (composeTail(argv).slice(0, 2).join(' ') === 'config --hash') {
             hashRead = true;
+
+            if (scenario === 'throwing hash') {
+              throw new Error('hash probe unreadable');
+            }
+
             assertEquals(composeTail(argv), ['config', '--hash', 'store,web']);
 
             return succeed(
@@ -146,6 +153,10 @@ for (const [scenario, starts] of cases) {
         }
 
         if (argv[0] === 'image' && argv[1] === 'inspect' && argv[3] === '{{json .Id}}') {
+          if (scenario === 'throwing image inspect') {
+            throw new Error('image probe unreadable');
+          }
+
           return succeed(
             outcome({
               exitCode: scenario === 'image inspect failure' ? 1 : 0,
@@ -172,3 +183,68 @@ for (const [scenario, starts] of cases) {
     );
   });
 }
+
+Deno.test('warm prerequisite probes start before the hash command finishes', async () => {
+  const { project } = await createProject('warm-probe-overlap', [
+    'tasks: { hello: { service: web, requires: [store], argv: [hello] } }',
+  ]);
+
+  const stack = fakeStack();
+  let hashStarted = false;
+  let listed = false;
+  let images = false;
+  let release!: () => void;
+
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  let overlapped = false;
+
+  const runner = {
+    async run(request: Parameters<typeof stack.runner.run>[0]) {
+      const { argv } = request;
+
+      if (argv[0] === 'compose' && composeTail(argv)[1] === '--hash') {
+        hashStarted = true;
+        const timer = setTimeout(release, 100);
+
+        try {
+          await ready;
+          overlapped = listed && images;
+        } finally {
+          clearTimeout(timer);
+        }
+
+        return succeed(outcome({ stdout: 'store hash-store\n' }));
+      }
+
+      if (
+        hashStarted &&
+        argv[0] === 'ps' &&
+        argv.includes('label=com.docker.compose.oneoff=False')
+      ) {
+        listed = true;
+
+        if (images) {
+          release();
+        }
+      }
+
+      if (hashStarted && argv[0] === 'image' && argv[1] === 'inspect') {
+        images = true;
+
+        if (listed) {
+          release();
+        }
+      }
+
+      return stack.runner.run(request);
+    },
+  };
+
+  const ran = await runAce({ args: ['run', 'hello', '--json'], cwd: project, runner });
+
+  assertEquals(ran.code, 0);
+  assertEquals(overlapped, true);
+});
