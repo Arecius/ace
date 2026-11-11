@@ -352,7 +352,6 @@ Deno.test(
       ]);
 
       for (const call of tests) {
-        assertEquals(call.environment.ACE_TASK_CPUS, '1');
         assertEquals(call.limits, {
           services: {
             web: {
@@ -1849,7 +1848,10 @@ Deno.test(
   'ace run: ordinary tasks get CPU and memory limits, rounded job counts and cleanup',
   async () => {
     await withShardFolders(async ({ temp }) => {
-      for (const cpus of [2.9, 0.5]) {
+      for (const [cpus, jobs] of [
+        [2.9, '2'],
+        [0.5, '1'],
+      ] as const) {
         const { project } = await createProject('ordinary-limits', [
           'tasks:',
           `  test: { service: web, argv: [test], cpus: ${cpus}${cpus < 1 ? '' : ', memory: 64m'} }`,
@@ -1865,10 +1867,7 @@ Deno.test(
 
         assertEquals(code, cpus < 1 ? 5 : 0, stdout);
         assertEquals(stack.calls.length, 1);
-        assertEquals(
-          stack.calls[0].environment.ACE_TASK_CPUS,
-          String(Math.max(1, Math.floor(cpus))),
-        );
+        assertEquals(stack.calls[0].environment.ACE_TASK_CPUS, jobs);
 
         assertEquals(stack.calls[0].limits, {
           services: {
@@ -1960,27 +1959,32 @@ Deno.test(
 
 Deno.test('ace run: parallel job counts round down separately in every shard', async () => {
   await withShardFolders(async () => {
-    const { project } = await createProject(
-      'shard-job-counts',
-      shardTasks('{ shards: 2, cpus: 2.9 }'),
-    );
+    for (const [cpus, jobs] of [
+      [0.5, '1'],
+      [2.9, '2'],
+    ] as const) {
+      const { project } = await createProject(
+        'shard-job-counts',
+        shardTasks(`{ shards: 2, cpus: ${cpus} }`),
+      );
 
-    const stack = shardStack();
+      const stack = shardStack();
 
-    const { code, stdout } = await runAce({
-      args: ['run', 'test', '--json'],
-      cwd: project,
-      runner: stack.runner,
-    });
-
-    assertEquals(code, 0, stdout);
-    assertEquals(stack.calls.length, 2);
-
-    for (const call of stack.calls) {
-      assertEquals(call.environment.ACE_TASK_CPUS, '2');
-      assertEquals(call.limits, {
-        services: { web: { cpus: 2.9, deploy: { resources: { limits: { cpus: '2.9' } } } } },
+      const { code, stdout } = await runAce({
+        args: ['run', 'test', '--json'],
+        cwd: project,
+        runner: stack.runner,
       });
+
+      assertEquals(code, 0, stdout);
+      assertEquals(stack.calls.length, 2);
+
+      for (const call of stack.calls) {
+        assertEquals(call.environment.ACE_TASK_CPUS, jobs);
+        assertEquals(call.limits, {
+          services: { web: { cpus, deploy: { resources: { limits: { cpus: String(cpus) } } } } },
+        });
+      }
     }
   });
 });
