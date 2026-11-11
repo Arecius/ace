@@ -447,8 +447,8 @@ A task runs one command in a container of one service. Give it **exactly one** o
 | `environment`            | `{}`                                     | Variables set for the task. They win over files.                                                           |
 | `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                  |
 | `parallel`               | none                                     | Run the task as several shards at once. See [Running a task in shards](#running-a-task-in-shards).         |
-| `cpus`                   | none                                     | Marks a heavy task: the CPUs it holds from the machine's pool while it runs. See [Heavy tasks take turns](#heavy-tasks-take-turns). |
-| `memory`                 | none                                     | With `cpus`: the memory it holds from the pool too (`2g`).                                                 |
+| `cpus`                   | none                                     | CPUs held from the machine pool and enforced on its one-off container. See [Heavy tasks take turns](#heavy-tasks-take-turns). |
+| `memory`                 | none                                     | With `cpus`: memory held from the pool and enforced on the one-off container (`2g`).                                                 |
 
 The environment reaches the container with `-e KEY=VALUE`.
 
@@ -688,6 +688,17 @@ tasks:
   of 4 shards at 3 CPUs holds 12. `cpus` beside `parallel`, or `memory` without `cpus`, is refused
   with `task_cost_invalid`. A task asking for more than the whole pool is refused with
   `slot_request_exceeds_capacity` before it waits.
+- **Container limits:** a `mode: run` task gets its declared `cpus` and `memory` as Docker limits
+  through a temporary Compose override used only for that run. Shards use `parallel.cpus` and
+  `parallel.memory` per container. Long-running service containers keep their Compose settings;
+  tasks without `cpus` get no additional limits.
+- **Build concurrency:** Ace exports `ACE_TASK_CPUS` as the declared CPUs rounded down, at least
+  `1` (per shard for parallel tasks). For example, a shell script can set
+  `export CARGO_BUILD_JOBS="$ACE_TASK_CPUS"`. Ace does not set build-tool-specific variables.
+  Tasks without a CPU declaration receive no Ace-provided `ACE_TASK_CPUS`.
+- **Exec tasks:** `mode: exec` cannot limit an existing shared container. Its `cpus` and `memory`
+  remain pool bookkeeping only; `ACE_TASK_CPUS` is still available to size jobs. This preserves
+  existing manifests. Use `mode: run` when you need enforced container limits.
 - **Count what the run really uses.** A test shard that also starts a database and object storage
   uses more than its test runner: count them all. The pool is only as good as these numbers.
 - **A waiting run says so**, on stderr, with who holds the pool:
@@ -1170,7 +1181,7 @@ processes hold now. Everything Ace writes:
   process counts for nothing and the next run that reads the folder removes it. Nothing in it holds
   durations or history. Without `XDG_RUNTIME_DIR` and `ACE_SLOTS_DIR`, finding the folder creates
   and at once deletes an empty `ace-uid-*` file in the temporary folder, to learn the user id from
-  its owner. A shard run also writes a temporary Compose override with the shards' CPU and memory
+  its owner. A task with CPU limits also writes a temporary Compose override with its CPU and memory
   limits, removed when the run ends.
 
 Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
