@@ -1,11 +1,11 @@
-import { join, resolve } from '@std/path';
+import { dirname, join, resolve } from '@std/path';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
 
 type GitBind = { type: 'bind'; source: string; target: string; read_only: true };
 
-// The Compose file Ace writes into a named workspace's own `.ace` folder.
+// The Compose file Ace writes into the workspace's own `.ace` folder.
 export function gitMountsFile(workspaceRoot: string): string {
   return join(workspaceRoot, '.ace', 'git-mounts.json');
 }
@@ -44,19 +44,25 @@ async function gitDirectoriesByService({
   manifest,
   projectRoot,
   model,
+  alternatesOnly,
 }: {
   manifest: Manifest;
   projectRoot: string;
   model: ComposeModel;
+  alternatesOnly: boolean;
 }): Promise<Record<string, string[]>> {
-  const checkouts: { root: string; gitDirectory: string }[] = [];
+  const checkouts: { root: string; gitDirectory: string | null; alternates: string[] }[] = [];
 
   for (const repository of Object.values(manifest.repositories)) {
     const root = await canonical(resolve(projectRoot, repository.path));
     const gitDirectory = await sharedGitDirectory(root);
 
-    if (gitDirectory) {
-      checkouts.push({ root, gitDirectory });
+    const alternates = await alternateObjectDirectories(
+      join(gitDirectory ?? join(root, '.git'), 'objects'),
+    );
+
+    if (alternates.length || (!alternatesOnly && gitDirectory)) {
+      checkouts.push({ root, gitDirectory, alternates });
     }
   }
 
@@ -71,14 +77,19 @@ async function gitDirectoriesByService({
       }
     }
 
-    const directories = checkouts
-      .filter(({ root, gitDirectory }) => {
-        const holdsRoot = sources.some((source) => contains(source, root));
-        const holdsGit = sources.some((source) => contains(source, gitDirectory));
+    const directories = checkouts.flatMap(({ root, gitDirectory, alternates }) => {
+      if (!sources.some((source) => contains(source, root))) {
+        return [];
+      }
 
-        return holdsRoot && !holdsGit;
-      })
-      .map(({ gitDirectory }) => gitDirectory);
+      const common =
+        gitDirectory && !sources.some((source) => contains(source, gitDirectory))
+          ? [gitDirectory]
+          : [];
+
+      // A repository bind may map to /app: alternates still need their host absolute paths.
+      return [...common, ...alternates];
+    });
 
     const unique = [...new Set(directories)];
 
@@ -97,14 +108,16 @@ export async function writeGitMounts({
   projectRoot,
   workspaceRoot,
   model,
+  alternatesOnly = false,
 }: {
   manifest: Manifest;
   projectRoot: string;
   workspaceRoot: string;
   model: ComposeModel;
+  alternatesOnly?: boolean;
 }): Promise<string | null> {
   const file = gitMountsFile(workspaceRoot);
-  const needed = await gitDirectoriesByService({ manifest, projectRoot, model });
+  const needed = await gitDirectoriesByService({ manifest, projectRoot, model, alternatesOnly });
 
   if (!Object.keys(needed).length) {
     await Deno.remove(file).catch((error) => {
@@ -135,8 +148,65 @@ export async function writeGitMounts({
   const text = `${JSON.stringify({ services }, null, 2)}\n`;
 
   if ((await readText(file)) !== text) {
+    await Deno.mkdir(dirname(file), { recursive: true });
     await Deno.writeTextFile(file, text);
   }
 
   return file;
+}
+
+// Git resolves relative alternates from the object directory containing info/alternates.
+export async function alternateObjectDirectories(
+  objects: string,
+  warn: (message: string) => void = (message) => {
+    Deno.stderr.writeSync(new TextEncoder().encode(`${message}\n`));
+  },
+): Promise<string[]> {
+  const visited = new Set([await canonical(objects)]);
+  const directories: string[] = [];
+
+  async function visitEntry(directory: string, entry: string): Promise<void> {
+    if (!entry || entry.startsWith('#')) {
+      return;
+    }
+
+    // Git requests this spelling inside the container, even when the host path is a symlink.
+    const alternate = resolve(directory, entry);
+    const identity = await canonical(alternate);
+
+    if (visited.has(identity)) {
+      return;
+    }
+
+    visited.add(identity);
+
+    const exists = await Deno.stat(alternate).catch((error) => {
+      if (error instanceof Deno.errors.NotFound) {
+        return null;
+      }
+
+      throw error;
+    });
+
+    if (!exists?.isDirectory) {
+      warn(`Warning: skipping missing Git alternate object directory: ${alternate}`);
+
+      return;
+    }
+
+    directories.push(alternate);
+    await visit(alternate);
+  }
+
+  async function visit(directory: string): Promise<void> {
+    const text = await readText(join(directory, 'info', 'alternates'));
+
+    for (const line of text?.split(/\r?\n/) ?? []) {
+      await visitEntry(directory, line.trim());
+    }
+  }
+
+  await visit(resolve(objects));
+
+  return directories;
 }
