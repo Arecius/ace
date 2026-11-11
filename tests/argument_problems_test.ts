@@ -66,7 +66,7 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
     [
       ['down', 'web'],
       'down takes no service names, but got web.',
-      'ace down [--volumes] [--force]',
+      'ace down [--volumes] [--force] [--rmi local]',
     ],
     [
       ['workspace', 'rename', 'red'],

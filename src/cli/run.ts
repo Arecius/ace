@@ -80,7 +80,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       ['start [service ...]', 'Start in the foreground (no --json)'],
       ['stop [service ...]', 'Stop containers'],
       [
-        'down [--volumes] [--force]',
+        'down [--volumes] [--force] [--rmi local]',
         'Remove containers and networks; -v, --volumes deletes the volumes too, --force stops live tasks',
       ],
       ['status', 'Show the state of each service (also: ps)'],
@@ -94,7 +94,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       ['exec <service> command [args...]', 'Run a command in a running service'],
       ['compose <command> [args...]', "Run any docker compose command on this workspace's stack"],
       ['slots', "Show the machine's CPUs that heavy tasks hold, and which runs hold them"],
-      ['images prune', "Remove this project's built images that no container uses"],
+      [
+        'images prune [--dry-run] [--legacy]',
+        "Remove this project's built images that no container uses",
+      ],
     ],
   ],
   [
@@ -561,6 +564,14 @@ async function dispatch({
     return refuse('--detach only goes with up, which always runs detached.');
   }
 
+  if (input.rmi && command !== 'down') {
+    return refuse('--rmi only goes with down.');
+  }
+
+  if ((input.legacy || input['dry-run']) && !pruningImages) {
+    return refuse('--legacy and --dry-run only go with images prune.');
+  }
+
   if (input.force && command !== 'down' && !pruning && !removing) {
     return refuse('--force only goes with down, workspace remove and workspace prune.');
   }
@@ -1011,6 +1022,9 @@ async function dispatch({
     return complete(
       await createImagesPrune({ docker: createDocker({ runner, signal }), trace }).execute({
         projectId,
+        composeProject: derived.data.composeProject,
+        legacy: input.legacy,
+        dryRun: input['dry-run'],
       }),
     );
   }

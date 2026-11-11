@@ -420,10 +420,17 @@ cleanTest(
 
     const pruned = await createImagesPrune({ docker, trace }).execute({
       projectId: 'shop',
+      composeProject: 'ace-shop-default-0000abcd',
     });
 
     assertEquals(
-      pruned,
+      pruned.success
+        ? succeed({
+            removed: pruned.data.removed,
+            freedBytes: pruned.data.freedBytes,
+            kept: pruned.data.kept,
+          })
+        : pruned,
       succeed({
         removed: [
           {

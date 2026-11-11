@@ -71,7 +71,7 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--json]` | `--build` builds images even when an identical build exists. Clone missing repositories (those with a `remote`) and copy missing environment files, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it says it is already up, does nothing and exits 0 (`alreadyRunning: true` in `--json`). |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                                                                                                                                                                                                                                                                                                                  |
-| `ace down [-w <workspace>] [-v\|--volumes] [--force] [--json]` | Remove containers and networks; data volumes stay unless `--volumes` (as `docker compose down -v`; external volumes always stay, `deletedVolumes` in `--json`). `--force` cancels live task runs first. |
+| `ace down [-w <workspace>] [-v\|--volumes] [--force] [--rmi local] [--json]` | Remove containers and networks; data volumes stay unless `--volumes` (as `docker compose down -v`; external volumes always stay, `deletedVolumes` in `--json`). `--force` cancels live task runs first. |
 | `ace status [-w <workspace>] [--json]`                                     | State of each service. `ace ps` is the same.                                                                                                                                                                                                                                                                                                                                                            |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Logs; 200 lines by default. JSON log lines are shown as `time LEVEL message key=value`; `--raw` shows them exactly as written.                                                                                                                                                                                                                                                                                                                                                       |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                                                                                                                                                                                                                                                                                                               |
@@ -79,7 +79,7 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open the endpoint; `--print` prints the URL.                                                                                                                                                                                                                                                                                                                                      |
 | `ace run [task] [--shards <n>] [--no-wait] [-w <workspace>] [--json] [-- args...]` | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`). A task with a `parallel` block runs in shards; `--shards 1` runs it serially. `--no-wait` starts without waiting for the machine's slots. |
 | `ace slots [--json]`                                                       | What the machine's pool holds now and which runs (stack/task, shard, pid) hold it. |
-| `ace images prune [--json]`                                                | Remove this project's built images no container uses; keeps the default workspace's. |
+| `ace images prune [--legacy] [--dry-run] [--json]`                                                | Remove this project's built images no container uses; keeps this checkout's default workspace. |
 | `ace exec [-w <workspace>] [--json] <service> command [args...]`        | A command in a running service; everything after the service is the command (`--` optional).                                                                                                                                                                                                                                                                                                                                                   |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`      | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                              |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below. |
@@ -253,8 +253,29 @@ copy.
 - A build holds `services.<name>.buildCpus` (default 2) from the machine's pool while it runs.
 - Files Git ignores are not inputs. When a build copies one, or an image looks stale, run
   `ace up --build`: it builds anyway, replaces the shared image and also works on a running stack.
-- `ace images prune` removes this project's built images no container uses; the default
-  workspace's stay.
+- `ace images prune --dry-run` lists every image with its decision, reason and size without
+  removing anything. `ace images prune` removes unused project build tags and workspace tags;
+  it keeps images used by any running or stopped container and this checkout's exact default
+  Compose project. Other copies' default workspaces are eligible. Tags belonging to other
+  projects remain, including names whose ownership cannot be proved.
+- `ace images prune --legacy --dry-run` also considers old images without Ace build tags.
+  `--legacy` requires a Compose project label with exactly one valid project/workspace split;
+  that stack must have no containers. Ambiguous names are skipped as `ambiguous_owner`, with
+  a Docker command for manual review. Project/workspace hyphens and 20-character truncated
+  project slugs can make ownership ambiguous; `default` is reserved only as an exact workspace
+  name, not as a prefix. Even with `--legacy`, ambiguous images are never removed automatically.
+- Before deleting a throwaway copy, run `ace down --rmi local` inside it. This removes its built
+  service image tags, leaving shared build tags and other copies' tags intact. Docker removes the
+  image only if no tag or container still uses it. Bare `--rmi` and `--rmi all` are refused:
+  the explicit `local` spelling makes cleanup intentional and keeps pulled/shared image names safe.
+- BuildKit cache maintenance runs alongside an actual build. `ACE_BUILD_CACHE_HOURS` is a machine
+  setting: default `24` hours, `0` disables it; invalid values log a warning and skip maintenance.
+  A day keeps recent rebuild inputs available while avoiding weeks of cache accumulation.
+  Ace runs `docker builder prune --filter until=24h -f` at most every six hours (N/4 for a setting
+  of N), using `build-cache.stamp` in the user slot folder (`ACE_SLOTS_DIR` overrides it).
+  Failures are logged and attempts are stamped too. Docker maintenance has a one-second deadline,
+  starts concurrently so it never delays build start, and is joined before Ace exits to leave no
+  child behind. It may briefly contend with a build; the short deadline bounds that cost.
 
 ## Deploys
 

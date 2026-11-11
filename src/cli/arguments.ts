@@ -25,6 +25,9 @@ const ArgumentsSchema = z.object({
   detach: z.boolean().optional(),
   force: z.boolean().optional(),
   volumes: z.boolean().optional(),
+  rmi: z.literal('local').optional(),
+  legacy: z.boolean().optional(),
+  'dry-run': z.boolean().optional(),
   all: z.boolean().optional(),
   print: z.boolean(),
   follow: z.boolean(),
@@ -54,6 +57,9 @@ export type Arguments = {
   detach?: boolean;
   force?: boolean;
   volumes?: boolean;
+  rmi?: 'local';
+  legacy?: boolean;
+  'dry-run'?: boolean;
   all?: boolean;
   print: boolean;
   follow: boolean;
@@ -77,6 +83,7 @@ const valueProblems: Record<string, string> = {
   root: '--root needs a folder.',
   tail: '--tail needs a whole number of lines.',
   shards: '--shards needs a count from 1 to 64.',
+  rmi: '--rmi requires local (all is not supported).',
 };
 
 function refuse(problem: string, command: unknown): ArgumentsRefusal {
@@ -86,7 +93,17 @@ function refuse(problem: string, command: unknown): ArgumentsRefusal {
 }
 
 // The options that take a value, so the word after them is not an operand.
-const valueOptions = ['_', 'workspace', 'root', 'services', 'branch', 'profile', 'tail', 'shards'];
+const valueOptions = [
+  '_',
+  'workspace',
+  'root',
+  'services',
+  'branch',
+  'profile',
+  'tail',
+  'shards',
+  'rmi',
+];
 
 // `ace exec web ls -la`, as `docker compose exec`: the command starts at the first word after the
 // service that is not an option, and runs to the end, options included; Ace's own options may sit
@@ -155,6 +172,8 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
       'detach',
       'force',
       'volumes',
+      'legacy',
+      'dry-run',
       'all',
       'json',
       'quiet',
@@ -207,6 +226,9 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     detach,
     force,
     volumes,
+    rmi,
+    legacy,
+    'dry-run': dryRun,
     all,
     print,
     follow,
@@ -257,6 +279,9 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     detach,
     force,
     volumes,
+    rmi,
+    legacy,
+    'dry-run': dryRun,
     all,
     print,
     follow,
