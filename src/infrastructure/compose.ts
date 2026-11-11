@@ -164,20 +164,18 @@ export function createCompose({
       return fail(...errors);
     }
 
-    // A named workspace is a Git worktree whose `.git` names a folder outside it.
-    if (context.workspaceName !== 'default') {
-      const gitMounts = await writeGitMounts({
-        manifest,
-        projectRoot: project.root,
-        workspaceRoot: context.workspaceRoot,
-        model: normalized.data,
-      });
+    // Worktrees need their common Git directory; any checkout may also use external objects.
+    const gitMounts = await writeGitMounts({
+      manifest,
+      projectRoot: project.root,
+      workspaceRoot: context.workspaceRoot,
+      model: normalized.data,
+    });
 
-      if (gitMounts) {
-        const files = prefix.lastIndexOf('-f') + 2;
+    if (gitMounts) {
+      const files = prefix.lastIndexOf('-f') + 2;
 
-        prefix.splice(files, 0, '-f', gitMounts);
-      }
+      prefix.splice(files, 0, '-f', gitMounts);
     }
 
     return succeed({ ...invocation, model: normalized.data });

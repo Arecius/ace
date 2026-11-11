@@ -1,4 +1,4 @@
-import { join, resolve } from '@std/path';
+import { dirname, join, resolve } from '@std/path';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
@@ -49,14 +49,20 @@ async function gitDirectoriesByService({
   projectRoot: string;
   model: ComposeModel;
 }): Promise<Record<string, string[]>> {
-  const checkouts: { root: string; gitDirectory: string }[] = [];
+  const checkouts: { root: string; directories: string[] }[] = [];
 
   for (const repository of Object.values(manifest.repositories)) {
     const root = await canonical(resolve(projectRoot, repository.path));
     const gitDirectory = await sharedGitDirectory(root);
 
-    if (gitDirectory) {
-      checkouts.push({ root, gitDirectory });
+    const alternates = await alternateObjectDirectories(
+      join(gitDirectory ?? join(root, '.git'), 'objects'),
+    );
+
+    const directories = [...(gitDirectory ? [gitDirectory] : []), ...alternates];
+
+    if (directories.length) {
+      checkouts.push({ root, directories });
     }
   }
 
@@ -71,14 +77,15 @@ async function gitDirectoriesByService({
       }
     }
 
-    const directories = checkouts
-      .filter(({ root, gitDirectory }) => {
-        const holdsRoot = sources.some((source) => contains(source, root));
-        const holdsGit = sources.some((source) => contains(source, gitDirectory));
+    const directories = checkouts.flatMap(({ root, directories: candidates }) => {
+      if (!sources.some((source) => contains(source, root))) {
+        return [];
+      }
 
-        return holdsRoot && !holdsGit;
-      })
-      .map(({ gitDirectory }) => gitDirectory);
+      return candidates.filter(
+        (directory) => !sources.some((source) => contains(source, directory)),
+      );
+    });
 
     const unique = [...new Set(directories)];
 
@@ -135,8 +142,63 @@ export async function writeGitMounts({
   const text = `${JSON.stringify({ services }, null, 2)}\n`;
 
   if ((await readText(file)) !== text) {
+    await Deno.mkdir(dirname(file), { recursive: true });
     await Deno.writeTextFile(file, text);
   }
 
   return file;
+}
+
+// Git resolves relative alternates from the object directory containing info/alternates.
+export async function alternateObjectDirectories(
+  objects: string,
+  warn: (message: string) => void = (message) => {
+    Deno.stderr.writeSync(new TextEncoder().encode(`${message}\n`));
+  },
+): Promise<string[]> {
+  const visited = new Set([await canonical(objects)]);
+  const directories: string[] = [];
+
+  async function visitEntry(directory: string, entry: string): Promise<void> {
+    if (!entry || entry.startsWith('#')) {
+      return;
+    }
+
+    const alternate = await canonical(resolve(directory, entry));
+
+    if (visited.has(alternate)) {
+      return;
+    }
+
+    visited.add(alternate);
+
+    const exists = await Deno.stat(alternate).catch((error) => {
+      if (error instanceof Deno.errors.NotFound) {
+        return null;
+      }
+
+      throw error;
+    });
+
+    if (!exists?.isDirectory) {
+      warn(`Warning: skipping missing Git alternate object directory: ${alternate}`);
+
+      return;
+    }
+
+    directories.push(alternate);
+    await visit(alternate);
+  }
+
+  async function visit(directory: string): Promise<void> {
+    const text = await readText(join(directory, 'info', 'alternates'));
+
+    for (const line of text?.split(/\r?\n/) ?? []) {
+      await visitEntry(directory, line.trim());
+    }
+  }
+
+  await visit(await canonical(objects));
+
+  return directories;
 }
