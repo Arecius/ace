@@ -6,6 +6,7 @@ import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 import {
   createNestedRepositoryProject,
   createRepositoryProject,
+  git,
   runAce,
   withRealGit,
 } from './helpers/derived-project.ts';
@@ -195,3 +196,47 @@ for (const named of [false, true]) {
     },
   );
 }
+
+Deno.test(
+  'an alternate inside a repository bind still needs its absolute container path',
+  async () => {
+    const { project } = await createRepositoryProject('alternates-contained');
+    const alternate = join(project, 'pool');
+    await Deno.mkdir(alternate);
+    await Deno.writeTextFile(
+      join(project, '.git', 'objects', 'info', 'alternates'),
+      `${alternate}\n`,
+    );
+
+    const stack = fakeStack({ binds: { web: [project] } });
+
+    const result = await runAce({
+      args: ['up', '--json'],
+      cwd: project,
+      runner: withRealGit(stack.runner),
+    });
+
+    assertEquals(result.code, 0, result.stdout);
+    assertEquals(await readJson(join(project, '.ace', 'git-mounts.json')), {
+      services: {
+        web: { volumes: [{ type: 'bind', source: alternate, target: alternate, read_only: true }] },
+      },
+    });
+  },
+);
+
+Deno.test('a default worktree without alternates keeps its Compose files unchanged', async () => {
+  const { base, project } = await createRepositoryProject('worktree-no-alternates');
+  const worktree = join(base, 'standalone');
+  await git(project, 'worktree', 'add', '-b', 'standalone', worktree);
+  const stack = fakeStack({ binds: { web: [worktree] } });
+
+  const result = await runAce({
+    args: ['up', '--json'],
+    cwd: worktree,
+    runner: withRealGit(stack.runner),
+  });
+
+  assertEquals(result.code, 0, result.stdout);
+  assertEquals(await Deno.stat(join(worktree, '.ace')).catch(() => null), null);
+});

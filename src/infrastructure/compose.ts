@@ -170,6 +170,7 @@ export function createCompose({
       projectRoot: project.root,
       workspaceRoot: context.workspaceRoot,
       model: normalized.data,
+      alternatesOnly: context.workspaceName === 'default',
     });
 
     if (gitMounts) {

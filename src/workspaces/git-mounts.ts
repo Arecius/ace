@@ -5,7 +5,7 @@ import { canonical, contains } from '@/infrastructure/paths.ts';
 
 type GitBind = { type: 'bind'; source: string; target: string; read_only: true };
 
-// The Compose file Ace writes into a named workspace's own `.ace` folder.
+// The Compose file Ace writes into the workspace's own `.ace` folder.
 export function gitMountsFile(workspaceRoot: string): string {
   return join(workspaceRoot, '.ace', 'git-mounts.json');
 }
@@ -44,12 +44,14 @@ async function gitDirectoriesByService({
   manifest,
   projectRoot,
   model,
+  alternatesOnly,
 }: {
   manifest: Manifest;
   projectRoot: string;
   model: ComposeModel;
+  alternatesOnly: boolean;
 }): Promise<Record<string, string[]>> {
-  const checkouts: { root: string; directories: string[] }[] = [];
+  const checkouts: { root: string; gitDirectory: string | null; alternates: string[] }[] = [];
 
   for (const repository of Object.values(manifest.repositories)) {
     const root = await canonical(resolve(projectRoot, repository.path));
@@ -59,10 +61,8 @@ async function gitDirectoriesByService({
       join(gitDirectory ?? join(root, '.git'), 'objects'),
     );
 
-    const directories = [...(gitDirectory ? [gitDirectory] : []), ...alternates];
-
-    if (directories.length) {
-      checkouts.push({ root, directories });
+    if (alternates.length || (!alternatesOnly && gitDirectory)) {
+      checkouts.push({ root, gitDirectory, alternates });
     }
   }
 
@@ -77,14 +77,18 @@ async function gitDirectoriesByService({
       }
     }
 
-    const directories = checkouts.flatMap(({ root, directories: candidates }) => {
+    const directories = checkouts.flatMap(({ root, gitDirectory, alternates }) => {
       if (!sources.some((source) => contains(source, root))) {
         return [];
       }
 
-      return candidates.filter(
-        (directory) => !sources.some((source) => contains(source, directory)),
-      );
+      const common =
+        gitDirectory && !sources.some((source) => contains(source, gitDirectory))
+          ? [gitDirectory]
+          : [];
+
+      // A repository bind may map to /app: alternates still need their host absolute paths.
+      return [...common, ...alternates];
     });
 
     const unique = [...new Set(directories)];
@@ -104,14 +108,16 @@ export async function writeGitMounts({
   projectRoot,
   workspaceRoot,
   model,
+  alternatesOnly = false,
 }: {
   manifest: Manifest;
   projectRoot: string;
   workspaceRoot: string;
   model: ComposeModel;
+  alternatesOnly?: boolean;
 }): Promise<string | null> {
   const file = gitMountsFile(workspaceRoot);
-  const needed = await gitDirectoriesByService({ manifest, projectRoot, model });
+  const needed = await gitDirectoriesByService({ manifest, projectRoot, model, alternatesOnly });
 
   if (!Object.keys(needed).length) {
     await Deno.remove(file).catch((error) => {
