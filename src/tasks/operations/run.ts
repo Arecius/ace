@@ -33,6 +33,7 @@ import {
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/tasks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { BuildResult, SharedBuilds } from '@/stacks/shared-builds.ts';
 
 type RunInput = {
   context: DerivedContext;
@@ -53,6 +54,8 @@ export type RunOutput = {
   shards?: ShardRun;
   // How long each step that declares cpus waited for the machine's slots.
   slotWaits?: SlotWait[];
+  // Each image the run needed: reused from an identical build or built now.
+  builds?: BuildResult[];
 };
 
 export type SlotWait = { task: string; waitedMs: number };
@@ -287,6 +290,7 @@ export function createRun({
   teardownCompose,
   teardownInspection,
   shardHost,
+  builds,
   cancel = () => {},
   trace,
 }: {
@@ -301,6 +305,8 @@ export function createRun({
   teardownCompose?: Compose;
   teardownInspection?: DockerInspection;
   shardHost?: ShardHost;
+  // Reuses images built by other copies of the project; without it every run builds.
+  builds?: SharedBuilds;
   cancel?: () => void;
   trace: Trace;
 }) {
@@ -353,14 +359,32 @@ export function createRun({
 
   // Builds owners and starts only the runtime closure of declared prerequisites.
   async function startPrerequisites(
+    context: DerivedContext,
     invocation: Invocation,
     planned: TaskPlan,
-  ): Promise<OperationResult<void>> {
+    waits: boolean,
+  ): Promise<OperationResult<BuildResult[]>> {
     const steps = [...planned.tasks, planned.shardSetup, planned.shardTeardown];
 
     const prerequisites = [...new Set(steps.flatMap((task) => (task ? task.prerequisites : [])))];
+    let results: BuildResult[] = [];
 
-    if (planned.builds.length) {
+    if (planned.builds.length && builds) {
+      const prepared = await builds.prepare({
+        context,
+        model: invocation.model,
+        services: planned.builds,
+        build: (services) => runCompose(invocation, ['build', ...services]),
+        wait: waits,
+      });
+
+      if (!prepared.success) {
+        return prepared;
+      }
+
+      results = prepared.data;
+      report.builds = results;
+    } else if (planned.builds.length) {
       const built = await runCompose(invocation, ['build', ...planned.builds]);
 
       if (!built.success) {
@@ -369,10 +393,12 @@ export function createRun({
     }
 
     if (!prerequisites.length) {
-      return succeed(undefined);
+      return succeed(results);
     }
 
-    return runCompose(invocation, ['up', '-d', '--wait', ...prerequisites]);
+    const started = await runCompose(invocation, ['up', '-d', '--wait', ...prerequisites]);
+
+    return started.success ? succeed(results) : started;
   }
 
   // Removes only containers that carry this operation's label and belong to the derived project.
@@ -1349,11 +1375,13 @@ export function createRun({
         return recoveredRuns;
       }
 
-      const started = await startPrerequisites(invocation, planned.data);
+      const started = await startPrerequisites(context, invocation, planned.data, waits);
 
       if (!started.success) {
         return started;
       }
+
+      const built = started.data.length ? { builds: started.data } : {};
 
       for (const entry of planned.data.tasks) {
         if (entry.id === task && entry.parallel) {
@@ -1381,6 +1409,7 @@ export function createRun({
             completed,
             shards: sharded.data,
             ...(slotWaits.length ? { slotWaits } : {}),
+            ...built,
           });
         }
 
@@ -1440,7 +1469,7 @@ export function createRun({
 
       report.halted = [];
 
-      return succeed({ task, completed, ...(slotWaits.length ? { slotWaits } : {}) });
+      return succeed({ task, completed, ...(slotWaits.length ? { slotWaits } : {}), ...built });
     } finally {
       await (await owner)?.close(report.cleanupComplete !== true);
       owner = undefined;

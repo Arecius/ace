@@ -3,6 +3,8 @@ import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
+import { createGit } from '@/infrastructure/git.ts';
+import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
 import { createRun } from '@/tasks/operations/run.ts';
 import { slotPoolDir } from '@/tasks/slot-pool.ts';
@@ -80,6 +82,13 @@ export function runTask({
     teardownCompose,
     teardownInspection,
     shardHost,
+    builds: createSharedBuilds({
+      docker: createDocker({ runner, signal: ending }),
+      git: createGit({ runner, signal: ending }),
+      slotsDir: () => slotPoolDir(),
+      notice,
+      signal: ending,
+    }),
     cancel: () => cancellation.abort(),
     trace,
   }).execute({

@@ -36,6 +36,7 @@ const ArgumentsSchema = z.object({
   'delete-data': z.boolean().optional(),
   'discard-source': z.boolean().optional(),
   'no-wait': z.boolean().optional(),
+  build: z.boolean().optional(),
   yes: z.boolean().optional(),
 });
 
@@ -63,6 +64,7 @@ export type Arguments = {
   'delete-data'?: boolean;
   'discard-source'?: boolean;
   'no-wait'?: boolean;
+  build?: boolean;
   yes?: boolean;
 };
 
@@ -163,6 +165,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
       'delete-data',
       'discard-source',
       'no-wait',
+      'build',
       'yes',
     ],
     alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach', a: 'all' },
@@ -214,6 +217,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     'delete-data': deleteData,
     'discard-source': discardSource,
     'no-wait': noWait,
+    build,
     yes,
   } = result.data;
 
@@ -263,6 +267,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     'delete-data': deleteData,
     'discard-source': discardSource,
     'no-wait': noWait,
+    build,
     yes,
   });
 }

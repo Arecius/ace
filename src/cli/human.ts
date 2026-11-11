@@ -5,6 +5,7 @@ import type { HelpWarning } from '@/ops/checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
 import type { SlotsOutput } from '@/tasks/operations/slots.ts';
+import type { ImagesPruneOutput } from '@/stacks/operations/images-prune.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -722,6 +723,27 @@ function createViews(envelope: Envelope, style: Style) {
     return [heading, ...table(rows.map((row) => row.filter((_, column) => filled[column])))];
   }
 
+  function imagesPruned(): string[] {
+    const { removed, freedBytes, kept } = data as unknown as ImagesPruneOutput;
+
+    const size =
+      freedBytes >= 1024 ** 3
+        ? `${(freedBytes / 1024 ** 3).toFixed(1)} GB`
+        : `${Math.round(freedBytes / 1024 ** 2)} MB`;
+
+    const keptLine = kept ? style.dim(`  Kept ${kept} in use or in the default workspace.`) : null;
+
+    if (!removed.length) {
+      return [style.bold('No unused images to remove.'), ...(keptLine ? [keptLine] : [])];
+    }
+
+    return [
+      `${style.bold(`Removed ${removed.length} ${removed.length === 1 ? 'image' : 'images'}`)} (${size} freed)`,
+      ...removed.map(({ tags }) => `  ${tags.join(', ')}`),
+      ...(keptLine ? [keptLine] : []),
+    ];
+  }
+
   function skill(): string[] {
     const destinations = data.destinations as { agent: string; path: string; status: string }[];
 
@@ -783,6 +805,7 @@ function createViews(envelope: Envelope, style: Style) {
     'Diagnostics.Doctor': doctor,
     'Skills.Install': skill,
     'Slots.List': slots,
+    'Images.Prune': imagesPruned,
   };
 
   return { data, views };

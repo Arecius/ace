@@ -3,7 +3,10 @@ import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
+import { createSharedBuilds } from '@/stacks/shared-builds.ts';
+import { slotPoolDir } from '@/tasks/slot-pool.ts';
 import {
   createUp as createStackUp,
   createUpCheck,
@@ -33,6 +36,8 @@ type UpDependencies = {
   probe?: Probe;
   // Called as soon as the context is known so the envelope can name the project and workspace.
   onContext: (context: DerivedContext) => void;
+  // A line of what Ace is doing, for a person: an image reused or built.
+  notice?: (line: string) => void;
 };
 
 // Creation-only options: they pick how a new workspace is made, so an existing one rejects them.
@@ -52,6 +57,7 @@ export async function runUp({
   signal: callerSignal,
   probe,
   onContext,
+  notice = () => {},
 }: UpDependencies): Promise<OperationResult<UpResult>> {
   const cancellation = new AbortController();
   const signal = AbortSignal.any([callerSignal, cancellation.signal]);
@@ -113,7 +119,8 @@ export async function runUp({
   const inspection = createDockerInspection({ docker, signal });
 
   // A stack that is already running has nothing to set up or start: say so before touching anything.
-  if (!created) {
+  // --build still builds, and Compose then recreates what the new images changed.
+  if (!created && !input.build) {
     const running = await createUpCheck({ compose, inspection, trace }).execute({
       context,
       services: input.services,
@@ -140,8 +147,15 @@ export async function runUp({
     inspection,
     // Startup task cleanup must still run after the caller's signal aborts the task.
     cleanupDocker: createDocker({ runner, signal: new AbortController().signal }),
+    sharedBuilds: createSharedBuilds({
+      docker,
+      git: createGit({ runner, signal }),
+      slotsDir: () => slotPoolDir(),
+      notice,
+      signal,
+    }),
     trace,
-  }).execute({ context, services: input.services });
+  }).execute({ context, services: input.services, build: input.build ?? false });
 
   if (!started.success) {
     return started;

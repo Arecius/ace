@@ -69,7 +69,7 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 
 | Command                                                                    | What it does                                                                                                                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Clone missing repositories (those with a `remote`) and copy missing environment files, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it says it is already up, does nothing and exits 0 (`alreadyRunning: true` in `--json`). |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--json]` | `--build` builds images even when an identical build exists. Clone missing repositories (those with a `remote`) and copy missing environment files, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it says it is already up, does nothing and exits 0 (`alreadyRunning: true` in `--json`). |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                                                                                                                                                                                                                                                                                                                  |
 | `ace down [-w <workspace>] [-v\|--volumes] [--force] [--json]` | Remove containers and networks; data volumes stay unless `--volumes` (as `docker compose down -v`; external volumes always stay, `deletedVolumes` in `--json`). `--force` cancels live task runs first. |
 | `ace status [-w <workspace>] [--json]`                                     | State of each service. `ace ps` is the same.                                                                                                                                                                                                                                                                                                                                                            |
@@ -79,6 +79,7 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | `ace open [endpoint] [--print] [-w <workspace>] [--json]`                  | Open the endpoint; `--print` prints the URL.                                                                                                                                                                                                                                                                                                                                      |
 | `ace run [task] [--shards <n>] [--no-wait] [-w <workspace>] [--json] [-- args...]` | No task: list the tasks. With one: run it. Words after `--` reach a task that takes arguments (always for `script`, unless `forwardArgs: none`). A task with a `parallel` block runs in shards; `--shards 1` runs it serially. `--no-wait` starts without waiting for the machine's slots. |
 | `ace slots [--json]`                                                       | What the machine's pool holds now and which runs (stack/task, shard, pid) hold it. |
+| `ace images prune [--json]`                                                | Remove this project's built images no container uses; keeps the default workspace's. |
 | `ace exec [-w <workspace>] [--json] <service> command [args...]`        | A command in a running service; everything after the service is the command (`--` optional).                                                                                                                                                                                                                                                                                                                                                   |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`      | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                              |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below. |
@@ -228,6 +229,22 @@ never waits. Shards hold `parallel.cpus` each, so 4 shards at 3 CPUs hold 12. `c
 - `--no-wait` or `ACE_NO_WAIT=1` starts at once, even over the pool; what it holds still counts.
 - `ace slots` shows the holders. A killed run holds nothing (the system closes its socket). As an
   agent, prefer waiting over `--no-wait`: the wait is the machine taking turns, not a hang.
+
+## Copies share their image builds
+
+Ace builds each image once per set of inputs and every copy of the project (default folder and named
+workspaces) reuses it. Inputs: the build settings Compose resolves, the Dockerfile and every file Git
+sees in the build folder (tracked, changed, untracked and not ignored), with paths relative to the
+copy.
+
+- A warm `ace run` or `ace up` whose inputs did not change skips the build: `[build] reused the app
+  image from an identical build (saved about 84s)`. A copy that needs a build another copy is making
+  waits for it (`[build] waiting for an identical build by <stack> to finish`) and reuses it.
+- A build holds `services.<name>.buildCpus` (default 2) from the machine's pool while it runs.
+- Files Git ignores are not inputs. When a build copies one, or an image looks stale, run
+  `ace up --build`: it builds anyway, replaces the shared image and also works on a running stack.
+- `ace images prune` removes this project's built images no container uses; the default
+  workspace's stay.
 
 ## Deploys
 

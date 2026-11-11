@@ -98,7 +98,7 @@ const fromUnits = ({ cpus, memoryBytes }: SlotAmount) => ({ cpus: cpus / cpuUnit
 
 // On macOS a live holder whose accept queue is momentarily full refuses like a dead one, so a refusal
 // counts as stale only once it persists after a few short pauses.
-async function isListening(path: string): Promise<boolean> {
+export async function isListening(path: string): Promise<boolean> {
   for (const wait of [0, 5, 20, 50]) {
     await pause(wait);
 
@@ -190,7 +190,7 @@ const ownerReadMs = 500;
 
 // What a holder answers when connected to: who it is, then it closes. A holder that does not
 // answer in time, or answers something else, is still counted, without an owner.
-async function askOwner(path: string): Promise<Pick<SlotHolder, 'owner' | 'pid'>> {
+export async function askOwner(path: string): Promise<Pick<SlotHolder, 'owner' | 'pid'>> {
   const unknown = { owner: null, pid: null };
   let connection: Deno.UnixConn;
 
@@ -231,7 +231,7 @@ export async function readHolders(dir: string): Promise<SlotHolder[]> {
   );
 }
 
-async function ensurePoolDir(dir: string): Promise<boolean> {
+export async function ensurePoolDir(dir: string): Promise<boolean> {
   try {
     await Deno.mkdir(dir, { recursive: true, mode: 0o700 });
     const info = await Deno.lstat(dir);
@@ -244,8 +244,9 @@ async function ensurePoolDir(dir: string): Promise<boolean> {
   }
 }
 
-async function withPoolMutex<T>(dir: string, work: () => Promise<T>): Promise<T> {
-  const mutex = await Deno.open(join(dir, 'pool.lock'), {
+// Holds a lock file for the moment `work` takes; the system drops it when the process ends.
+export async function withFileMutex<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const mutex = await Deno.open(path, {
     read: true,
     write: true,
     create: true,
@@ -291,11 +292,20 @@ async function addHolder(
     throw error;
   }
 
-  let released = false;
+  const answer = `${JSON.stringify({ owner: owner ?? null, pid: Deno.pid })}\n`;
 
-  const answer = new TextEncoder().encode(
-    `${JSON.stringify({ owner: owner ?? null, pid: Deno.pid })}\n`,
-  );
+  return answerConnections(listener, answer, () => removeStale(holder));
+}
+
+// Answers every connection to a listening socket with one line and closes it, until released. The
+// listener never keeps the process alive by itself.
+export function answerConnections(
+  listener: Deno.Listener,
+  line: string,
+  afterClose: () => Promise<void>,
+): () => Promise<void> {
+  let released = false;
+  const answer = new TextEncoder().encode(line);
 
   // A prober that only checks the holder lives has hung up already; its write fails, harmlessly.
   const tell = async (connection: Deno.Conn) => {
@@ -312,7 +322,6 @@ async function addHolder(
     }
   };
 
-  // Holding slots never keeps the process alive by itself.
   listener.unref();
   // A failed accept (macOS fails one for a prober that already hung up) must not end the loop:
   // leaving it would close the listener, and readers would remove the live holder as stale.
@@ -335,7 +344,7 @@ async function addHolder(
 
     released = true;
     listener.close();
-    await removeStale(holder);
+    await afterClose();
   };
 }
 
@@ -350,7 +359,7 @@ async function removeStaleBindings(dir: string): Promise<void> {
   }
 }
 
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
+export function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve();
@@ -417,7 +426,7 @@ export async function acquireSlots(
   let reported: SlotAmount | undefined;
 
   while (!signal?.aborted) {
-    const attempt = await withPoolMutex(dir, async () => {
+    const attempt = await withFileMutex(join(dir, 'pool.lock'), async () => {
       // The mutex cannot be left while it is awaited, so a cancel that came meanwhile wins here.
       if (signal?.aborted) {
         return { granted: false as const, cancelled: true as const };
