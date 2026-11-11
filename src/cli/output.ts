@@ -227,6 +227,9 @@ const messages: Record<string, string> = {
   definition_missing: 'A Compose file of the definition is missing from the workspace.',
   docker_remove_failed:
     'Docker could not remove an object of the workspace. Its own message is below.',
+  image_list_failed: 'Docker could not list the images. Its own message is below.',
+  image_tag_failed: 'Docker could not tag a built image. Its own message is below.',
+  image_remove_failed: 'Docker could not remove an image. Its own message is below.',
   slot_pool_unusable:
     'Ace could not use its slot folder. Make it a folder only you can open, or point ACE_SLOTS_DIR at one.',
   'slot_pool_unusable:path_too_long':

@@ -677,6 +677,51 @@ export function createGit({ runner, signal }: GitDependencies) {
     return succeed(processSucceeded(checked.data) ? checked.data.stdout.trim() : null);
   }
 
+  // The files Git sees under a folder, for an image build's inputs: each tracked file with the blob
+  // its index holds, and the paths that differ from it in the working tree (changed, deleted or
+  // untracked and not ignored). Null when the folder is not in a Git repository.
+  async function buildFiles(
+    path: string,
+  ): Promise<OperationResult<{ tracked: string[]; changed: string[] } | null>> {
+    const tracked = await run(path, ['-C', path, 'ls-files', '-z', '--stage', '--', '.']);
+
+    if (!tracked.success) {
+      return tracked;
+    }
+
+    if (!processSucceeded(tracked.data)) {
+      return succeed(null);
+    }
+
+    const changed = await run(path, [
+      '-C',
+      path,
+      'ls-files',
+      '-z',
+      '--modified',
+      '--deleted',
+      '--others',
+      '--exclude-standard',
+      '--',
+      '.',
+    ]);
+
+    if (!changed.success) {
+      return changed;
+    }
+
+    if (!processSucceeded(changed.data)) {
+      return succeed(null);
+    }
+
+    const entries = (output: string) => output.split('\0').filter(Boolean);
+
+    return succeed({
+      tracked: entries(tracked.data.stdout),
+      changed: [...new Set(entries(changed.data.stdout))],
+    });
+  }
+
   // Whether `origin` has this branch as of the last fetch. The symbolic origin/HEAD only points at
   // one, and a name that merely starts with this one is another branch.
   async function branchOnOrigin(path: string, branch: string): Promise<OperationResult<boolean>> {
@@ -844,6 +889,7 @@ export function createGit({ runner, signal }: GitDependencies) {
     refExists,
     branchOnOrigin,
     commitOf,
+    buildFiles,
     onOrigin,
     localTagsHolding,
     reachableFrom,

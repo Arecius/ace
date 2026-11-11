@@ -12,6 +12,7 @@ import { createList as createOpsList } from '@/ops/operations/list.ts';
 import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { createSlots } from '@/tasks/operations/slots.ts';
+import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
 import { slotPoolDir } from '@/tasks/slot-pool.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import {
@@ -93,6 +94,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       ['exec <service> command [args...]', 'Run a command in a running service'],
       ['compose <command> [args...]', "Run any docker compose command on this workspace's stack"],
       ['slots', "Show the machine's CPUs that heavy tasks hold, and which runs hold them"],
+      ['images prune', "Remove this project's built images that no container uses"],
     ],
   ],
   [
@@ -162,6 +164,7 @@ const helpOptions: Array<[string, string]> = [
   ['--raw', 'Show logs and tool output exactly as written'],
   ['--shards <count>', 'With run, how many shards a parallel task runs'],
   ['--no-wait', "With run, start now even when the machine's slots are taken"],
+  ['--build', 'With up, build images even when an identical build exists'],
   ['--quiet', 'With --json, do not print progress events on stderr'],
   ['-h, --help', 'Show this help'],
   ['--version', 'Print the Ace version'],
@@ -480,6 +483,7 @@ async function dispatch({
   const starting = command === 'start';
   const installingSkill = command === 'skill' && action === 'install';
   const listingSlots = command === 'slots';
+  const pruningImages = command === 'images' && action === 'prune';
 
   const creationOptions =
     input.root ||
@@ -536,6 +540,14 @@ async function dispatch({
   // Only these workspace actions exist.
   const workspaceActions = ['create', 'list', 'path', 'remove', 'prune'];
   const pruning = command === 'workspace' && action === 'prune';
+
+  if (command === 'images' && !pruningImages) {
+    return refuse(`Unknown images action ${action}: use prune.`);
+  }
+
+  if (pruningImages && operands.length) {
+    return refuse(`Unexpected argument ${operands[0]}.`);
+  }
 
   if (command === 'workspace' && !workspaceActions.includes(action)) {
     return refuse(`Unknown workspace action ${action}: use create, list, path, remove or prune.`);
@@ -605,6 +617,10 @@ async function dispatch({
 
   if (input['no-wait'] && !runningTask) {
     return refuse('--no-wait only goes with run <task>.');
+  }
+
+  if (input.build && command !== 'up') {
+    return refuse('--build only goes with up.');
   }
 
   if ((diagnosing || listingSlots) && action !== undefined) {
@@ -822,6 +838,7 @@ async function dispatch({
         signal,
         probe,
         onContext,
+        notice,
       });
 
       return complete(alreadyUpIsSuccess(started));
@@ -970,6 +987,31 @@ async function dispatch({
         slotsDir: () => slotPoolDir(),
         trace,
       }).execute(undefined),
+    );
+  }
+
+  // The images belong to the project; every workspace of it shares them.
+  if (pruningImages) {
+    operationName = 'Images.Prune';
+
+    if (input.workspace) {
+      return refuse(
+        'images prune takes no -w: the images are shared by every workspace of the project.',
+      );
+    }
+
+    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
+
+    if (!derived.success) {
+      return complete(derived);
+    }
+
+    projectId = derived.data.manifest.project.id;
+
+    return complete(
+      await createImagesPrune({ docker: createDocker({ runner, signal }), trace }).execute({
+        projectId,
+      }),
     );
   }
 

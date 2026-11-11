@@ -9,6 +9,7 @@ import {
   type PlannedResource,
 } from '@/stacks/ownership.ts';
 import { type ComposeModel, type Plan, plan } from '@/stacks/plan.ts';
+import { type BuildResult, type SharedBuilds } from '@/stacks/shared-builds.ts';
 import { createRun } from '@/tasks/operations/run.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
@@ -19,6 +20,8 @@ type UpInput = {
   pollIntervalMs?: number;
   // How long to wait before the one retry of a Compose name conflict.
   conflictRetryMs?: number;
+  // `--build`: build images even when an identical build exists.
+  build?: boolean;
 };
 
 export type ServiceReadiness = {
@@ -30,6 +33,8 @@ export type ServiceReadiness = {
 export type UpOutput = Omit<Plan, 'repositories'> & {
   services: ServiceReadiness[];
   readinessUnverified: boolean;
+  // Each image up needed: reused from an identical build or built now.
+  buildResults?: BuildResult[];
 };
 
 type Preflight = {
@@ -198,6 +203,7 @@ export function createUp({
   docker,
   inspection,
   cleanupDocker = docker,
+  sharedBuilds,
   cancel,
   trace,
 }: {
@@ -206,11 +212,21 @@ export function createUp({
   inspection: DockerInspection;
   // Removes startup task containers; built on a signal the caller never aborts.
   cleanupDocker?: Docker;
+  // Reuses images built by other copies of the project; without it every up builds.
+  sharedBuilds?: SharedBuilds;
   cancel?: () => void;
   trace: Trace;
 }) {
   const { report } = trace;
-  const Run = createRun({ compose, inspection, cleanupDocker, cancel, trace });
+
+  const Run = createRun({
+    compose,
+    inspection,
+    cleanupDocker,
+    builds: sharedBuilds,
+    cancel,
+    trace,
+  });
 
   // A planned object that already exists under another Compose project is not this workspace's.
   async function refuseForeignObjects({
@@ -355,7 +371,11 @@ export function createUp({
   }
 
   // Everything up checks before it creates or starts anything.
-  async function preflight({ context, services }: UpInput): Promise<OperationResult<Preflight>> {
+  async function preflight({
+    context,
+    services,
+    build,
+  }: UpInput): Promise<OperationResult<Preflight>> {
     const prepared = await compose.prepare({ context });
 
     if (!prepared.success) {
@@ -371,7 +391,10 @@ export function createUp({
 
     const { roots, runtime, builds } = planned.data;
 
-    const running = await refuseRunningStack({ context, inspection, model, runtime });
+    // --build rebuilds a running stack too; Compose then recreates what the new images changed.
+    const running = build
+      ? succeed(undefined)
+      : await refuseRunningStack({ context, inspection, model, runtime });
 
     if (!running.success) {
       return running;
@@ -408,7 +431,24 @@ export function createUp({
     const { prepared, planned } = checked.data;
     const { roots, runtime, builds } = planned;
 
-    if (builds.length) {
+    let buildResults: BuildResult[] = [];
+
+    if (builds.length && sharedBuilds) {
+      const sharedBuild = await sharedBuilds.prepare({
+        context,
+        model: prepared.model,
+        services: builds,
+        build: (services) => runCompose(prepared, ['build', ...services]),
+        force: input.build ?? false,
+      });
+
+      if (!sharedBuild.success) {
+        return sharedBuild;
+      }
+
+      buildResults = sharedBuild.data;
+      report.builds = buildResults;
+    } else if (builds.length) {
       const built = await runCompose(prepared, ['build', ...builds]);
 
       if (!built.success) {
@@ -463,6 +503,13 @@ export function createUp({
       completed.push(task);
     }
 
-    return succeed({ roots, runtime, builds, services: readiness.data, readinessUnverified });
+    return succeed({
+      roots,
+      runtime,
+      builds,
+      services: readiness.data,
+      readinessUnverified,
+      ...(buildResults.length ? { buildResults } : {}),
+    });
   });
 }

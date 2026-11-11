@@ -117,6 +117,8 @@ const ServiceSchema = z.strictObject({
   buildOwner: text.optional(),
   kind: z.enum(['daemon', 'oneshot']).default('daemon'),
   gitAccess: z.boolean().default(false),
+  // Cpus an image build of this service holds from the machine's pool while it runs.
+  buildCpus: z.number().positive().default(2),
 });
 
 const PortSchema = z.strictObject({

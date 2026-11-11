@@ -394,6 +394,7 @@ rejected (`manifest_invalid`).
 | `services.<name>.buildOwner`          |              | none                         | Another service that builds the image this one uses.                                                                                                                                                                                                           |
 | `services.<name>.kind`                |              | `daemon`                     | `daemon` or `oneshot`. A one-shot service cannot be in `defaults.services`.                                                                                                                                                                                    |
 | `services.<name>.gitAccess`           |              | `false`                      | Accepted, not used by Ace today.                                                                                                                                                                                                                               |
+| `services.<name>.buildCpus`           |              | `2`                          | CPUs an image build of this service holds from the machine's pool while it runs. See [Copies share their image builds](#copies-share-their-image-builds).
 | `defaults.services`                   | **required** |                              | The services `ace up` starts. At least one.                                                                                                                                                                                                                    |
 | `defaults.endpoint`                   |              | none                         | The endpoint `ace open` opens.                                                                                                                                                                                                                                 |
 | `workspaces.mode`                     |              | none                         | `worktree` or `directory`. `directory` together with `repositories` is refused.                                                                                                                                                                                |
@@ -699,6 +700,33 @@ tasks:
 - **`ace slots`** lists what the pool holds and who holds it: the stack (project and workspace), the
   task, the shard, the CPUs and the process id. A run that was killed holds nothing: the system
   closes its socket, and it drops out of the list.
+
+### Copies share their image builds
+
+The default folder and every named workspace of a project build the same images from the same
+code most of the time. Ace builds each one once and lets the other copies reuse it:
+
+- **What counts as the same build:** the service's build settings as Compose resolves them (build
+  arguments, target, Dockerfile), the Dockerfile itself, and every file Git sees in the build folder:
+  tracked files, changed ones and untracked ones that are not ignored. Paths count relative to the
+  copy's folder, so two copies of one commit build the same image wherever they are.
+- **Reuse:** after a build Ace tags the image `ace-build-<project id>:<hash>-<seconds>s`. A copy whose
+  inputs match tags that image with its own name instead of building, and says so:
+  `[build] reused the app image from an identical build (saved about 84s)`. Nothing changed in the
+  same copy is the same case, so a warm `ace run` or `ace up` skips the build entirely.
+- **Builds at the same moment:** two copies that need the same new build build it once; the second
+  waits, says `[build] waiting for an identical build by <stack> to finish`, then reuses it.
+- **A build holds CPUs** from the machine's pool ([Heavy tasks take turns](#heavy-tasks-take-turns))
+  while it runs: `services.<name>.buildCpus`, 2 by default. `--no-wait` on `ace run` covers the build
+  too.
+- **Files Git ignores are not inputs.** A Dockerfile that copies one (an ignored `.env`, a generated
+  file) can reuse an image built with another version of it. `ace up --build` builds anyway and
+  replaces the shared image; it also rebuilds a stack that is already running.
+- **Not shared:** a build folder outside Git, a remote build context, or `additional_contexts`. Those
+  build every time, as before.
+- **`ace images prune`** removes this project's built images that no container uses, running or
+  stopped, and keeps the default workspace's. It only touches images that carry the project's build
+  tag.
 
 ### Deploys
 
@@ -1121,6 +1149,8 @@ processes hold now. Everything Ace writes:
   `ace.yaml` and the Compose files where no worktree provides them. `ace up` also
   creates a missing environment file in the main checkout; it appears as an untracked file in
   `git status`, so add it to your `.gitignore`.
+- **Shared build tags**: `ace-build-<project id>:<hash>-<seconds>s` on each image Ace built, so
+  other copies of the project can reuse it. `ace images prune` removes the unused ones.
 - **Docker objects**, one Compose project per workspace, named
   `ace-<project>-<workspace>-<8 hex digits>`. The digits come from the workspace folder's path. Ace
   finds a workspace's containers, networks and volumes by Compose's own project label.
@@ -1134,7 +1164,9 @@ processes hold now. Everything Ace writes:
 - **The slot folder**, `$XDG_RUNTIME_DIR/ace/slots` (or `ace-slots-<uid>` in the temporary
   folder, or `ACE_SLOTS_DIR`), created by the first heavy task or shard. It keeps an empty
   `pool.lock` file and one holder socket per heavy task or shard while it runs, plus a short-lived
-  binding file while a holder starts. A shard removes its socket when it ends; one left by a killed
+  binding file while a holder starts, and a `builds/` folder with an empty `builds.lock` and one
+  socket per image build in progress, which tells an identical build to wait. A shard removes its
+  socket when it ends; one left by a killed
   process counts for nothing and the next run that reads the folder removes it. Nothing in it holds
   durations or history. Without `XDG_RUNTIME_DIR` and `ACE_SLOTS_DIR`, finding the folder creates
   and at once deletes an empty `ace-uid-*` file in the temporary folder, to learn the user id from
@@ -1299,7 +1331,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 
 | Command                                                                    | What it does                                                                              |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--json]`    | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--json]` | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. `--build` builds images even when an identical build exists. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
 | `ace down [-w <workspace>] [--volumes] [--force] [--json]`                           | Remove containers and networks; keep data volumes unless `--volumes` (`-v`).              |
 | `ace status [-w <workspace>] [--json]`                                     | Show the state of each service. `ace ps` is the same.                                     |
@@ -1327,6 +1359,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers, and warn about scripts with no help. |
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 | `ace slots [--json]`                                                       | Show the machine's CPUs that heavy tasks and shards hold, and which runs hold them.       |
+| `ace images prune [--json]`                                                | Remove this project's built images that no container uses; the default workspace's stay.  |
 
 Docker's spellings work too: `ace --version`, `--format json` for `--json`, `ace ps`, `workspace ls`
 and `workspace rm`.
