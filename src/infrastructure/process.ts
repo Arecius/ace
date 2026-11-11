@@ -453,6 +453,21 @@ async function lifetimePipe() {
   };
 }
 
+// Keep even an immediately exiting client alive until fg has assigned its job the terminal.
+const supervisedTerminal = [
+  'trap - INT HUP',
+  'ace_tries=0',
+  `until [ "$(${terminalGroups})" = "$$ $$" ]; do`,
+  '  ace_tries=$((ace_tries + 1))',
+  '  if [ "$ace_tries" -ge 250 ]; then',
+  '    echo "ace: the Docker client never got the terminal" >&2',
+  '    exit 125',
+  '  fi',
+  '  PATH=/usr/bin:/bin sleep 0.02',
+  'done',
+  'exec "$@"',
+].join('\n');
+
 // Only Ace holds the lifetime pipe's writer. EOF includes SIGKILL of Ace. Monitor mode
 // puts the Docker client (and plugins) in a separate group. Terminal input comes from its
 // original device, while fg gives that group the terminal; the lifetime pipe stays separate.
@@ -467,7 +482,7 @@ const supervisedStart = [
   'set -m',
   'case "$ace_mode" in',
   '  bytes) { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" & ;;',
-  '  terminal) "$@" <"$ace_input" & ;;',
+  `  terminal) /bin/sh -c ${shellQuote(supervisedTerminal)} ace-terminal "$@" <"$ace_input" & ;;`,
   '  native) "$@" <&0 & ;;',
   '  *) "$@" </dev/null & ;;',
   'esac',

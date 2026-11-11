@@ -315,31 +315,49 @@ Deno.test(
   },
 );
 
-Deno.test('supervised Docker keeps terminal input and output in the foreground', async () => {
-  if (!pty) {
-    return;
-  }
+for (const delayed of [false, true]) {
+  Deno.test(
+    `supervised Docker keeps terminal input and output in the foreground${delayed ? ' after a delayed handoff' : ''}`,
+    async () => {
+      if (!pty) {
+        return;
+      }
 
-  const { testRoot } = await import('./helpers/test-root.ts');
-  const { shellQuote } = await import('@/infrastructure/process.ts');
-  const root = await Deno.makeTempDir({ dir: testRoot });
-  const bin = join(root, 'bin');
-  await Deno.mkdir(bin);
+      const { testRoot } = await import('./helpers/test-root.ts');
+      const { shellQuote } = await import('@/infrastructure/process.ts');
+      const root = await Deno.makeTempDir({ dir: testRoot });
+      const bin = join(root, 'bin');
+      await Deno.mkdir(bin);
 
-  try {
-    await Deno.writeTextFile(
-      join(bin, 'docker'),
-      '#!/bin/sh\nif [ "$1" = fast ]; then exit 7; fi\n[ -t 0 ] && [ -t 1 ] || exit 10\nread -r answer\nprintf "terminal-answer:%s\\n" "$answer"\n',
-      { mode: 0o755 },
-    );
+      try {
+        await Deno.writeTextFile(
+          join(bin, 'docker'),
+          '#!/bin/sh\nif [ "$1" = fast ]; then exit 7; fi\n[ -t 0 ] && [ -t 1 ] || exit 10\nread -r answer\nprintf "terminal-answer:%s\\n" "$answer"\n',
+          { mode: 0o755 },
+        );
 
-    const owner = join(root, 'owner.ts');
+        let processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
 
-    await Deno.writeTextFile(
-      owner,
-      `import { createProcessRunner } from ${JSON.stringify(
-        new URL('../src/infrastructure/process.ts', import.meta.url).href,
-      )};
+        if (delayed) {
+          const source = await Deno.readTextFile(new URL(processModule));
+          const marker = "  'ace_child=$!',";
+          assert(source.includes(marker));
+
+          const instrumented = source.replace(
+            marker,
+            `${marker}\n  'PATH=/usr/bin:/bin sleep 0.05',`,
+          );
+
+          const module = join(root, 'delayed-process.ts');
+          await Deno.writeTextFile(module, instrumented);
+          processModule = new URL(`file://${module}`).href;
+        }
+
+        const owner = join(root, 'owner.ts');
+
+        await Deno.writeTextFile(
+          owner,
+          `import { createProcessRunner } from ${JSON.stringify(processModule)};
       setTimeout(() => Deno.exit(12), 15000);
       const runner = createProcessRunner();
       for (let index = 0; index < 25; index++) {
@@ -348,34 +366,36 @@ Deno.test('supervised Docker keeps terminal input and output in the foreground',
       }
       const result = await createProcessRunner().run({ executable: 'docker', argv: ['exec'], cwd: Deno.cwd(), env: Deno.env.toObject(), stdin: 'inherit', output: 'inherit', timeoutMs: 2000, signal: new AbortController().signal });
       Deno.exit(result.success ? result.data.exitCode ?? 11 : 13);`,
-    );
+        );
 
-    const command = [
-      Deno.execPath(),
-      'run',
-      '-A',
-      '--config',
-      new URL('../deno.json', import.meta.url).pathname,
-      owner,
-    ]
-      .map(shellQuote)
-      .join(' ');
+        const command = [
+          Deno.execPath(),
+          'run',
+          '-A',
+          '--config',
+          new URL('../deno.json', import.meta.url).pathname,
+          owner,
+        ]
+          .map(shellQuote)
+          .join(' ');
 
-    const result = await new Deno.Command('/bin/sh', {
-      args: ['-c', `printf 'answer\\n' | script -q -e -c ${shellQuote(command)} /dev/null`],
-      cwd: root,
-      env: { PATH: `${bin}:${Deno.env.get('PATH')}` },
-      stdout: 'piped',
-      stderr: 'piped',
-    }).output();
+        const result = await new Deno.Command('/bin/sh', {
+          args: ['-c', `printf 'answer\\n' | script -q -e -c ${shellQuote(command)} /dev/null`],
+          cwd: root,
+          env: { PATH: `${bin}:${Deno.env.get('PATH')}` },
+          stdout: 'piped',
+          stderr: 'piped',
+        }).output();
 
-    const output = new TextDecoder().decode(result.stdout);
-    assertEquals(result.code, 0, output + new TextDecoder().decode(result.stderr));
-    assert(output.includes('terminal-answer:answer'), output);
-  } finally {
-    await Deno.remove(root, { recursive: true });
-  }
-});
+        const output = new TextDecoder().decode(result.stdout);
+        assertEquals(result.code, 0, output + new TextDecoder().decode(result.stderr));
+        assert(output.includes('terminal-answer:answer'), output);
+      } finally {
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}
 
 Deno.test('a controlling-terminal owner death still ends the Docker process group', async () => {
   if (!pty) {
