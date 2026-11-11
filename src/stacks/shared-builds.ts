@@ -299,7 +299,9 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
         await sha256(
           JSON.stringify(
             canonical({
-              version: 2,
+              version: 3,
+              // Compose's service platform also selects the build target, outside build settings.
+              platform: model.services[service]?.platform ?? null,
               build,
               dockerfile,
               ignore,

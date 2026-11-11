@@ -4,7 +4,11 @@ import { fail, succeed } from '@/core/operation.ts';
 import { exitCode as exitCodeOf } from '@/cli/output.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
-import { createProcessRunner, type ProcessOutcome } from '@/infrastructure/process.ts';
+import {
+  createProcessRunner,
+  hostEnvironment,
+  type ProcessOutcome,
+} from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
@@ -736,4 +740,65 @@ cleanTest('ignore patterns match entire filenames, including a final newline', a
   const original = await hash();
   await Deno.writeTextFile(join(first, 'ignored\n'), 'Docker includes this file');
   assertNotEquals(await hash(), original);
+});
+
+cleanTest('service platform changes build identity and the same platform reuses', async () => {
+  const { first } = await twoCopies('service-platform');
+  const fake = fakeImages();
+  const builds = sharedBuilds(fake.docker);
+  const context = contextOf(first, 'default');
+
+  const target = (platform: string) => {
+    const selected = model(first);
+    selected.services.app.platform = platform;
+
+    return selected;
+  };
+
+  const amd64 = target('linux/amd64');
+  const arm64 = target('linux/arm64');
+  const amd64Hash = await builds.inputHash(context, amd64, 'app');
+  const arm64Hash = await builds.inputHash(context, arm64, 'app');
+  assert(amd64Hash && arm64Hash);
+  assertNotEquals(amd64Hash, arm64Hash);
+
+  for (const selected of [amd64, arm64, arm64]) {
+    const result = await builds.prepare({
+      context,
+      model: selected,
+      services: ['app'],
+      build: fake.build(context.composeProject),
+    });
+
+    assert(result.success);
+  }
+
+  assertEquals(fake.builds(), 2);
+});
+
+cleanTest('an ambient platform not forwarded to Compose does not change the key', async () => {
+  const { first } = await twoCopies('default-platform');
+  const builds = sharedBuilds(fakeImages().docker);
+  const context = contextOf(first, 'default');
+  const inherited = model(first);
+  const explicit = model(first);
+  explicit.services.app.platform = 'linux/amd64';
+  const previous = Deno.env.get('DOCKER_DEFAULT_PLATFORM');
+
+  try {
+    Deno.env.set('DOCKER_DEFAULT_PLATFORM', 'linux/amd64');
+    const amd64 = await builds.inputHash(context, inherited, 'app');
+    const fixed = await builds.inputHash(context, explicit, 'app');
+    assert(amd64 && fixed);
+    Deno.env.set('DOCKER_DEFAULT_PLATFORM', 'linux/arm64');
+    assertEquals(hostEnvironment().DOCKER_DEFAULT_PLATFORM, undefined);
+    assertEquals(await builds.inputHash(context, inherited, 'app'), amd64);
+    assertEquals(await builds.inputHash(context, explicit, 'app'), fixed);
+  } finally {
+    if (previous === undefined) {
+      Deno.env.delete('DOCKER_DEFAULT_PLATFORM');
+    } else {
+      Deno.env.set('DOCKER_DEFAULT_PLATFORM', previous);
+    }
+  }
 });
