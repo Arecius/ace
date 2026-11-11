@@ -3,6 +3,7 @@ import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
+import { pruneBuildCache } from '@/stacks/build-cache.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import {
   acquireSlots,
@@ -339,6 +340,7 @@ export function createSharedBuilds({
     const owner: SlotOwner = { stack: context.composeProject, task: `build ${services.join(' ')}` };
     const results: BuildResult[] = [];
     const releases: (() => Promise<void>)[] = [];
+    let cacheMaintenance: Promise<void> | undefined;
 
     const hashes = new Map<string, string | null>();
 
@@ -464,6 +466,7 @@ export function createSharedBuilds({
 
       releases.push(cpus.data);
 
+      cacheMaintenance = pruneBuildCache(docker, slotsDir(), notice);
       const started = performance.now();
       const built = await build(pending);
 
@@ -504,6 +507,8 @@ export function createSharedBuilds({
 
       return succeed(results);
     } finally {
+      await cacheMaintenance;
+
       for (const release of releases.reverse()) {
         await release();
       }

@@ -92,6 +92,7 @@ export function runStack({
       context,
       force: input.force,
       volumes: input.volumes,
+      rmi: input.rmi,
     });
   }
 

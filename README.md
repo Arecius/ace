@@ -724,9 +724,29 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
   replaces the shared image; it also rebuilds a stack that is already running.
 - **Not shared:** a build folder outside Git, a remote build context, or `additional_contexts`. Those
   build every time, as before.
-- **`ace images prune`** removes this project's built images that no container uses, running or
-  stopped, and keeps the default workspace's. It only touches images that carry the project's build
-  tag.
+- `ace images prune --dry-run` lists every image with its decision, reason and size without
+  removing anything. `ace images prune` removes unused project build tags and workspace tags;
+  it keeps images used by any running or stopped container and this checkout's exact default
+  Compose project. Other copies' default workspaces are eligible. Tags belonging to other
+  projects remain, including names whose ownership cannot be proved.
+- `ace images prune --legacy --dry-run` also considers old images without Ace build tags.
+  `--legacy` requires a Compose project label with exactly one valid project/workspace split;
+  that stack must have no containers. Ambiguous names are skipped as `ambiguous_owner`, with
+  a Docker command for manual review. Project/workspace hyphens and 20-character truncated
+  project slugs can make ownership ambiguous; `default` is reserved only as an exact workspace
+  name, not as a prefix. Even with `--legacy`, ambiguous images are never removed automatically.
+- Before deleting a throwaway copy, run `ace down --rmi local` inside it. This removes its built
+  service image tags, leaving shared build tags and other copies' tags intact. Docker removes the
+  image only if no tag or container still uses it. Bare `--rmi` and `--rmi all` are refused:
+  the explicit `local` spelling makes cleanup intentional and keeps pulled/shared image names safe.
+- BuildKit cache maintenance runs alongside an actual build. `ACE_BUILD_CACHE_HOURS` is a machine
+  setting: default `24` hours, `0` disables it; invalid values log a warning and skip maintenance.
+  A day keeps recent rebuild inputs available while avoiding weeks of cache accumulation.
+  Ace runs `docker builder prune --filter until=24h -f` at most every six hours (N/4 for a setting
+  of N), using `build-cache.stamp` in the user slot folder (`ACE_SLOTS_DIR` overrides it).
+  Failures are logged and attempts are stamped too. Docker maintenance has a one-second deadline,
+  starts concurrently so it never delays build start, and is joined before Ace exits to leave no
+  child behind. It may briefly contend with a build; the short deadline bounds that cost.
 
 ### Deploys
 
@@ -1333,7 +1353,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--json]` | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. `--build` builds images even when an identical build exists. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
-| `ace down [-w <workspace>] [--volumes] [--force] [--json]`                           | Remove containers and networks; keep data volumes unless `--volumes` (`-v`).              |
+| `ace down [-w <workspace>] [--volumes] [--force] [--rmi local] [--json]`                           | Remove containers and networks; keep data volumes unless `--volumes` (`-v`).              |
 | `ace status [-w <workspace>] [--json]`                                     | Show the state of each service. `ace ps` is the same.                                     |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Show logs, pretty-printed; `--raw` as written. |
 | `ace restart [service ...] [-w <workspace>] [--json]`                      | Restart containers.                                                                       |
@@ -1359,7 +1379,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace doctor [--json]`                                                      | Report tools, workspaces, orphan stacks and bad markers, and warn about scripts with no help. |
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 | `ace slots [--json]`                                                       | Show the machine's CPUs that heavy tasks and shards hold, and which runs hold them.       |
-| `ace images prune [--json]`                                                | Remove this project's built images that no container uses; the default workspace's stay.  |
+| `ace images prune [--legacy] [--dry-run] [--json]`                                                | Remove this project's built images that no container uses; this checkout's default workspace stays.  |
 
 Docker's spellings work too: `ace --version`, `--format json` for `--json`, `ace ps`, `workspace ls`
 and `workspace rm`.

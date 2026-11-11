@@ -724,23 +724,16 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function imagesPruned(): string[] {
-    const { removed, freedBytes, kept } = data as unknown as ImagesPruneOutput;
-
-    const size =
-      freedBytes >= 1024 ** 3
-        ? `${(freedBytes / 1024 ** 3).toFixed(1)} GB`
-        : `${Math.round(freedBytes / 1024 ** 2)} MB`;
-
-    const keptLine = kept ? style.dim(`  Kept ${kept} in use or in the default workspace.`) : null;
-
-    if (!removed.length) {
-      return [style.bold('No unused images to remove.'), ...(keptLine ? [keptLine] : [])];
-    }
+    const { removed, freedBytes, dryRun, decisions } = data as unknown as ImagesPruneOutput;
 
     return [
-      `${style.bold(`Removed ${removed.length} ${removed.length === 1 ? 'image' : 'images'}`)} (${size} freed)`,
-      ...removed.map(({ tags }) => `  ${tags.join(', ')}`),
-      ...(keptLine ? [keptLine] : []),
+      dryRun
+        ? 'Image prune dry run (nothing removed).'
+        : `Removed tags from ${removed.length} images (${freedBytes} bytes freed).`,
+      ...decisions.map(
+        ({ id, tags, decision, reason, sizeBytes, command }) =>
+          `  ${decision} ${id} ${sizeBytes} bytes ${reason}: ${tags.join(', ')}${command ? `\n    Manual review: ${command}` : ''}`,
+      ),
     ];
   }
 

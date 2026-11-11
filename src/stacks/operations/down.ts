@@ -9,12 +9,13 @@ import {
   recoverTaskRuns,
   withRunAdmission,
 } from '@/tasks/run-owner.ts';
+import { builtImageName } from '@/stacks/shared-builds.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
-type DownInput = { context: DerivedContext; force?: boolean; volumes?: boolean };
+type DownInput = { context: DerivedContext; force?: boolean; volumes?: boolean; rmi?: 'local' };
 
 type DownOutput = {
   preservedVolumes: string[];
@@ -91,92 +92,127 @@ export function createDown({
     });
   }
 
-  return operation<DownInput, DownOutput>('Stacks.Down', trace, ({ context, force, volumes }) =>
-    withRunAdmission(context.composeProject, async () => {
-      const prepared = await compose.prepare({ context });
+  return operation<DownInput, DownOutput>(
+    'Stacks.Down',
+    trace,
+    ({ context, force, volumes, rmi }) =>
+      withRunAdmission(context.composeProject, async () => {
+        const prepared = await compose.prepare({ context });
 
-      if (!prepared.success) {
-        return prepared;
-      }
-
-      {
-        const live = await liveTaskRuns(docker, context.composeProject);
-
-        if (!live.success) {
-          return live;
+        if (!prepared.success) {
+          return prepared;
         }
 
-        if (live.data.length && !force) {
-          return fail(...live.data.map(({ task }) => `stack_task_running:${task}`));
-        }
+        {
+          const live = await liveTaskRuns(docker, context.composeProject);
 
-        if (force) {
-          const cancelled = await cancelTaskRuns(live.data);
+          if (!live.success) {
+            return live;
+          }
 
-          if (!cancelled.success) {
-            return cancelled;
+          if (live.data.length && !force) {
+            return fail(...live.data.map(({ task }) => `stack_task_running:${task}`));
+          }
+
+          if (force) {
+            const cancelled = await cancelTaskRuns(live.data);
+
+            if (!cancelled.success) {
+              return cancelled;
+            }
           }
         }
-      }
 
-      const recovered = await removeStandins(docker, context.composeProject, report);
+        const recovered = await removeStandins(docker, context.composeProject, report);
 
-      if (!recovered.success) {
-        return recovered;
-      }
-
-      const recoveredRuns = await recoverTaskRuns(docker, context.composeProject, report);
-
-      if (!recoveredRuns.success) {
-        return recoveredRuns;
-      }
-
-      // The volumes there before, so the result can say which ones went.
-      const before = volumes ? await presence(ownVolumes(context, prepared.data.model)) : null;
-
-      if (before && !before.success) {
-        return before;
-      }
-
-      const removed = await compose.command({
-        invocation: prepared.data,
-        argv: volumes ? [...downArguments, '--volumes'] : downArguments,
-      });
-
-      if (!removed.success) {
-        return removed;
-      }
-
-      if (!processSucceeded(removed.data)) {
-        report.childExitCode = removed.data.exitCode;
-
-        return toolFailure('docker compose', 'compose_failed', removed.data);
-      }
-
-      if (before) {
-        const after = await presence(before.data.present);
-
-        if (!after.success) {
-          return after;
+        if (!recovered.success) {
+          return recovered;
         }
 
-        return succeed({
-          preservedVolumes: after.data.present,
-          missingVolumes: [],
-          deletedVolumes: after.data.absent,
+        const recoveredRuns = await recoverTaskRuns(docker, context.composeProject, report);
+
+        if (!recoveredRuns.success) {
+          return recoveredRuns;
+        }
+
+        // The volumes there before, so the result can say which ones went.
+        const before = volumes ? await presence(ownVolumes(context, prepared.data.model)) : null;
+
+        if (before && !before.success) {
+          return before;
+        }
+
+        const removed = await compose.command({
+          invocation: prepared.data,
+          argv: volumes ? [...downArguments, '--volumes'] : downArguments,
         });
-      }
 
-      const diagnosed = await diagnoseVolumes(persistentVolumes(context, prepared.data.model));
+        if (!removed.success) {
+          return removed;
+        }
 
-      if (diagnosed.success && diagnosed.data.missingVolumes.length) {
-        report.diagnostics = diagnosed.data.missingVolumes.map((volume) => ({
-          id: 'volume_missing',
-          volume,
-        }));
-      }
+        if (!processSucceeded(removed.data)) {
+          report.childExitCode = removed.data.exitCode;
 
-      return diagnosed;
-    }),
+          return toolFailure('docker compose', 'compose_failed', removed.data);
+        }
+
+        if (rmi) {
+          const tags = Object.keys(prepared.data.model.services)
+            .filter((service) => prepared.data.model.services[service].build)
+            .map((service) => builtImageName(prepared.data.model, context.composeProject, service));
+
+          for (const tag of new Set(tags)) {
+            // Inspect by tag; never remove an ID or use --force. Docker atomically refuses the last
+            // tag of an image a container still uses, and preserves all its other tags.
+            const listed = await docker.command(['image', 'ls', '--quiet', tag]);
+
+            if (!listed.success) {
+              return listed;
+            }
+
+            if (!processSucceeded(listed.data)) {
+              return toolFailure('docker', 'image_list_failed', listed.data);
+            }
+
+            if (listed.data.stdout.trim()) {
+              const removedImage = await docker.command(['image', 'rm', tag]);
+
+              if (!removedImage.success) {
+                return removedImage;
+              }
+
+              if (!processSucceeded(removedImage.data)) {
+                return toolFailure('docker', 'image_remove_failed', removedImage.data);
+              }
+            }
+          }
+        }
+
+        if (before) {
+          const after = await presence(before.data.present);
+
+          if (!after.success) {
+            return after;
+          }
+
+          return succeed({
+            preservedVolumes: after.data.present,
+            missingVolumes: [],
+            deletedVolumes: after.data.absent,
+          });
+        }
+
+        const diagnosed = await diagnoseVolumes(persistentVolumes(context, prepared.data.model));
+
+        if (diagnosed.success && diagnosed.data.missingVolumes.length) {
+          report.diagnostics = diagnosed.data.missingVolumes.map((volume) => ({
+            id: 'volume_missing',
+            volume,
+          }));
+        }
+
+        return diagnosed;
+      }),
   );
 }
