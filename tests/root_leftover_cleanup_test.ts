@@ -526,3 +526,208 @@ Deno.test('existing dead-owner recovery removes a labelled cleanup helper', asyn
     }
   }
 });
+
+// The ordinary suite supplies a same-device mount-table entry. The live check runs these
+// same regressions in a private user/mount namespace with ACE_NESTED_BIND_TEST=1.
+async function nestedMount(source: string, target: string): Promise<() => Promise<void>> {
+  await Deno.mkdir(target, { recursive: true });
+
+  if (Deno.env.get('ACE_NESTED_BIND_TEST') === '1') {
+    const mounted = await new Deno.Command('/bin/sh', {
+      args: ['-c', 'mount --bind "$1" "$2"', 'mount', source, target],
+    }).output();
+
+    assertEquals(mounted.code, 0, new TextDecoder().decode(mounted.stderr));
+
+    return async () => {
+      const unmounted = await new Deno.Command('/bin/sh', {
+        args: ['-c', 'umount -- "$1"', 'umount', target],
+      }).output();
+
+      assertEquals(unmounted.code, 0, new TextDecoder().decode(unmounted.stderr));
+    };
+  }
+
+  await Deno.writeTextFile(join(target, 'sentinel'), 'mounted sentinel');
+  const original = Deno.Command;
+
+  const escaped = target
+    .replaceAll('\\', '\\134')
+    .replaceAll(' ', '\\040')
+    .replaceAll('\t', '\\011')
+    .replaceAll('\n', '\\012');
+
+  Deno.Command = class extends original {
+    private mountTable: boolean;
+
+    constructor(command: string | URL, options?: Deno.CommandOptions) {
+      super(command, options);
+      this.mountTable =
+        options?.args?.some(
+          (arg) => arg === 'exec cat /proc/self/mountinfo' || arg === 'exec /sbin/mount',
+        ) ?? false;
+    }
+
+    override output(): Promise<Deno.CommandOutput> {
+      if (this.mountTable) {
+        return Promise.resolve({
+          code: 0,
+          success: true,
+          signal: null,
+          stdout: Uint8Array.from(
+            new TextEncoder().encode(
+              Deno.build.os === 'linux'
+                ? `1 0 0:1 / / rw - tmpfs tmpfs rw\n123456 1 0:1 / ${escaped} rw - tmpfs tmpfs rw\n`
+                : `root on / (apfs)\nfixture on ${target} (bind)\n`,
+            ),
+          ),
+          stderr: new Uint8Array(),
+        });
+      }
+
+      return super.output();
+    }
+  };
+
+  return () => {
+    Deno.Command = original;
+
+    return Promise.resolve();
+  };
+}
+
+Deno.test('nested bind mount blocks host deletion and Git worktree removal', async () => {
+  const { removeDisposableFolder, remainingPaths } = await import(
+    '@/infrastructure/root-cleanup.ts'
+  );
+
+  const { createGit } = await import('@/infrastructure/git.ts');
+  const { base, project } = await createRepositoryProject('root-nested-mount');
+  const folder = join(base, 'disposable');
+  const source = join(base, 'outside');
+  const target = join(folder, 'nested mount');
+  await Deno.mkdir(source);
+  await Deno.writeTextFile(join(source, 'sentinel'), 'mounted sentinel');
+  await git(project, 'worktree', 'add', '--detach', folder, 'HEAD');
+  const unmount = await nestedMount(source, target);
+  const originalMode = (await Deno.stat(join(source, 'sentinel'))).mode;
+  assertEquals((await Deno.stat(target)).dev, (await Deno.stat(source)).dev);
+  const requests: ProcessRequest[] = [];
+
+  const runner: ProcessRunner = {
+    run(request) {
+      requests.push(request);
+      throw new Error('No command may traverse a nested mount');
+    },
+  };
+
+  try {
+    const result = await removeDisposableFolder({ folder, project: 'test', runner });
+    assertEquals(result.complete, false);
+    assert(result.remaining.includes(target));
+    assertEquals(await Deno.readTextFile(join(target, 'sentinel')), 'mounted sentinel');
+    const left = await remainingPaths(folder);
+    assert(left.includes(target));
+    assert(
+      !left.includes(join(target, 'sentinel')),
+      'diagnostics must not enumerate mounted contents',
+    );
+
+    const removed = await createGit({
+      runner,
+      signal: new AbortController().signal,
+    }).removeWorktree(project, folder, { force: true });
+
+    assertEquals(removed.success, false);
+    assertEquals(requests, []);
+    assertEquals(await Deno.readTextFile(join(source, 'sentinel')), 'mounted sentinel');
+    assertEquals((await Deno.stat(join(source, 'sentinel'))).mode, originalMode);
+  } finally {
+    await unmount();
+    await git(project, 'worktree', 'remove', '--force', folder).catch(() => {});
+    await Deno.remove(base, { recursive: true });
+  }
+});
+
+Deno.test('nested bind mount blocks deploy preliminary removal and chmod', async () => {
+  const { base, project } = await createRepositoryProject('root-deploy-nested-mount');
+  const temporary = join(base, 'tmp');
+  const source = join(base, 'outside');
+  await Deno.mkdir(temporary);
+  await Deno.mkdir(source);
+  await Deno.writeTextFile(join(source, 'sentinel'), 'mounted sentinel');
+  await Deno.writeTextFile(
+    join(project, 'ace.yaml'),
+    `${await Deno.readTextFile(join(project, 'ace.yaml'))}\ndeploy:\n  test: { argv: [sh, script.sh], tags: off }\n`,
+  );
+
+  await Deno.writeTextFile(join(project, 'script.sh'), 'true\n');
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-qm', 'deploy');
+  await git(base, 'init', '-q', '--bare', join(base, 'origin.git'));
+  await git(project, 'remote', 'add', 'origin', join(base, 'origin.git'));
+  await git(project, 'push', '-q', 'origin', 'main');
+  const real = createProcessRunner();
+  const requests: ProcessRequest[] = [];
+  let unmount: (() => Promise<void>) | undefined;
+  let worktree = '';
+  let target = '';
+
+  const runner: ProcessRunner = {
+    async run(request) {
+      requests.push(request);
+
+      if (request.executable === 'git') {
+        return real.run(request);
+      }
+
+      if (request.executable === '/bin/sh' && request.output === 'stream') {
+        worktree = request.cwd;
+        target = join(worktree, 'nested mount');
+        unmount = await nestedMount(source, target);
+
+        return succeed(outcome());
+      }
+
+      throw new Error('No chmod or helper may run over a nested mount');
+    },
+  };
+
+  const previous = Deno.env.get('TMPDIR');
+  Deno.env.set('TMPDIR', temporary);
+
+  try {
+    const result = await runAce({
+      args: ['deploy', 'test', 'main', '--json'],
+      cwd: project,
+      runner,
+    });
+
+    assertEquals(result.code, 6, result.stdout);
+    assertStringIncludes(result.stdout, target);
+    assertEquals(await Deno.readTextFile(join(target, 'sentinel')), 'mounted sentinel');
+    assertEquals(await Deno.readTextFile(join(source, 'sentinel')), 'mounted sentinel');
+    assert(
+      !requests.some(
+        (r) =>
+          r.argv.includes('remove') ||
+          r.argv.some((arg) => arg.includes('chmod')) ||
+          r.executable === 'docker',
+      ),
+    );
+  } finally {
+    if (previous === undefined) {
+      Deno.env.delete('TMPDIR');
+    } else {
+      Deno.env.set('TMPDIR', previous);
+    }
+
+    await unmount?.();
+
+    if (worktree) {
+      await git(project, 'worktree', 'remove', '--force', worktree).catch(() => {});
+    }
+
+    await Deno.remove(base, { recursive: true });
+  }
+});

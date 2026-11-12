@@ -1466,6 +1466,11 @@ A cached image works offline. Ordinary successful host cleanup starts no helper 
 Helpers carry Ace's project, operation and owner labels, so `ace down --force` can cancel a live
 helper and recovery can remove one left by a dead process.
 
+Host cleanup checks the mount table before Git removal, recursive deletion and permission repair.
+If the folder contains a mounted directory (including a bind mount on the same filesystem), Ace
+leaves it in place and reports the mount path without traversing it. Unmount it before retrying.
+If the mount table cannot be read safely, cleanup also refuses rather than guessing a boundary.
+
 If Docker, the image pull, a timeout, rootless Docker or user namespace mapping prevents cleanup,
 Ace reports the exact remaining paths: deploy keeps `cleanup_incomplete` (exit 6), and workspace
 removal keeps its workspace error. Ace never disables user namespaces. An unreadable directory

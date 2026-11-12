@@ -15,6 +15,8 @@ import {
   processSucceeded,
 } from './process.ts';
 
+import { cleanupMounts } from './root-cleanup.ts';
+
 export type GitRepository = {
   primaryPath: string;
   workspacePath: string;
@@ -353,6 +355,12 @@ export function createGit({ runner, signal }: GitDependencies) {
   ): Promise<OperationResult<void>> {
     if (!isAbsolute(repository) || !isAbsolute(path)) {
       return fail('repository_path_invalid');
+    }
+
+    const mounts = await cleanupMounts(path);
+
+    if (mounts.length) {
+      return failWithDetails('permission_denied', { stderr: mounts.join('\n'), exitCode: null });
     }
 
     const removed = await execute(repository, [
