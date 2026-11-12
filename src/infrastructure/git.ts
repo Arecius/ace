@@ -365,6 +365,24 @@ export function createGit({ runner, signal }: GitDependencies) {
       path,
     ]);
 
+    if (!removed.success) {
+      // Git can delete its registration before failing to unlink root-written contents.
+      // After the caller cleared that exact folder, an absent and unregistered worktree is
+      // already removed. Never prune other runs' registrations to repair this one.
+      const absent = await Deno.lstat(path).then(
+        () => false,
+        (error) => error instanceof Deno.errors.NotFound,
+      );
+
+      if (absent) {
+        const registered = await worktrees(repository);
+
+        if (registered.success && !registered.data.includes(path)) {
+          return succeed(undefined);
+        }
+      }
+    }
+
     return removed.success ? succeed(undefined) : removed;
   }
 
