@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve } from '@std/path';
+import { join, normalize, relative, resolve } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -17,22 +17,15 @@ import {
 } from '@/tasks/slot-pool.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
-// Image builds shared between the copies of one project (its default folder and its workspaces).
-//
-// A build's inputs are hashed: the service's build settings as Compose resolved them, with paths
-// made relative to the copy's root, the Dockerfile, and every file Git sees in the build folder
-// (tracked, changed or untracked and not ignored). After a build, Ace tags the image
-// `ace-build-<project id>:<hash>-<seconds>s`, so the tag itself says how long the build took and no
-// record is kept anywhere else. A copy whose inputs hash the same tags that image with the name its
-// Compose project expects instead of building it again.
-//
-// Files Git ignores are not inputs: a build that copies one of them can reuse an image built with
-// another version of it, which `ace up --build` rebuilds.
+// Shared images are keyed by the resolved build settings, Dockerfile and the local context as
+// Docker sees it: working files, modes, directories and symlink text, filtered by Docker's ignore
+// rules. Git's index is not a context inventory (and captured Git listings can be truncated).
+// Unsupported or unreadable inputs are built without a shared tag, never reused.
 
 export type BuildResult = {
   service: string;
   // reused: tagged from an identical build; built: built now; unshared: built now, its inputs could
-  // not be hashed (no Git, a remote build folder, extra build folders).
+  // not be hashed (unreadable files, remote or extra contexts, unsupported ignore rules).
   outcome: 'reused' | 'built' | 'unshared';
   seconds: number;
   // A reused image: how long its build took when it was built.
@@ -93,41 +86,167 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
-// A changed file stands for its content and whether it runs; a deleted one for its absence.
-async function workingFile(folder: string, path: string): Promise<string> {
-  const full = join(folder, path);
+type IgnoreRule = { include: boolean; pattern: string; match: RegExp };
 
+// Docker uses Go filepath patterns, plus **, rooted at the context. A rule also applies to a
+// path's parents; later ! rules can include children of an excluded directory.
+function ignoreRules(text: string): IgnoreRule[] {
+  return text
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .flatMap((line) => {
+      if (line.startsWith('#') || !line.trim()) {
+        return [];
+      }
+
+      const include = line.trim().startsWith('!');
+      const value = (include ? line.trim().slice(1) : line).trim();
+
+      if (!value) {
+        throw new Error('invalid Docker ignore pattern');
+      }
+
+      const cleaned = normalize(value);
+      const pattern = cleaned.replace(/^\//, '').replace(/\/$/, '');
+
+      if (!pattern || pattern === '!') {
+        throw new Error('invalid Docker ignore pattern');
+      }
+
+      if (pattern === '.') {
+        return [];
+      }
+
+      let expression = '^';
+
+      for (let i = 0; i < pattern.length; i += 1) {
+        const char = pattern[i];
+
+        if (char === '*' && pattern[i + 1] === '*') {
+          i += 1;
+
+          if (pattern[i + 1] === '/') {
+            i += 1;
+          }
+
+          const suffix = pattern.slice(i + 1);
+          const literalSuffix = i === 1 && !/[*?\\[\]]/.test(suffix);
+
+          expression +=
+            i === pattern.length - 1 || (literalSuffix && pattern[2] !== '/') ? '.*' : '(?:.*/)?';
+        } else if (char === '*') {
+          expression += '[^/]*';
+        } else if (char === '?') {
+          expression += '[^/]';
+        } else if (char === '\\') {
+          i += 1;
+
+          if (i === pattern.length || /[a-z0-9]/i.test(pattern[i])) {
+            throw new Error('invalid Docker ignore escape');
+          }
+
+          expression += pattern[i].replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+        } else if (char === '[') {
+          const end = pattern.indexOf(']', i + 1);
+          const content = pattern.slice(i + 1, end);
+
+          // Simple Go character classes have the same grammar here. Escaped or nested classes
+          // need a Go parser; refuse sharing rather than treating them as different patterns.
+          if (end === -1 || !content || /[\\[]/.test(content)) {
+            throw new Error('unsupported Docker ignore character class');
+          }
+
+          expression += pattern.slice(i, end + 1);
+          i = end;
+        } else if (char === '^') {
+          // Moby's regexp compiler treats this differently from a literal filepath pattern.
+          throw new Error('unsupported Docker ignore caret');
+        } else if (char === ']') {
+          throw new Error('invalid Docker ignore character class');
+        } else {
+          expression += char.replace(/[.+()|{}$^]/g, '\\$&');
+        }
+      }
+
+      return [{ include, pattern, match: new RegExp(`${expression}$`, 'u') }];
+    });
+}
+
+function ignored(path: string, rules: IgnoreRule[]): boolean {
+  const parts = path.split('/');
+  const parents = parts.map((_, index) => parts.slice(0, index + 1).join('/'));
+  let excluded = false;
+
+  for (const rule of rules) {
+    if (rule.include === excluded && parents.some((parent) => rule.match.test(parent))) {
+      excluded = !rule.include;
+    }
+  }
+
+  return excluded;
+}
+
+async function optionalText(path: string): Promise<string | null> {
   try {
-    const info = await Deno.lstat(full);
-
-    if (info.isSymlink) {
-      return `link ${await Deno.readLink(full)}`;
-    }
-
-    if (!info.isFile) {
-      return 'other';
-    }
-
-    // Any execute bit: the mode modulo 0o1000, read as octal digits, has an odd one.
-    const executable = /[1357]/.test(((info.mode ?? 0) % 0o1000).toString(8));
-
-    return `${executable ? 'exec' : 'file'} ${await sha256(await Deno.readFile(full))}`;
+    return await Deno.readTextFile(path);
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) {
-      return 'deleted';
+      return null;
     }
 
     throw error;
   }
 }
 
-export function createSharedBuilds({
-  docker,
-  git,
-  slotsDir,
-  notice,
-  signal,
-}: SharedBuildsDependencies) {
+async function contextFiles(folder: string, rules: IgnoreRule[]): Promise<unknown[]> {
+  const files: unknown[] = [];
+
+  async function walk(directory: string, prefix: string): Promise<void> {
+    const entries = (await Array.fromAsync(Deno.readDir(directory))).sort((a, b) =>
+      a.name < b.name ? -1 : Number(a.name > b.name),
+    );
+
+    for (const entry of entries) {
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const excluded = ignored(path, rules);
+      const full = join(directory, entry.name);
+
+      const includedChild = rules.some((rule) => {
+        const rulePrefix = rule.pattern.split(/[*?\\[\]]/)[0];
+
+        return rule.include && (rulePrefix.startsWith(`${path}/`) || path.startsWith(rulePrefix));
+      });
+
+      if (!excluded || (entry.isDirectory && includedChild)) {
+        const info = await Deno.lstat(full);
+
+        if (!excluded) {
+          const metadata = [path, (info.mode ?? 0) % 0o10000, info.uid, info.gid];
+
+          if (info.isSymlink) {
+            files.push([...metadata, 'link', await Deno.readLink(full)]);
+          } else if (info.isFile && (info.nlink ?? 1) === 1) {
+            files.push([...metadata, 'file', await sha256(await Deno.readFile(full))]);
+          } else if (info.isDirectory) {
+            files.push([...metadata, 'directory']);
+          } else {
+            throw new Error('unsupported context entry');
+          }
+        }
+
+        if (info.isDirectory) {
+          await walk(full, path);
+        }
+      }
+    }
+  }
+
+  await walk(folder, '');
+
+  return files;
+}
+
+export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedBuildsDependencies) {
   // The hash of one service's build inputs, or null when they cannot be read.
   async function inputHash(
     context: DerivedContext,
@@ -143,59 +262,59 @@ export function createSharedBuilds({
     const build: Record<string, unknown> =
       typeof declared === 'string' ? { context: declared } : { ...declared };
 
-    const folder = typeof build.context === 'string' ? build.context : context.project.root;
-    const extra = build.additional_contexts;
+    const declaredFolder = typeof build.context === 'string' ? build.context : '.';
 
-    if (!isAbsolute(folder) || (extra && Object.keys(extra).length)) {
+    // Remote and additional contexts need their own immutable identity. Without one, build.
+    if (
+      /^(?:[a-z][a-z0-9+.-]*:|git@)/i.test(declaredFolder) ||
+      (build.additional_contexts && Object.keys(build.additional_contexts).length) ||
+      (build.args && Object.values(build.args).some((value) => value === null)) ||
+      (build.secrets && Object.keys(build.secrets).length) ||
+      (build.ssh && Object.keys(build.ssh).length)
+    ) {
       return null;
     }
 
-    const files = await git.buildFiles(folder);
+    try {
+      const folder = resolve(context.project.root, declaredFolder);
+      let dockerfile: string | null = null;
+      let ignore: string | null = null;
 
-    if (!files.success || !files.data) {
-      return null;
-    }
+      if (typeof build.dockerfile_inline !== 'string') {
+        const path = resolve(
+          folder,
+          typeof build.dockerfile === 'string' ? build.dockerfile : 'Dockerfile',
+        );
 
-    const changed = new Map(
-      await Promise.all(
-        files.data.changed.map(async (path) => [path, await workingFile(folder, path)] as const),
-      ),
-    );
-
-    let dockerfile: string | null = null;
-
-    if (typeof build.dockerfile_inline !== 'string') {
-      const path = resolve(
-        folder,
-        typeof build.dockerfile === 'string' ? build.dockerfile : 'Dockerfile',
-      );
-
-      try {
         dockerfile = await sha256(await Deno.readFile(path));
-      } catch {
-        return null;
+        ignore = await optionalText(`${path}.dockerignore`);
+        build.dockerfile = relative(folder, path);
       }
 
-      build.dockerfile = relative(context.project.root, path);
+      ignore ??= await optionalText(join(folder, '.dockerignore'));
+      const files = await contextFiles(folder, ignoreRules(ignore ?? ''));
+      delete build.context;
+
+      return (
+        await sha256(
+          JSON.stringify(
+            canonical({
+              version: 3,
+              // Compose's service platform also selects the build target, outside build settings.
+              platform: model.services[service]?.platform ?? null,
+              build,
+              dockerfile,
+              ignore,
+              files,
+            }),
+          ),
+        )
+      ).slice(0, hashLength);
+    } catch {
+      // Hashing is only an optimization. Unreadable files, invalid ignore rules and unsupported
+      // filesystem entries must never turn a partial inventory into a reusable image tag.
+      return null;
     }
-
-    delete build.context;
-    delete build.labels;
-
-    return (
-      await sha256(
-        JSON.stringify(
-          canonical({
-            version: 1,
-            folder: relative(context.project.root, folder),
-            build,
-            dockerfile,
-            tracked: files.data.tracked,
-            changed: [...changed].sort(([a], [b]) => a.localeCompare(b, 'en')),
-          }),
-        ),
-      )
-    ).slice(0, hashLength);
   }
 
   // Every cached build of the project: its tag and how long it took, by input hash.
