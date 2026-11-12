@@ -20,6 +20,7 @@ import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
+  repairWorktreePermissions,
 } from '@/infrastructure/process.ts';
 import {
   cleanupMounts,
@@ -127,16 +128,7 @@ export function createDeploy({
 
         // Keep the host-only repair for folders owned by the invoking user. Root-owned
         // directories refuse chmod and fall through to the bounded container helper.
-        await runner.run({
-          executable: '/bin/sh',
-          argv: ['-c', 'chmod -R u+rwx "$0"', folder],
-          cwd: repository,
-          env: { PATH: '/usr/bin:/bin' },
-          stdin: 'closed',
-          output: 'capture',
-          timeoutMs: 60000,
-          signal: new AbortController().signal,
-        });
+        await repairWorktreePermissions(runner, repository, folder);
       }
     }
 

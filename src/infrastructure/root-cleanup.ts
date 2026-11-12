@@ -4,6 +4,7 @@ import { createDocker } from '@/infrastructure/docker.ts';
 import {
   hostEnvironment,
   processSucceeded,
+  readHostMountTable,
   runDocker,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
@@ -27,25 +28,13 @@ export async function cleanupMounts(folder: string): Promise<string[]> {
   try {
     const linux = Deno.build.os === 'linux';
 
-    if (!linux && Deno.build.os !== 'darwin') {
+    const table = await readHostMountTable();
+
+    if (table === null) {
       return [folder];
     }
 
-    const output = await new Deno.Command('/bin/sh', {
-      args: ['-c', linux ? 'exec cat /proc/self/mountinfo' : 'exec /sbin/mount'],
-      env: { PATH: '/usr/bin:/bin' },
-      clearEnv: true,
-      stdin: 'null',
-      stdout: 'piped',
-      stderr: 'null',
-      signal: AbortSignal.timeout(5000),
-    }).output();
-
-    if (!output.success) {
-      return [folder];
-    }
-
-    const lines = new TextDecoder().decode(output.stdout).trim().split('\n');
+    const lines = table.trim().split('\n');
 
     if (!lines[0]) {
       return [folder];

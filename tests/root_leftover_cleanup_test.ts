@@ -102,6 +102,11 @@ for (const mode of ['success', 'failure', 'timeout', 'clean', 'file'] as const) 
         runner,
       });
 
+      for (const request of requests.filter((r) => r.executable === 'docker')) {
+        assertEquals(request.parentBound, true, request.argv.join(' '));
+        assertEquals(request.group, true, request.argv.join(' '));
+      }
+
       const helpers = requests.filter((r) => r.executable === 'docker' && r.argv[0] === 'run');
       assertEquals(helpers.length, mode === 'clean' || mode === 'file' ? 0 : 1, result.stdout);
 
