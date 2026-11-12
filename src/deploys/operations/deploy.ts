@@ -20,7 +20,13 @@ import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
+  repairWorktreePermissions,
 } from '@/infrastructure/process.ts';
+import {
+  cleanupMounts,
+  removeDisposableFolder,
+  remainingPaths,
+} from '@/infrastructure/root-cleanup.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 
 type DeployOutput = {
@@ -79,6 +85,7 @@ export function createDeploy({
   notice: (line: string) => void;
 }) {
   const { report } = trace;
+  let cleanupProject = trace.invocationId;
 
   // The worktree sits in a folder made for this one deploy, which nothing else can name: removing
   // by that path leaves every other worktree of the repository alone, as a prune would not, and
@@ -88,33 +95,55 @@ export function createDeploy({
   async function removeOwnFolder(repository: string, folder: string): Promise<boolean> {
     const worktree = join(folder, trace.invocationId);
 
+    const blocked = async () => {
+      const mounts = await cleanupMounts(folder);
+
+      if (mounts.length) {
+        report.cleanupRemaining = mounts;
+      }
+
+      return mounts.length > 0;
+    };
+
+    if (await blocked()) {
+      return false;
+    }
+
     const remove = () =>
       cleanupGit.removeWorktree(repository, worktree, { force: true, locked: true });
 
-    const clear = () => Deno.remove(folder, { recursive: true }).catch(() => undefined);
-    const removed = (await remove()).success;
+    await remove();
 
-    await clear();
-
-    if (!removed || (await exists(folder))) {
-      await runner.run({
-        executable: '/bin/sh',
-        argv: ['-c', 'chmod -R u+rwx "$0"', folder],
-        cwd: repository,
-        env: { PATH: '/usr/bin:/bin' },
-        stdin: 'closed',
-        output: 'capture',
-        timeoutMs: 60000,
-        signal: new AbortController().signal,
-      });
-
-      await clear();
-      await remove();
+    if (await blocked()) {
+      return false;
     }
+
+    try {
+      await Deno.remove(folder, { recursive: true });
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) {
+        if (await blocked()) {
+          return false;
+        }
+
+        // Keep the host-only repair for folders owned by the invoking user. Root-owned
+        // directories refuse chmod and fall through to the bounded container helper.
+        await repairWorktreePermissions(runner, repository, folder);
+      }
+    }
+
+    const remaining = await removeDisposableFolder({ folder, project: cleanupProject, runner });
+    report.cleanupRemaining = remaining.remaining;
+    report.cleanupHelperComplete = remaining.complete;
+    // Removing an absent path also removes its own stale Git registration, without pruning
+    // registrations belonging to other invocations.
+    await remove();
 
     const left = await cleanupGit.worktrees(repository);
 
-    return left.success && !left.data.includes(worktree) && !(await exists(folder));
+    return (
+      remaining.complete && left.success && !left.data.includes(worktree) && !(await exists(folder))
+    );
   }
 
   // Removes the temporary folder, and turns a removal that failed into part of the result.
@@ -129,6 +158,12 @@ export function createDeploy({
 
     report.cleanupComplete = false;
     report.worktree = folder;
+    report.cleanupRemaining = [
+      ...new Set([
+        ...((report.cleanupRemaining as string[]) ?? []),
+        ...(await remainingPaths(folder)),
+      ]),
+    ];
 
     return fail(...result.errors, 'cleanup_incomplete');
   }
@@ -303,6 +338,7 @@ export function createDeploy({
   }
 
   return operation<InspectInput, DeployOutput>('Deploys.Run', trace, async (input) => {
+    cleanupProject = input.context.composeProject;
     const inspected = await inspect({ git, input, fetching: true });
 
     if (!inspected.success) {

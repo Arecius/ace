@@ -10,6 +10,7 @@ import type { Manifest } from '@/projects/schemas.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
 import { definitionCopies } from '@/workspaces/definition-files.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import { removeDisposableFolder, remainingPaths } from '@/infrastructure/root-cleanup.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
@@ -92,8 +93,14 @@ export function createRemove({
   signal: AbortSignal;
   trace: Trace;
 }) {
+  const { report } = trace;
   const git = createGit({ runner, signal });
   const Select = createSelect({ trace });
+
+  function reportRemaining(paths: string[]) {
+    report.cleanupComplete = false;
+    report.cleanupRemaining = paths;
+  }
 
   async function removeObjects(
     kind: 'container' | 'network' | 'volume',
@@ -266,11 +273,61 @@ export function createRemove({
 
     // Everything that could hold work was checked above (or discarded on request), and the
     // copied environment files are untracked, so Git must be told to go on.
-    for (const { primaryPath, path } of worktrees) {
-      const gone = await git.removeWorktree(primaryPath, path, { force: true });
+    const blocked: typeof worktrees = [];
+
+    for (const worktree of worktrees) {
+      const gone = await git.removeWorktree(worktree.primaryPath, worktree.path, { force: true });
 
       if (!gone.success) {
-        return gone;
+        if (gone.errors.includes('permission_denied')) {
+          blocked.push(worktree);
+        } else {
+          reportRemaining(await remainingPaths(worktree.path));
+
+          return gone;
+        }
+      }
+    }
+
+    if (blocked.length) {
+      // Recheck foreign contents before authorizing removal of the whole workspace. A single
+      // isolated mount handles all its blocked repositories, never one container per shard.
+      const foreign = input.discardSource
+        ? []
+        : await foreignContents({
+            workspaceRoot,
+            worktrees: worktrees.map(({ path }) => path),
+            copies,
+            identical: true,
+          });
+
+      if (foreign.length) {
+        return failWithDetails('workspace_dirty', { stderr: foreign.join('\n'), exitCode: null });
+      }
+
+      const cleared = await removeDisposableFolder({
+        folder: workspaceRoot,
+        project: composeProject,
+        runner,
+      });
+
+      if (!cleared.complete) {
+        reportRemaining(cleared.remaining);
+
+        return failWithDetails('permission_denied', {
+          stderr: cleared.remaining.join('\n') || 'Cleanup helper failed.',
+          exitCode: null,
+        });
+      }
+
+      for (const { primaryPath, path } of blocked) {
+        const gone = await git.removeWorktree(primaryPath, path, { force: true, locked: true });
+
+        if (!gone.success) {
+          reportRemaining(await remainingPaths(path));
+
+          return gone;
+        }
       }
     }
 
@@ -285,11 +342,20 @@ export function createRemove({
       return failWithDetails('workspace_dirty', { stderr: left.join('\n'), exitCode: null });
     }
 
-    await Deno.remove(workspaceRoot, { recursive: true }).catch((error) => {
-      if (!(error instanceof Deno.errors.NotFound)) {
-        throw error;
-      }
+    const remaining = await removeDisposableFolder({
+      folder: workspaceRoot,
+      project: composeProject,
+      runner,
     });
+
+    if (!remaining.complete) {
+      reportRemaining(remaining.remaining);
+
+      return failWithDetails('permission_denied', {
+        stderr: remaining.remaining.join('\n') || 'Cleanup helper failed.',
+        exitCode: null,
+      });
+    }
 
     return succeed(removed);
   });

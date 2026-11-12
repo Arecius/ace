@@ -430,10 +430,20 @@ export function renderEnvelope(
     ? renderPendingDeploys(pendingDeploys ?? [], style)
     : [];
 
+  const remaining = envelope.report.cleanupRemaining;
+
   const left =
     worktree && envelope.result.errors.includes('cleanup_incomplete')
       ? [`  Left behind: ${style.dim(String(worktree))}`]
       : [];
+
+  if (Array.isArray(remaining) && remaining.length && !envelope.result.success) {
+    left.splice(
+      0,
+      left.length,
+      ...remaining.map((path) => `  Left behind: ${style.dim(String(path))}`),
+    );
+  }
 
   return `${[...lead, ...lines, ...pendingLines, ...left].join('\n')}\n`;
 }

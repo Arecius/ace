@@ -412,6 +412,49 @@ service container running. Ctrl-C also ends the client without ending that conta
 A command that exits normally ends its own process. Stop it inside the container, wait for it,
 or use `ace down` to remove the service container.
 
+
+## Root-written files in task worktrees
+
+Task containers that run as root can create directories the host user cannot empty in a
+bind-mounted deploy worktree or named workspace. Prefer running task services as the host uid
+and gid in Compose:
+
+```yaml
+services:
+  test:
+    user: "${UID}:${GID}" # or numeric ids, for example "1000:1000"
+    environment:
+      HOME: /tmp/task-home
+```
+
+Put `UID=1000` and `GID=1000` (using the values from `id -u` and `id -g`) in a file listed
+in `compose.environmentFiles`, or use numeric ids directly. Ace does not forward arbitrary shell
+variables to Compose. Ensure HOME exists and is
+writable by that user; configure tool caches in a writable directory or an appropriately owned
+cache volume. Image home directories and caches may otherwise still belong to root.
+
+After writers have stopped, Ace first attempts normal host cleanup. If permissions still block
+removal of a disposable deploy or workspace folder, it runs one short-lived cleanup container for
+that folder and retries normal Git removal. Other worktree registrations are never pruned.
+The helper mounts only that folder, does not follow symlinks, excludes nested mounts, has no
+network, and has a 30-second command deadline plus a five-second container-removal deadline.
+It uses digest-pinned Alpine (sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f),
+independent of the service's user or entrypoint, pulling only when needed and missing locally.
+A cached image works offline. Ordinary successful host cleanup starts no helper container.
+Helpers carry Ace's project, operation and owner labels, so `ace down --force` can cancel a live
+helper and recovery can remove one left by a dead process.
+
+Host cleanup checks the mount table before Git removal, recursive deletion and permission repair.
+If the folder contains a mounted directory (including a bind mount on the same filesystem), Ace
+leaves it in place and reports the mount path without traversing it. Unmount it before retrying.
+If the mount table cannot be read safely, cleanup also refuses rather than guessing a boundary.
+
+If Docker, the image pull, a timeout, rootless Docker or user namespace mapping prevents cleanup,
+Ace reports the exact remaining paths: deploy keeps `cleanup_incomplete` (exit 6), and workspace
+removal keeps its workspace error. Ace never disables user namespaces. An unreadable directory
+is reported as a remaining path when its children cannot be enumerated. Workspace dirty-source
+and data-deletion authorization checks still apply before removal.
+
 ## Named workspaces
 
 ```sh

@@ -57,6 +57,45 @@ export function runDocker(
   return runner.run({ ...request, executable: 'docker', parentBound: true, group: true });
 }
 
+// Fixed host cleanup operations belong at the process construction boundary, alongside the
+// supervised Docker entrypoint. Callers supply paths, never shell source or an executable.
+export async function readHostMountTable(): Promise<string | null> {
+  const linux = Deno.build.os === 'linux';
+
+  if (!linux && Deno.build.os !== 'darwin') {
+    return null;
+  }
+
+  const output = await new Deno.Command('/bin/sh', {
+    args: ['-c', linux ? 'exec cat /proc/self/mountinfo' : 'exec /sbin/mount'],
+    env: { PATH: '/usr/bin:/bin' },
+    clearEnv: true,
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'null',
+    signal: AbortSignal.timeout(5000),
+  }).output();
+
+  return output.success ? new TextDecoder().decode(output.stdout) : null;
+}
+
+export function repairWorktreePermissions(
+  runner: ProcessRunner,
+  repository: string,
+  folder: string,
+): Promise<OperationResult<ProcessOutcome>> {
+  return runner.run({
+    executable: '/bin/sh',
+    argv: ['-c', 'chmod -R u+rwx "$0"', folder],
+    cwd: repository,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'closed',
+    output: 'capture',
+    timeoutMs: 60000,
+    signal: new AbortController().signal,
+  });
+}
+
 export function processSucceeded(outcome: ProcessOutcome): boolean {
   return outcome.exitCode === 0 && !outcome.signal && !outcome.cancelled && !outcome.timedOut;
 }
