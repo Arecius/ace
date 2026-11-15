@@ -6,6 +6,7 @@ import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import { writeGitMounts } from '@/workspaces/git-mounts.ts';
 import type { Trace } from './trace.ts';
 import {
+  DockerReadCaptureBytes,
   hostEnvironment,
   runDocker,
   type ProcessOutcome,
@@ -42,6 +43,7 @@ export function createCompose({
     until,
     beforeInterrupt,
     onInterrupt,
+    captureBytes,
   }: {
     invocation: Omit<ComposeInvocation, 'model'>;
     argv: string[];
@@ -55,6 +57,8 @@ export function createCompose({
     until?: AbortSignal;
     beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
     onInterrupt?: () => void;
+    // Raised for output Ace parses; see DockerReadCaptureBytes.
+    captureBytes?: number;
   }): Promise<OperationResult<ProcessOutcome>> {
     const result = await runDocker(runner, {
       argv: [...invocation.prefix, ...argv],
@@ -67,6 +71,7 @@ export function createCompose({
       ...(linePrefix === undefined ? {} : { linePrefix }),
       ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
       ...(onInterrupt === undefined ? {} : { onInterrupt }),
+      ...(captureBytes === undefined ? {} : { captureBytes }),
     });
 
     if (!result.success) {
@@ -85,10 +90,18 @@ export function createCompose({
   }
 
   async function normalize(invocation: Omit<ComposeInvocation, 'model'>) {
-    const result = await command({ invocation, argv: ['config', '--format', 'json'] });
+    const result = await command({
+      invocation,
+      argv: ['config', '--format', 'json'],
+      captureBytes: DockerReadCaptureBytes,
+    });
 
     if (!result.success) {
       return result;
+    }
+
+    if (result.data.truncated) {
+      return fail('compose_output_invalid');
     }
 
     if (!processSucceeded(result.data)) {

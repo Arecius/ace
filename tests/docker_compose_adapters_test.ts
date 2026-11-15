@@ -3,7 +3,12 @@ import { join } from '@std/path';
 import { fail, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import {
+  DockerReadCaptureBytes,
+  type ProcessOutcome,
+  type ProcessRequest,
+  type ProcessRunner,
+} from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Project } from '@/projects/schemas.ts';
@@ -219,6 +224,29 @@ Deno.test('compose normalize rejects unparseable output with compose_output_inva
   const result = await compose.prepare({ context });
 
   assertEquals(result, fail('compose_output_invalid'));
+});
+
+Deno.test('compose normalize reads the model whole and rejects a cut one', async () => {
+  const { context } = await fixture('compose-large');
+
+  const { runner, requests } = recordingRunner(() =>
+    outcome({ stdout: '"tail of a model"', truncated: true }),
+  );
+
+  const { trace: t } = trace();
+
+  const compose = createCompose({
+    runner,
+    signal: new AbortController().signal,
+    trace: t,
+  });
+
+  const result = await compose.prepare({ context });
+
+  assertEquals(result, fail('compose_output_invalid'));
+  assertEquals(requests.length, 1);
+  assertEquals(requests[0].argv.slice(-3), ['config', '--format', 'json']);
+  assertEquals(requests[0].captureBytes, DockerReadCaptureBytes);
 });
 
 Deno.test('compose command surfaces cancellation and timeout as specific identifiers', async () => {

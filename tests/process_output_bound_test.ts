@@ -116,3 +116,51 @@ Deno.test('process adapter preserves stderr and exit details on truncation', asy
     await Deno.remove(root, { recursive: true }).catch(() => {});
   }
 });
+
+Deno.test('process adapter keeps exactly the last captureBytes of each source', async () => {
+  const root = await Deno.makeTempDir({ dir: testRoot });
+
+  try {
+    const result = await createProcessRunner().run({
+      executable: Deno.execPath(),
+      argv: [
+        'eval',
+        '--no-config',
+        `await Deno.stdout.write(new TextEncoder().encode('A'.repeat(300000) + 'B'.repeat(999) + 'Z'))`,
+      ],
+      cwd: root,
+      env: { HOME: root, PATH: Deno.env.get('PATH') ?? '' },
+      stdin: 'closed',
+      output: 'capture',
+      captureBytes: 1000,
+      timeoutMs: 10000,
+      signal: new AbortController().signal,
+    });
+
+    assert(result.success);
+    assertEquals(result.data.truncated, true);
+    assertEquals(result.data.stdout, `${'B'.repeat(999)}Z`);
+
+    const whole = await createProcessRunner().run({
+      executable: Deno.execPath(),
+      argv: [
+        'eval',
+        '--no-config',
+        `await Deno.stdout.write(new TextEncoder().encode('C'.repeat(1000)))`,
+      ],
+      cwd: root,
+      env: { HOME: root, PATH: Deno.env.get('PATH') ?? '' },
+      stdin: 'closed',
+      output: 'capture',
+      captureBytes: 1000,
+      timeoutMs: 10000,
+      signal: new AbortController().signal,
+    });
+
+    assert(whole.success);
+    assertEquals(whole.data.truncated, false);
+    assertEquals(whole.data.stdout, 'C'.repeat(1000));
+  } finally {
+    await Deno.remove(root, { recursive: true }).catch(() => {});
+  }
+});
