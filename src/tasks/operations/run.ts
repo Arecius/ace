@@ -15,7 +15,7 @@ import {
 } from '@/environment/precedence.ts';
 import type { Compose, ComposeInvocation } from '@/infrastructure/compose.ts';
 import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { generateOperationLabels } from '@/stacks/ownership.ts';
 import { removeStandins } from '@/stacks/standins.ts';
@@ -379,6 +379,7 @@ export function createRun({
         compose.command({
           invocation,
           argv: ['config', '--hash', services.join(',')],
+          captureBytes: DockerReadCaptureBytes,
         }),
         cleanupDocker.command([
           'ps',

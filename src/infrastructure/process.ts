@@ -24,6 +24,9 @@ export type ProcessRequest = {
   linePrefix?: string;
   // A bounded opportunity to observe work already submitted before ending this child.
   beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
+  // How many bytes of each captured source are kept; past it only the end is kept and the outcome
+  // is marked truncated. Reads whose output is parsed raise it, so a busy host still reads whole.
+  captureBytes?: number;
   // Called only when Ace actually starts ending a live child.
   onInterrupt?: () => void;
   // Observes captured output without sending it to the user-facing stream.
@@ -33,6 +36,13 @@ export type ProcessRequest = {
   // A closed-stdin observer must also end when this process dies without running its handlers.
   parentBound?: boolean;
 };
+
+// Ordinary captured output keeps its last 64 KiB: enough for an error, bounded for a chatty child.
+export const DefaultCaptureBytes = 65536;
+
+// Docker reads that Ace parses (lists, inspections) are kept whole up to this size. A host with
+// thousands of images prints a few hundred KiB; past this the read fails as unreadable.
+export const DockerReadCaptureBytes = 64 * 1024 * 1024;
 
 export type ProcessOutcome = {
   exitCode: number | null;
@@ -604,6 +614,7 @@ export function createProcessRunner({
       onOutput,
       terminationGraceMs = 5000,
       parentBound: requestedParentBound = false,
+      captureBytes = DefaultCaptureBytes,
     }) {
       const docker = basename(executable) === 'docker';
       const parentBound = docker || requestedParentBound;
@@ -766,7 +777,9 @@ export function createProcessRunner({
           source: OutputSource,
         ): Promise<string> => {
           const reader = readable.getReader();
-          let tail = new Uint8Array();
+          // Chunks are kept as they come and joined once, so a large limit stays linear.
+          const kept: Uint8Array[] = [];
+          let keptBytes = 0;
           let delivering = output === 'stream';
 
           // Output that cannot be delivered is dropped. The pipe is still read to its end, so the
@@ -785,14 +798,33 @@ export function createProcessRunner({
             onOutput?.(chunk, source);
             await deliver(() => sink.write(chunk, source));
 
-            const combined = new Uint8Array(tail.length + chunk.length);
-            combined.set(tail);
-            combined.set(chunk, tail.length);
-            truncated ||= combined.length > 65536;
-            tail = combined.slice(-65536);
+            kept.push(chunk);
+            keptBytes += chunk.length;
+
+            while (keptBytes > captureBytes) {
+              truncated = true;
+              const excess = keptBytes - captureBytes;
+              const first = kept[0];
+
+              if (first.length <= excess) {
+                kept.shift();
+                keptBytes -= first.length;
+              } else {
+                kept[0] = first.slice(excess);
+                keptBytes -= excess;
+              }
+            }
           }
 
           await deliver(() => sink.close?.(source));
+
+          const tail = new Uint8Array(keptBytes);
+          let offset = 0;
+
+          for (const part of kept) {
+            tail.set(part, offset);
+            offset += part.length;
+          }
 
           return new TextDecoder().decode(tail);
         };

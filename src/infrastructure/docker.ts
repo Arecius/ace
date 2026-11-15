@@ -7,6 +7,7 @@ import {
   toolFailure,
 } from '@/core/operation.ts';
 import {
+  DockerReadCaptureBytes,
   hostEnvironment,
   runDocker,
   processSucceeded,
@@ -304,6 +305,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
           env: environment,
           stdin: 'closed',
           output: 'capture',
+          captureBytes: DockerReadCaptureBytes,
           timeoutMs: remaining,
           signal: childSignal,
         }),
