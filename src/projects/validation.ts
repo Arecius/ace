@@ -1,8 +1,11 @@
 import { printable } from '@/ops/header.ts';
 import { cyclePath } from '@/workspaces/selection.ts';
 import type { Manifest } from './schemas.ts';
+import { placeholdersKnown } from './variables.ts';
 
 const reservedEnvironmentName = /^ACE_/;
+// Ports kept their ACE_PORT_ names from before projects could name variables themselves.
+const legacyPortVariable = /^ACE_PORT_[A-Z0-9_]+$/;
 const endpointKeyPattern = /^[a-z][a-z0-9_-]*$/;
 
 // The ACE_URL_* variable an endpoint key is published as.
@@ -184,7 +187,7 @@ function validateManifestReferences(manifest: Manifest, errors: string[]): void 
     errors.push('startup_service_invalid');
   }
 
-  const variables = Object.values(ports).map((port) => port.variable);
+  const variables = Object.values(ports).flatMap((port) => (port.variable ? [port.variable] : []));
 
   if (new Set(variables).size !== variables.length) {
     errors.push('port_invalid');
@@ -209,6 +212,34 @@ function validateManifestReferences(manifest: Manifest, errors: string[]): void 
   }
 }
 
+function validateVariables(manifest: Manifest, errors: string[]): void {
+  const portVariables = Object.values(manifest.ports).flatMap((port) =>
+    port.variable ? [port.variable] : [],
+  );
+
+  const variantValues = Object.values(manifest.variants).map((variant) => variant.variables);
+  const projectNames = [manifest.variables, ...variantValues].flatMap(Object.keys);
+
+  if (
+    portVariables.some(
+      (name) => reservedEnvironmentName.test(name) && !legacyPortVariable.test(name),
+    ) ||
+    projectNames.some((name) => reservedEnvironmentName.test(name))
+  ) {
+    errors.push('variable_name_reserved');
+  }
+
+  if (projectNames.some((name) => portVariables.includes(name))) {
+    errors.push('variable_invalid');
+  }
+
+  const values = [manifest.variables, ...variantValues].flatMap(Object.values);
+
+  if (values.some((value) => !placeholdersKnown(manifest, value))) {
+    errors.push('variable_placeholder_unknown');
+  }
+}
+
 export function validateReferences(manifest: Manifest): string[] {
   const errors: string[] = [];
 
@@ -216,6 +247,7 @@ export function validateReferences(manifest: Manifest): string[] {
   validateTaskReferences(manifest, errors);
   validateManifestReferences(manifest, errors);
   validateDeployReferences(manifest, errors);
+  validateVariables(manifest, errors);
 
   return [...new Set(errors)];
 }

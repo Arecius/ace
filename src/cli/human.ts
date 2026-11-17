@@ -1,3 +1,5 @@
+import type { ImportOutput } from '@/volumes/operations/import.ts';
+import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
 import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
@@ -737,6 +739,45 @@ function createViews(envelope: Envelope, style: Style) {
     ];
   }
 
+  function volumesImported(): string[] {
+    const { volumes, unmatched, applied, copied, removed, problems, neededKb, freeKb } =
+      data as unknown as ImportOutput;
+
+    const megabytes = (kb: number | null) => (kb === null ? '' : `${Math.ceil(kb / 1024)} MB`);
+
+    const state = (volume: ImportOutput['volumes'][number]) => {
+      if (removed.includes(volume.source ?? '')) {
+        return style.good('moved');
+      }
+
+      if (copied.includes(volume.target)) {
+        return style.good('copied');
+      }
+
+      if (volume.problem) {
+        return style.bad(volume.problem);
+      }
+
+      return applied ? '' : style.dim('would copy');
+    };
+
+    return [
+      style.bold(applied ? 'Volumes imported' : 'Volume import plan (nothing copied)'),
+      ...table(
+        volumes.map((volume) => [
+          volume.source ?? style.dim('(no source)'),
+          '->',
+          volume.target,
+          megabytes(volume.usedKb),
+          state(volume),
+        ]),
+      ),
+      ...(unmatched.length ? [style.dim(`Not taken by any volume: ${unmatched.join(', ')}`)] : []),
+      ...(applied ? [] : [style.dim(`Needs ${megabytes(neededKb)}, free ${megabytes(freeKb)}.`)]),
+      ...(!applied && problems.length ? [style.bad(`Refused: ${problems.join(', ')}`)] : []),
+    ];
+  }
+
   function skill(): string[] {
     const destinations = data.destinations as { agent: string; path: string; status: string }[];
 
@@ -767,7 +808,17 @@ function createViews(envelope: Envelope, style: Style) {
   // more on success, so their output can be piped as is.
   const views: Record<string, () => string[]> = {
     'CLI.Up': up,
-    'Stacks.Status': () => [title(), ...services(data.services as Service[])],
+    'Stacks.Status': () => {
+      const variant = data.variant as StackVariant | undefined;
+
+      return [
+        title(),
+        ...(variant && variantActive(variant)
+          ? [`${style.dim('variant')} ${describeVariant(variant)}`]
+          : []),
+        ...services(data.services as Service[]),
+      ];
+    },
     'Stacks.Plan': planUp,
     'Stacks.Restart': () => [`Restarted ${list(data.services as string[])}.`],
     'Stacks.Stop': () => [`Stopped ${list(data.services as string[])}.`],
@@ -799,6 +850,7 @@ function createViews(envelope: Envelope, style: Style) {
     'Skills.Install': skill,
     'Slots.List': slots,
     'Images.Prune': imagesPruned,
+    'Volumes.Import': volumesImported,
   };
 
   return { data, views };

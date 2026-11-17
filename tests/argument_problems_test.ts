@@ -60,7 +60,7 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
     ],
     [
       ['stop', '--force'],
-      '--force only goes with down, workspace remove and workspace prune.',
+      '--force only goes with down, workspace remove, workspace prune and volume import.',
       'ace stop [service ...]',
     ],
     [

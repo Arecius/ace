@@ -61,6 +61,11 @@ function createHarness({
 
   const runner: ProcessRunner = {
     async run(request) {
+      // Deriving the workspace lists its containers first; this project has none yet.
+      if (request.argv[0] === 'ps') {
+        return succeed(outcome());
+      }
+
       requests.push(request);
 
       return succeed(respond(request));

@@ -11,6 +11,7 @@ import {
 import { type ComposeModel, type Plan, plan } from '@/stacks/plan.ts';
 import { type BuildResult, type SharedBuilds } from '@/stacks/shared-builds.ts';
 import { createRun } from '@/tasks/operations/run.ts';
+import { sameVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 type UpInput = {
@@ -95,6 +96,11 @@ function plannedResources(
       .map(([key, resource]) => ({ kind, name: resource.name ?? `${composeProject}_${key}` }));
 
   return [...containers, ...owned('volume', model.volumes), ...owned('network', model.networks)];
+}
+
+// A running stack asked for a variant other than the one its containers carry.
+export function variantChanged({ variant, runningVariant }: DerivedContext): boolean {
+  return runningVariant !== null && !sameVariant(variant, runningVariant);
 }
 
 function inspectedLabels(inspection: Inspection): Record<string, string> | undefined {
@@ -392,9 +398,11 @@ export function createUp({
     const { roots, runtime, builds } = planned.data;
 
     // --build rebuilds a running stack too; Compose then recreates what the new images changed.
-    const running = build
-      ? succeed(undefined)
-      : await refuseRunningStack({ context, inspection, model, runtime });
+    // Another variant re-renders it, and Compose recreates what that changed.
+    const running =
+      build || variantChanged(context)
+        ? succeed(undefined)
+        : await refuseRunningStack({ context, inspection, model, runtime });
 
     if (!running.success) {
       return running;

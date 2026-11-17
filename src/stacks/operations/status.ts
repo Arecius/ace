@@ -1,6 +1,7 @@
 import { succeed } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { noVariant, type StackVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 
 type StatusInput = { context: DerivedContext };
@@ -21,7 +22,8 @@ type ServiceStatus = {
   exitCode: number | null;
 };
 
-type StatusOutput = { services: ServiceStatus[] };
+// `variant` is the one the stack's containers carry; `name: null` and no `set` when none.
+type StatusOutput = { variant: StackVariant; services: ServiceStatus[] };
 
 function runtimeState(container: Inspection): RuntimeState {
   const health = container.State?.Health?.Status;
@@ -86,6 +88,6 @@ export function createStatus({
       };
     });
 
-    return succeed({ services });
+    return succeed({ variant: input.context.runningVariant ?? noVariant, services });
   });
 }

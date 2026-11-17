@@ -146,11 +146,11 @@ model before it starts anything and refuses with a message when a rule is broken
 your file.
 
 - **Publish ports through the variables Ace passes**, on `127.0.0.1`:
-  `"127.0.0.1:${ACE_PORT_WEB}:80"`. Every port you publish must be declared under `ports:` in
+  `"127.0.0.1:${ACE_PORT_WEB}:80"` (or a name of your own, see below). Every port you publish must be declared under `ports:` in
   `ace.yaml`, and every declared port must be published exactly once.
 - **Use `${ACE_URL_<ENDPOINT>}` for URLs between services** instead of hard-coded `localhost:8080`.
-- **Put `${ACE_NAMESPACE}` in the name of images you build** (`image: ${ACE_NAMESPACE}-app:local`),
-  or leave `image:` out. A built image whose name does not start with the workspace's Compose
+- **Put `${ACE_NAMESPACE}` in the name of images you build** (`image: ${ACE_NAMESPACE}-app:local`,
+  or a project variable with `{namespace}`), or leave `image:` out. A built image whose name does not start with the workspace's Compose
   project name is refused.
 - **No `container_name`**, no `network_mode: host`, no `pid` or `ipc` of another service or the
   host, no `volumes_from`.
@@ -166,10 +166,91 @@ Variables Ace passes to Compose:
 | `ACE_WORKSPACE`      | The workspace name: `default` or the name you gave.                                                                                                                           |
 | `ACE_NAMESPACE`      | The Compose project name of the workspace, for example `ace-shop-feature-be2c4da0`.                                                                                           |
 | `ACE_WORKSPACE_ROOT` | The workspace's project folder, where its `ace.yaml` and relative paths resolve from.                                                                                         |
-| `ACE_PORT_<NAME>`    | One per declared port (the `variable:` you chose): the host port picked for it.                                                                                               |
+| `ACE_PORT_<NAME>`    | One per declared port with a `variable:`: the host port picked for it.                                                                                                        |
 | `ACE_URL_<KEY>`      | One per endpoint: its full URL, for example `http://127.0.0.1:8080/`. The key is upper-cased and anything outside `A-Z0-9` becomes `_` (`admin-ui` gives `ACE_URL_ADMIN_UI`). |
 
 Names starting with `ACE_` are reserved; a task may not set them.
+
+### Keeping Ace out of the Compose file
+
+A project whose committed files must not know about Ace can name the variables itself. `variables:`
+in `ace.yaml` sets any Compose interpolation variable from Ace values, and a port's `variable:` may
+be any name outside `ACE_`:
+
+```yaml
+ports:
+  web: { service: web, target: 3000, preferred: 3000 }
+variables:
+  SHOP_WEB_PORT: '{port.web}' # the host port reserved for port key `web`
+  SHOP_IMAGE: '{namespace}-dev' # the workspace's Compose project name, plus a suffix
+```
+
+```yaml
+# compose.yaml, which still works without Ace thanks to the defaults
+services:
+  web:
+    build: .
+    image: ${SHOP_IMAGE:-shop-dev}
+    ports:
+      - '127.0.0.1:${SHOP_WEB_PORT:-3000}:3000'
+```
+
+Placeholders: `{namespace}`, `{workspace}`, `{project}`, `{port.<port key>}` and
+`{url.<endpoint key>}`; other text is kept as written. An unknown placeholder is refused when
+`ace.yaml` loads. The rules above are checked on the rendered model, not on variable names, so the
+published port must still be the reserved one and a built image's name must still start with the
+namespace. These values win over the project's env files and over the shell.
+
+### Variants
+
+A variant is a named set of variables layered over `variables`, for a stack you sometimes run
+another way (online instead of offline, another backend):
+
+```yaml
+variables:
+  SHOP_OFFLINE: 'true'
+variants:
+  online:
+    variables: { SHOP_OFFLINE: 'false' }
+```
+
+- `ace up --variant online` starts the stack with it; `ace up --set NAME=value` (repeatable) sets a
+  variable for this stack without naming it in `ace.yaml`, taken literally. Order:
+  `variables` < the variant < `--set`. What you pass replaces the whole variant: `--set` alone means
+  no named variant.
+- **It sticks to the stack.** Ace labels every service container with it, through
+  `.ace/variant.json` in the workspace folder (add `.ace/` to your ignores). `run`, `exec`,
+  `restart`, `start`, `logs` and `compose` use the variant the containers carry; `stop` and `start`
+  keep it; `ace down` forgets it, and the next `ace up` has none. `ace status` shows it.
+- `ace up` with another variant on a running stack applies it: Compose recreates the containers and
+  any network whose settings changed. Volumes stay.
+- `run` or `exec` with a `--variant` or `--set` that differs from the running stack is refused
+  (`variant_mismatch`); with the stack down they are allowed.
+- `--set` values are readable in the container labels (`docker inspect`): never pass secrets that
+  way.
+
+### Bringing data from a stack that ran before Ace
+
+Under Ace a workspace's volumes belong to its own Compose project, so the volumes of the stack you
+ran before (project `shop`, volume `shop_pgdata`) are not used. Copy them once:
+
+```sh
+docker compose -p shop down          # the old stack; volumes stay
+ace volume import --from shop --dry-run
+ace volume import --from shop --move # -f to skip the question
+```
+
+- Each volume key of this workspace takes the old project's volume with the same key (Compose's
+  labels, else the name `<project>_<key>`); `--map old=new` handles a renamed key. `-w` picks the
+  workspace.
+- The copy runs, one volume at a time, in the image of the service that mounts the volume (nothing
+  is pulled; pull or build it first if it is missing), then compares path, type, size, mode and
+  owner of every entry on both sides. A copy that differs is deleted; the source is never touched.
+- `--move` deletes each old volume right after its copy checks out, so disk use grows by the
+  largest volume only.
+- Refused before anything is copied: a container (running or stopped) uses a source or target
+  volume, the workspace's volume already holds data, the image is missing, or Docker lacks the disk.
+- An `external` volume is not a substitute: every workspace would share it.
 
 ## Examples
 
@@ -405,10 +486,12 @@ rejected (`manifest_invalid`).
 | `resources.volumes.<name>.purpose`    |              | `development`                | `development`, `test` or `cache`. Informational.                                                                                                                                                                                                               |
 | `ports.<key>.service`                 | **required** |                              | The service that publishes it.                                                                                                                                                                                                                                 |
 | `ports.<key>.target`                  | **required** |                              | The container port.                                                                                                                                                                                                                                            |
-| `ports.<key>.variable`                | **required** |                              | The variable Compose reads, `ACE_PORT_` followed by capitals, digits or `_`. Unique per port.                                                                                                                                                                  |
+| `ports.<key>.variable`                |              | none                         | The variable Compose reads the host port from: capitals, digits and `_`, outside `ACE_` (`ACE_PORT_*` still allowed). Unique. Or place the port with `{port.<key>}` in `variables`. |
 | `ports.<key>.protocol`                |              | `tcp`                        | `tcp` or `udp`.                                                                                                                                                                                                                                                |
 | `ports.<key>.preferred`               |              | none                         | The host port to try first (1024–65535). Without it Ace starts looking at 20000.                                                                                                                                                                               |
 | `ports.<key>.host`                    |              | `127.0.0.1`                  | The only value allowed.                                                                                                                                                                                                                                        |
+| `variables.<NAME>`                    |              | `{}`                         | A Compose interpolation variable set from Ace values: `{namespace}`, `{workspace}`, `{project}`, `{port.<key>}`, `{url.<endpoint>}`. Names outside `ACE_`. |
+| `variants.<name>.variables`           |              | `{}`                         | Variables `ace up --variant <name>` layers over `variables`; same names and placeholders. |
 | `endpoints.<key>.service`             | **required** |                              | The service behind it.                                                                                                                                                                                                                                         |
 | `endpoints.<key>.port`                | **required** |                              | A `tcp` port key of the same service.                                                                                                                                                                                                                          |
 | `endpoints.<key>.scheme`              |              | `http`                       | `http` or `https`.                                                                                                                                                                                                                                             |
@@ -1362,7 +1445,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 
 | Command                                                                    | What it does                                                                              |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--json]` | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. `--build` builds images even when an identical build exists. |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--variant <name>] [--set NAME=value] [--json]` | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. `--build` builds images even when an identical build exists. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
 | `ace down [-w <workspace>] [--volumes] [--force] [--rmi local] [--json]`                           | Remove containers and networks; keep data volumes unless `--volumes` (`-v`).              |
 | `ace status [-w <workspace>] [--json]`                                     | Show the state of each service. `ace ps` is the same.                                     |
@@ -1391,6 +1474,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 | `ace slots [--json]`                                                       | Show the machine's CPUs that heavy tasks and shards hold, and which runs hold them.       |
 | `ace images prune [--legacy] [--dry-run] [--json]`                                                | Remove this project's built images that no container uses; this checkout's default workspace stays.  |
+| `ace volume import --from <project> [--map old=new] [--move] [--dry-run] [-f] [-w <workspace>] [--json]` | Copy the volumes of a stack that ran before Ace into this workspace's own; `--move` deletes each old one once its copy checks out. See "Bringing data from a stack that ran before Ace". |
 
 Docker's spellings work too: `ace --version`, `--format json` for `--json`, `ace ps`, `workspace ls`
 and `workspace rm`.

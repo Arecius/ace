@@ -57,9 +57,11 @@ const messages: Record<string, string> = {
   docker_info_failed: 'Docker could not report its CPUs and memory. Check the local Docker engine.',
   compose_output_invalid: 'Compose returned a model Ace could not read. Check Compose version.',
   compose_feature_unsupported: 'The Compose definition uses a feature Ace does not isolate.',
-  build_image_not_isolated: 'Built images need a workspace-namespaced tag such as ACE_NAMESPACE.',
+  build_image_not_isolated:
+    "A built image's tag must start with the workspace namespace: ACE_NAMESPACE, or {namespace} in a project variable.",
   directory_bind_unsupported: 'A bind mount needs a repository to hold its source.',
-  port_binding_invalid: 'Publish managed ports only through their generated port variables.',
+  port_binding_invalid:
+    'Publish each declared port on its reserved host port, through its port variable or {port.<key>} in a project variable.',
   resource_scope_invalid: 'A volume or network scope conflicts with its Compose declaration.',
   port_conflict: 'The allocated port is already in use by another workspace or process.',
   cleanup_incomplete: 'Cleanup did not finish. Inspect the reported resources before retrying.',
@@ -168,6 +170,11 @@ const messages: Record<string, string> = {
   build_owner_invalid: 'A buildOwner must declare a build and share its image with its consumers.',
   process_unavailable: 'A required executable could not be started. Check that it is installed.',
   environment_reserved: 'ACE_* variables are reserved for Ace; rename the variable.',
+  variable_name_reserved:
+    'ACE_* names are reserved for Ace: name project variables and port variables otherwise (ACE_PORT_* stays allowed for ports).',
+  variable_invalid: 'A project variable has the same name as a port variable; keep one.',
+  variable_placeholder_unknown:
+    'A project variable uses an unknown placeholder. Known: {namespace}, {workspace}, {project}, {port.<port key>}, {url.<endpoint key>}.',
   task_repository_ambiguous: 'Set repository on this task; its service maps to several.',
   task_repository_invalid: 'The task repository is not declared in the manifest.',
   task_environment_path_invalid: 'A task environment file path escapes its repository.',
@@ -182,6 +189,29 @@ const messages: Record<string, string> = {
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
   compose_command_failed: 'docker compose ended with an error; its own output is above.',
+  volume_move_confirmation_required:
+    '--move deletes the old volumes after copying them, and there is no terminal to ask on. Pass -f to confirm it.',
+  volume_source_invalid:
+    '--from must name another Compose project (the old stack, for example the folder name it ran from), not this workspace.',
+  volume_key_unknown: '--map names a volume key the Compose file does not declare.',
+  volume_source_missing: 'No volume of the --from project matches a volume of this workspace.',
+  volume_copy_image_missing:
+    'The service image that mounts the volume is not on this machine. Pull or build it first (ace compose pull, ace compose build), without starting the stack.',
+  volume_in_use:
+    'A container uses a source or target volume. Stop both stacks (ace down, and docker compose down for the old one), then retry.',
+  volume_not_empty:
+    "The workspace's volume already holds data; Ace never overwrites it. Remove it with ace down --volumes if that data can go, then retry.",
+  disk_space_insufficient:
+    'Docker lacks free disk for the copy (needed and free sizes are in the plan). Free space, or use --move so only the largest volume is copied at once.',
+  volume_copy_tool_missing:
+    'The service image lacks sh, cp, find, stat or sha256sum, which the copy needs.',
+  volume_copy_failed: 'Copying the volume failed; Docker said why below. The source is untouched.',
+  volume_copy_mismatch:
+    'The copy did not match its source, so Ace deleted the copy. The source is untouched.',
+  volume_copy_invalid: 'The copy was asked with a missing or identical source and target.',
+  variant_unknown: 'That variant is not in ace.yaml: name one under variants.',
+  variant_mismatch:
+    'The stack runs variant {1}, not {2}. Change it with ace up --variant (or --set), or ace down first; without --variant or --set, commands use the running one.',
   stack_already_running:
     'Workspace {1} is already running (services: {2}), so nothing was started and no setup or startup task ran. Use ace status to see it, ace restart to restart it or ace open to open it.',
   stack_start_conflict:

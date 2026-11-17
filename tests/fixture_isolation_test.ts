@@ -110,7 +110,9 @@ Deno.test('every fixture with a manifest passes the isolation check', async () =
     const variables: Record<string, string> = { ACE_NAMESPACE: composeProject };
 
     for (const [index, [, port]] of Object.entries(manifest.ports).entries()) {
-      variables[port.variable] = String(20000 + index);
+      if (port.variable) {
+        variables[port.variable] = String(20000 + index);
+      }
     }
 
     const raw = parse(await Deno.readTextFile(join(directory, manifest.compose.files[0]))) as {
