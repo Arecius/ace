@@ -10,6 +10,7 @@ import {
   answerConnections,
   askOwner,
   ensurePoolDir,
+  fitsSocketPath,
   hostCapacity,
   pause,
   type SlotOwner,
@@ -367,7 +368,14 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       return fail('slot_pool_unusable');
     }
 
-    const path = join(dir, `${hash}.sock`);
+    // A socket path holds 103 bytes on macOS: the first 16 hex digits of the key name the lock, as
+    // the whole key would not fit under a temp folder as long as macOS's own.
+    const path = join(dir, `${hash.slice(0, 16)}.sock`);
+
+    if (!fitsSocketPath(path)) {
+      return fail('slot_pool_unusable:path_too_long');
+    }
+
     let told = false;
 
     while (!signal?.aborted) {

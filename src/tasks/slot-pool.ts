@@ -270,7 +270,7 @@ function holderPaths(dir: string, units: SlotAmount, id = '00000000') {
   };
 }
 
-const fitsSocketPath = (path: string) =>
+export const fitsSocketPath = (path: string) =>
   new TextEncoder().encode(path).length <= maxSocketPathBytes;
 
 // A holder binds under a name readers ignore and takes its counted name only once it listens, so no
