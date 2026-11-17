@@ -168,6 +168,8 @@ const helpOptions: Array<[string, string]> = [
   ['--shards <count>', 'With run, how many shards a parallel task runs'],
   ['--no-wait', "With run, start now even when the machine's slots are taken"],
   ['--build', 'With up, build images even when an identical build exists'],
+  ['--variant <name>', 'With up, run or exec, use a variant from ace.yaml; it sticks to the stack'],
+  ['--set NAME=value', 'With up, run or exec, set a Compose variable; it sticks to the stack'],
   ['--quiet', 'With --json, do not print progress events on stderr'],
   ['-h, --help', 'Show this help'],
   ['--version', 'Print the Ace version'],
@@ -632,6 +634,17 @@ async function dispatch({
 
   if (input.build && command !== 'up') {
     return refuse('--build only goes with up.');
+  }
+
+  const variantFlag = input.variant !== undefined ? '--variant' : '--set';
+
+  if (
+    (input.variant !== undefined || Object.keys(input.sets).length) &&
+    !['up', 'run', 'exec'].includes(command) &&
+    !planningUp &&
+    !planningTask
+  ) {
+    return refuse(`${variantFlag} only goes with up, run, exec or plan.`);
   }
 
   if ((diagnosing || listingSlots) && action !== undefined) {

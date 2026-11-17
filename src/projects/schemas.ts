@@ -5,6 +5,7 @@ const strings = z.array(text).default([]);
 const slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const relativePath = text.refine((value) => !value.startsWith('/'));
 const taskName = z.string().regex(/^[a-z][a-z0-9:-]{0,63}$/);
+const variableName = z.string().regex(/^[A-Z_][A-Z0-9_]*$/);
 
 const RepositorySchema = z.strictObject({
   path: relativePath,
@@ -124,7 +125,9 @@ const ServiceSchema = z.strictObject({
 const PortSchema = z.strictObject({
   service: text,
   target: z.number().int().min(1).max(65535),
-  variable: z.string().regex(/^ACE_PORT_[A-Z0-9_]+$/),
+  // The name Compose reads the reserved host port from; a project may instead place the port with
+  // `{port.<key>}` in `variables`.
+  variable: variableName.optional(),
   protocol: z.enum(['tcp', 'udp']).default('tcp'),
   preferred: z.number().int().min(1024).max(65535).optional(),
   host: z.literal('127.0.0.1').default('127.0.0.1'),
@@ -181,6 +184,13 @@ export const ManifestSchema = z.strictObject({
     })
     .default({ volumes: {} }),
   ports: z.record(text, PortSchema).default({}),
+  // Compose interpolation variables the project names itself, set from Ace values through
+  // placeholders such as `{port.web}` or `{namespace}-dev`.
+  variables: z.record(variableName, text).default({}),
+  // Named sets of variables layered over `variables` by `ace up --variant <name>`.
+  variants: z
+    .record(slug, z.strictObject({ variables: z.record(variableName, text).default({}) }))
+    .default({}),
   endpoints: z.record(text, EndpointSchema).default({}),
   routing: z
     .strictObject({

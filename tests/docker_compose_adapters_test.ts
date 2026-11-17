@@ -80,6 +80,8 @@ async function fixture(name: string) {
     workspaceRoot,
     composeProject,
     ports: [{ key: 'web', port: 20000 }],
+    variant: { name: null, set: {} },
+    runningVariant: null,
     environment: {
       ACE_PROJECT_ID: 'adapters-fixture',
       ACE_WORKSPACE: 'adapters',

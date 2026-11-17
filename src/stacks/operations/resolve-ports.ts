@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import { fail, succeed } from '@/core/operation.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
-type ResolvePortsInput = { ports: Manifest['ports']; composeProject: string };
+type ResolvePortsInput = {
+  ports: Manifest['ports'];
+  composeProject: string;
+  // The stack's containers when the caller has listed them already.
+  containers?: Inspection[];
+};
 
 type ResolvePortsOutput = {
   ports: { key: string; port: number }[];
@@ -94,10 +99,9 @@ export function createResolvePorts({
 
       const { ports, composeProject } = input;
 
-      const listed = await inspection.listByLabel(
-        'container',
-        `com.docker.compose.project=${composeProject}`,
-      );
+      const listed = input.containers
+        ? { success: true as const, data: input.containers }
+        : await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`);
 
       if (!listed.success) {
         return listed;
@@ -173,7 +177,11 @@ export function createResolvePorts({
       return succeed({
         ports: keys.map((key) => ({ key, port: assigned.get(key) as number })),
         environment: Object.fromEntries(
-          keys.map((key) => [ports[key].variable, String(assigned.get(key))]),
+          keys.flatMap((key) => {
+            const { variable } = ports[key];
+
+            return variable ? [[variable, String(assigned.get(key))]] : [];
+          }),
         ),
       });
     },

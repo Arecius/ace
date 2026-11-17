@@ -301,6 +301,7 @@ Deno.test(
 
     assertEquals(code, 0, stdout);
     assertEquals(envelope(stdout).result.data, {
+      variant: { name: null, set: {} },
       services: [
         { service: 'web', containerId: 'abc', state: 'running', exitCode: 0 },
         { service: 'store', containerId: null, state: 'absent', exitCode: null },

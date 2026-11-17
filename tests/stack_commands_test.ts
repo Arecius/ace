@@ -103,6 +103,7 @@ Deno.test('status lists only containers of the derived compose project', async (
   assertEquals(parsed.workspace, 'default');
 
   assertEquals(parsed.result.data, {
+    variant: { name: null, set: {} },
     services: [
       { service: 'web', containerId: `cid-${composeProject}-web-1`, state: 'running', exitCode: 0 },
       { service: 'store', containerId: null, state: 'absent', exitCode: null },

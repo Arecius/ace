@@ -11,6 +11,7 @@ import { createRestart } from '@/stacks/operations/restart.ts';
 import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
+import { describeVariant, sameVariant, type StackVariant } from '@/stacks/variants.ts';
 import { createDerive, type DerivedContext } from '@/workspaces/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
@@ -36,13 +37,25 @@ const defaultLogTail = 200;
 
 // The context of the current directory, or of the named workspace of the same project, derived
 // from ace.yaml, the filesystem, Git and Docker.
-export function deriveContext({
+// The variant named on the command line, or undefined when neither --variant nor --set was given.
+export function requestedVariant(input: Arguments): StackVariant | undefined {
+  if (input.variant === undefined && !Object.keys(input.sets).length) {
+    return undefined;
+  }
+
+  return { name: input.variant ?? null, set: input.sets };
+}
+
+// A variant asked for that differs from the one the stack's containers carry. Only `ace up` may
+// change it (`changeVariant`); other commands would render the stack differently from what runs.
+export async function deriveContext({
   input,
   cwd,
   trace,
   runner,
   signal,
   probe,
+  changeVariant = false,
 }: {
   input: Arguments;
   cwd: string;
@@ -50,16 +63,32 @@ export function deriveContext({
   runner: ProcessRunner;
   signal: AbortSignal;
   probe?: Probe;
+  changeVariant?: boolean;
 }): Promise<OperationResult<DerivedContext>> {
   const inspection = createDockerInspection({
     docker: createDocker({ runner, signal }),
     signal,
   });
 
-  return createDerive({ inspection, probe, trace }).execute({
+  const derived = await createDerive({ inspection, probe, trace }).execute({
     directory: cwd,
     workspace: input.workspace,
+    variant: requestedVariant(input),
   });
+
+  if (!derived.success || changeVariant) {
+    return derived;
+  }
+
+  const { variant, runningVariant } = derived.data;
+
+  if (runningVariant && !sameVariant(variant, runningVariant)) {
+    return fail(
+      `variant_mismatch:${describeVariant(runningVariant, { values: false })}:${describeVariant(variant, { values: false })}`,
+    );
+  }
+
+  return derived;
 }
 
 // Whether the operands fit the stack action; checked before anything is derived or run.

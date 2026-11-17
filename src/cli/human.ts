@@ -1,3 +1,4 @@
+import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
 import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
@@ -767,7 +768,17 @@ function createViews(envelope: Envelope, style: Style) {
   // more on success, so their output can be piped as is.
   const views: Record<string, () => string[]> = {
     'CLI.Up': up,
-    'Stacks.Status': () => [title(), ...services(data.services as Service[])],
+    'Stacks.Status': () => {
+      const variant = data.variant as StackVariant | undefined;
+
+      return [
+        title(),
+        ...(variant && variantActive(variant)
+          ? [`${style.dim('variant')} ${describeVariant(variant)}`]
+          : []),
+        ...services(data.services as Service[]),
+      ];
+    },
     'Stacks.Plan': planUp,
     'Stacks.Restart': () => [`Restarted ${list(data.services as string[])}.`],
     'Stacks.Stop': () => [`Stopped ${list(data.services as string[])}.`],

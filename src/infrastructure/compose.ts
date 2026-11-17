@@ -4,6 +4,7 @@ import { ComposeSchema, type ComposeModel } from '@/stacks/plan.ts';
 import { checkIsolation } from '@/diagnostics/isolation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import { writeGitMounts } from '@/workspaces/git-mounts.ts';
+import { writeVariantLabels } from '@/stacks/variants.ts';
 import type { Trace } from './trace.ts';
 import {
   DockerReadCaptureBytes,
@@ -119,8 +120,9 @@ export function createCompose({
     }
   }
 
-  // Argv and environment come from ace.yaml and the derived context. The only file written is a named
-  // workspace's Git mounts, which Ace adds after checking the project's own model.
+  // Argv and environment come from ace.yaml and the derived context. The only files written are a
+  // named workspace's Git mounts and a variant's labels, which Ace adds after checking the
+  // project's own model.
   async function prepare({
     context,
   }: {
@@ -190,6 +192,20 @@ export function createCompose({
       const files = prefix.lastIndexOf('-f') + 2;
 
       prefix.splice(files, 0, '-f', gitMounts);
+    }
+
+    // Every later command renders the stack with the variant its containers carry.
+    const variantLabels = await writeVariantLabels({
+      workspaceRoot: context.workspaceRoot,
+      composeProject,
+      variant: context.variant,
+      services: Object.keys(normalized.data.services),
+    });
+
+    if (variantLabels) {
+      const files = prefix.lastIndexOf('-f') + 2;
+
+      prefix.splice(files, 0, '-f', variantLabels);
     }
 
     return succeed({ ...invocation, model: normalized.data });

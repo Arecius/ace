@@ -10,6 +10,7 @@ import { slotPoolDir } from '@/tasks/slot-pool.ts';
 import {
   createUp as createStackUp,
   createUpCheck,
+  variantChanged,
   type ServiceReadiness,
 } from '@/stacks/operations/up.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
@@ -75,7 +76,7 @@ export async function runUp({
     return refuseArguments(trace, branchProblem);
   }
 
-  const dependencies = { cwd, trace, runner, signal, probe };
+  const dependencies = { cwd, trace, runner, signal, probe, changeVariant: true };
   let derived = await deriveContext({ input, ...dependencies });
   let created = false;
 
@@ -119,8 +120,9 @@ export async function runUp({
   const inspection = createDockerInspection({ docker, signal });
 
   // A stack that is already running has nothing to set up or start: say so before touching anything.
-  // --build still builds, and Compose then recreates what the new images changed.
-  if (!created && !input.build) {
+  // --build still builds, and Compose then recreates what the new images changed; another variant
+  // re-renders the stack, and Compose recreates what it changed.
+  if (!created && !input.build && !variantChanged(context)) {
     const running = await createUpCheck({ compose, inspection, trace }).execute({
       context,
       services: input.services,
