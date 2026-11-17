@@ -370,6 +370,41 @@ Deno.test('a build image tag outside the workspace namespace is rejected', async
   }
 });
 
+Deno.test('inspecting an image without labels reads them as null', async () => {
+  const requests: ProcessRequest[] = [];
+
+  const runner: ProcessRunner = {
+    run(request) {
+      requests.push(request);
+
+      // What Docker prints for an image like alpine:3, whose config has no `Labels` key.
+      return Promise.resolve(
+        succeed(
+          outcome({
+            stdout: '[{"Id":"sha256:abc","RepoTags":["alpine:3"],"Config":{"Labels":null}}]',
+          }),
+        ),
+      );
+    },
+  };
+
+  const { signal } = new AbortController();
+  const docker = createDocker({ runner, signal });
+  const result = await docker.inspect('image', 'alpine:3');
+
+  assert(result.success);
+  assertEquals(result.data, { Id: 'sha256:abc', RepoTags: ['alpine:3'], Config: { Labels: null } });
+
+  // `.Config.Labels` fails the whole template on such an image ("map has no entry for key
+  // "Labels""); `index` reads the missing key as null.
+  assertEquals(requests[0].argv.slice(0, 3), ['image', 'inspect', '--format']);
+  assertEquals(
+    requests[0].argv[3],
+    '[{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},' +
+      '"Config":{"Labels":{{json (index .Config "Labels")}}}}]',
+  );
+});
+
 // ── (c) Read-only label-based inspection ────────────────────────────
 
 function containerOutcome(state: Record<string, unknown>): ProcessOutcome {
