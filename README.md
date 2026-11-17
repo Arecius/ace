@@ -218,15 +218,17 @@ variants:
   variable for this stack without naming it in `ace.yaml`, taken literally. Order:
   `variables` < the variant < `--set`. What you pass replaces the whole variant: `--set` alone means
   no named variant.
-- **It sticks to the stack.** Ace labels every service container with it, through
-  `.ace/variant.json` in the workspace folder (add `.ace/` to your ignores). `run`, `exec`,
-  `restart`, `start`, `logs` and `compose` use the variant the containers carry; `stop` and `start`
-  keep it; `ace down` forgets it, and the next `ace up` has none. `ace status` shows it.
-- `ace up` with another variant on a running stack applies it: Compose recreates the containers and
-  any network whose settings changed. Volumes stay.
+- **It sticks to the stack.** Ace saves it in `.ace/variant.json` in the workspace folder (add
+  `.ace/` to your ignores), not on the containers. `run`, `exec`, `restart`, `start`, `logs` and
+  `compose` use the variant the running stack was brought up with; `stop` and `start` keep it;
+  `ace down` forgets it, and the next `ace up` has none. `ace status` shows it.
+- `ace up` with another variant on a running stack applies it: Compose recreates only the services
+  and networks whose resolved settings changed (a scale change adds or removes containers). Volumes
+  stay.
 - `run` or `exec` with a `--variant` or `--set` that differs from the running stack is refused
   (`variant_mismatch`); with the stack down they are allowed.
-- `--set` values are readable in the container labels (`docker inspect`): never pass secrets that
+- Variables from your shell don't reach Compose, not even through `ace compose`: pass them with
+  `--set`. `--set` values are saved in plain text in `.ace/variant.json`: never pass secrets that
   way.
 
 ### Bringing data from a stack that ran before Ace
@@ -1484,6 +1486,8 @@ compose images`, `ace compose build`, `ace compose exec web sh`): Ace adds the p
 and environment, the terminal goes to Compose, and the exit code is Compose's. Compose's own options
 before the command (`-p`, `-f`) are refused, so it cannot reach another stack. It skips Ace's own
 checks (a live task run does not stop `ace compose down`): prefer the Ace command where one exists.
+Variables from your shell don't reach Compose (`X=1 ace compose up -d` ignores `X`): Ace hands it
+only its own, the project's `variables` and the running stack's variant; set one with `ace up --set`.
 
 `--quiet` works on every command. `--json` prints one envelope (`schemaVersion`, `invocationId`,
 `operation`, `projectId`, `workspace`, `result`, `report`) instead of readable output.

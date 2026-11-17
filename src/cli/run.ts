@@ -103,7 +103,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     [
       ['run [task] [-- args...]', 'List the tasks, or run one'],
       ['exec <service> command [args...]', 'Run a command in a running service'],
-      ['compose <command> [args...]', "Run any docker compose command on this workspace's stack"],
+      [
+        'compose <command> [args...]',
+        "Run any docker compose command on this workspace's stack, with Ace's variables (shell variables don't reach Compose; use ace up --set)",
+      ],
       ['slots', "Show the machine's CPUs that heavy tasks hold, and which runs hold them"],
       [
         'images prune [--dry-run] [--legacy]',
