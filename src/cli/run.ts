@@ -65,7 +65,17 @@ type RunOptions = {
   cleanupTimeoutMs?: number;
   // Whether Ace is the terminal's foreground job, so an ops task can take its place.
   holdsTerminal?: () => Promise<boolean>;
+  // Whether Ace's input is a terminal: exec passes input that is not one (a pipe, a file) through.
+  inputIsTerminal?: () => boolean;
 };
+
+function stdinIsTerminal(): boolean {
+  try {
+    return Deno.stdin.isTerminal();
+  } catch {
+    return false;
+  }
+}
 
 // Grouped by what people reach for; each entry is [usage after `ace `, what it does].
 const helpSections: Array<[string, Array<[string, string]>]> = [
@@ -262,6 +272,7 @@ export async function runCli({
   now = () => new Date(),
   cleanupTimeoutMs,
   holdsTerminal = foregroundOnTerminal,
+  inputIsTerminal = stdinIsTerminal,
 }: RunOptions): Promise<number> {
   const parsed = parseArguments(args);
 
@@ -378,6 +389,7 @@ export async function runCli({
           }
         },
         holdsTerminal,
+        inputIsTerminal,
       }),
     );
   } catch (error) {
@@ -431,6 +443,7 @@ type DispatchOptions = {
   // A line of what Ace is doing, for a person; --json carries the same in its result.
   notice: (line: string) => void;
   holdsTerminal: () => Promise<boolean>;
+  inputIsTerminal: () => boolean;
 };
 
 async function dispatch({
@@ -448,6 +461,7 @@ async function dispatch({
   ask,
   notice,
   holdsTerminal,
+  inputIsTerminal,
 }: DispatchOptions): Promise<Pick<Envelope, 'operation' | 'result' | 'projectId' | 'workspace'>> {
   let operationName = 'CLI.Execute';
   let projectId: string | null = null;
@@ -1001,7 +1015,9 @@ async function dispatch({
     if (executing) {
       operationName = 'Tasks.Exec';
 
-      return complete(await runExec(taskCommand));
+      return complete(
+        await runExec({ ...taskCommand, input: taskCommand.input }, { inputIsTerminal }),
+      );
     }
 
     operationName = 'Tasks.Run';

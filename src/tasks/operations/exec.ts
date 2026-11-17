@@ -13,6 +13,9 @@ type ExecInput = {
   environment: Record<string, string>;
   // Interactive execution attaches the terminal and has no deadline.
   interactive?: boolean;
+  // Noninteractive input: `inherit` hands Ace's own input (a pipe or a file) to the command, with
+  // its EOF; a terminal is never handed to a `-T` exec.
+  stdin?: 'closed' | 'inherit';
   timeoutMs: number;
   // Put before each line of its output, for a shard's setup or teardown.
   linePrefix?: string;
@@ -82,6 +85,7 @@ export function createExec({
             invocation: input.invocation,
             argv: ['exec', '-T', ...environment, input.service, ...input.argv],
             stream: true,
+            stdin: input.stdin ?? 'closed',
             timeoutMs: input.timeoutMs,
             linePrefix: input.linePrefix,
             until: input.until,

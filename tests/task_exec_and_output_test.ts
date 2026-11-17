@@ -420,3 +420,35 @@ Deno.test('owner cancellation timeout names colon tasks and explains the bound',
   assert(text.includes('30 seconds'));
   assertEquals(text.includes(fallback), false);
 });
+
+Deno.test(
+  'exec passes piped or redirected input to the command, and never a terminal',
+  async () => {
+    const execs: ProcessRequest[] = [];
+
+    const { project, runner } = await execFixture((request) => {
+      execs.push(request);
+
+      return outcome({ stdout: 'hello\n' });
+    });
+
+    const piped = await runAce({ args: ['exec', 'web', 'cat'], cwd: project, runner });
+
+    const fromTerminal = await runAce({
+      args: ['exec', 'web', 'cat'],
+      cwd: project,
+      runner,
+      inputIsTerminal: true,
+    });
+
+    assertEquals([piped.code, fromTerminal.code], [0, 0]);
+
+    assertEquals(
+      execs.map((r) => [r.argv.slice(-4).join(' '), r.stdin]),
+      [
+        ['exec -T web cat', 'inherit'],
+        ['exec -T web cat', 'closed'],
+      ],
+    );
+  },
+);

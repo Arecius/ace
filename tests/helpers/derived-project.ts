@@ -120,6 +120,7 @@ export async function runAce({
   signal = new AbortController().signal,
   now,
   cleanupTimeoutMs,
+  inputIsTerminal = false,
 }: {
   args: string[];
   cwd: string;
@@ -128,6 +129,8 @@ export async function runAce({
   signal?: AbortSignal;
   now?: () => Date;
   cleanupTimeoutMs?: number;
+  // Whether Ace's own input is a terminal; tests do not depend on how they were started.
+  inputIsTerminal?: boolean;
 }): Promise<{ code: number; stdout: string; stderr: string; stateDirectory: string }> {
   let stdout = '';
   let stderr = '';
@@ -151,6 +154,7 @@ export async function runAce({
     cleanupTimeoutMs,
     // A test run may sit on a terminal; only tests/ops_terminal_test.ts means to use one.
     holdsTerminal: () => Promise.resolve(false),
+    inputIsTerminal: () => inputIsTerminal,
   });
 
   return { code, stdout, stderr, stateDirectory };
