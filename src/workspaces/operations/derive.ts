@@ -8,6 +8,7 @@ import { resolveVariables } from '@/projects/variables.ts';
 import { endpointUrlVariables } from '@/stacks/endpoint-urls.ts';
 import {
   noVariant,
+  readVariant,
   runningVariant,
   type StackVariant,
   variantVariables,
@@ -36,8 +37,8 @@ export type DerivedContext = {
   workspaceRoot: string;
   composeProject: string;
   ports: { key: string; port: number }[];
-  // The variant this command renders the stack with, and the one its containers carry (null when
-  // the stack has no service container).
+  // The variant this command renders the stack with, and the one the running stack was brought up
+  // with (null when the stack has no service container).
   variant: StackVariant;
   runningVariant: StackVariant | null;
   // Variables handed to Compose: ACE_* identity, each port variable, ACE_URL_<KEY>, the project's
@@ -128,7 +129,11 @@ export function createDerive({
       return containers;
     }
 
-    const running = runningVariant(containers.data);
+    const running = runningVariant(
+      containers.data,
+      await readVariant(workspaceRoot, composeProject),
+    );
+
     const variant = input.variant ?? running ?? noVariant;
 
     let ports: DerivedContext['ports'] = [];

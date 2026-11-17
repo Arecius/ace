@@ -18,25 +18,30 @@ async function fixture() {
     'variants: { online: { variables: { SHOP_OFFLINE: "false", SHOP_IMAGE: "{namespace}-on" } } }',
   ]);
 
-  return { ...created, labelsFile: join(created.project, '.ace', 'variant.json') };
+  return { ...created, variantFile: join(created.project, '.ace', 'variant.json') };
 }
 
-function container(service: string, labels: Record<string, string> = {}): FakeContainer {
+function container(service: string): FakeContainer {
   return {
     name: `${composeProject}-${service}-1`,
     project: composeProject,
     service,
     status: 'running',
     hostPorts: service === 'web' ? { '80/tcp': '38080' } : {},
-    labels,
   };
 }
 
-const online = {
-  'dev.ace.stack': composeProject,
-  'dev.ace.variant': 'online',
-  'dev.ace.set': '{}',
-};
+// A stack brought up with the `online` variant: its containers, and the variant Ace saved for it.
+async function runningOnline(variantFile: string) {
+  await Deno.mkdir(join(variantFile, '..'), { recursive: true });
+
+  await Deno.writeTextFile(
+    variantFile,
+    JSON.stringify({ stack: composeProject, variant: 'online', set: {} }),
+  );
+
+  return fakeStack({ containers: [container('web'), container('store')] });
+}
 
 function lifecycle(requests: ProcessRequest[], verb: string): ProcessRequest | undefined {
   return requests.find((r) => r.argv[0] === 'compose' && composeTail(r.argv)[0] === verb);
@@ -46,61 +51,66 @@ function files(request: ProcessRequest): string[] {
   return request.argv.flatMap((word, index) => (request.argv[index - 1] === '-f' ? [word] : []));
 }
 
-Deno.test('up --variant renders the variant and labels every service with it', async () => {
-  const { project, labelsFile } = await fixture();
-  const stack = fakeStack();
+Deno.test(
+  'up --variant renders the variant and saves it without touching the services',
+  async () => {
+    const { project, variantFile } = await fixture();
+    const stack = fakeStack();
 
-  const { code } = await runAce({
-    args: ['up', '--variant', 'online', '--set', 'SHOP_EXTRA=a:b'],
-    cwd: project,
-    runner: stack.runner,
-  });
+    const { code } = await runAce({
+      args: ['up', '--variant', 'online', '--set', 'SHOP_EXTRA=a:b'],
+      cwd: project,
+      runner: stack.runner,
+    });
 
-  assertEquals(code, 0);
+    assertEquals(code, 0);
 
-  const up = lifecycle(stack.requests, 'up')!;
+    const up = lifecycle(stack.requests, 'up')!;
 
-  assertEquals(up.env.SHOP_OFFLINE, 'false');
-  assertEquals(up.env.SHOP_IMAGE, `${composeProject}-on`);
-  assertEquals(up.env.SHOP_EXTRA, 'a:b');
-  assertEquals(files(up), [join(project, 'compose.yaml'), labelsFile]);
+    assertEquals(up.env.SHOP_OFFLINE, 'false');
+    assertEquals(up.env.SHOP_IMAGE, `${composeProject}-on`);
+    assertEquals(up.env.SHOP_EXTRA, 'a:b');
+    // No file of Ace's joins the stack's own: a label that changed with the variant would make
+    // Compose recreate every service, even those whose configuration the variant leaves alone.
+    assertEquals(files(up), [join(project, 'compose.yaml')]);
 
-  const labels = {
-    'dev.ace.stack': composeProject,
-    'dev.ace.variant': 'online',
-    'dev.ace.set': '{"SHOP_EXTRA":"a:b"}',
-  };
+    assertEquals(JSON.parse(await Deno.readTextFile(variantFile)), {
+      stack: composeProject,
+      variant: 'online',
+      set: { SHOP_EXTRA: 'a:b' },
+    });
+  },
+);
 
-  assertEquals(JSON.parse(await Deno.readTextFile(labelsFile)), {
-    services: { web: { labels }, store: { labels } },
-  });
-});
+Deno.test(
+  'a stack without a variant keeps no variant file and gets the project values',
+  async () => {
+    const { project, variantFile } = await fixture();
+    await Deno.mkdir(join(project, '.ace'), { recursive: true });
+    // Left by a stack brought up with a variant and taken down outside Ace since.
+    await Deno.writeTextFile(
+      variantFile,
+      JSON.stringify({ stack: composeProject, variant: 'online', set: {} }),
+    );
 
-Deno.test('a stack without a variant gets no labels file and the project values', async () => {
-  const { project, labelsFile } = await fixture();
-  await Deno.mkdir(join(project, '.ace'), { recursive: true });
-  await Deno.writeTextFile(labelsFile, '{}');
+    const stack = fakeStack();
 
-  const stack = fakeStack();
+    const { code } = await runAce({ args: ['up'], cwd: project, runner: stack.runner });
 
-  const { code } = await runAce({ args: ['up'], cwd: project, runner: stack.runner });
+    assertEquals(code, 0);
 
-  assertEquals(code, 0);
+    const up = lifecycle(stack.requests, 'up')!;
 
-  const up = lifecycle(stack.requests, 'up')!;
+    assertEquals(up.env.SHOP_OFFLINE, 'true');
+    assertEquals('SHOP_IMAGE' in up.env, false);
+    assertEquals(files(up), [join(project, 'compose.yaml')]);
+    assertEquals(await Deno.stat(variantFile).catch(() => null), null);
+  },
+);
 
-  assertEquals(up.env.SHOP_OFFLINE, 'true');
-  assertEquals('SHOP_IMAGE' in up.env, false);
-  assertEquals(files(up), [join(project, 'compose.yaml')]);
-  assertEquals(await Deno.stat(labelsFile).catch(() => null), null);
-});
-
-Deno.test('later commands use the variant the running stack carries', async () => {
-  const { project, labelsFile } = await fixture();
-
-  const stack = fakeStack({
-    containers: [container('web', online), container('store', online)],
-  });
+Deno.test('later commands use the variant the running stack was brought up with', async () => {
+  const { project, variantFile } = await fixture();
+  const stack = await runningOnline(variantFile);
 
   const { code } = await runAce({ args: ['restart', 'web'], cwd: project, runner: stack.runner });
 
@@ -109,7 +119,7 @@ Deno.test('later commands use the variant the running stack carries', async () =
   const restart = lifecycle(stack.requests, 'restart')!;
 
   assertEquals(restart.env.SHOP_OFFLINE, 'false');
-  assertEquals(files(restart), [join(project, 'compose.yaml'), labelsFile]);
+  assertEquals(files(restart), [join(project, 'compose.yaml')]);
 
   const status = await runAce({
     args: ['status', '--json'],
@@ -127,11 +137,8 @@ Deno.test('later commands use the variant the running stack carries', async () =
 });
 
 Deno.test('exec with another variant than the running stack is refused', async () => {
-  const { project } = await fixture();
-
-  const stack = fakeStack({
-    containers: [container('web', online), container('store', online)],
-  });
+  const { project, variantFile } = await fixture();
+  const stack = await runningOnline(variantFile);
 
   const { code, stdout } = await runAce({
     args: ['exec', '--json', '--set', 'SHOP_OFFLINE=true', 'web', 'ls'],

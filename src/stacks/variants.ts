@@ -5,14 +5,6 @@ import type { Manifest } from '@/projects/schemas.ts';
 // A stack's variant: a named variant from ace.yaml (null for none) and the --set variables.
 export type StackVariant = { name: string | null; set: Record<string, string> };
 
-// Ace puts these on every service container of a stack that runs a variant, so later commands
-// render the stack with the same values; a stack without them runs no variant.
-export const variantLabels = {
-  stack: 'dev.ace.stack',
-  name: 'dev.ace.variant',
-  set: 'dev.ace.set',
-};
-
 export const noVariant: StackVariant = { name: null, set: {} };
 
 export function variantActive(variant: StackVariant): boolean {
@@ -41,9 +33,12 @@ function parseSet(text: string | undefined): Record<string, string> {
   }
 }
 
-// The variant the stack's service containers carry, or null when it has none (it is down). Task
-// containers (Compose one-offs) do not count.
-export function runningVariant(containers: Inspection[]): StackVariant | null {
+// The variant a running stack was brought up with: the one Ace saved for it, or none. Null when the
+// stack has no service container (it is down); task containers (Compose one-offs) do not count.
+export function runningVariant(
+  containers: Inspection[],
+  saved: StackVariant | null,
+): StackVariant | null {
   const services = containers.filter(
     (container) => container.Config?.Labels?.['com.docker.compose.oneoff'] !== 'True',
   );
@@ -52,14 +47,7 @@ export function runningVariant(containers: Inspection[]): StackVariant | null {
     return null;
   }
 
-  const labelled = services.find((container) => container.Config?.Labels?.[variantLabels.stack]);
-  const labels = labelled?.Config?.Labels;
-
-  if (!labels) {
-    return noVariant;
-  }
-
-  return { name: labels[variantLabels.name] || null, set: parseSet(labels[variantLabels.set]) };
+  return saved ?? noVariant;
 }
 
 // The variables of the named variant, placeholders unfilled; --set values are kept apart because
@@ -82,24 +70,57 @@ export function describeVariant(variant: StackVariant, { values = true } = {}): 
   return parts.length ? parts.join(', ') : 'none';
 }
 
-// The Compose file that labels every service of a stack running a variant, in the workspace's own
-// `.ace` folder; removed when the stack runs none, so a stack without a variant gets no file.
-export function variantLabelsFile(workspaceRoot: string): string {
+// Where Ace keeps the variant a workspace's stack runs, in the workspace's own `.ace` folder. It is
+// kept beside the stack, not on its containers: a label that changes with the variant would make
+// Compose recreate every service, even those whose configuration the variant leaves alone.
+export function variantFile(workspaceRoot: string): string {
   return join(workspaceRoot, '.ace', 'variant.json');
 }
 
-export async function writeVariantLabels({
+// The variant saved for the stack, or null when none is (or the file is for another stack).
+export async function readVariant(
+  workspaceRoot: string,
+  composeProject: string,
+): Promise<StackVariant | null> {
+  let text: string;
+
+  try {
+    text = await Deno.readTextFile(variantFile(workspaceRoot));
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return null;
+    }
+
+    throw error;
+  }
+
+  try {
+    const parsed = JSON.parse(text);
+
+    if (parsed?.stack !== composeProject) {
+      return null;
+    }
+
+    return {
+      name: typeof parsed.variant === 'string' ? parsed.variant : null,
+      set: parseSet(JSON.stringify(parsed.set ?? {})),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Saves the variant the stack is rendered with; a stack without one leaves no file.
+export async function writeVariant({
   workspaceRoot,
   composeProject,
   variant,
-  services,
 }: {
   workspaceRoot: string;
   composeProject: string;
   variant: StackVariant;
-  services: string[];
-}): Promise<string | null> {
-  const file = variantLabelsFile(workspaceRoot);
+}): Promise<void> {
+  const file = variantFile(workspaceRoot);
 
   if (!variantActive(variant)) {
     await Deno.remove(file).catch((error) => {
@@ -108,23 +129,15 @@ export async function writeVariantLabels({
       }
     });
 
-    return null;
+    return;
   }
 
-  const labels = {
-    [variantLabels.stack]: composeProject,
-    [variantLabels.name]: variant.name ?? '',
-    [variantLabels.set]: JSON.stringify(variant.set),
-  };
-
   const text = `${JSON.stringify(
-    { services: Object.fromEntries(services.map((name) => [name, { labels }])) },
+    { stack: composeProject, variant: variant.name, set: variant.set },
     null,
     2,
   )}\n`;
 
   await Deno.mkdir(dirname(file), { recursive: true });
   await Deno.writeTextFile(file, text);
-
-  return file;
 }
