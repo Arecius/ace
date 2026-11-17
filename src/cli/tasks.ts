@@ -101,13 +101,10 @@ export function runTask({
   });
 }
 
-export async function runExec({
-  input,
-  context,
-  trace,
-  runner,
-  signal,
-}: TaskCommand): Promise<OperationResult<unknown>> {
+export async function runExec(
+  { input, context, trace, runner, signal }: TaskCommand,
+  { inputIsTerminal }: { inputIsTerminal: () => boolean },
+): Promise<OperationResult<unknown>> {
   const [, service] = input.command;
   const compose = createCompose({ runner, signal, trace });
   const prepared = await compose.prepare({ context });
@@ -131,6 +128,7 @@ export async function runExec({
     argv: input.forwarded,
     environment: {},
     timeoutMs: execTimeoutMs,
+    stdin: inputIsTerminal() ? 'closed' : 'inherit',
   });
 
   return result.success ? succeed({ service }) : result;
