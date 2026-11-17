@@ -51,8 +51,11 @@ const inspectTemplates = {
     '{{with index .State "Health"}},"Health":{"Status":{{json .Status}}}{{end}}}}]',
   network: '[{"Id":{{json .Id}},"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
   volume: '[{"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
+  // Docker leaves `Labels` out of an image without any, and `.Config.Labels` then fails the whole
+  // template; `index` reads a missing key as null.
   image:
-    '[{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"Config":{"Labels":{{json .Config.Labels}}}}]',
+    '[{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},' +
+    '"Config":{"Labels":{{json (index .Config "Labels")}}}}]',
 };
 
 export type Inspection = z.infer<typeof InspectionSchema>[number];
