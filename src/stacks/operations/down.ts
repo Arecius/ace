@@ -13,6 +13,7 @@ import { builtImageName } from '@/stacks/shared-builds.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
 type DownInput = { context: DerivedContext; force?: boolean; volumes?: boolean; rmi?: 'local' };
@@ -157,6 +158,18 @@ export function createDown({
           return toolFailure('docker compose', 'compose_failed', removed.data);
         }
 
+        // An overlay seed's upper volume, and a snapshot nothing uses any more, go with the volumes.
+        const released = volumes
+          ? await releaseSeeds(docker, {
+              projectId: context.manifest.project.id,
+              composeProject: context.composeProject,
+            })
+          : succeed([]);
+
+        if (!released.success) {
+          return released;
+        }
+
         if (rmi) {
           const tags = Object.keys(prepared.data.model.services)
             .filter((service) => prepared.data.model.services[service].build)
@@ -199,7 +212,7 @@ export function createDown({
           return succeed({
             preservedVolumes: after.data.present,
             missingVolumes: [],
-            deletedVolumes: after.data.absent,
+            deletedVolumes: [...after.data.absent, ...released.data],
           });
         }
 

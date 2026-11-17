@@ -187,6 +187,15 @@ function validateManifestReferences(manifest: Manifest, errors: string[]): void 
     errors.push('startup_service_invalid');
   }
 
+  // Only a workspace's own volume can be seeded: an external one is shared, not copied.
+  if (
+    Object.values(manifest.resources.volumes).some(
+      (volume) => volume.seed !== undefined && volume.scope !== 'workspace',
+    )
+  ) {
+    errors.push('volume_seed_invalid');
+  }
+
   const variables = Object.values(ports).flatMap((port) => (port.variable ? [port.variable] : []));
 
   if (new Set(variables).size !== variables.length) {

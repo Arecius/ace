@@ -178,6 +178,11 @@ export const ManifestSchema = z.strictObject({
             scope: z.enum(['workspace', 'external']).default('workspace'),
             persistent: z.boolean().default(true),
             purpose: z.enum(['development', 'test', 'cache']).default('development'),
+            // The workspace whose volume a workspace that lacks it gets a copy of, at `ace up`.
+            seed: z
+              .string()
+              .regex(/^[a-z][a-z0-9_-]{0,39}$/)
+              .optional(),
           }),
         )
         .default({}),

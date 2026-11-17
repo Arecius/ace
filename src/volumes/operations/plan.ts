@@ -62,7 +62,7 @@ function validate({ composeProject, from, map, model }: PlanInput): string[] {
 }
 
 // The image of the first service that mounts the volume key.
-function imageFor(model: ComposeModel, key: string): string | null {
+export function imageFor(model: ComposeModel, key: string): string | null {
   for (const service of Object.values(model.services)) {
     const mounts = service.volumes ?? [];
 

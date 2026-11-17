@@ -2,7 +2,13 @@ import { fail, succeed, toolFailure } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { copyDeadlineMs, copyScript, listingScript, runHelper } from '@/volumes/helper.ts';
+import {
+  copyDeadlineMs,
+  copyScript,
+  listingScript,
+  reflinkScript,
+  runHelper,
+} from '@/volumes/helper.ts';
 
 type CopyInput = {
   composeProject: string;
@@ -10,6 +16,10 @@ type CopyInput = {
   source: string;
   target: string;
   image: string;
+  // Clone with reflinks instead of copying the bytes; only where a probe showed it works.
+  reflink?: boolean;
+  // Labels of the new volume; Compose's for the workspace's volume by default.
+  labels?: Record<string, string>;
 };
 
 type CopyOutput = { target: string; listing: string };
@@ -41,7 +51,18 @@ export function createCopy({ docker, trace }: { docker: Docker; trace: Trace }) 
       return fail(...errors);
     }
 
-    const { composeProject, key, source, target, image } = input;
+    const {
+      composeProject,
+      key,
+      source,
+      target,
+      image,
+      reflink = false,
+      labels = {
+        'com.docker.compose.project': composeProject,
+        'com.docker.compose.volume': key,
+      },
+    } = input;
 
     // An empty volume of that name may exist (the plan refused a non-empty one): it is replaced so
     // the new one carries Compose's labels.
@@ -58,10 +79,7 @@ export function createCopy({ docker, trace }: { docker: Docker; trace: Trace }) 
     const created = await docker.command([
       'volume',
       'create',
-      '--label',
-      `com.docker.compose.project=${composeProject}`,
-      '--label',
-      `com.docker.compose.volume=${key}`,
+      ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
       target,
     ]);
 
@@ -76,7 +94,7 @@ export function createCopy({ docker, trace }: { docker: Docker; trace: Trace }) 
     const copied = await runHelper(docker, {
       image,
       mounts: [`${source}:/from:ro`, `${target}:/to`],
-      script: copyScript,
+      script: reflink ? reflinkScript : copyScript,
       deadlineMs: copyDeadlineMs,
     });
 

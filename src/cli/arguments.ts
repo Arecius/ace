@@ -18,6 +18,7 @@ const ArgumentsSchema = z.object({
   from: z.string().min(1).optional(),
   map: z.array(z.string()).default([]),
   move: z.boolean().optional(),
+  'seed-strategy': z.enum(['reflink', 'overlay', 'copy']).optional(),
   tail: z
     .string()
     .regex(/^\d{1,9}$/)
@@ -66,6 +67,8 @@ export type Arguments = {
   from?: string;
   volumeMap: Record<string, string>;
   move?: boolean;
+  // How `ace up` copies a seeded volume, instead of the cheapest one that works.
+  seedStrategy?: 'reflink' | 'overlay' | 'copy';
   tail?: number;
   shards?: number;
   version?: boolean;
@@ -101,6 +104,7 @@ const valueProblems: Record<string, string> = {
   variant: '--variant needs a variant name from ace.yaml.',
   from: '--from needs the Compose project name of the old stack.',
   rmi: '--rmi requires local (all is not supported).',
+  'seed-strategy': '--seed-strategy needs reflink, overlay or copy.',
 };
 
 function refuse(problem: string, command: unknown): ArgumentsRefusal {
@@ -121,6 +125,7 @@ const valueOptions = [
   'set',
   'from',
   'map',
+  'seed-strategy',
   'tail',
   'shards',
   'rmi',
@@ -246,6 +251,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     from,
     map,
     move,
+    'seed-strategy': seedStrategy,
     tail,
     shards,
     format,
@@ -338,6 +344,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     from,
     volumeMap,
     move,
+    seedStrategy,
     tail: tail === undefined ? undefined : Number(tail),
     shards: shards === undefined ? undefined : Number(shards),
     version,

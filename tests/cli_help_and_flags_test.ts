@@ -24,7 +24,7 @@ Deno.test(
     const usages = stdout.split('\n').map((line) => line.trim().split(/ {2,}/)[0]);
 
     for (const usage of [
-      'up [service ...] [--branch repo:branch]',
+      'up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]',
       'workspace remove <name> [--delete-data] [--discard-source] [--yes]',
       'doctor',
     ]) {
