@@ -802,3 +802,36 @@ cleanTest('an ambient platform not forwarded to Compose does not change the key'
     }
   }
 });
+
+cleanTest(
+  'a build lock fits a socket path under a temp folder as long as macOS gives',
+  async () => {
+    const { first } = await twoCopies('socket-path');
+    const fake = fakeImages();
+    // A slots folder 49 bytes long, as macOS's own TMPDIR, plus `ace-slots-501`.
+    const prefix = join(testRoot, 's');
+    const slots = `${prefix}${'x'.repeat(Math.max(0, 63 - prefix.length))}`;
+
+    const builds = createSharedBuilds({
+      docker: fake.docker,
+      git,
+      slotsDir: () => slots,
+      notice: () => {},
+    });
+
+    const context = contextOf(first, 'default');
+
+    const built = await builds.prepare({
+      context,
+      model: model(first),
+      services: ['app'],
+      build: fake.build(context.composeProject),
+    });
+
+    assert(built.success);
+    assertEquals(
+      built.data.map(({ service, outcome }) => [service, outcome]),
+      [['app', 'built']],
+    );
+  },
+);
