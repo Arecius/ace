@@ -15,6 +15,9 @@ const ArgumentsSchema = z.object({
     .regex(/^[a-z][a-z0-9-]{0,39}$/)
     .optional(),
   set: z.array(z.string()).default([]),
+  from: z.string().min(1).optional(),
+  map: z.array(z.string()).default([]),
+  move: z.boolean().optional(),
   tail: z
     .string()
     .regex(/^\d{1,9}$/)
@@ -59,6 +62,10 @@ export type Arguments = {
   // The stack variant named with --variant, and the Compose variables given with --set.
   variant?: string;
   sets: Record<string, string>;
+  // `volume import`: the Compose project to copy from, source key -> target key, and --move.
+  from?: string;
+  volumeMap: Record<string, string>;
+  move?: boolean;
   tail?: number;
   shards?: number;
   version?: boolean;
@@ -92,6 +99,7 @@ const valueProblems: Record<string, string> = {
   tail: '--tail needs a whole number of lines.',
   shards: '--shards needs a count from 1 to 64.',
   variant: '--variant needs a variant name from ace.yaml.',
+  from: '--from needs the Compose project name of the old stack.',
   rmi: '--rmi requires local (all is not supported).',
 };
 
@@ -111,6 +119,8 @@ const valueOptions = [
   'profile',
   'variant',
   'set',
+  'from',
+  'map',
   'tail',
   'shards',
   'rmi',
@@ -177,7 +187,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   const parsed = parseArgs(args, {
     // `_` keeps operands such as a `1.20` tag as text.
     string: [...valueOptions, 'format'],
-    collect: ['services', 'branch', 'profile', 'set'],
+    collect: ['services', 'branch', 'profile', 'set', 'map'],
     boolean: [
       'version',
       'detach',
@@ -197,6 +207,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
       'no-wait',
       'build',
       'yes',
+      'move',
     ],
     alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach', a: 'all' },
     '--': true,
@@ -232,6 +243,9 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     profile,
     variant,
     set,
+    from,
+    map,
+    move,
     tail,
     shards,
     format,
@@ -299,6 +313,18 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     sets[name] = pair.slice(separator + 1);
   }
 
+  const volumeMap: Record<string, string> = {};
+
+  for (const pair of map) {
+    const [source, target, ...rest] = pair.split('=');
+
+    if (!source || !target || rest.length) {
+      return refuse(`--map needs old=new volume keys, not ${pair}.`, _);
+    }
+
+    volumeMap[source] = target;
+  }
+
   return succeed({
     command: canonicalCommand(_),
     forwarded,
@@ -309,6 +335,9 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     profiles: profile,
     variant,
     sets,
+    from,
+    volumeMap,
+    move,
     tail: tail === undefined ? undefined : Number(tail),
     shards: shards === undefined ? undefined : Number(shards),
     version,

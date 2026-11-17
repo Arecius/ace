@@ -40,6 +40,7 @@ import { runDoctor } from './doctor.ts';
 import { runSkillInstall } from './skill.ts';
 import { type Arguments, parseArguments } from './arguments.ts';
 import { refuseArguments } from './refusal.ts';
+import { importVolumes } from './volumes.ts';
 import { renderDeployHistory } from './human.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
 import { createPresenter } from './present.ts';
@@ -97,6 +98,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       [
         'images prune [--dry-run] [--legacy]',
         "Remove this project's built images that no container uses",
+      ],
+      [
+        'volume import --from <project> [--map old=new] [--move] [--dry-run] [-f]',
+        "Copy the volumes of a stack that ran before Ace into this workspace's",
       ],
     ],
   ],
@@ -234,6 +239,7 @@ const missingFirst: Record<string, string> = {
   workspace: 'The workspace action is missing: use create, list, path, remove or prune.',
   plan: 'What to plan is missing: use up, task, deploy or ops.',
   skill: 'The skill action is missing: use install.',
+  volume: 'The volume action is missing: use import.',
 };
 
 function readsScriptHelp([command, kind, ...operands]: string[]): boolean {
@@ -489,6 +495,7 @@ async function dispatch({
   const installingSkill = command === 'skill' && action === 'install';
   const listingSlots = command === 'slots';
   const pruningImages = command === 'images' && action === 'prune';
+  const importingVolumes = command === 'volume' && action === 'import';
 
   const creationOptions =
     input.root ||
@@ -550,6 +557,18 @@ async function dispatch({
     return refuse(`Unknown images action ${action}: use prune.`);
   }
 
+  if (command === 'volume' && !importingVolumes) {
+    return refuse(`Unknown volume action ${action}: use import.`);
+  }
+
+  if (importingVolumes && operands.length) {
+    return refuse(`Unexpected argument ${operands[0]}.`);
+  }
+
+  if ((input.from || Object.keys(input.volumeMap).length || input.move) && !importingVolumes) {
+    return refuse('--from, --map and --move only go with volume import.');
+  }
+
   if (pruningImages && operands.length) {
     return refuse(`Unexpected argument ${operands[0]}.`);
   }
@@ -570,12 +589,18 @@ async function dispatch({
     return refuse('--rmi only goes with down.');
   }
 
-  if ((input.legacy || input['dry-run']) && !pruningImages) {
-    return refuse('--legacy and --dry-run only go with images prune.');
+  if (input.legacy && !pruningImages) {
+    return refuse('--legacy only goes with images prune.');
   }
 
-  if (input.force && command !== 'down' && !pruning && !removing) {
-    return refuse('--force only goes with down, workspace remove and workspace prune.');
+  if (input['dry-run'] && !pruningImages && !importingVolumes) {
+    return refuse('--dry-run only goes with images prune and volume import.');
+  }
+
+  if (input.force && command !== 'down' && !pruning && !removing && !importingVolumes) {
+    return refuse(
+      '--force only goes with down, workspace remove, workspace prune and volume import.',
+    );
   }
 
   if (input.all && !pruning) {
@@ -1015,6 +1040,21 @@ async function dispatch({
   }
 
   // The images belong to the project; every workspace of it shares them.
+  if (importingVolumes) {
+    operationName = 'Volumes.Import';
+
+    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
+
+    if (!derived.success) {
+      return complete(derived);
+    }
+
+    projectId = derived.data.manifest.project.id;
+    workspaceName = derived.data.workspaceName;
+
+    return complete(await importVolumes({ input, context: derived.data, trace, runner, signal }));
+  }
+
   if (pruningImages) {
     operationName = 'Images.Prune';
 

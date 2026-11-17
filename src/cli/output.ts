@@ -189,6 +189,26 @@ const messages: Record<string, string> = {
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
   compose_command_failed: 'docker compose ended with an error; its own output is above.',
+  volume_move_confirmation_required:
+    '--move deletes the old volumes after copying them, and there is no terminal to ask on. Pass -f to confirm it.',
+  volume_source_invalid:
+    '--from must name another Compose project (the old stack, for example the folder name it ran from), not this workspace.',
+  volume_key_unknown: '--map names a volume key the Compose file does not declare.',
+  volume_source_missing: 'No volume of the --from project matches a volume of this workspace.',
+  volume_copy_image_missing:
+    'The service image that mounts the volume is not on this machine. Pull or build it first (ace compose pull, ace compose build), without starting the stack.',
+  volume_in_use:
+    'A container uses a source or target volume. Stop both stacks (ace down, and docker compose down for the old one), then retry.',
+  volume_not_empty:
+    "The workspace's volume already holds data; Ace never overwrites it. Remove it with ace down --volumes if that data can go, then retry.",
+  disk_space_insufficient:
+    'Docker lacks free disk for the copy (needed and free sizes are in the plan). Free space, or use --move so only the largest volume is copied at once.',
+  volume_copy_tool_missing:
+    'The service image lacks sh, cp, find, stat or sha256sum, which the copy needs.',
+  volume_copy_failed: 'Copying the volume failed; Docker said why below. The source is untouched.',
+  volume_copy_mismatch:
+    'The copy did not match its source, so Ace deleted the copy. The source is untouched.',
+  volume_copy_invalid: 'The copy was asked with a missing or identical source and target.',
   variant_unknown: 'That variant is not in ace.yaml: name one under variants.',
   variant_mismatch:
     'The stack runs variant {1}, not {2}. Change it with ace up --variant (or --set), or ace down first; without --variant or --set, commands use the running one.',

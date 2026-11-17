@@ -229,6 +229,29 @@ variants:
 - `--set` values are readable in the container labels (`docker inspect`): never pass secrets that
   way.
 
+### Bringing data from a stack that ran before Ace
+
+Under Ace a workspace's volumes belong to its own Compose project, so the volumes of the stack you
+ran before (project `shop`, volume `shop_pgdata`) are not used. Copy them once:
+
+```sh
+docker compose -p shop down          # the old stack; volumes stay
+ace volume import --from shop --dry-run
+ace volume import --from shop --move # -f to skip the question
+```
+
+- Each volume key of this workspace takes the old project's volume with the same key (Compose's
+  labels, else the name `<project>_<key>`); `--map old=new` handles a renamed key. `-w` picks the
+  workspace.
+- The copy runs, one volume at a time, in the image of the service that mounts the volume (nothing
+  is pulled; pull or build it first if it is missing), then compares path, type, size, mode and
+  owner of every entry on both sides. A copy that differs is deleted; the source is never touched.
+- `--move` deletes each old volume right after its copy checks out, so disk use grows by the
+  largest volume only.
+- Refused before anything is copied: a container (running or stopped) uses a source or target
+  volume, the workspace's volume already holds data, the image is missing, or Docker lacks the disk.
+- An `external` volume is not a substitute: every workspace would share it.
+
 ## Examples
 
 Both examples below were run with `ace up` against real Docker. To try one, put its files in a new
@@ -1451,6 +1474,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 | `ace skill install [--json]`                                               | Install the Ace skill for Claude Code and Codex.                                          |
 | `ace slots [--json]`                                                       | Show the machine's CPUs that heavy tasks and shards hold, and which runs hold them.       |
 | `ace images prune [--legacy] [--dry-run] [--json]`                                                | Remove this project's built images that no container uses; this checkout's default workspace stays.  |
+| `ace volume import --from <project> [--map old=new] [--move] [--dry-run] [-f] [-w <workspace>] [--json]` | Copy the volumes of a stack that ran before Ace into this workspace's own; `--move` deletes each old one once its copy checks out. See "Bringing data from a stack that ran before Ace". |
 
 Docker's spellings work too: `ace --version`, `--format json` for `--json`, `ace ps`, `workspace ls`
 and `workspace rm`.
