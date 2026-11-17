@@ -15,9 +15,11 @@ import {
 } from '@/stacks/operations/up.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { SeededVolume } from '@/volumes/operations/seed.ts';
 import type { Arguments } from './arguments.ts';
 import { deriveContext, type Probe } from './stacks.ts';
 import { refuseArguments } from './refusal.ts';
+import { seedVolumes } from './volumes.ts';
 
 type UpResult = {
   created: boolean;
@@ -26,6 +28,8 @@ type UpResult = {
   // Each started service with its container and readiness: ready, unverified (no healthcheck) or
   // exited (a one-shot that finished).
   services: ServiceReadiness[];
+  // Volumes copied from another workspace before the stack first started.
+  seeded: SeededVolume[];
 };
 
 type UpDependencies = {
@@ -142,6 +146,38 @@ export async function runUp({
     return setup;
   }
 
+  // Volumes ace.yaml seeds from another workspace, copied before Compose first creates them empty.
+  const seeded = await seedVolumes({
+    input,
+    context,
+    trace,
+    runner,
+    signal,
+    notice,
+    modelOf: async () => {
+      const prepared = await compose.prepare({ context });
+
+      return prepared.success ? succeed(prepared.data.model) : prepared;
+    },
+    composeProjectOf: async (workspace) => {
+      const source = await deriveContext({
+        input: { ...input, workspace, variant: undefined, sets: {} },
+        ...dependencies,
+        changeVariant: false,
+      });
+
+      if (!source.success) {
+        return source.errors.includes('workspace_not_found') ? succeed(null) : source;
+      }
+
+      return succeed(source.data.composeProject);
+    },
+  });
+
+  if (!seeded.success) {
+    return seeded;
+  }
+
   const started = await createStackUp({
     cancel: () => cancellation.abort(),
     compose,
@@ -168,5 +204,6 @@ export async function runUp({
     workspaceName: context.workspaceName,
     projectId: context.manifest.project.id,
     services: started.data.services,
+    seeded: seeded.data,
   });
 }

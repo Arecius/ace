@@ -229,6 +229,37 @@ variants:
 - `--set` values are readable in the container labels (`docker inspect`): never pass secrets that
   way.
 
+### Giving a new workspace a copy of another workspace's data
+
+A named workspace starts with empty volumes. Mark a volume with `seed` and the first `ace up -w X`
+gives X its own copy of that volume from another workspace, before X's services start:
+
+```yaml
+resources:
+  volumes:
+    pgdata: { seed: default } # or a named workspace, such as production
+```
+
+- It acts only on a volume X does not have yet. `ace down -w X -v`, then `ace up -w X`, copies it
+  again. A workspace never seeds from itself. If the source workspace does not exist or has no
+  such volume, X starts with an empty one and Ace says so.
+- Ace stops the source's service that mounts the volume while it copies (a live database folder is
+  not consistent), then starts it again. A task running in the source refuses the seed.
+- It uses the cheapest way that works here, in this order:
+  - **Reflink.** A clone that shares the source's blocks until either side writes: a 50 GB volume
+    takes under a second and almost no disk. It needs a filesystem with reflinks (OrbStack, btrfs,
+    XFS) and an image whose `cp` has `--reflink` (Debian-based, not busybox or alpine).
+  - **Overlay.** The workspace's volume is an overlay over a frozen snapshot of the source's
+    volume, made once (a full copy) and shared by every workspace seeded from it; each workspace's
+    changes go to its own upper volume. A first write to a file copies that whole file into the
+    upper (Postgres keeps tables in 1 GB files). The snapshot is not refreshed while a workspace
+    uses it; it goes when the last of them goes. Checked on OrbStack; untested on Docker Desktop.
+  - **Full copy**, as `ace volume import` does, with the same checks. It can stop the source's
+    service for minutes, so Ace asks first; `-f` answers yes.
+- `--seed-strategy reflink|overlay|copy` forces one, and fails if it cannot work here.
+- `ace down -v`, `ace workspace remove --delete-data` and `ace workspace prune --volumes` also
+  delete a workspace's upper volumes, and a snapshot no workspace uses any more.
+
 ### Bringing data from a stack that ran before Ace
 
 Under Ace a workspace's volumes belong to its own Compose project, so the volumes of the stack you
@@ -484,6 +515,7 @@ rejected (`manifest_invalid`).
 | `resources.volumes.<name>.scope`      |              | `workspace`                  | `workspace` or `external`.                                                                                                                                                                                                                                     |
 | `resources.volumes.<name>.persistent` |              | `true`                       | `false` marks a disposable volume: `workspace remove` deletes it without `--delete-data`.                                                                                                                                                                      |
 | `resources.volumes.<name>.purpose`    |              | `development`                | `development`, `test` or `cache`. Informational.                                                                                                                                                                                                               |
+| `resources.volumes.<name>.seed`       |              |                              | A workspace (`default` or a named one) whose copy of this volume a workspace that lacks it gets at `ace up`. Only with `scope: workspace`. See "Giving a new workspace a copy of another workspace's data". |
 | `ports.<key>.service`                 | **required** |                              | The service that publishes it.                                                                                                                                                                                                                                 |
 | `ports.<key>.target`                  | **required** |                              | The container port.                                                                                                                                                                                                                                            |
 | `ports.<key>.variable`                |              | none                         | The variable Compose reads the host port from: capitals, digits and `_`, outside `ACE_` (`ACE_PORT_*` still allowed). Unique. Or place the port with `{port.<key>}` in `variables`. |
@@ -1445,7 +1477,7 @@ To remove Ace itself, delete the `ace` executable that `scripts/install.sh` inst
 
 | Command                                                                    | What it does                                                                              |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--variant <name>] [--set NAME=value] [--json]` | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. `--build` builds images even when an identical build exists. |
+| `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--variant <name>] [--set NAME=value] [--seed-strategy reflink\|overlay\|copy] [-f] [--json]` | Create the workspace if needed, clone and copy what is missing, start, run startup tasks. `--build` builds images even when an identical build exists. Seeds the volumes ace.yaml marks with `seed` that the workspace lacks; `-f` lets a full copy stop the source's service. |
 | `ace stop [service ...] [-w <workspace>] [--json]`                         | Stop containers.                                                                          |
 | `ace down [-w <workspace>] [--volumes] [--force] [--rmi local] [--json]`                           | Remove containers and networks; keep data volumes unless `--volumes` (`-v`).              |
 | `ace status [-w <workspace>] [--json]`                                     | Show the state of each service. `ace ps` is the same.                                     |

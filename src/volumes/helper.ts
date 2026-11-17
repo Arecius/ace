@@ -5,9 +5,13 @@ import { processSucceeded } from '@/infrastructure/process.ts';
 // A copy of a large volume runs well past Docker's usual 30-second call deadline.
 export const copyDeadlineMs = 6 * 60 * 60 * 1000;
 
+// The exit code a probe script uses for "this cannot work here", apart from a real failure.
+const unavailableExit = 75;
+
 // Runs a shell script in a throwaway container of `image` with the given volume mounts, as root,
 // with no network: the image is one the stack already uses, so nothing is pulled. Exit 127 means
-// the image lacks a tool the script needs.
+// the image lacks a tool the script needs; a script's own `unavailable` exit code gives
+// `volume_reflink_unavailable`, for a probe whose failure only means another strategy is needed.
 export async function runHelper(
   docker: Docker,
   {
@@ -43,6 +47,10 @@ export async function runHelper(
     return fail('volume_copy_tool_missing');
   }
 
+  if (result.data.exitCode === unavailableExit) {
+    return fail('volume_reflink_unavailable');
+  }
+
   if (!processSucceeded(result.data)) {
     return toolFailure('docker', 'volume_copy_failed', result.data);
   }
@@ -57,6 +65,18 @@ export const sizeScript = "du -sk /v | cut -f1; df -Pk /v | tail -n 1 | awk '{pr
 export const firstEntryScript = 'find /v -mindepth 1 -maxdepth 1 | head -n 1';
 
 export const copyScript = 'cp -a /from/. /to/';
+
+// A clone that shares the source's blocks until either side writes: instant, and no disk, on a
+// filesystem with reflinks (btrfs, XFS, OrbStack). Only after reflinkProbeScript said it works.
+export const reflinkScript = 'cp -a --reflink=always /from/. /to/';
+
+// Prints `reflink` when a file of /from clones into /to, `empty` when /from has no file to try;
+// exits 75 when the filesystem or the image's `cp` (busybox has no --reflink) cannot.
+export const reflinkProbeScript =
+  'f=$(find /from -type f -size +0 | head -n 1); ' +
+  'if [ -z "$f" ]; then echo empty; exit 0; fi; ' +
+  `cp --reflink=always "$f" /to/probe 2>/dev/null || exit ${unavailableExit}; ` +
+  'rm -f /to/probe; echo reflink';
 
 // A hash of every entry's path, type, size, mode and owner under /v; directories leave out their
 // size, which differs between a directory and its copy.

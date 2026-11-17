@@ -41,12 +41,12 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
     [
       ['up', '--project', 'shop'],
       'Unknown option --project.',
-      'ace up [service ...] [--branch repo:branch]',
+      'ace up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]',
     ],
     [
       ['up', '--project=shop'],
       'Unknown option --project.',
-      'ace up [service ...] [--branch repo:branch]',
+      'ace up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]',
     ],
     [
       ['logs', '--tail', 'many'],
@@ -60,7 +60,7 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
     ],
     [
       ['stop', '--force'],
-      '--force only goes with down, workspace remove, workspace prune and volume import.',
+      '--force only goes with up, down, workspace remove, workspace prune and volume import.',
       'ace stop [service ...]',
     ],
     [

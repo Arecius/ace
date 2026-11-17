@@ -209,6 +209,18 @@ const messages: Record<string, string> = {
   volume_copy_mismatch:
     'The copy did not match its source, so Ace deleted the copy. The source is untouched.',
   volume_copy_invalid: 'The copy was asked with a missing or identical source and target.',
+  volume_seed_invalid:
+    "A volume with `seed` must be the workspace's own (scope: workspace), and seed names a workspace.",
+  volume_seed_confirmation_required:
+    "Seeding needs a full copy, which stops the source workspace's service until it is done. Run it on a terminal to confirm, or pass -f.",
+  volume_reflink_unavailable:
+    "A reflink clone does not work here: Docker's filesystem has no reflinks, or the image's cp lacks --reflink. Leave out --seed-strategy reflink.",
+  volume_overlay_unavailable:
+    'Docker here cannot mount an overlay volume (rootless or remote Docker?). Leave out --seed-strategy overlay.',
+  volume_seed_source_stop_failed:
+    "Ace could not stop the source workspace's service to read its volume.",
+  volume_seed_source_restart_failed:
+    "The volume was seeded, but Ace could not start the source workspace's service again: run ace up in that workspace.",
   variant_unknown: 'That variant is not in ace.yaml: name one under variants.',
   variant_mismatch:
     'The stack runs variant {1}, not {2}. Change it with ace up --variant (or --set), or ace down first; without --variant or --set, commands use the running one.',

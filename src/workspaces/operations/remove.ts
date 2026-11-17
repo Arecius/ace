@@ -17,6 +17,7 @@ import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.t
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { createSelect } from '@/workspaces/operations/derive.ts';
 import { listNamedWorkspaces } from '@/workspaces/marker.ts';
+import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
 
 type RemoveInput = {
   directory: string;
@@ -270,6 +271,15 @@ export function createRemove({
         return done;
       }
     }
+
+    // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
+    const released = await releaseSeeds(docker, { projectId: manifest.project.id });
+
+    if (!released.success) {
+      return released;
+    }
+
+    removed.volumes.push(...released.data);
 
     // Everything that could hold work was checked above (or discarded on request), and the
     // copied environment files are untracked, so Git must be told to go on.

@@ -7,6 +7,7 @@ import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { composeProjectName, hasComposeNameShape } from '@/workspaces/compose-name.ts';
 import { createSelect } from '@/workspaces/operations/derive.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/workspaces/marker.ts';
+import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
 
 type PruneInput = {
   directory: string;
@@ -249,6 +250,15 @@ export function createPrune({
 
         if (!removed.success) {
           return removed;
+        }
+      }
+
+      // A seed snapshot that no remaining workspace uses goes with the volumes.
+      if (input.volumes) {
+        const released = await releaseSeeds(docker, { projectId: project });
+
+        if (!released.success) {
+          return released;
         }
       }
     }

@@ -44,6 +44,7 @@ Deno.test(
       created: false,
       workspaceName: 'default',
       projectId: 'shop',
+      seeded: [],
       services: [
         { service: 'web', containerId: `cid-${defaultProject}-web-1`, state: 'unverified' },
         { service: 'store', containerId: `cid-${defaultProject}-store-1`, state: 'unverified' },
@@ -183,6 +184,7 @@ Deno.test('ace up -w feature creates the workspace folder and marker, then start
     created: true,
     workspaceName: 'feature',
     projectId: 'shop',
+    seeded: [],
     services: [
       { service: 'web', containerId: `cid-${featureProject}-web-1`, state: 'unverified' },
       { service: 'store', containerId: `cid-${featureProject}-store-1`, state: 'unverified' },

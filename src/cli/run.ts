@@ -83,8 +83,8 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
     'Stack',
     [
       [
-        'up [service ...] [--branch repo:branch]',
-        'Clone what is missing, start, run startup tasks',
+        'up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]',
+        'Clone what is missing, seed volumes, start, run startup tasks',
       ],
       ['open [endpoint] [--print]', 'Open an endpoint in the browser, or print its URL'],
       ['restart [service ...]', 'Restart containers'],
@@ -611,10 +611,14 @@ async function dispatch({
     return refuse('--dry-run only goes with images prune and volume import.');
   }
 
-  if (input.force && command !== 'down' && !pruning && !removing && !importingVolumes) {
+  if (input.force && !upping && command !== 'down' && !pruning && !removing && !importingVolumes) {
     return refuse(
-      '--force only goes with down, workspace remove, workspace prune and volume import.',
+      '--force only goes with up, down, workspace remove, workspace prune and volume import.',
     );
+  }
+
+  if (input.seedStrategy && !upping) {
+    return refuse('--seed-strategy only goes with up.');
   }
 
   if (input.all && !pruning) {
