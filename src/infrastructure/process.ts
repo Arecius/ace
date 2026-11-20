@@ -579,7 +579,9 @@ const supervisedStart = [
   '  fi',
   '  PATH=/usr/bin:/bin sleep 0.01',
   'done',
-  'if [ "$ace_mode" = terminal ]; then fg %1 >/dev/null; else wait "$ace_child"; fi',
+  // Under `set -m` bash reports a finished job on the standard error of `wait` (`[1]-  Done …`),
+  // which would land in the program's own output.
+  'if [ "$ace_mode" = terminal ]; then fg %1 >/dev/null; else wait "$ace_child" 2>/dev/null; fi',
   'ace_status=$?',
   '[ -z "$ace_ending" ] || wait "$ace_child" 2>/dev/null',
   'kill -s KILL "$ace_guard" 2>/dev/null',
