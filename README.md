@@ -1535,7 +1535,7 @@ bin/ace --help          # run straight from the checkout, without compiling
 npm install && npm run lint && npm run format:check
 ```
 
-The tests write only under `ace-tests` in the system temp folder (`$TMPDIR` or `/tmp`) and use a
+The tests write only under `ace-tests` in `/tmp` (`ACE_TEST_ROOT` moves it) and use a
 fake Docker plus real Git. They run the same on Linux and macOS.
 
 ```

@@ -1,14 +1,16 @@
 #!/bin/sh
 # Runs the test suite the same way on Linux and macOS: `deno task test [files...]`.
-# Tests write only under ACE_TEST_ROOT, a folder in the system temp directory, and tests that
-# build their own PATH find Deno in DENO_TEST_BIN_DIR, which holds nothing else.
+# Tests write only under ACE_TEST_ROOT, and tests that build their own PATH find Deno in
+# DENO_TEST_BIN_DIR, which holds nothing else. Both default to folders in /tmp and not in TMPDIR:
+# tests open Unix sockets a few folders below the root, a socket path holds 103 bytes on macOS,
+# and the TMPDIR macOS gives a user takes 49 of them.
 set -eu
 
 _here="$(cd "$(dirname "$0")/.." && pwd)"
 _deno="$(command -v deno)" || { echo "test: deno not on PATH" >&2; exit 127; }
 # The real executable, not a version-manager shim, so the test PATH needs nothing else.
 _deno="$("$_deno" eval 'console.log(Deno.execPath())')"
-_tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+_tmp="$(cd /tmp && pwd -P)"
 
 ACE_TEST_ROOT="${ACE_TEST_ROOT:-$_tmp/ace-tests}"
 DENO_TEST_BIN_DIR="${DENO_TEST_BIN_DIR:-$_tmp/ace-test-bin}"
