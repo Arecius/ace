@@ -43,8 +43,9 @@ import { refuseArguments } from './refusal.ts';
 import { importVolumes } from './volumes.ts';
 import { renderDeployHistory } from './human.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
-import { createPresenter } from './present.ts';
+import { createPresenter, formatProgress } from './present.ts';
 import { createStyle, plainStyle, type Style } from './style.ts';
+import { createWorking, idleWorking } from './working.ts';
 
 type RunOptions = {
   args: string[];
@@ -67,6 +68,9 @@ type RunOptions = {
   holdsTerminal?: () => Promise<boolean>;
   // Whether Ace's input is a terminal: exec passes input that is not one (a pipe, a file) through.
   inputIsTerminal?: () => boolean;
+  // Set when standard error is a terminal: a line there says what Ace is doing once nothing has
+  // been printed for `afterMs`, redrawn every `everyMs`.
+  working?: { afterMs: number; everyMs: number };
 };
 
 function stdinIsTerminal(): boolean {
@@ -255,6 +259,9 @@ const missingFirst: Record<string, string> = {
   volume: 'The volume action is missing: use import.',
 };
 
+// Commands whose output belongs to a program of the project.
+const programOutputCommands = new Set(['run', 'exec', 'logs', 'start', 'ops', 'deploy', 'compose']);
+
 function readsScriptHelp([command, kind, ...operands]: string[]): boolean {
   return (
     command === 'help' &&
@@ -265,8 +272,8 @@ function readsScriptHelp([command, kind, ...operands]: string[]): boolean {
 export async function runCli({
   args,
   cwd,
-  stdout,
-  stderr,
+  stdout: writeStdout,
+  stderr: writeStderr,
   color = { stdout: false, stderr: false },
   runner: givenRunner,
   signal = new AbortController().signal,
@@ -276,7 +283,21 @@ export async function runCli({
   cleanupTimeoutMs,
   holdsTerminal = foregroundOnTerminal,
   inputIsTerminal = stdinIsTerminal,
+  working: workingLine,
 }: RunOptions): Promise<number> {
+  let working = idleWorking;
+
+  // Everything Ace writes passes here, so the working line is gone before it lands.
+  const stdout = (text: string) => {
+    working.wrote(text);
+    writeStdout(text);
+  };
+
+  const stderr = (text: string) => {
+    working.wrote(text);
+    writeStderr(text);
+  };
+
   const parsed = parseArguments(args);
 
   // Before parsing, as a refused command line is shown in the same form.
@@ -332,8 +353,31 @@ export async function runCli({
     return 0;
   }
 
+  const stderrStyle = createStyle(color.stderr);
+  const stepsShown = new Set<string>();
+
+  if (workingLine && !input.json) {
+    working = createWorking({
+      write: writeStderr,
+      now: () => performance.now(),
+      afterMs: workingLine.afterMs,
+      style: createStyle(color.stderr),
+    });
+  }
+
+  // Once a program of the project writes, the output is its own and Ace's line stays away.
+  const ownOutput = programOutputCommands.has(input.command[0]);
+
+  const programWrites = (write: (text: string) => void) => (text: string) => {
+    if (ownOutput && text) {
+      working.stop();
+    }
+
+    write(text);
+  };
+
   // Logs and a foreground start are shown as log lines; other tool output passes through.
-  const runner =
+  const spawning =
     givenRunner ??
     createProcessRunner({
       sink: createPresenter({
@@ -342,10 +386,27 @@ export async function runCli({
         raw: input.raw || input.command[0] === 'deploy' || input.command[0] === 'ops',
         logs: input.command[0] === 'logs' || input.command[0] === 'start',
         styles: { stdout: createStyle(color.stdout), stderr: createStyle(color.stderr) },
-        stdout,
-        stderr,
+        stdout: programWrites(stdout),
+        stderr: programWrites(stderr),
       }),
     });
+
+  // A program given the terminal, or Ace's input, writes and asks there itself.
+  const runner: ProcessRunner = {
+    run: async (request) => {
+      if (request.output !== 'inherit' && request.stdin !== 'inherit') {
+        return spawning.run(request);
+      }
+
+      const release = working.hold();
+
+      try {
+        return await spawning.run(request);
+      } finally {
+        release();
+      }
+    },
+  };
 
   const trace: Trace = {
     invocationId,
@@ -358,8 +419,26 @@ export async function runCli({
       if (input.json && !input.quiet) {
         stderr(`${JSON.stringify(event)}\n`);
       }
+
+      if (event.event === 'started') {
+        working.step(String(event.operation));
+      }
+
+      // A step Compose reports while a stack command runs, shortened as in a task's output.
+      if (event.event === 'compose_step' && !input.json) {
+        const { line } = event.context as { line: string };
+        const step = input.raw ? line : formatProgress(line, stderrStyle);
+
+        // Compose writes some of its lines twice.
+        if (step !== null && !stepsShown.has(step)) {
+          stepsShown.add(step);
+          stderr(`${step}\n`);
+        }
+      }
     },
   };
+
+  const ticking = workingLine ? setInterval(working.tick, workingLine.everyMs) : undefined;
 
   try {
     const showHistory = (history: Parameters<typeof renderDeployHistory>[0]) => {
@@ -404,6 +483,9 @@ export async function runCli({
     } else {
       envelope.result = fail(permissionDenied ? 'permission_required' : 'internal_error');
     }
+  } finally {
+    clearInterval(ticking);
+    working.stop();
   }
 
   // Every refused command line, wherever it was refused, shows how the command goes.

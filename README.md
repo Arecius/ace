@@ -100,12 +100,18 @@ look, red failed, dim is detail; `NO_COLOR` turns it off, and it is off when the
 terminal. After `ace logs`, `ace run <task>`, `ace exec` and `ace start` Ace adds nothing, so their
 output can be piped as is: what the program writes on standard output stays on standard output,
 its standard error on standard error. Compose's progress lines are shortened to the service and
-the step (`✓ web  started`). `ace logs` and `ace start` pretty-print each log line: a JSON line
+the step (`✓ web  started`); `ace up`, `stop`, `restart` and `down` print them on standard error
+as each step happens. `ace logs` and `ace start` pretty-print each log line: a JSON line
 becomes `time  LEVEL  message  key=value …` in local time, other lines stay as written with level
 words such as `ERROR` coloured. `--raw` shows everything exactly as the programs wrote it. With
 `--json` the result is one envelope on standard output, the programs' output goes to standard error
-untouched, and Ace's progress events go to standard error as JSON lines; add `--quiet` to silence
-the events.
+untouched, and Ace's progress events go to standard error as JSON lines (a step of Compose is a
+`compose_step` event with the line in `context.line`); add `--quiet` to silence the events.
+
+When standard error is a terminal, a command that has printed nothing for a moment shows one line
+there with what it is doing and the seconds so far (`⠋ Starting the stack… 3s`). The line is removed
+before anything else is printed and when the command ends, so it never reaches a pipe, a file or
+`--json`, and it stays away once a task, `exec`, `logs` or a script writes its own output.
 
 ## What `ace.yaml` is
 

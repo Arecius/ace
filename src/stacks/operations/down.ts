@@ -146,6 +146,7 @@ export function createDown({
         const removed = await compose.command({
           invocation: prepared.data,
           argv: volumes ? [...downArguments, '--volumes'] : downArguments,
+          steps: true,
         });
 
         if (!removed.success) {
