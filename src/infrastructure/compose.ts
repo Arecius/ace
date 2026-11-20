@@ -33,6 +33,36 @@ export function createCompose({
 }) {
   const { report } = trace;
 
+  function stepEvents(): (bytes: Uint8Array, source: 'stdout' | 'stderr') => void {
+    const decoder = new TextDecoder();
+    let pending = '';
+
+    return (bytes, source) => {
+      if (source !== 'stderr') {
+        return;
+      }
+
+      const lines = (pending + decoder.decode(bytes, { stream: true })).split('\n');
+
+      pending = lines.pop()!;
+
+      for (const line of lines.filter((text) => text.trim())) {
+        trace.emit({
+          timestamp: new Date().toISOString(),
+          level: 'info',
+          event: 'compose_step',
+          invocationId: trace.invocationId,
+          correlationId: trace.invocationId,
+          transactionId: null,
+          operation: 'Compose',
+          projectId: trace.projectId,
+          workspaceId: trace.workspaceId,
+          context: { line },
+        });
+      }
+    };
+  }
+
   async function command({
     invocation,
     argv,
@@ -45,6 +75,7 @@ export function createCompose({
     beforeInterrupt,
     onInterrupt,
     captureBytes,
+    steps = false,
   }: {
     invocation: Omit<ComposeInvocation, 'model'>;
     argv: string[];
@@ -60,6 +91,9 @@ export function createCompose({
     onInterrupt?: () => void;
     // Raised for output Ace parses; see DockerReadCaptureBytes.
     captureBytes?: number;
+    // Compose's lines on standard error (`Container … Started`) go out as `compose_step` events
+    // while it runs, for a command whose output is otherwise only read at its end.
+    steps?: boolean;
   }): Promise<OperationResult<ProcessOutcome>> {
     const result = await runDocker(runner, {
       argv: [...invocation.prefix, ...argv],
@@ -73,6 +107,7 @@ export function createCompose({
       ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
       ...(onInterrupt === undefined ? {} : { onInterrupt }),
       ...(captureBytes === undefined ? {} : { captureBytes }),
+      ...(steps ? { onOutput: stepEvents() } : {}),
     });
 
     if (!result.success) {

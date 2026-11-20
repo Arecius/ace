@@ -275,7 +275,7 @@ export function createUp({
       findRunning,
     }: { retryAfterMs?: number; findRunning?: () => Promise<OperationResult<void>> } = {},
   ): Promise<OperationResult<void>> {
-    const result = await compose.command({ invocation, argv });
+    const result = await compose.command({ invocation, argv, steps: argv[0] === 'up' });
 
     if (!result.success) {
       return result;
@@ -299,7 +299,7 @@ export function createUp({
         setTimeout(resolve, retryAfterMs);
       });
 
-      const again = await compose.command({ invocation, argv });
+      const again = await compose.command({ invocation, argv, steps: argv[0] === 'up' });
 
       if (again.success && processSucceeded(again.data)) {
         return succeed(undefined);

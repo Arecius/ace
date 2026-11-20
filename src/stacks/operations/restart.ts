@@ -30,6 +30,7 @@ export function createRestart({ compose, trace }: { compose: Compose; trace: Tra
     const restarted = await compose.command({
       invocation: prepared.data,
       argv: ['restart', ...services],
+      steps: true,
     });
 
     if (!restarted.success) {

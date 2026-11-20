@@ -31,6 +31,7 @@ export function createStop({ compose, trace }: { compose: Compose; trace: Trace 
     const stopped = await compose.command({
       invocation: prepared.data,
       argv: ['stop', ...services],
+      steps: true,
     });
 
     if (!stopped.success) {

@@ -31,6 +31,9 @@ if (import.meta.main) {
       },
       stdout: outputTo(Deno.stdout),
       stderr: outputTo(Deno.stderr),
+      ...(Deno.stderr.isTerminal() && Deno.env.get('TERM') !== 'dumb'
+        ? { working: { afterMs: 400, everyMs: 100 } }
+        : {}),
     });
 
     Deno.exitCode = code;

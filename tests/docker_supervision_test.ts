@@ -2,7 +2,7 @@ import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 import { createProject, runAce } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
@@ -602,3 +602,42 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
     }
   });
 }
+
+Deno.test('a supervised program adds no shell job line to its standard error', async () => {
+  const written = { stdout: '', stderr: '' };
+  const decoder = new TextDecoder();
+
+  const runner = createProcessRunner({
+    sink: {
+      write: (bytes, source) => {
+        written[source] += decoder.decode(bytes);
+
+        return Promise.resolve();
+      },
+      close: () => Promise.resolve(),
+    },
+  });
+
+  const request = {
+    executable: '/bin/sh',
+    argv: ['-c', 'echo out; echo err >&2'],
+    cwd: Deno.cwd(),
+    env: {},
+    stdin: 'closed' as const,
+    timeoutMs: 10000,
+    signal: new AbortController().signal,
+    parentBound: true,
+  };
+
+  const captured = await runner.run({ ...request, output: 'capture' });
+
+  assertEquals(captured.success && [captured.data.stdout, captured.data.stderr], [
+    'out\n',
+    'err\n',
+  ]);
+
+  const streamed = await runner.run({ ...request, output: 'stream' });
+
+  assertEquals(streamed.success && streamed.data.exitCode, 0);
+  assertEquals(written, { stdout: 'out\n', stderr: 'err\n' });
+});
