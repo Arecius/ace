@@ -281,6 +281,14 @@ copy.
   Failures are logged and attempts are stamped too. Docker maintenance has a one-second deadline,
   starts concurrently so it never delays build start, and is joined before Ace exits to leave no
   child behind. It may briefly contend with a build; the short deadline bounds that cost.
+- Unused builds are removed alongside an actual build too. A build is unused when no copy's
+  service image points at it any more (its build tags are its only names), no container uses it
+  and Docker last tagged it more than `ACE_BUILD_IMAGE_HOURS` ago: default `6`, `0` disables it,
+  invalid values log a warning and skip it. Reusing a build tags it again, so the hours count
+  from its last use. It runs at most every N/4 hours per project
+  (`build-images-ace-build-<project>.stamp` in the slot folder), within 30 seconds, and a run that
+  could not finish keeps what it removed and the next build goes on. Images of copies whose folder is gone still
+  need `ace images prune`.
 
 ## Deploys
 

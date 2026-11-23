@@ -4,6 +4,7 @@ import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { pruneBuildCache } from '@/stacks/build-cache.ts';
+import { pruneBuildImages } from '@/stacks/build-images.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import {
   acquireSlots,
@@ -467,7 +468,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
     const owner: SlotOwner = { stack: context.composeProject, task: `build ${services.join(' ')}` };
     const results: BuildResult[] = [];
     const releases: (() => Promise<void>)[] = [];
-    let cacheMaintenance: Promise<void> | undefined;
+    let maintenance: Promise<unknown> | undefined;
 
     const hashes = new Map<string, string | null>();
 
@@ -593,7 +594,11 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
 
       releases.push(cpus.data);
 
-      cacheMaintenance = pruneBuildCache(docker, slotsDir(), notice);
+      maintenance = Promise.all([
+        pruneBuildCache(docker, slotsDir(), notice),
+        pruneBuildImages(docker, slotsDir(), repository, notice),
+      ]);
+
       const started = performance.now();
       const built = await build(pending);
 
@@ -634,7 +639,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
 
       return succeed(results);
     } finally {
-      await cacheMaintenance;
+      await maintenance;
 
       for (const release of releases.reverse()) {
         await release();
