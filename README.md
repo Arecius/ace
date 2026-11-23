@@ -878,9 +878,26 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
   A day keeps recent rebuild inputs available while avoiding weeks of cache accumulation.
   Ace runs `docker builder prune --filter until=24h -f` at most every six hours (N/4 for a setting
   of N), using `build-cache.stamp` in the user slot folder (`ACE_SLOTS_DIR` overrides it).
-  Failures are logged and attempts are stamped too. Docker maintenance has a one-second deadline,
-  starts concurrently so it never delays build start, and is joined before Ace exits to leave no
-  child behind. It may briefly contend with a build; the short deadline bounds that cost.
+  Failures are logged and attempts are stamped too. Docker maintenance has a 30-second deadline
+  (a large cache takes several seconds, and one cut short leaves old entries), starts
+  concurrently so it never delays build start, and is joined before Ace exits to leave no child
+  behind.
+- Unused builds are removed alongside an actual build too. A build is unused when no copy's
+  service image points at it any more (its build tags are its only names), no container uses it
+  and Docker last tagged it more than `ACE_BUILD_IMAGE_HOURS` ago: default `6`, `0` disables it,
+  invalid values log a warning and skip it. Reusing a build tags it again, so the hours count
+  from its last use. It runs at most every N/4 hours per project
+  (`build-images-ace-build-<project>.stamp` in the slot folder), within 30 seconds, and a run that
+  could not finish keeps what it removed and the next build goes on. Images of copies whose folder is gone still
+  need `ace images prune`.
+- Ace says when a project builds more than it needs to. After a build that leaves a service's
+  image as it was: `[build] the web image was built again and came out the same`, which means a
+  file in the build context that the image does not use changed; a `.dockerignore` that lets
+  through only what the Dockerfile copies avoids that build (a `Dockerfile.dockerignore` beside a
+  Dockerfile applies to it alone). When ten or more new images of one service appear inside
+  `ACE_BUILD_IMAGE_HOURS`: `[build] 12 images of app in the last 6h`, which means the image
+  copies files that are edited all the time; mount them instead and build what they produce at
+  run time, in a task.
 
 ### Deploys
 
