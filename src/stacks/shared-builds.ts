@@ -4,7 +4,7 @@ import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { pruneBuildCache } from '@/stacks/build-cache.ts';
-import { pruneBuildImages } from '@/stacks/build-images.ts';
+import { imageContent, pruneBuildImages } from '@/stacks/build-images.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
 import {
   acquireSlots,
@@ -599,6 +599,15 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
         pruneBuildImages(docker, slotsDir(), repository, notice),
       ]);
 
+      // What each service's image holds now, to tell a build that changes nothing. A forced build
+      // is asked for knowing that.
+      const before = new Map<string, string | null>();
+
+      for (const service of force ? [] : pending) {
+        const name = builtImageName(model, context.composeProject, service);
+        before.set(service, await imageContent(docker, name));
+      }
+
       const started = performance.now();
       const built = await build(pending);
 
@@ -612,6 +621,16 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       for (const service of pending) {
         const hash = hashes.get(service);
         results.push({ service, outcome: hash ? 'built' : 'unshared', seconds });
+      }
+
+      for (const [service, content] of before) {
+        const name = builtImageName(model, context.composeProject, service);
+
+        if (content && content === (await imageContent(docker, name))) {
+          notice(
+            `[build] the ${service} image was built again and came out the same: a file its build does not use changed. A .dockerignore that lets through only what the Dockerfile copies avoids this build`,
+          );
+        }
       }
 
       for (const service of pending.filter((name) => hashes.get(name))) {

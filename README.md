@@ -889,6 +889,14 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
   (`build-images-ace-build-<project>.stamp` in the slot folder), within 30 seconds, and a run that
   could not finish keeps what it removed and the next build goes on. Images of copies whose folder is gone still
   need `ace images prune`.
+- Ace says when a project builds more than it needs to. After a build that leaves a service's
+  image as it was: `[build] the web image was built again and came out the same`, which means a
+  file in the build context that the image does not use changed; a `.dockerignore` that lets
+  through only what the Dockerfile copies avoids that build (a `Dockerfile.dockerignore` beside a
+  Dockerfile applies to it alone). When ten or more new images of one service appear inside
+  `ACE_BUILD_IMAGE_HOURS`: `[build] 12 images of app in the last 6h`, which means the image
+  copies files that are edited all the time; mount them instead and build what they produce at
+  run time, in a task.
 
 ### Deploys
 
