@@ -373,7 +373,9 @@ Deno.test(
       command: async (argv: string[], deadline?: number) => {
         if (argv[0] === 'builder') {
           assert(building, 'maintenance blocked build start');
-          assert(deadline && deadline - Date.now() <= 1000);
+          // Long enough for a whole prune of a large cache, and still bounded.
+          const budget = (deadline ?? 0) - Date.now();
+          assert(budget > 20000 && budget <= 30000, `budget ${budget}`);
           started();
           await held;
 

@@ -878,9 +878,10 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
   A day keeps recent rebuild inputs available while avoiding weeks of cache accumulation.
   Ace runs `docker builder prune --filter until=24h -f` at most every six hours (N/4 for a setting
   of N), using `build-cache.stamp` in the user slot folder (`ACE_SLOTS_DIR` overrides it).
-  Failures are logged and attempts are stamped too. Docker maintenance has a one-second deadline,
-  starts concurrently so it never delays build start, and is joined before Ace exits to leave no
-  child behind. It may briefly contend with a build; the short deadline bounds that cost.
+  Failures are logged and attempts are stamped too. Docker maintenance has a 30-second deadline
+  (a large cache takes several seconds, and one cut short leaves old entries), starts
+  concurrently so it never delays build start, and is joined before Ace exits to leave no child
+  behind.
 - Unused builds are removed alongside an actual build too. A build is unused when no copy's
   service image points at it any more (its build tags are its only names), no container uses it
   and Docker last tagged it more than `ACE_BUILD_IMAGE_HOURS` ago: default `6`, `0` disables it,

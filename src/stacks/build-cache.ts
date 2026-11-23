@@ -5,6 +5,8 @@ import { ensurePoolDir, withFileMutex } from '@/tasks/slot-pool.ts';
 
 type Notice = (line: string) => void;
 
+const budgetMs = 30000;
+
 // A machine setting in hours. Null when it disables the maintenance (0) or is not a number at
 // least zero, which is said once and never fails a build.
 export function maintenanceHours(
@@ -53,7 +55,9 @@ export function claimMaintenance(dir: string, name: string, hours: number): Prom
 }
 
 // Best effort, launched alongside a build and joined before its owner exits. There is no detached
-// process. A short deadline bounds Docker/cache contention; maintenance never delays build start.
+// process and maintenance never delays build start. The deadline has to cover a whole prune: with
+// one second, every prune of a 100 GB cache (7 s) was reported unfinished and entries unused for
+// days stayed.
 export async function pruneBuildCache(docker: Docker, dir: string, notice: Notice): Promise<void> {
   try {
     const hours = maintenanceHours('ACE_BUILD_CACHE_HOURS', '24', 'cache', notice);
@@ -73,7 +77,7 @@ export async function pruneBuildCache(docker: Docker, dir: string, notice: Notic
 
       const result = await docker.command(
         ['builder', 'prune', '--filter', `until=${hours}h`, '-f'],
-        Date.now() + 1000,
+        Date.now() + budgetMs,
       );
 
       if (!result.success || !processSucceeded(result.data)) {
