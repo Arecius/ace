@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
-import { closure, cyclePath } from '@/workspaces/selection.ts';
+import { closure, cyclePath } from '@/core/graph.ts';
 import { contains } from '@/infrastructure/paths.ts';
 import {
   createProcessRunner,

@@ -1,5 +1,5 @@
-import { printable } from '@/ops/header.ts';
-import { cyclePath } from '@/workspaces/selection.ts';
+import { printable } from '@/core/text.ts';
+import { cyclePath } from '@/core/graph.ts';
 import type { Manifest } from './schemas.ts';
 import { placeholdersKnown } from './variables.ts';
 

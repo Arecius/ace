@@ -1,6 +1,8 @@
 // A script's help: the first comment block after the shebang, starting with `# ace: <summary>`.
 // Listings, plans, `ace help` and `ace doctor` all read it here, and nothing here runs the script.
 
+import { printable } from '@/core/text.ts';
+
 export type ScriptHelp = { summary: string; text: string };
 
 export type ScriptHeader = { help: ScriptHelp | null; readable: boolean };
@@ -10,12 +12,6 @@ const hash = 0x23;
 const newline = 0x0a;
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-
-// What a terminal would act on, or take for a new line: the C0 and C1 controls and DEL, but for the
-// tab, and the Unicode line and paragraph separators.
-export function printable(text: string): string {
-  return text.replace(/[^\P{Cc}\t]|[\u2028\u2029]/gu, '');
-}
 
 // Null for anything but a regular file: reading a FIFO would wait for a writer.
 async function readPrefix(path: string): Promise<{ bytes: Uint8Array; whole: boolean } | null> {

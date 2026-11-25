@@ -3,7 +3,8 @@ import { succeed } from '@/core/operation.ts';
 import { sourceFolder } from '@/deploys/checks.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { type Environment, findEnvironment, findTask } from '@/ops/checks.ts';
-import { printable, readHeader } from '@/ops/header.ts';
+import { printable } from '@/core/text.ts';
+import { readHeader } from '@/ops/header.ts';
 import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
 
 type ScriptEntry = { script: string | null; summary: string | null; text: string | null };

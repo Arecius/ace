@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { closure } from '@/workspaces/selection.ts';
+import { closure } from '@/core/graph.ts';
 
 const volume = z
   .object({

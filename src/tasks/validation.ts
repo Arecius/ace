@@ -1,5 +1,5 @@
 import type { Manifest } from '@/projects/schemas.ts';
-import { closure } from '@/workspaces/selection.ts';
+import { closure } from '@/core/graph.ts';
 
 // Whether taskId or any of its dependencies needs the user's terminal.
 export function requiresTerminal(manifest: Manifest, taskId: string): boolean {
