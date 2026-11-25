@@ -1,5 +1,5 @@
 import { attempt, type OperationResult } from '@/core/operation.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createInstall, type SkillInstallOutput } from '@/skills/operations/install.ts';
 
 // `ace skill install [--json]`: the skill roots belong to the user, found from the environment.

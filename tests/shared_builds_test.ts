@@ -9,7 +9,7 @@ import {
   hostEnvironment,
   type ProcessOutcome,
 } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { readHolders } from '@/slots/pool.ts';

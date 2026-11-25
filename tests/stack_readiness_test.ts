@@ -1,6 +1,5 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { resolveOpener } from '@/stacks/operations/open.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
@@ -24,7 +23,7 @@ function answering(
   return {
     run: async (request) =>
       request.argv[0] === 'compose' && verbOf(request) === verb
-        ? succeed(await answer(request))
+        ? answer(request)
         : base.run(request),
   };
 }
@@ -420,9 +419,7 @@ Deno.test('a failing opener is opener_failed with its own message and exit code'
   const runner: ProcessRunner = {
     run: (request) =>
       isOpener(request)
-        ? Promise.resolve(
-            succeed(outcome({ exitCode: 1, stderr: 'no application knows how to open' })),
-          )
+        ? Promise.resolve(outcome({ exitCode: 1, stderr: 'no application knows how to open' }))
         : stack.runner.run(request),
   };
 

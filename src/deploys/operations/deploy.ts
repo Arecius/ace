@@ -235,7 +235,7 @@ export function createDeploy({
 
         // Keep the host-only repair for folders owned by the invoking user. Root-owned
         // directories refuse chmod and fall through to the bounded container helper.
-        await repairWorktreePermissions(runner, repository, folder);
+        await attempt(null, () => repairWorktreePermissions(runner, repository, folder));
       }
     }
 
@@ -320,7 +320,7 @@ export function createDeploy({
       reject('deploy_temp_unavailable');
     }
 
-    const ran = await runner.run({
+    const running = runner.run({
       executable: '/bin/sh',
       argv: shellStart([probe]),
       cwd: folder,
@@ -331,9 +331,7 @@ export function createDeploy({
       signal,
     });
 
-    await Deno.remove(probe).catch(() => undefined);
-
-    const outcome = unwrap(ran);
+    const outcome = await running.finally(() => Deno.remove(probe).catch(() => undefined));
 
     if (outcome.cancelled) {
       reject('operation_cancelled');
@@ -446,7 +444,7 @@ export function createDeploy({
     }
 
     const started = now();
-    const outcome = unwrap(await runScript(input, prepared, worktree));
+    const outcome = await runScript(input, prepared, worktree);
     const result = resultOf(outcome);
     const { exitCode } = outcome;
     const tagged = input.context.manifest.deploy[environment].tags !== 'off';

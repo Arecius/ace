@@ -1,6 +1,6 @@
 import { assert, assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
+import { fail } from '@/core/operation.ts';
 import { renderEnvelope } from '@/cli/output.ts';
 import { createProcessRunner, hostEnvironment } from '@/infrastructure/process.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
@@ -18,7 +18,7 @@ function answering(
   return {
     run: (request) =>
       request.argv[0] === 'compose' && composeTail(request.argv)[0] === verb
-        ? Promise.resolve(succeed(answer(request)))
+        ? Promise.resolve(answer(request))
         : base.run(request),
   };
 }
@@ -399,8 +399,6 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
     signal: new AbortController().signal,
   });
 
-  assert(cacheInfo.success);
-
   const result = await runner.run({
     executable: Deno.execPath(),
     argv: [
@@ -421,7 +419,7 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
     env: {
       ...hostEnvironment(),
       PATH: `${bin}:${dirname(Deno.execPath())}:/bin:/usr/bin`,
-      DENO_DIR: JSON.parse(cacheInfo.data.stdout).denoDir,
+      DENO_DIR: JSON.parse(cacheInfo.stdout).denoDir,
     },
     stdin: 'closed',
     output: 'capture',
@@ -429,14 +427,13 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
     signal: new AbortController().signal,
   });
 
-  assert(result.success);
-  assertEquals(result.data.exitCode, 5, result.data.stderr + result.data.stdout);
-  assertEquals(result.data.stderr.includes('child-stdout-marker'), true);
-  assertEquals(result.data.stderr.includes('child-stderr-marker'), true);
-  assertEquals(result.data.stdout.includes('marker'), false);
-  assertEquals(result.data.stdout.trim().split('\n').length, 1);
-  assertEquals(JSON.parse(result.data.stdout).result.errors, [{ id: 'task_failed' }]);
-  assertEquals(JSON.parse(result.data.stdout).report.childExitCode, 7);
+  assertEquals(result.exitCode, 5, result.stderr + result.stdout);
+  assertEquals(result.stderr.includes('child-stdout-marker'), true);
+  assertEquals(result.stderr.includes('child-stderr-marker'), true);
+  assertEquals(result.stdout.includes('marker'), false);
+  assertEquals(result.stdout.trim().split('\n').length, 1);
+  assertEquals(JSON.parse(result.stdout).result.errors, [{ id: 'task_failed' }]);
+  assertEquals(JSON.parse(result.stdout).report.childExitCode, 7);
 });
 
 Deno.test('owner cancellation timeout names colon tasks and explains the bound', () => {

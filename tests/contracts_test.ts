@@ -161,12 +161,8 @@ Deno.test('process keeps argv literal and bounded tails; signal cannot succeed',
     signal: new AbortController().signal,
   });
 
-  assertEquals(result.success, true);
-
-  if (result.success) {
-    assertEquals(result.data.stdout, `${JSON.stringify(args)}\n`);
-    assertEquals(processSucceeded(result.data), true);
-  }
+  assertEquals(result.stdout, `${JSON.stringify(args)}\n`);
+  assertEquals(processSucceeded(result), true);
 
   assertEquals(
     processSucceeded({

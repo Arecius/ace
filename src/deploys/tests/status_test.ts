@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { fail, Rejection } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import { createStatus } from '@/deploys/operations/status.ts';
 import { fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
@@ -67,7 +67,9 @@ Deno.test('Deploys.Status turns whatever goes wrong into a warning', () =>
       warning: 'the status script did not run: deploy_environment_file_missing:missing.env',
     });
 
-    const unstartable: ProcessRunner = { run: () => Promise.resolve(fail('process_failed')) };
+    const unstartable: ProcessRunner = {
+      run: () => Promise.reject(new Rejection(['process_failed'])),
+    };
 
     assertEquals(await idle.run('status.sh', 'production', unstartable), {
       exitCode: null,

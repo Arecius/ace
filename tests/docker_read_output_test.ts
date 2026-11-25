@@ -2,7 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';

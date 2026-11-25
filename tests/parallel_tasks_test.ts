@@ -41,7 +41,7 @@ function recordingRunner(respond: (request: ProcessRequest) => ProcessOutcome): 
       run(request) {
         requests.push(request);
 
-        return Promise.resolve(succeed(respond(request)));
+        return Promise.resolve(respond(request));
       },
     },
   };

@@ -1,5 +1,4 @@
 import { assertEquals } from '@std/assert';
-import { succeed } from '@/core/operation.ts';
 import { cancelTaskRuns, openRunOwner } from '@/stacks/run-owner.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createProject, runAce, testRoot } from './helpers/derived-project.ts';
@@ -45,7 +44,7 @@ for (const force of [false, true]) {
 
           cancelled = true;
 
-          return succeed(outcome({ cancelled: true, exitCode: null }));
+          return outcome({ cancelled: true, exitCode: null });
         }
 
         return stack.runner.run(request);
@@ -201,7 +200,7 @@ for (const force of [true]) {
 
             cancelled = true;
 
-            return succeed(outcome({ cancelled: true, exitCode: null }));
+            return outcome({ cancelled: true, exitCode: null });
           }
 
           return stack.runner.run(request);

@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { operation, reject, type RejectionError } from '@/core/operation.ts';
+import { attempt, operation, reject, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
@@ -84,17 +84,19 @@ export function createStatus({
         };
       }
 
-      const outcome = await runner.run(
-        checkoutRun({
-          context,
-          environment,
-          folder,
-          command: [scriptCommand(status)],
-          values,
-          stdin: 'closed',
-          timeoutMs: timeoutSeconds * 1000,
-          signal,
-        }),
+      const outcome = await attempt(null, () =>
+        runner.run(
+          checkoutRun({
+            context,
+            environment,
+            folder,
+            command: [scriptCommand(status)],
+            values,
+            stdin: 'closed',
+            timeoutMs: timeoutSeconds * 1000,
+            signal,
+          }),
+        ),
       );
 
       if (!outcome.success) {

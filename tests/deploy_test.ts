@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { type Envelope, exitCode, renderEnvelope } from '@/cli/output.ts';
-import { fail, succeed } from '@/core/operation.ts';
+import { fail } from '@/core/operation.ts';
 import { resolveRef } from '@/deploys/checks.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import { createGit } from '@/infrastructure/git.ts';
@@ -2184,7 +2184,7 @@ cleanTest('a second Ctrl-C abandons the push and says how to finish it', async (
 const hungOn = (command: string): ProcessRunner => ({
   run: (request) =>
     request.argv.includes(command)
-      ? Promise.resolve(succeed(outcome({ exitCode: null, timedOut: true })))
+      ? Promise.resolve(outcome({ exitCode: null, timedOut: true }))
       : runner.run(request),
 });
 
@@ -2421,9 +2421,7 @@ const noexecRunner: ProcessRunner = {
     const answer = await runner.run(request);
     const probing = request.argv.at(-1)?.endsWith('/probe');
 
-    return probing && answer.success
-      ? { ...answer, data: { ...answer.data, exitCode: 126 } }
-      : answer;
+    return probing ? { ...answer, exitCode: 126 } : answer;
   },
 };
 
@@ -3072,13 +3070,13 @@ cleanTest('the status script has a fixed 60 second deadline, which is a warning'
     run: async (request) => {
       const answer = await runner.run(request);
 
-      if (request.executable !== '/bin/sh' || !answer.success) {
+      if (request.executable !== '/bin/sh') {
         return answer;
       }
 
       requests.push(request);
 
-      return { ...answer, data: { ...answer.data, exitCode: null, timedOut: true } };
+      return { ...answer, exitCode: null, timedOut: true };
     },
   };
 

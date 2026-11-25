@@ -1,6 +1,5 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
 import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { sizeScript } from '@/volumes/helper.ts';
 import { composeTail, fakeStack, outcome, serviceImage } from './helpers/fake-docker.ts';
@@ -38,7 +37,7 @@ async function seeding(name: string, answer = '') {
   const runner: ProcessRunner = {
     run(request: ProcessRequest) {
       const { argv } = request;
-      const answered = (stdout = '') => Promise.resolve(succeed(outcome({ stdout })));
+      const answered = (stdout = '') => Promise.resolve(outcome({ stdout }));
 
       if (request.executable === '/bin/sh' && argv.at(-1)?.includes('read -r answer')) {
         return answered(answer);

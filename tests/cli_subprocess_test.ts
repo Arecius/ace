@@ -22,11 +22,11 @@ Deno.test(
       signal: new AbortController().signal,
     });
 
-    if (!cacheInfo.success || cacheInfo.data.exitCode !== 0) {
+    if (cacheInfo.exitCode !== 0) {
       throw new Error('Unable to resolve the read-only Deno dependency cache');
     }
 
-    const dependencyCache = JSON.parse(cacheInfo.data.stdout).denoDir;
+    const dependencyCache = JSON.parse(cacheInfo.stdout).denoDir;
 
     async function execute(args: string[], cwd = sourceRoot) {
       return runner.run({
@@ -77,23 +77,17 @@ Deno.test(
       );
 
       for (const result of results) {
-        assertEquals(result.success, true);
-
-        if (result.success) {
-          assertEquals(result.data.exitCode, 0, result.data.stderr);
-          assertEquals(result.data.stdout.trim().split('\n').length, 1);
-        }
+        assertEquals(result.exitCode, 0, result.stderr);
+        assertEquals(result.stdout.trim().split('\n').length, 1);
       }
 
       const listed = results[0];
 
-      if (listed.success) {
-        const envelope = JSON.parse(listed.data.stdout);
+      const envelope = JSON.parse(listed.stdout);
 
-        assertEquals(envelope.operation, 'Tasks.List');
-        assertEquals(envelope.projectId, 'image-fixture');
-        assertEquals(envelope.workspace, 'default');
-      }
+      assertEquals(envelope.operation, 'Tasks.List');
+      assertEquals(envelope.projectId, 'image-fixture');
+      assertEquals(envelope.workspace, 'default');
 
       // Reading a project leaves no state behind: only the three project folders exist.
       assertEquals([...Deno.readDirSync(root)].map((entry) => entry.name).sort(), names);

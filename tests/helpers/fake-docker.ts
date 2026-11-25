@@ -1,5 +1,4 @@
 import { assertEquals } from '@std/assert';
-import { type OperationResult, succeed } from '@/core/operation.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 
 // Fake Docker for one single-service project (`web`), shared by the P7 `ace up` tests.
@@ -570,7 +569,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
   }
 
   const runner: ProcessRunner = {
-    run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>> {
+    run(request: ProcessRequest): Promise<ProcessOutcome> {
       if (request.executable.split('/').at(-1) === 'docker') {
         assertEquals(request.parentBound, true, 'Docker request escaped supervision');
         assertEquals(request.group, true, 'Docker request escaped its process group');
@@ -580,7 +579,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
       if (request.argv[0] === 'system' && request.argv[1] === 'dial-stdio') {
         if (options.failDocker?.verb === 'events') {
-          return Promise.resolve(succeed(outcome(options.failDocker)));
+          return Promise.resolve(outcome(options.failDocker));
         }
 
         return new Promise((resolve) => {
@@ -615,7 +614,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
           const stop = () => {
             eventReaders.delete(read);
-            resolve(succeed(outcome({ cancelled: true })));
+            resolve(outcome({ cancelled: true }));
           };
 
           request.signal.addEventListener('abort', stop, { once: true });
@@ -626,7 +625,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
         });
       }
 
-      return Promise.resolve(succeed(respond(request)));
+      return Promise.resolve(respond(request));
     },
   };
 

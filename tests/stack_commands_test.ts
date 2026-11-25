@@ -1,7 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
-import { fail, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import { resolveOpener } from '@/stacks/operations/open.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
 import {
@@ -558,7 +558,7 @@ Deno.test('a nonzero opener exit is opener_failed with the opener output', async
     run: (request: ProcessRequest) =>
       request.executable === 'docker'
         ? stack.runner.run(request)
-        : Promise.resolve(succeed(outcome({ exitCode: 1, stderr: 'no display' }))),
+        : Promise.resolve(outcome({ exitCode: 1, stderr: 'no display' })),
   };
 
   const { code, stdout } = await runAce({ args: ['open', '--json'], cwd: project, runner });
@@ -576,7 +576,7 @@ Deno.test('an opener that cannot be started keeps the runner error', async () =>
     run: (request: ProcessRequest) =>
       request.executable === 'docker'
         ? stack.runner.run(request)
-        : Promise.resolve(fail('process_unavailable')),
+        : Promise.reject(new Rejection(['process_unavailable'])),
   };
 
   const { code, stdout } = await runAce({ args: ['open', '--json'], cwd: project, runner });
@@ -643,7 +643,7 @@ Deno.test('a compose cancellation while starting is operation_cancelled', async 
   const runner = {
     run: (request: ProcessRequest) =>
       request.argv.includes('up')
-        ? Promise.resolve(succeed(outcome({ cancelled: true })))
+        ? Promise.resolve(outcome({ cancelled: true }))
         : stack.runner.run(request),
   };
 
@@ -659,7 +659,7 @@ Deno.test('ace up reports a missing container when compose created none', async 
 
   const runner = {
     run: (request: ProcessRequest) =>
-      request.argv.includes('up') ? Promise.resolve(succeed(outcome())) : stack.runner.run(request),
+      request.argv.includes('up') ? Promise.resolve(outcome()) : stack.runner.run(request),
   };
 
   const { code, stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner });

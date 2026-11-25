@@ -243,11 +243,7 @@ function racing(stack: ReturnType<typeof fakeStack>, { winsOnCall }: { winsOnCal
           }
         }
 
-        return Promise.resolve({
-          success: true,
-          data: outcome({ exitCode: 1, stderr: conflict }),
-          errors: [],
-        });
+        return Promise.resolve(outcome({ exitCode: 1, stderr: conflict }));
       }
 
       return stack.runner.run(request);

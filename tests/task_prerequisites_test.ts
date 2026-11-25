@@ -1,5 +1,4 @@
 import { assertEquals } from '@std/assert';
-import { succeed } from '@/core/operation.ts';
 import { composeProjectOf, composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
 import { createProject, runAce } from './helpers/derived-project.ts';
 
@@ -62,20 +61,18 @@ for (const [scenario, starts] of cases) {
 
             assertEquals(composeTail(argv), ['config', '--hash', 'store,web']);
 
-            return succeed(
-              outcome({
-                exitCode: scenario === 'hash command failure' ? 1 : 0,
-                truncated: scenario === 'truncated hash',
-                stdout:
-                  (
-                    {
-                      'unreadable hash': '{}',
-                      'duplicate hash': 'store hash-store\nstore hash-store\nweb hash-web\n',
-                      'missing hash': 'store hash-store\n',
-                    } as Record<string, string>
-                  )[scenario] ?? 'store hash-store\nweb hash-web\n',
-              }),
-            );
+            return outcome({
+              exitCode: scenario === 'hash command failure' ? 1 : 0,
+              truncated: scenario === 'truncated hash',
+              stdout:
+                (
+                  {
+                    'unreadable hash': '{}',
+                    'duplicate hash': 'store hash-store\nstore hash-store\nweb hash-web\n',
+                    'missing hash': 'store hash-store\n',
+                  } as Record<string, string>
+                )[scenario] ?? 'store hash-store\nweb hash-web\n',
+            });
           }
         }
 
@@ -84,18 +81,16 @@ for (const [scenario, starts] of cases) {
           argv[0] === 'ps' &&
           argv.includes(`label=com.docker.compose.project=${composeProject}`)
         ) {
-          return succeed(
-            outcome({
-              exitCode: scenario === 'list failure' ? 1 : 0,
-              stdout:
-                (
-                  {
-                    'missing container': '',
-                    'second prerequisite missing': 'store-id\n',
-                  } as Record<string, string>
-                )[scenario] ?? 'store-id\nweb-id\n',
-            }),
-          );
+          return outcome({
+            exitCode: scenario === 'list failure' ? 1 : 0,
+            stdout:
+              (
+                {
+                  'missing container': '',
+                  'second prerequisite missing': 'store-id\n',
+                } as Record<string, string>
+              )[scenario] ?? 'store-id\nweb-id\n',
+          });
         }
 
         if (argv[0] === 'container' && argv[1] === 'inspect' && argv[3].includes('"image"')) {
@@ -141,15 +136,13 @@ for (const [scenario, starts] of cases) {
             containers[1].health = 'unhealthy';
           }
 
-          return succeed(
-            outcome({
-              exitCode: scenario === 'inspect failure' ? 1 : 0,
-              stdout:
-                scenario === 'unreadable inspect'
-                  ? '{}'
-                  : containers.map((container) => JSON.stringify(container)).join('\n'),
-            }),
-          );
+          return outcome({
+            exitCode: scenario === 'inspect failure' ? 1 : 0,
+            stdout:
+              scenario === 'unreadable inspect'
+                ? '{}'
+                : containers.map((container) => JSON.stringify(container)).join('\n'),
+          });
         }
 
         if (argv[0] === 'image' && argv[1] === 'inspect' && argv[3] === '{{json .Id}}') {
@@ -157,15 +150,13 @@ for (const [scenario, starts] of cases) {
             throw new Error('image probe unreadable');
           }
 
-          return succeed(
-            outcome({
-              exitCode: scenario === 'image inspect failure' ? 1 : 0,
-              stdout:
-                ({ 'missing image': '', 'unreadable image': '{}' } as Record<string, string>)[
-                  scenario
-                ] ?? '"current-image"\n',
-            }),
-          );
+          return outcome({
+            exitCode: scenario === 'image inspect failure' ? 1 : 0,
+            stdout:
+              ({ 'missing image': '', 'unreadable image': '{}' } as Record<string, string>)[
+                scenario
+              ] ?? '"current-image"\n',
+          });
         }
 
         return stack.runner.run(request);
@@ -216,7 +207,7 @@ Deno.test('warm prerequisite probes start before the hash command finishes', asy
           clearTimeout(timer);
         }
 
-        return succeed(outcome({ stdout: 'store hash-store\n' }));
+        return outcome({ stdout: 'store hash-store\n' });
       }
 
       if (

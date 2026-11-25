@@ -1,4 +1,4 @@
-import { operation, reject, Rejection, unwrap } from '@/core/operation.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { checkoutRun } from '@/deploys/checks.ts';
 import {
@@ -69,13 +69,11 @@ export function createRun({
         start: foreground ? foregroundStart : undefined,
       });
 
-      const outcome = unwrap(
-        await runner.run({
-          ...request,
-          endGroup: true,
-          ...(foreground ? { group: false, foreground: true, output: 'inherit' as const } : {}),
-        }),
-      );
+      const outcome = await runner.run({
+        ...request,
+        endGroup: true,
+        ...(foreground ? { group: false, foreground: true, output: 'inherit' as const } : {}),
+      });
 
       const { exitCode, cancelled, timedOut } = outcome;
       const fields = { childExitCode: exitCode };

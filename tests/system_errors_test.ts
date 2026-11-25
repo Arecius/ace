@@ -4,7 +4,7 @@ import { join } from '@std/path';
 import { isSystemError } from '@/core/system-error.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { loadProject } from '@/projects/load.ts';
 import { createSlots } from '@/slots/operations/list.ts';
 import { createResolve } from '@/projects/operations/resolve.ts';

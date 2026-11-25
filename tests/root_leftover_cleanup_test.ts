@@ -1,6 +1,5 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
 import { renderEnvelope } from '@/cli/output.ts';
 import {
   createProcessRunner,
@@ -62,21 +61,21 @@ for (const mode of ['success', 'failure', 'timeout', 'clean', 'file'] as const) 
             await Deno.chmod(locked, 0o555);
           }
 
-          return succeed(outcome());
+          return outcome();
         }
 
         if (request.executable === '/bin/sh') {
-          return succeed(outcome({ exitCode: 1 }));
+          return outcome({ exitCode: 1 });
         }
 
         if (request.executable === 'docker') {
           if (request.argv[0] === 'run') {
             if (mode === 'failure') {
-              return succeed(outcome({ exitCode: 1 }));
+              return outcome({ exitCode: 1 });
             }
 
             if (mode === 'timeout') {
-              return succeed(outcome({ exitCode: null, timedOut: true }));
+              return outcome({ exitCode: null, timedOut: true });
             }
 
             await Deno.chmod(locked, 0o755);
@@ -86,7 +85,7 @@ for (const mode of ['success', 'failure', 'timeout', 'clean', 'file'] as const) 
             await Deno.remove(folder, { recursive: true });
           }
 
-          return succeed(outcome());
+          return outcome();
         }
 
         throw new Error(`Unexpected ${request.executable}`);
@@ -179,7 +178,7 @@ Deno.test('workspace root leftovers are removed and their registration is cleane
         await Deno.chmod(locked, 0o755);
         await Deno.remove(workspace, { recursive: true });
 
-        return succeed(outcome());
+        return outcome();
       }
 
       return stack.runner.run(request);
@@ -238,7 +237,7 @@ Deno.test('workspace helper failure lists the exact remaining paths', async () =
       if (request.executable === 'docker' && request.argv[0] === 'run') {
         runs += 1;
 
-        return Promise.resolve(succeed(outcome({ exitCode: 1 })));
+        return Promise.resolve(outcome({ exitCode: 1 }));
       }
 
       return stack.runner.run(request);
@@ -314,17 +313,17 @@ Deno.test('a running writer prevents the helper from starting', async () => {
       requests.push(request);
 
       if (request.argv[0] === 'ps') {
-        return Promise.resolve(succeed(outcome({ stdout: 'writer\n' })));
+        return Promise.resolve(outcome({ stdout: 'writer\n' }));
       }
 
       if (request.argv.includes('inspect')) {
         return Promise.resolve(
-          succeed(outcome({ stdout: JSON.stringify([{ Type: 'bind', Source: base, RW: true }]) })),
+          outcome({ stdout: JSON.stringify([{ Type: 'bind', Source: base, RW: true }]) }),
         );
       }
 
       if (request.argv[0] === 'rm') {
-        return Promise.resolve(succeed(outcome({ exitCode: 1, stderr: 'No such container' })));
+        return Promise.resolve(outcome({ exitCode: 1, stderr: 'No such container' }));
       }
 
       throw new Error('Writer must not overlap helper');
@@ -374,7 +373,7 @@ Deno.test('one helper cleans a workspace with multiple blocked worktrees', async
 
         await Deno.remove(folder, { recursive: true });
 
-        return succeed(outcome());
+        return outcome();
       }
 
       return stack.runner.run(request);
@@ -435,10 +434,10 @@ Deno.test('a timed-out helper remains incomplete even if it emptied the folder',
         await Deno.chmod(folder, 0o755);
         await Deno.remove(folder, { recursive: true });
 
-        return succeed(outcome({ exitCode: null, timedOut: true }));
+        return outcome({ exitCode: null, timedOut: true });
       }
 
-      return succeed(outcome());
+      return outcome();
     },
   };
 
@@ -481,32 +480,30 @@ Deno.test('existing dead-owner recovery removes a labelled cleanup helper', asyn
         await Deno.chmod(folder, 0o755);
         await Deno.remove(folder, { recursive: true });
 
-        return succeed(outcome());
+        return outcome();
       }
 
       if (request.argv[0] === 'ps') {
-        return succeed(outcome({ stdout: recovering ? 'helper-id\n' : '' }));
+        return outcome({ stdout: recovering ? 'helper-id\n' : '' });
       }
 
       if (request.argv.includes('inspect')) {
-        return succeed(
-          outcome({
-            stdout: JSON.stringify([
-              { Id: 'helper-id', Name: '/helper', Config: { Labels: labels } },
-            ]),
-          }),
-        );
+        return outcome({
+          stdout: JSON.stringify([
+            { Id: 'helper-id', Name: '/helper', Config: { Labels: labels } },
+          ]),
+        });
       }
 
       if (request.argv[0] === 'rm') {
         if (!recovering) {
-          return succeed(outcome({ exitCode: 1, stderr: 'daemon unavailable' }));
+          return outcome({ exitCode: 1, stderr: 'daemon unavailable' });
         }
 
         assertEquals(request.argv[2], 'helper-id');
         recovered += 1;
 
-        return succeed(outcome());
+        return outcome();
       }
 
       throw new Error('Unexpected recovery request');
@@ -693,7 +690,7 @@ Deno.test('nested bind mount blocks deploy preliminary removal and chmod', async
         target = join(worktree, 'nested mount');
         unmount = await nestedMount(source, target);
 
-        return succeed(outcome());
+        return outcome();
       }
 
       throw new Error('No chmod or helper may run over a nested mount');

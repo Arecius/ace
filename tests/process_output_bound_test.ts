@@ -31,15 +31,14 @@ Deno.test(
         signal: new AbortController().signal,
       });
 
-      assert(result.success);
-      assertEquals(result.data.truncated, true);
+      assertEquals(result.truncated, true);
 
       // The tail buffer should contain the last 64 KiB of output
       const expectedTailLength = 65536;
 
       assert(
-        result.data.stdout.length >= expectedTailLength - 1024,
-        `Expected stdout tail to be near ${expectedTailLength} bytes, got ${result.data.stdout.length}`,
+        result.stdout.length >= expectedTailLength - 1024,
+        `Expected stdout tail to be near ${expectedTailLength} bytes, got ${result.stdout.length}`,
       );
 
       // Truncated output is incomplete JSON — the tail may cut mid-string.
@@ -69,17 +68,16 @@ Deno.test('process adapter keeps memory bounded regardless of output size', asyn
       signal: new AbortController().signal,
     });
 
-    assert(result.success);
-    assertEquals(result.data.truncated, true);
+    assertEquals(result.truncated, true);
 
     // The stdout should be bounded to ~64 KiB (the tail buffer)
     assert(
-      result.data.stdout.length <= 65536 + 1024,
-      `Expected bounded stdout (<= ~65 KiB), got ${result.data.stdout.length} bytes`,
+      result.stdout.length <= 65536 + 1024,
+      `Expected bounded stdout (<= ~65 KiB), got ${result.stdout.length} bytes`,
     );
 
     // stderr should be empty (no errors)
-    assertEquals(result.data.stderr, '');
+    assertEquals(result.stderr, '');
   } finally {
     await Deno.remove(root, { recursive: true }).catch(() => {});
   }
@@ -108,10 +106,9 @@ Deno.test('process adapter preserves stderr and exit details on truncation', asy
       signal: new AbortController().signal,
     });
 
-    assert(result.success);
-    assertEquals(result.data.truncated, true);
+    assertEquals(result.truncated, true);
     // stderr should still be fully captured (it's a separate stream)
-    assertEquals(result.data.stderr, 'stderr_warning: operation exceeded expected output\n');
+    assertEquals(result.stderr, 'stderr_warning: operation exceeded expected output\n');
   } finally {
     await Deno.remove(root, { recursive: true }).catch(() => {});
   }
@@ -137,9 +134,8 @@ Deno.test('process adapter keeps exactly the last captureBytes of each source', 
       signal: new AbortController().signal,
     });
 
-    assert(result.success);
-    assertEquals(result.data.truncated, true);
-    assertEquals(result.data.stdout, `${'B'.repeat(999)}Z`);
+    assertEquals(result.truncated, true);
+    assertEquals(result.stdout, `${'B'.repeat(999)}Z`);
 
     const whole = await createProcessRunner().run({
       executable: Deno.execPath(),
@@ -157,9 +153,8 @@ Deno.test('process adapter keeps exactly the last captureBytes of each source', 
       signal: new AbortController().signal,
     });
 
-    assert(whole.success);
-    assertEquals(whole.data.truncated, false);
-    assertEquals(whole.data.stdout, 'C'.repeat(1000));
+    assertEquals(whole.truncated, false);
+    assertEquals(whole.stdout, 'C'.repeat(1000));
   } finally {
     await Deno.remove(root, { recursive: true }).catch(() => {});
   }

@@ -1,5 +1,5 @@
 import { join, relative, SEPARATOR } from '@std/path';
-import { attempt, operation, type RejectionError, Rejection, unwrap } from '@/core/operation.ts';
+import { attempt, operation, type RejectionError, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
@@ -100,19 +100,17 @@ export function createDoctor({
     const tools = {
       docker: await tool(() => docker.command(['version', '--format', '{{.Server.Version}}'])),
       compose: await tool(() => docker.command(['compose', 'version', '--short'])),
-      git: await tool(async () =>
-        unwrap(
-          await runner.run({
-            executable: 'git',
-            argv: ['--version'],
-            cwd: directory,
-            env: {},
-            stdin: 'closed',
-            output: 'capture',
-            timeoutMs: 10000,
-            signal,
-          }),
-        ),
+      git: await tool(() =>
+        runner.run({
+          executable: 'git',
+          argv: ['--version'],
+          cwd: directory,
+          env: {},
+          stdin: 'closed',
+          output: 'capture',
+          timeoutMs: 10000,
+          signal,
+        }),
       ),
     };
 

@@ -1,8 +1,7 @@
 import { assertEquals } from '@std/assert';
-import { type OperationResult, succeed } from '@/core/operation.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { createResolvePorts, probeFreeOnAllInterfaces } from '@/stacks/operations/resolve-ports.ts';
@@ -50,10 +49,10 @@ function dockerWith(containers: FakeContainer[], requests: ProcessRequest[] = []
   }
 
   return {
-    run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>> {
+    run(request: ProcessRequest): Promise<ProcessOutcome> {
       requests.push(request);
 
-      return Promise.resolve(succeed(respond(request.argv)));
+      return Promise.resolve(respond(request.argv));
     },
   };
 }

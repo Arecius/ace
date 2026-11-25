@@ -2,7 +2,7 @@ import { attempt, fail, type OperationResult, succeed } from '@/core/operation.t
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createImport } from '@/volumes/operations/import.ts';
 import type { VolumePlan } from '@/volumes/operations/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';

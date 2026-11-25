@@ -28,10 +28,6 @@ export type Failure = {
 
 export type OperationResult<T> = Success<T> | Failure;
 
-export type Operation<I = void, O = void> = {
-  execute(input: I): Promise<OperationResult<O>>;
-};
-
 export function succeed<T>(data: T): Success<T> {
   return {
     success: true,
@@ -70,7 +66,7 @@ const permissionRefusal = /permission denied|operation not permitted|access is d
 
 // A tool's refusal keeps the tool's own message. A permission refusal is reported as such, never
 // as the generic identifier the caller would use for any other refusal.
-export function toolFailure(
+function toolFailure(
   tool: string,
   error: string | RejectionError,
   output: { stderr: string; exitCode: number | null },
@@ -80,11 +76,6 @@ export function toolFailure(
     output,
     tool,
   );
-}
-
-// The same failure under another identifier, keeping the tool's message.
-export function renameFailure(failure: Failure, error: string | RejectionError): Failure {
-  return { ...failure, errors: [rejectionError(error)] };
 }
 
 // A business failure: the one exception an operation raises for a refusal. It carries error

@@ -5,7 +5,7 @@ import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';

@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { attempt, fail, Rejection } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { copyScript, firstEntryScript, listingScript, sizeScript } from '@/volumes/helper.ts';
 import { createImport } from '@/volumes/operations/import.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';

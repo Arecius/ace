@@ -1,4 +1,4 @@
-import { reject, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import { reject, Rejection, rejectTool } from '@/core/operation.ts';
 import { dirname, isAbsolute, normalize } from '@std/path';
 import {
   hostEnvironment,
@@ -84,19 +84,17 @@ export function createGit({ runner, signal }: GitDependencies) {
     group = false,
     env = hostEnvironment(),
   ): Promise<ProcessOutcome> {
-    const outcome = unwrap(
-      await runner.run({
-        executable: 'git',
-        argv,
-        cwd,
-        env,
-        stdin: 'closed',
-        output: 'capture',
-        timeoutMs,
-        signal,
-        group,
-      }),
-    );
+    const outcome = await runner.run({
+      executable: 'git',
+      argv,
+      cwd,
+      env,
+      stdin: 'closed',
+      output: 'capture',
+      timeoutMs,
+      signal,
+      group,
+    });
 
     if (outcome.cancelled) {
       reject('operation_cancelled');

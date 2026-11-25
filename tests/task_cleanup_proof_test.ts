@@ -321,7 +321,7 @@ cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup dead
     run(request) {
       if (request.argv[0] === 'system') {
         pending = new Promise((resolve) => {
-          setTimeout(() => resolve({ success: true, data: outcome(), errors: [] }), 1100);
+          setTimeout(() => resolve(outcome()), 1100);
         });
 
         return pending;
@@ -568,7 +568,7 @@ cleanTest('cleanup proof never removes a replacement by its reusable name', asyn
     async run(request) {
       const result = await stack.runner.run(request);
 
-      if (request.argv[0] === 'create' && result.success && result.data.exitCode === 0) {
+      if (request.argv[0] === 'create' && result.exitCode === 0) {
         replacement = request.argv[request.argv.indexOf('--name') + 1];
         stack.containers.set(replacement, {
           name: replacement,
@@ -649,7 +649,7 @@ cleanTest(
       async run(request) {
         const result = await stack.runner.run(request);
 
-        if (request.argv[0] === 'create' && result.success && result.data.exitCode === 0) {
+        if (request.argv[0] === 'create' && result.exitCode === 0) {
           throw new Error('create response lost');
         }
 
@@ -688,7 +688,7 @@ cleanTest(
 
           await unresponsive;
 
-          return { success: true, data: outcome({ exitCode: 1 }), errors: [] };
+          return outcome({ exitCode: 1 });
         }
 
         return stack.runner.run(request);
@@ -1011,7 +1011,7 @@ cleanTest(
         const result = await stack.runner.run(request);
         const { argv } = request;
 
-        if (argv[0] === 'create' && result.success && result.data.exitCode === 0) {
+        if (argv[0] === 'create' && result.exitCode === 0) {
           name = argv[argv.indexOf('--name') + 1];
 
           const labels = Object.fromEntries(

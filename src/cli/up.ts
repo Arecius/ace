@@ -1,6 +1,6 @@
 import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import {

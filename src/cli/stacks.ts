@@ -2,7 +2,7 @@ import { attempt, fail, failWithDetails, type OperationResult } from '@/core/ope
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createLogs } from '@/stacks/operations/logs.ts';
 import { createOpen, resolveOpener } from '@/stacks/operations/open.ts';
@@ -168,16 +168,18 @@ export async function runOpen({
   }
 
   // The URL is the opener's only argument; no shell is involved.
-  const opened = await runner.run({
-    executable: opener.executable,
-    argv: [resolved.data.url],
-    cwd: context.projectRoot,
-    env: opener.env,
-    stdin: 'closed',
-    output: 'capture',
-    timeoutMs: 10000,
-    signal,
-  });
+  const opened = await attempt(null, () =>
+    runner.run({
+      executable: opener.executable,
+      argv: [resolved.data.url],
+      cwd: context.projectRoot,
+      env: opener.env,
+      stdin: 'closed',
+      output: 'capture',
+      timeoutMs: 10000,
+      signal,
+    }),
+  );
 
   // A spawn failure keeps the runner's own error (process_unavailable, permission_required).
   if (!opened.success) {

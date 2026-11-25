@@ -1,6 +1,6 @@
 import { attempt, type OperationResult } from '@/core/operation.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { createSelect } from '@/projects/operations/select.ts';

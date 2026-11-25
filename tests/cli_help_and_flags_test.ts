@@ -1,6 +1,5 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { fakeStack, outcome } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce } from './helpers/derived-project.ts';
@@ -222,9 +221,7 @@ Deno.test(
       run: (request: ProcessRequest) =>
         request.argv[0] === 'ps'
           ? Promise.resolve(
-              succeed(
-                outcome({ stdout: 'abc123\nabc1', truncated: true } as Partial<ProcessOutcome>),
-              ),
+              outcome({ stdout: 'abc123\nabc1', truncated: true } as Partial<ProcessOutcome>),
             )
           : stack.runner.run(request),
     };
@@ -266,17 +263,15 @@ function dockerWithLargeContainer(): { runner: ProcessRunner; requests: ProcessR
       requests.push(request);
 
       if (request.argv[0] === 'ps' && request.argv.join(' ').includes('compose.project=')) {
-        return Promise.resolve(succeed(outcome({ stdout: 'abc\n' })));
+        return Promise.resolve(outcome({ stdout: 'abc\n' }));
       }
 
       if (request.argv[0] === 'container' && request.argv[1] === 'inspect') {
         // Without a --format Docker prints everything and the capture limit cuts it off.
         return Promise.resolve(
-          succeed(
-            request.argv.includes('--format')
-              ? outcome({ stdout: compact })
-              : outcome({ stdout: everything.slice(0, 65536), truncated: true }),
-          ),
+          request.argv.includes('--format')
+            ? outcome({ stdout: compact })
+            : outcome({ stdout: everything.slice(0, 65536), truncated: true }),
         );
       }
 
@@ -337,13 +332,11 @@ Deno.test(
     const runner: ProcessRunner = {
       run: (request: ProcessRequest) => {
         if (request.argv[1] === 'inspect') {
-          return Promise.resolve(
-            succeed(outcome({ stdout: 'not json at all', stderr: 'warning: odd' })),
-          );
+          return Promise.resolve(outcome({ stdout: 'not json at all', stderr: 'warning: odd' }));
         }
 
         if (request.argv[0] === 'ps' && request.argv.join(' ').includes('compose.project=')) {
-          return Promise.resolve(succeed(outcome({ stdout: 'abc\n' })));
+          return Promise.resolve(outcome({ stdout: 'abc\n' }));
         }
 
         return stack.runner.run(request);

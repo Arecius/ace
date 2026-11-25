@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker, Inspection } from '@/infrastructure/docker.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import {
   copyScript,

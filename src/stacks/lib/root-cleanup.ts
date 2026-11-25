@@ -173,7 +173,7 @@ export async function removeDisposableFolder({
       signal: controller.signal,
     });
 
-    helperSucceeded = ran.success && processSucceeded(ran.data);
+    helperSucceeded = processSucceeded(ran);
   } catch {
     // Namespace restrictions, unavailable Docker, invalid inspection or timeouts all preserve
     // the ordinary cleanup failure. Never change user namespaces to acquire host root.

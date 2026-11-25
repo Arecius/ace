@@ -1,7 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
-import { attempt, fail, succeed } from '@/core/operation.ts';
+import { attempt, fail, Rejection } from '@/core/operation.ts';
 import {} from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { loadProject } from '@/projects/load.ts';
@@ -64,12 +64,12 @@ function createHarness({
     async run(request) {
       // Deriving the workspace lists its containers first; this project has none yet.
       if (request.argv[0] === 'ps') {
-        return succeed(outcome());
+        return outcome();
       }
 
       requests.push(request);
 
-      return succeed(respond(request));
+      return respond(request);
     },
   };
 
@@ -147,7 +147,7 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
           run: async (request) => {
             requests.push(request);
 
-            return succeed(outcome());
+            return outcome();
           },
         },
         signal: controller.signal,
@@ -194,7 +194,7 @@ function runSetup({
     createSetup({
       trace,
       runner: {
-        run: async () => fail('process_unavailable'),
+        run: () => Promise.reject(new Rejection(['process_unavailable'])),
       },
       signal,
     }).execute({ project: loaded }),

@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertMatch, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { parse } from '@std/yaml';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, succeed } from '@/core/operation.ts';
 import { renderHuman } from '@/cli/human.ts';
 import { createPresenter } from '@/cli/present.ts';
 import { plainStyle } from '@/cli/style.ts';
@@ -162,9 +162,9 @@ function shardStack(options: ShardStackOptions = {}) {
   const capacity = options.capacity ?? { cpus: 8, memoryBytes: 16 * 1024 ** 3 };
 
   const runner: ProcessRunner = {
-    async run(request): Promise<OperationResult<ProcessOutcome>> {
+    async run(request): Promise<ProcessOutcome> {
       if (request.executable === 'docker' && request.argv[0] === 'info') {
-        return succeed(outcome({ stdout: `${JSON.stringify(capacity)}\n` }));
+        return outcome({ stdout: `${JSON.stringify(capacity)}\n` });
       }
 
       const tail = request.argv[0] === 'compose' ? composeTail(request.argv) : [];
@@ -199,7 +199,7 @@ function shardStack(options: ShardStackOptions = {}) {
         }
       }
 
-      return succeed(result);
+      return result;
     },
   };
 
@@ -1423,7 +1423,7 @@ Deno.test('shard output: a real child is prefixed on both streams', async () => 
     },
   });
 
-  const result = await within(
+  await within(
     10000,
     runner.run({
       executable: '/bin/sh',
@@ -1438,7 +1438,6 @@ Deno.test('shard output: a real child is prefixed on both streams', async () => 
     }),
   );
 
-  assert(result.success);
   assertEquals(written, { stdout: '[1/2] a\n[1/2] b\n', stderr: '[1/2] c\n' });
 });
 

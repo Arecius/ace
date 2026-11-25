@@ -1,6 +1,5 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
 import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { probeFreeOnAllInterfaces } from '@/stacks/operations/resolve-ports.ts';
 import { fakeStack, outcome } from './helpers/fake-docker.ts';
@@ -184,9 +183,7 @@ Deno.test('doctor with Docker down reports it and still reads the project', asyn
   const down: ProcessRunner = {
     run: (request: ProcessRequest) =>
       request.executable === 'docker'
-        ? Promise.resolve(
-            succeed(outcome({ exitCode: 1, stderr: 'Cannot connect to the Docker daemon' })),
-          )
+        ? Promise.resolve(outcome({ exitCode: 1, stderr: 'Cannot connect to the Docker daemon' }))
         : stack.runner.run(request),
   };
 

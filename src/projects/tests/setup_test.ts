@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { Rejection, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
@@ -41,7 +41,7 @@ function setting({ exitCode = 0, signal = new AbortController().signal } = {}) {
         await Deno.writeTextFile(join(argv[argv.length - 1], '.env.example'), 'CLONED=1\n');
       }
 
-      return succeed({ exitCode, stdout: '', stderr: exitCode ? 'fatal: no such remote' : '' });
+      return { exitCode, stdout: '', stderr: exitCode ? 'fatal: no such remote' : '' };
     },
   } as unknown as ProcessRunner;
 

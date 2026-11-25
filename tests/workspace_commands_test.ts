@@ -1,6 +1,5 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
 import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
 import {
@@ -675,17 +674,13 @@ Deno.test('doctor reports a missing tool and an isolation failure without failin
     run: (request: ProcessRequest) =>
       request.executable === 'git'
         ? Promise.resolve({
-            success: true as const,
-            errors: [] as [],
-            data: {
-              exitCode: 127,
-              signal: null,
-              timedOut: false,
-              cancelled: false,
-              stdout: '',
-              stderr: 'git: not found',
-              truncated: false,
-            },
+            exitCode: 127,
+            signal: null,
+            timedOut: false,
+            cancelled: false,
+            stdout: '',
+            stderr: 'git: not found',
+            truncated: false,
           })
         : fakeStack({ publishedPort: '9999' }).runner.run(request),
   };
@@ -750,7 +745,7 @@ Deno.test('workspace remove asks on the streams it was given and obeys the answe
   const answering = (answer: string, stack = fakeStack()): ProcessRunner => ({
     run: (request: ProcessRequest) =>
       request.executable === '/bin/sh' && request.argv.at(-1)?.includes('read -r answer')
-        ? Promise.resolve(succeed(outcome({ stdout: answer })))
+        ? Promise.resolve(outcome({ stdout: answer }))
         : stack.runner.run(request),
   });
 

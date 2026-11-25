@@ -1,6 +1,5 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import { fakeStack, outcome } from './helpers/fake-docker.ts';
 import {
@@ -81,12 +80,10 @@ Deno.test('a permission error from git is permission_denied, never git_failed', 
     run: (request: ProcessRequest) =>
       request.executable === 'git' && request.argv.includes('worktree')
         ? Promise.resolve(
-            succeed(
-              outcome({
-                exitCode: 128,
-                stderr: "fatal: could not create leading directories of '/x/y': Permission denied",
-              }),
-            ),
+            outcome({
+              exitCode: 128,
+              stderr: "fatal: could not create leading directories of '/x/y': Permission denied",
+            }),
           )
         : real.run(request),
   };

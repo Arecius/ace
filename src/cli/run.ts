@@ -1,6 +1,6 @@
 import { fail, failureOf, Rejection, succeed } from '@/core/operation.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import { commandProblem, parseArguments } from './arguments.ts';

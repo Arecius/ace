@@ -633,13 +633,10 @@ Deno.test('a supervised program adds no shell job line to its standard error', a
 
   const captured = await runner.run({ ...request, output: 'capture' });
 
-  assertEquals(captured.success && [captured.data.stdout, captured.data.stderr], [
-    'out\n',
-    'err\n',
-  ]);
+  assertEquals([captured.stdout, captured.stderr], ['out\n', 'err\n']);
 
   const streamed = await runner.run({ ...request, output: 'stream' });
 
-  assertEquals(streamed.success && streamed.data.exitCode, 0);
+  assertEquals(streamed.exitCode, 0);
   assertEquals(written, { stdout: 'out\n', stderr: 'err\n' });
 });

@@ -2,7 +2,7 @@ import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createDoctor, type DoctorOutput } from '@/diagnostics/operations/doctor.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 

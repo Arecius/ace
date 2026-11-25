@@ -1,5 +1,5 @@
 import { basename, resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 
 export type ProcessRequest = {
   executable: string;
@@ -55,7 +55,7 @@ export type ProcessOutcome = {
 };
 
 export interface ProcessRunner {
-  run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>>;
+  run(request: ProcessRequest): Promise<ProcessOutcome>;
 }
 
 // Every Docker adapter uses this boundary, including injected runners. The production runner
@@ -63,7 +63,7 @@ export interface ProcessRunner {
 export function runDocker(
   runner: ProcessRunner,
   request: Omit<ProcessRequest, 'executable' | 'parentBound' | 'group' | 'foreground'>,
-): Promise<OperationResult<ProcessOutcome>> {
+): Promise<ProcessOutcome> {
   return runner.run({ ...request, executable: 'docker', parentBound: true, group: true });
 }
 
@@ -93,7 +93,7 @@ export function repairWorktreePermissions(
   runner: ProcessRunner,
   repository: string,
   folder: string,
-): Promise<OperationResult<ProcessOutcome>> {
+): Promise<ProcessOutcome> {
   return runner.run({
     executable: '/bin/sh',
     argv: ['-c', 'chmod -R u+rwx "$0"', folder],
@@ -625,7 +625,7 @@ export function createProcessRunner({
       const sink = linePrefix === undefined ? baseSink : prefixLines(baseSink, linePrefix);
 
       if (signal.aborted) {
-        return succeed({
+        return {
           exitCode: null,
           signal: null,
           timedOut: false,
@@ -633,7 +633,7 @@ export function createProcessRunner({
           stdout: '',
           stderr: '',
           truncated: false,
-        });
+        };
       }
 
       // Lives as long as the shell: the group it holds is only of use to whoever started the job.
@@ -885,7 +885,7 @@ export function createProcessRunner({
 
           const [out, err] = await reading;
 
-          return succeed({
+          return {
             exitCode: status.signal ? null : status.code,
             signal: status.signal,
             timedOut,
@@ -893,7 +893,7 @@ export function createProcessRunner({
             stdout: out,
             stderr: err,
             truncated,
-          });
+          };
         } finally {
           await lifetime?.close().catch(() => undefined);
 
@@ -906,7 +906,7 @@ export function createProcessRunner({
           signal.removeEventListener('abort', abort);
         }
       } catch (error) {
-        return fail(
+        return reject(
           error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied
             ? 'permission_required'
             : 'process_unavailable',

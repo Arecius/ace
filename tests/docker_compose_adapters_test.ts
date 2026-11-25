@@ -41,7 +41,7 @@ function recordingRunner(respond: (request: ProcessRequest) => ProcessOutcome): 
       run(request) {
         requests.push(request);
 
-        return Promise.resolve(succeed(respond(request)));
+        return Promise.resolve(respond(request));
       },
     },
   };
@@ -392,11 +392,9 @@ Deno.test('inspecting an image without labels reads them as null', async () => {
 
       // What Docker prints for an image like alpine:3, whose config has no `Labels` key.
       return Promise.resolve(
-        succeed(
-          outcome({
-            stdout: '[{"Id":"sha256:abc","RepoTags":["alpine:3"],"Config":{"Labels":null}}]',
-          }),
-        ),
+        outcome({
+          stdout: '[{"Id":"sha256:abc","RepoTags":["alpine:3"],"Config":{"Labels":null}}]',
+        }),
       );
     },
   };
@@ -438,19 +436,17 @@ Deno.test('listByLabel inspects each identifier returned by the filtered listing
       requests.push(request);
 
       if (request.argv[0] === 'ps') {
-        return Promise.resolve(succeed(responses.ps));
+        return Promise.resolve(responses.ps);
       }
 
       const id = request.argv.at(-1)!;
 
       return Promise.resolve(
-        succeed(
-          outcome({
-            stdout: JSON.stringify([
-              { Id: id, Name: `/${id}`, State: { Status: 'running', ExitCode: 0 } },
-            ]),
-          }),
-        ),
+        outcome({
+          stdout: JSON.stringify([
+            { Id: id, Name: `/${id}`, State: { Status: 'running', ExitCode: 0 } },
+          ]),
+        }),
       );
     },
   };
@@ -733,7 +729,7 @@ function captured(stdout: string, truncated = false): ProcessOutcome {
 
 Deno.test('docker inspection rejects parseable truncated JSON', async () => {
   const runner: ProcessRunner = {
-    run: () => Promise.resolve(succeed(captured('[{"Id":"abcdef123456"}]', true))),
+    run: () => Promise.resolve(captured('[{"Id":"abcdef123456"}]', true)),
   };
 
   const docker = createDocker({ runner, signal: new AbortController().signal });

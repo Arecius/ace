@@ -78,9 +78,7 @@ function injectingRunner(inject: (request: ProcessRequest) => ProcessOutcome | n
       calls.push(request.argv);
       const injected = inject(request);
 
-      return injected
-        ? Promise.resolve({ success: true, data: injected, errors: [] })
-        : real.run(request);
+      return injected ? Promise.resolve(injected) : real.run(request);
     },
   };
 

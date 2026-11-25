@@ -1,6 +1,6 @@
-import { reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { reject, rejectTool } from '@/core/operation.ts';
 import { ComposeSchema, type ComposeModel } from '@/infrastructure/compose-model.ts';
-import type { Trace } from './trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import {
   DockerReadCaptureBytes,
   runDocker,
@@ -88,22 +88,20 @@ export function createComposeCommands({
     // while it runs, for a command whose output is otherwise only read at its end.
     steps?: boolean;
   }): Promise<ProcessOutcome> {
-    const outcome = unwrap(
-      await runDocker(runner, {
-        argv: [...invocation.prefix, ...argv],
-        cwd: invocation.directory,
-        env: invocation.environment,
-        stdin,
-        output,
-        timeoutMs,
-        signal: until ? AbortSignal.any([signal, until]) : signal,
-        ...(linePrefix === undefined ? {} : { linePrefix }),
-        ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
-        ...(onInterrupt === undefined ? {} : { onInterrupt }),
-        ...(captureBytes === undefined ? {} : { captureBytes }),
-        ...(steps ? { onOutput: stepEvents() } : {}),
-      }),
-    );
+    const outcome = await runDocker(runner, {
+      argv: [...invocation.prefix, ...argv],
+      cwd: invocation.directory,
+      env: invocation.environment,
+      stdin,
+      output,
+      timeoutMs,
+      signal: until ? AbortSignal.any([signal, until]) : signal,
+      ...(linePrefix === undefined ? {} : { linePrefix }),
+      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
+      ...(onInterrupt === undefined ? {} : { onInterrupt }),
+      ...(captureBytes === undefined ? {} : { captureBytes }),
+      ...(steps ? { onOutput: stepEvents() } : {}),
+    });
 
     if (outcome.cancelled) {
       reject('operation_cancelled');

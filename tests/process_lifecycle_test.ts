@@ -24,17 +24,15 @@ Deno.test('source subprocess timeout and pre-cancellation cannot report success'
 
   try {
     const timedOut = await runner.run(request);
-    assert(timedOut.success);
-    assertEquals(timedOut.data.timedOut, true);
-    assertEquals(processSucceeded(timedOut.data), false);
+    assertEquals(timedOut.timedOut, true);
+    assertEquals(processSucceeded(timedOut), false);
 
     const controller = new AbortController();
     controller.abort();
     const cancelled = await runner.run({ ...request, signal: controller.signal });
-    assert(cancelled.success);
-    assertEquals(cancelled.data.cancelled, true);
-    assertEquals(cancelled.data.exitCode, null);
-    assertEquals(processSucceeded(cancelled.data), false);
+    assertEquals(cancelled.cancelled, true);
+    assertEquals(cancelled.exitCode, null);
+    assertEquals(processSucceeded(cancelled), false);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -63,10 +61,9 @@ Deno.test('a subprocess without a deadline runs until its AbortSignal cancels it
     });
 
     clearTimeout(aborting);
-    assert(outcome.success);
-    assertEquals(outcome.data.timedOut, false);
-    assertEquals(outcome.data.cancelled, true);
-    assertEquals(outcome.data.exitCode, null);
+    assertEquals(outcome.timedOut, false);
+    assertEquals(outcome.cancelled, true);
+    assertEquals(outcome.exitCode, null);
     assert(Date.now() - started >= 400, 'the child must run until the abort');
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -122,11 +119,9 @@ for (const group of [false, true]) {
 
     try {
       const result = await flood(root, runner, group);
-
-      assert(result.success);
-      assertEquals(result.data.exitCode, 0);
-      assertEquals(result.data.truncated, true);
-      assertEquals(result.data.stdout.length, 65536);
+      assertEquals(result.exitCode, 0);
+      assertEquals(result.truncated, true);
+      assertEquals(result.stdout.length, 65536);
       // The failing stream got one chunk and no close; the other got all of it.
       assert(delivered.stdout <= 65536, String(delivered.stdout));
       assertEquals(delivered.stderr, 512 * 1024);
@@ -161,9 +156,7 @@ Deno.test('a presenter whose writer throws does not end the run', async () => {
 
   try {
     const result = await flood(root, runner, true);
-
-    assert(result.success);
-    assertEquals(result.data.exitCode, 0);
+    assertEquals(result.exitCode, 0);
   } finally {
     await Deno.remove(root, { recursive: true });
   }

@@ -2,7 +2,7 @@ import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { createExec } from '@/tasks/operations/exec.ts';

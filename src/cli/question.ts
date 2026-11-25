@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Arguments } from './arguments.ts';
 
@@ -31,7 +31,7 @@ export function createQuestion({
 
     ask(question);
 
-    const read = await runner.run({
+    const reading = runner.run({
       executable: '/bin/sh',
       argv: ['-c', readLine],
       cwd: '/',
@@ -41,6 +41,8 @@ export function createQuestion({
       timeoutMs: null,
       signal,
     });
+
+    const read = await attempt(null, () => reading);
 
     if (!read.success) {
       return read;

@@ -97,18 +97,16 @@ export function fakeRunner(outcome: Partial<ProcessOutcome> = {}) {
     run(request) {
       requests.push(request);
 
-      return Promise.resolve(
-        succeed({
-          exitCode: 0,
-          signal: null,
-          timedOut: false,
-          cancelled: false,
-          stdout: '',
-          stderr: '',
-          truncated: false,
-          ...outcome,
-        }),
-      );
+      return Promise.resolve({
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        cancelled: false,
+        stdout: '',
+        stderr: '',
+        truncated: false,
+        ...outcome,
+      });
     },
   };
 

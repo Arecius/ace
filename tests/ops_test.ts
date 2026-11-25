@@ -3,7 +3,6 @@ import { dirname, fromFileUrl, join } from '@std/path';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
-import { succeed } from '@/core/operation.ts';
 import {
   createProject,
   envelope,
@@ -1281,7 +1280,7 @@ cleanTest('a project whose scripts all have help draws no warning', async () => 
 const answering = (answer: string): ProcessRunner => ({
   run: (request) =>
     request.executable === '/bin/sh' && request.argv.at(-1)?.includes('read -r answer')
-      ? Promise.resolve(succeed(outcome({ stdout: `${answer}\n` })))
+      ? Promise.resolve(outcome({ stdout: `${answer}\n` }))
       : runner.run(request),
 });
 

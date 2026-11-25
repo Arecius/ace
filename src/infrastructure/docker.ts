@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { reject, Rejection, rejectTool } from '@/core/operation.ts';
 import {
   DockerReadCaptureBytes,
   hostEnvironment,
@@ -86,6 +86,15 @@ function readResponseHead(text: string): { ok: boolean; transferEncoding: string
         .trim()
         .toLowerCase() ?? '',
   };
+}
+
+// A process that could not be run is a rejection; a caller that reads it later keeps it as a value.
+function rejectionOf(error: unknown): Rejection {
+  if (error instanceof Rejection) {
+    return error;
+  }
+
+  throw error;
 }
 
 export function createDocker({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
@@ -221,12 +230,8 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
         }
       },
     }).then(
-      (result) => {
-        if (
-          !stopping ||
-          !result.success ||
-          (!result.data.cancelled && !processSucceeded(result.data))
-        ) {
+      (outcome) => {
+        if (!stopping || (!outcome.cancelled && !processSucceeded(outcome))) {
           healthy = false;
         }
 
@@ -300,7 +305,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
       }
     });
 
-    let result: Awaited<ReturnType<typeof runDocker>> | null;
+    let result: ProcessOutcome | Rejection | null;
 
     try {
       result = await Promise.race([
@@ -313,7 +318,7 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
           captureBytes: DockerReadCaptureBytes,
           timeoutMs: remaining,
           signal: childSignal,
-        }),
+        }).catch(rejectionOf),
         expired,
       ]);
     } finally {
@@ -330,7 +335,11 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
       reject('operation_timeout');
     }
 
-    const outcome = unwrap(result);
+    if (result instanceof Rejection) {
+      throw result;
+    }
+
+    const outcome = result;
 
     if (outcome.cancelled) {
       reject('operation_cancelled');

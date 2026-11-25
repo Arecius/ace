@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { succeed, Rejection } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 
@@ -96,17 +96,15 @@ export function fakeRunner(stdout = '') {
     run(request) {
       requests.push([request.executable, ...request.argv].join(' '));
 
-      return Promise.resolve(
-        succeed({
-          exitCode: 0,
-          signal: null,
-          timedOut: false,
-          cancelled: false,
-          stdout,
-          stderr: '',
-          truncated: false,
-        }),
-      );
+      return Promise.resolve({
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        cancelled: false,
+        stdout,
+        stderr: '',
+        truncated: false,
+      });
     },
   };
 

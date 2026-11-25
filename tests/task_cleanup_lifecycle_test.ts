@@ -70,11 +70,7 @@ for (const shards of [1, 3]) {
       const runner: ProcessRunner = {
         async run(request) {
           if (request.argv[0] === 'info') {
-            return {
-              success: true,
-              data: outcome({ stdout: '{"cpus":8,"memoryBytes":8589934592}' }),
-              errors: [],
-            };
+            return outcome({ stdout: '{"cpus":8,"memoryBytes":8589934592}' });
           }
 
           if (request.argv[0] !== 'compose' || composeTail(request.argv)[0] !== 'run') {

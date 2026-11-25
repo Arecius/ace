@@ -1,5 +1,5 @@
 import { fail, type Failure } from '@/core/operation.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
+import type { Trace } from '@/core/trace.ts';
 
 // `arguments_invalid`, with a sentence saying what was wrong; the CLI adds the command's usage.
 export function refuseArguments(trace: Trace, problem: string): Failure {
