@@ -3,7 +3,7 @@ import { type ProcessRunner, terminalGroups } from '@/infrastructure/process.ts'
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlan } from '@/deploys/operations/ops/plan.ts';
 import { type Confirm, createRun } from '@/deploys/operations/ops/run.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import type { Arguments } from './arguments.ts';
 import { untilHangup } from './deploys.ts';
 import { createQuestion, type Question } from './question.ts';

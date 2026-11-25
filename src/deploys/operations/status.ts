@@ -4,7 +4,7 @@ import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/dep
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type StatusInput = { context: ResolveOutput; environment: string; status: string };
 

@@ -1,7 +1,7 @@
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/workspaces/compose-name.ts';
+import { composeProjectName } from '@/projects/compose-name.ts';
 import {
   createProcessRunner,
   type ProcessRequest,

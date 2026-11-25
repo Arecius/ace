@@ -2,9 +2,9 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
-import { composeProjectName } from '@/workspaces/compose-name.ts';
-import { listNamedWorkspaces } from '@/workspaces/marker.ts';
-import { createResolve } from '@/workspaces/operations/resolve.ts';
+import { composeProjectName } from '@/projects/compose-name.ts';
+import { listNamedWorkspaces } from '@/projects/marker.ts';
+import { createResolve } from '@/projects/operations/resolve.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 async function composeNameOf(input: {

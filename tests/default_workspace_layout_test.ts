@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { checkIsolation } from '@/diagnostics/isolation.ts';
+import { checkIsolation } from '@/stacks/lib/isolation.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';

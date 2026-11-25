@@ -1,5 +1,5 @@
 import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
-import type { Compose, ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection, Inspection, Readiness } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
@@ -12,8 +12,9 @@ import { type Plan, plan } from '@/stacks/plan.ts';
 import { type BuildResult, type SharedBuilds } from '@/stacks/shared-builds.ts';
 import { createRun } from '@/tasks/operations/run.ts';
 import { sameVariant } from '@/stacks/variants.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { type ComposeInvocation } from '@/infrastructure/compose.ts';
 
 type UpInput = {
   context: DerivedContext;

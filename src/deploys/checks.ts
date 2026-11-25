@@ -13,7 +13,7 @@ import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 // What `ace deploy` and `ace plan deploy` both establish, in the same order. `ace deploy` stops at
 // the first failed check; the plan carries on and reports them all.

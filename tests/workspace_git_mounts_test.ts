@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join, relative } from '@std/path';
-import { alternateObjectDirectories } from '@/workspaces/git-mounts.ts';
+import { alternateObjectDirectories } from '@/stacks/lib/git-mounts.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 import {

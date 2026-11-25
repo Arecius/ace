@@ -4,7 +4,7 @@ import { commandOf, readEnvironment, sourceFolder } from '@/deploys/checks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/lib/header.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 export type Environment = Manifest['deploy'][string];
 

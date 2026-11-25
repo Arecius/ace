@@ -1,5 +1,5 @@
 import type { OperationResult } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';

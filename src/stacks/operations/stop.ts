@@ -1,8 +1,8 @@
 import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import type { Compose } from '@/infrastructure/compose.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type StopInput = {
   context: DerivedContext;

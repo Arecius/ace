@@ -1,5 +1,5 @@
 import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
-import type { Compose } from '@/infrastructure/compose.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
@@ -11,7 +11,7 @@ import {
 } from '@/stacks/run-owner.ts';
 import { builtImageName } from '@/stacks/shared-builds.ts';
 import { removeStandins } from '@/stacks/standins.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 

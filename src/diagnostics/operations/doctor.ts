@@ -1,20 +1,21 @@
 import { join, relative, SEPARATOR } from '@std/path';
 import { succeed } from '@/core/operation.ts';
-import type { Compose } from '@/infrastructure/compose.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
 import {
   composeProjectName,
   composeNamePrefix,
   hasComposeNameShape,
-} from '@/workspaces/compose-name.ts';
+} from '@/projects/compose-name.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { type HelpWarning, helpWarnings } from '@/deploys/lib/ops-checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
-import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/workspaces/marker.ts';
-import { createDerive, createSelect } from '@/workspaces/operations/derive.ts';
+import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
+import { createDerive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/cli/stacks.ts';
+import { createSelect } from '@/projects/operations/select.ts';
 
 type DoctorInput = { directory: string };
 

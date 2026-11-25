@@ -3,9 +3,9 @@ import { succeed } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { composeProjectName } from '@/workspaces/compose-name.ts';
-import { createSelect } from '@/workspaces/operations/derive.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/workspaces/marker.ts';
+import { composeProjectName } from '@/projects/compose-name.ts';
+import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { createSelect } from '@/projects/operations/select.ts';
 
 type ListInput = { directory: string };
 

@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
@@ -535,7 +535,7 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
     await Deno.writeTextFile(
       ownerFile,
       `import { createCompose } from ${JSON.stringify(
-        new URL('../src/infrastructure/compose.ts', import.meta.url).href,
+        new URL('../src/stacks/compose.ts', import.meta.url).href,
       )};
       import { createProcessRunner } from ${JSON.stringify(
         new URL('../src/infrastructure/process.ts', import.meta.url).href,

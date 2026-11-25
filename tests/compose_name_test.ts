@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertNotEquals } from '@std/assert';
-import { composeProjectName } from '@/workspaces/compose-name.ts';
+import { composeProjectName } from '@/projects/compose-name.ts';
 
 type NameInput = { project: string; workspace: string; folder: string };
 

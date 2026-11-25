@@ -5,10 +5,10 @@ import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { canonical, containedPath } from '@/infrastructure/paths.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
-import { definitionCopies } from '@/workspaces/definition-files.ts';
-import { readWorkspaceMarker, WorkspaceMarkerSchema, workspacesRoot } from '@/workspaces/marker.ts';
+import { definitionCopies } from '@/projects/definition-files.ts';
+import { readWorkspaceMarker, WorkspaceMarkerSchema, workspacesRoot } from '@/projects/marker.ts';
 
 type EnsureInput = {
   // The project the workspace belongs to, derived from the current directory.

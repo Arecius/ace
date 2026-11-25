@@ -1,5 +1,5 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
@@ -8,7 +8,7 @@ import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
 import { createRun } from '@/tasks/operations/run.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 
 type TaskCommand = {

@@ -1,7 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { fail, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import {
   DockerReadCaptureBytes,
@@ -12,7 +12,7 @@ import {
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Project } from '@/projects/schemas.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 function outcome(overrides: Partial<ProcessOutcome> = {}): ProcessOutcome {

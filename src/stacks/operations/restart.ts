@@ -1,8 +1,8 @@
 import { fail, succeed, toolFailure } from '@/core/operation.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import type { Compose } from '@/infrastructure/compose.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type RestartInput = {
   context: DerivedContext;

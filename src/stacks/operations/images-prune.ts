@@ -4,8 +4,8 @@ import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { buildCacheRepository } from '@/stacks/shared-builds.ts';
-import { hasComposeNameShape } from '@/workspaces/compose-name.ts';
-import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
+import { hasComposeNameShape } from '@/projects/compose-name.ts';
+import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 
 export type ImagesPruneInput = {
   projectId: string;

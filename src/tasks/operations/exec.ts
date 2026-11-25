@@ -1,9 +1,10 @@
 import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
-import type { ComposeInvocation, Compose } from '@/infrastructure/compose.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { type ComposeInvocation } from '@/infrastructure/compose.ts';
 
 type ExecInput = {
   invocation: Omit<ComposeInvocation, 'model'>;

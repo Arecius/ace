@@ -1,5 +1,5 @@
 import { attempt, fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
@@ -12,7 +12,7 @@ import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
 import { describeVariant, sameVariant, type StackVariant } from '@/stacks/variants.ts';
-import { createDerive, type DerivedContext } from '@/workspaces/operations/derive.ts';
+import { createDerive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
 

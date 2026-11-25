@@ -157,7 +157,7 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
       { mode: 0o755 },
     );
 
-    const composeModule = new URL('../src/infrastructure/compose.ts', import.meta.url).href;
+    const composeModule = new URL('../src/stacks/compose.ts', import.meta.url).href;
     const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
     await Deno.writeTextFile(
       join(root, 'owner.ts'),

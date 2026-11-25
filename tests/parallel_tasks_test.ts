@@ -2,7 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { parse } from '@std/yaml';
 import { succeed } from '@/core/operation.ts';
 import { renderHuman } from '@/cli/human.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';

@@ -1,7 +1,7 @@
 import { fail, succeed } from '@/core/operation.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type OpenInput = {
   context: DerivedContext;

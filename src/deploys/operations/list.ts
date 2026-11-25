@@ -4,7 +4,7 @@ import { checkoutOf, originFailure, sourceFolder } from '@/deploys/checks.ts';
 import { type DeployResult, parseDeployTag, pushTagCommand } from '@/deploys/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type ListInput = { context: ResolveOutput; environment?: string };
 

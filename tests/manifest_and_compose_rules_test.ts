@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { checkIsolation } from '@/diagnostics/isolation.ts';
+import { checkIsolation } from '@/stacks/lib/isolation.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { endpointUrlVariables } from '@/stacks/endpoint-urls.ts';

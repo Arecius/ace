@@ -1,5 +1,5 @@
 import { type OperationResult, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
@@ -14,7 +14,7 @@ import {
   type ServiceReadiness,
 } from '@/stacks/operations/up.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { SeededVolume } from '@/volumes/operations/seed.ts';
 import type { Arguments } from './arguments.ts';
 import { deriveContext, type Probe } from './stacks.ts';

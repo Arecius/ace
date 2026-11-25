@@ -1,7 +1,7 @@
 import { fail, toolFailure, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type StartInput = {
   context: DerivedContext;

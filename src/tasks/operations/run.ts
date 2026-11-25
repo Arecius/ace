@@ -14,7 +14,7 @@ import {
   loadEnvironmentFiles,
   resolveTaskEnvironment,
 } from '@/tasks/lib/environment.ts';
-import type { Compose, ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
@@ -34,8 +34,9 @@ import {
 } from '@/slots/pool.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { BuildResult, SharedBuilds } from '@/stacks/shared-builds.ts';
+import { type ComposeInvocation } from '@/infrastructure/compose.ts';
 
 type RunInput = {
   context: DerivedContext;

@@ -12,7 +12,7 @@ import {
   hostCapacity,
   type SlotOwner,
 } from '@/slots/pool.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import {
   answerConnections,

@@ -8,16 +8,16 @@ import {
 } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
-import { definitionCopies } from '@/workspaces/definition-files.ts';
+import { definitionCopies } from '@/projects/definition-files.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { removeDisposableFolder, remainingPaths } from '@/infrastructure/root-cleanup.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { createSelect } from '@/workspaces/operations/derive.ts';
-import { listNamedWorkspaces } from '@/workspaces/marker.ts';
+import { listNamedWorkspaces } from '@/projects/marker.ts';
 import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
+import { createSelect } from '@/projects/operations/select.ts';
 
 type RemoveInput = {
   directory: string;

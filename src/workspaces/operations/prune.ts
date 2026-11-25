@@ -4,10 +4,10 @@ import type { Docker, DockerInspection, Inspection } from '@/infrastructure/dock
 import { canonical } from '@/infrastructure/paths.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { composeProjectName, hasComposeNameShape } from '@/workspaces/compose-name.ts';
-import { createSelect } from '@/workspaces/operations/derive.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/workspaces/marker.ts';
+import { composeProjectName, hasComposeNameShape } from '@/projects/compose-name.ts';
+import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
+import { createSelect } from '@/projects/operations/select.ts';
 
 type PruneInput = {
   directory: string;

@@ -5,7 +5,7 @@ import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { type Environment, findEnvironment, findTask } from '@/deploys/lib/ops-checks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/lib/header.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type ScriptEntry = { script: string | null; summary: string | null; text: string | null };
 

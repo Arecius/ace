@@ -1,8 +1,8 @@
 import { fail, failureOf, type OperationResult, Rejection, succeed } from '@/core/operation.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
-import { createSelect, type DerivedContext } from '@/workspaces/operations/derive.ts';
+import { type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createPlan } from '@/stacks/operations/plan.ts';
 import { createPlan as createTaskPlan } from '@/tasks/operations/plan.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
@@ -14,6 +14,7 @@ import { createDocker } from '@/infrastructure/docker.ts';
 import { createSlots } from '@/slots/operations/list.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
+import { createSelect } from '@/projects/operations/select.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import {
   createWorkspace,

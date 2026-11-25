@@ -1,12 +1,12 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createImport } from '@/volumes/operations/import.ts';
 import type { VolumePlan } from '@/volumes/operations/plan.ts';
 import { createSeed, type SeededVolume } from '@/volumes/operations/seed.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';

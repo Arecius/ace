@@ -5,9 +5,9 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { loadProject } from '@/projects/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
-import { composeProjectName } from '@/workspaces/compose-name.ts';
-import { workspaceDefinitionDirectory } from '@/workspaces/definition-files.ts';
-import { readWorkspaceMarker, type WorkspaceMarker } from '@/workspaces/marker.ts';
+import { composeProjectName } from '@/projects/compose-name.ts';
+import { workspaceDefinitionDirectory } from '@/projects/definition-files.ts';
+import { readWorkspaceMarker, type WorkspaceMarker } from '@/projects/marker.ts';
 
 type ResolveInput = { directory: string };
 
