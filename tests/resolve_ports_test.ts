@@ -7,6 +7,7 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { createResolvePorts, probeFreeOnAllInterfaces } from '@/stacks/operations/resolve-ports.ts';
 import { outcome } from './helpers/fake-docker.ts';
+import { portFreeEverywhere } from './helpers/ports.ts';
 import { resultOf } from './helpers/result.ts';
 
 type FakeContainer = {
@@ -436,8 +437,8 @@ Deno.test('the default probe sees a port held on 0.0.0.0 as taken', async () => 
 });
 
 Deno.test('the default probe reports a released port as free', async () => {
-  const holder = Deno.listen({ hostname: '0.0.0.0', port: 0 });
-  const { port } = holder.addr as Deno.NetAddr;
+  const port = portFreeEverywhere(['tcp']);
+  const holder = Deno.listen({ hostname: '0.0.0.0', port });
 
   holder.close();
 

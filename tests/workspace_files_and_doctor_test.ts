@@ -4,6 +4,7 @@ import { succeed } from '@/core/operation.ts';
 import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { probeFreeOnAllInterfaces } from '@/stacks/operations/resolve-ports.ts';
 import { fakeStack, outcome } from './helpers/fake-docker.ts';
+import { bindsEverywhere, portFreeEverywhere } from './helpers/ports.ts';
 import {
   createProject,
   createRepositoryProject,
@@ -102,8 +103,8 @@ Deno.test('a project without repositories gets its definition files and nothing 
 // ── a real UDP socket ─────────────────────────────────────────────────────
 
 Deno.test('the default probe sees a real UDP listener and leaves nothing bound', async () => {
-  const listener = Deno.listenDatagram({ hostname: '127.0.0.1', port: 0, transport: 'udp' });
-  const { port } = listener.addr as Deno.NetAddr;
+  const port = portFreeEverywhere(['udp']);
+  const listener = Deno.listenDatagram({ hostname: '127.0.0.1', port, transport: 'udp' });
 
   try {
     assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), false);
@@ -111,14 +112,14 @@ Deno.test('the default probe sees a real UDP listener and leaves nothing bound',
     listener.close();
   }
 
-  // Probing binds and releases; a second probe finds the port as free as the first.
+  // Probing binds and releases: the port is free again, and nothing the probe opened still holds it.
   assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
-  assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
+  assertEquals(bindsEverywhere(port, ['udp']), true);
 });
 
 Deno.test('the default probe keeps tcp and udp apart for one port number', async () => {
-  const listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
-  const { port } = listener.addr as Deno.NetAddr;
+  const port = portFreeEverywhere(['tcp', 'udp']);
+  const listener = Deno.listen({ hostname: '127.0.0.1', port });
 
   try {
     assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), false);
@@ -128,7 +129,7 @@ Deno.test('the default probe keeps tcp and udp apart for one port number', async
   }
 
   assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), true);
-  assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), true);
+  assertEquals(bindsEverywhere(port, ['tcp', 'udp']), true);
 });
 
 // ── doctor ────────────────────────────────────────────────────────────────

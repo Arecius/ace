@@ -18,6 +18,7 @@ import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 import { runAce, testRoot } from './helpers/derived-project.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
+import { slotsDir } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
 
 const pause = (ms: number) =>
@@ -143,7 +144,7 @@ function sharedBuilds(docker: Docker, notices: string[] = []) {
   return createSharedBuilds({
     docker,
     git,
-    slotsDir: () => join(testRoot, 'slots'),
+    slotsDir: () => slotsDir,
     notice: (line) => notices.push(line),
   });
 }
@@ -354,7 +355,7 @@ cleanTest(
         model: model(first),
         services: ['app'],
         build: async (services) => {
-          during = await readHolders(join(testRoot, 'slots'));
+          during = await readHolders(slotsDir);
 
           return fake.build(context.composeProject)(services);
         },
@@ -367,7 +368,7 @@ cleanTest(
       [[3, 'build app']],
     );
 
-    assertEquals(await readHolders(join(testRoot, 'slots')), []);
+    assertEquals(await readHolders(slotsDir), []);
   },
 );
 

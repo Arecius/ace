@@ -23,8 +23,17 @@ export ACE_TEST_ROOT DENO_TEST_BIN_DIR
 
 [ "$#" -gt 0 ] || set -- tests/ src/
 
+# Test files run in parallel, as many at once as DENO_JOBS says (Deno's default: the CPUs), and the
+# tests of one file in order. ACE_TEST_SERIAL=1 runs the files one after another. The helper is
+# loaded before every file, because it is what gives each file an environment of its own.
+_parallel="--parallel"
+[ "${ACE_TEST_SERIAL:-}" != 1 ] || _parallel=""
+
 cd "$_here"
+# shellcheck disable=SC2086
 exec "$_deno" test \
+  $_parallel \
+  --preload=tests/helpers/test-root.ts \
   --allow-read \
   "--allow-write=$ACE_TEST_ROOT" \
   --allow-env \

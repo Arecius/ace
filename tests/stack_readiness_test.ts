@@ -29,10 +29,31 @@ function answering(
   };
 }
 
-const untilAborted = (request: ProcessRequest) =>
-  new Promise<ProcessOutcome>((resolve) => {
-    request.signal.addEventListener('abort', () => resolve(outcome({ cancelled: true })));
+// An attached command: it runs until the caller's AbortSignal ends it, and `reached` settles once
+// it has started, so a test aborts a command that is running and not one still on its way.
+function attached() {
+  let started = () => {};
+
+  const reached = new Promise<void>((resolve) => {
+    started = resolve;
   });
+
+  const answer = (request: ProcessRequest) =>
+    new Promise<ProcessOutcome>((resolve) => {
+      started();
+
+      // As the real runner does, a signal that was aborted before the start cancels at once.
+      if (request.signal.aborted) {
+        resolve(outcome({ cancelled: true }));
+      }
+
+      request.signal.addEventListener('abort', () => resolve(outcome({ cancelled: true })), {
+        once: true,
+      });
+    });
+
+  return { reached, answer };
+}
 
 async function fixture(extra: string[] = []) {
   return createProject('restored-stack', extra);
@@ -253,7 +274,8 @@ Deno.test("following logs ends on the caller's AbortSignal with operation_cancel
   const { project } = await fixture();
   const stack = fakeStack();
   const controller = new AbortController();
-  const runner = answering(stack.runner, 'logs', untilAborted);
+  const command = attached();
+  const runner = answering(stack.runner, 'logs', command.answer);
 
   const pending = runAce({
     args: ['logs', '--follow', '--tail', '20', '--json'],
@@ -262,9 +284,8 @@ Deno.test("following logs ends on the caller's AbortSignal with operation_cancel
     signal: controller.signal,
   });
 
-  await new Promise<void>((resolve) => {
-    setTimeout(() => resolve(), 50);
-  });
+  // A run that ends before the command starts fails the assertions below instead of waiting.
+  await Promise.race([command.reached, pending]);
 
   controller.abort();
 
@@ -318,7 +339,8 @@ Deno.test('an attached start runs until the AbortSignal ends it', async () => {
   const { project } = await fixture();
   const stack = fakeStack();
   const controller = new AbortController();
-  const runner = answering(stack.runner, 'up', untilAborted);
+  const command = attached();
+  const runner = answering(stack.runner, 'up', command.answer);
 
   const pending = runAce({
     args: ['start', '--json'],
@@ -327,9 +349,8 @@ Deno.test('an attached start runs until the AbortSignal ends it', async () => {
     signal: controller.signal,
   });
 
-  await new Promise<void>((resolve) => {
-    setTimeout(() => resolve(), 50);
-  });
+  // A run that ends before the command starts fails the assertions below instead of waiting.
+  await Promise.race([command.reached, pending]);
 
   assertEquals(lifecycle(stack.requests).length, 0);
   controller.abort();

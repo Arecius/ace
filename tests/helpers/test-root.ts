@@ -18,8 +18,80 @@ export const testRoot = required('ACE_TEST_ROOT');
 
 export const denoBinDir = required('DENO_TEST_BIN_DIR');
 
-// Every task now holds an owner socket, including plain runs and startup tasks. Keep both the
-// parent runtime and subprocesses that inherit TMPDIR within the test runner's write grant.
-// Override host runtime directories so tests never use a developer's real slot pool.
+// `deno test --parallel` runs every test file in a worker of one process, and the environment
+// belongs to the process: a variable one file sets (ACE_SLOTS_DIR, TMPDIR, HOME, PATH) is read by
+// the tests of every other file running at that moment. So each file gets an environment of its
+// own: what it sets or deletes stays in its worker, and everything else reads the process's. The
+// three things that read the process environment without going through `Deno.env` follow it:
+// a child process that inherits the environment, and a temporary folder or file with no `dir`.
+const shared = Deno.env;
+const own = new Map<string, string | undefined>();
+
+const ownEnv: Deno.Env = {
+  get: (key) => (own.has(key) ? own.get(key) : shared.get(key)),
+  set: (key, value) => {
+    own.set(key, value);
+  },
+  delete: (key) => {
+    own.set(key, undefined);
+  },
+  has: (key) => ownEnv.get(key) !== undefined,
+  toObject: () => {
+    const all = shared.toObject();
+
+    for (const [key, value] of own) {
+      if (value === undefined) {
+        delete all[key];
+      } else {
+        all[key] = value;
+      }
+    }
+
+    return all;
+  },
+};
+
+const SharedCommand = Deno.Command;
+
+class OwnCommand extends SharedCommand {
+  constructor(command: string | URL, options: Deno.CommandOptions = {}) {
+    super(
+      command,
+      options.clearEnv
+        ? options
+        : { ...options, clearEnv: true, env: { ...ownEnv.toObject(), ...options.env } },
+    );
+  }
+}
+
+function inOwnTemp<Made>(make: (options?: Deno.MakeTempOptions) => Made) {
+  return (options?: Deno.MakeTempOptions): Made =>
+    make(options?.dir ? options : { ...options, dir: ownEnv.get('TMPDIR') });
+}
+
+Object.defineProperties(Deno, {
+  env: { value: ownEnv },
+  Command: { value: OwnCommand },
+  makeTempDir: { value: inOwnTemp(Deno.makeTempDir) },
+  makeTempDirSync: { value: inOwnTemp(Deno.makeTempDirSync) },
+  makeTempFile: { value: inOwnTemp(Deno.makeTempFile) },
+  makeTempFileSync: { value: inOwnTemp(Deno.makeTempFileSync) },
+});
+
+// The slot pool, the run owner records and the run admission lock are one per machine in
+// production. Here they are one per test file, in a folder named after the file, so a run of
+// another file never holds this file's slots or shows up as its live run. The name is short:
+// owner sockets live in it and a socket path holds 103 bytes on macOS.
+const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(Deno.mainModule));
+
+const fileKey = Array.from(new Uint8Array(digest).slice(0, 4), (byte) =>
+  byte.toString(16).padStart(2, '0'),
+).join('');
+
+export const slotsDir = join(testRoot, `s-${fileKey}`);
+
+// Every task holds an owner socket, including plain runs and startup tasks. Keep both the parent
+// runtime and its subprocesses within the test runner's write grant, and never in a developer's
+// real slot pool or temporary folder.
 Deno.env.set('TMPDIR', testRoot);
-Deno.env.set('ACE_SLOTS_DIR', join(testRoot, 'slots'));
+Deno.env.set('ACE_SLOTS_DIR', slotsDir);
