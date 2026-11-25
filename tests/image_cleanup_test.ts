@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { parseArguments } from '@/cli/arguments.ts';
+import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
@@ -207,7 +208,7 @@ async function cacheBuild(name: string, value: string, reject = false) {
   const before = Deno.env.get('ACE_BUILD_CACHE_HOURS');
   Deno.env.set('ACE_BUILD_CACHE_HOURS', value);
   const calls: string[][] = [];
-  const notices: string[] = [];
+  const notices: Notice[] = [];
   let builds = 0;
 
   const docker = {
@@ -223,7 +224,7 @@ async function cacheBuild(name: string, value: string, reject = false) {
   const shared = createSharedBuilds({
     docker,
     slotsDir: () => dir,
-    notice: (line) => notices.push(line),
+    notice: (notice) => notices.push(notice),
   });
 
   const request = {
@@ -290,14 +291,25 @@ Deno.test('invalid cache hours are logged and never fail builds', async () => {
       [],
     );
 
-    assert(result.notices.some((line) => line.includes('ACE_BUILD_CACHE_HOURS')));
+    assertEquals(
+      result.notices.filter(({ id }) => id === 'build_maintenance_setting_invalid'),
+      // Said by each of the two builds.
+      Array(2).fill({
+        id: 'build_maintenance_setting_invalid',
+        variable: 'ACE_BUILD_CACHE_HOURS',
+        label: 'cache',
+      }),
+    );
   }
 });
 
 Deno.test('cache prune failure is logged without failing the build', async () => {
   const result = await cacheBuild('failure', '24', true);
   assertEquals(result.builds, 2);
-  assert(result.notices.some((line) => line.includes('cache prune')));
+  assertEquals(
+    result.notices.filter(({ id }) => id.startsWith('build_cache_prune')),
+    [{ id: 'build_cache_prune_unfinished' }],
+  );
 });
 
 Deno.test('legacy ownership accounts for truncated project IDs and workspace hyphens', async () => {

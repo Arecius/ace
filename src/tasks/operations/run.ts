@@ -11,7 +11,6 @@ import { notStarted, runShards } from '@/tasks/lib/shard-run.ts';
 import { runTask } from '@/tasks/lib/step.ts';
 import { startPrerequisites } from '@/tasks/lib/prerequisites.ts';
 import { holdSlots } from '@/tasks/lib/slot-hold.ts';
-import { shardHeader } from '@/tasks/lib/slot-notices.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -29,7 +28,7 @@ import {
   withNotes,
 } from '@/tasks/lib/run-state.ts';
 
-export { addNotes, shardHeader };
+export { addNotes };
 
 export type { RunNotes, ShardHost };
 

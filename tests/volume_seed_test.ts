@@ -1,4 +1,5 @@
 import { assertEquals } from '@std/assert';
+import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker, Inspection } from '@/infrastructure/docker.ts';
 import type { Trace } from '@/core/trace.ts';
@@ -297,11 +298,11 @@ function verbs(calls: string[][]): string[] {
 
 Deno.test('a reflink seed pauses the running source service only for the clone', async () => {
   const fake = fakeDocker({ volumes: defaultStack, holders: runningDb, reflink: true });
-  const notices: string[] = [];
+  const notices: Notice[] = [];
 
   const Seed = createSeed({
     docker: fake.docker,
-    notice: (line) => notices.push(line),
+    notice: (notice) => notices.push(notice),
     trace: trace(),
   });
 
@@ -353,7 +354,9 @@ Deno.test('a reflink seed pauses the running source service only for the clone',
   assertEquals(fake.volumes.has(`${workspace}_seedprobe`), false);
   assertEquals(fake.holders[`${source}_pgdata`], [{ id: 'db-1', state: 'running' }]);
   assertEquals(fake.volumes.get(`${source}_pgdata`)?.files, 'restored-dump');
-  assertEquals(notices, ['Seeding volume pgdata from workspace default (reflink)']);
+  assertEquals(notices, [
+    { id: 'volume_seeding', key: 'pgdata', from: 'default', strategy: 'reflink' },
+  ]);
 });
 
 Deno.test('without reflinks a full copy asks before stopping a running source', async () => {
@@ -434,16 +437,12 @@ Deno.test('seeding leaves a volume the workspace has and copies nothing it canno
   assertEquals(present.volumes.get(`${workspace}_pgdata`)?.files, 'own-data');
 
   // The source workspace does not exist, or has no such volume: the volume starts empty.
-  for (const [sources, volumes, line] of [
-    [{}, defaultStack, 'Volume pgdata starts empty: there is no workspace default to seed it from'],
-    [
-      { default: source },
-      {},
-      'Volume pgdata starts empty: workspace default has no such volume yet',
-    ],
+  for (const [sources, volumes, reason] of [
+    [{}, defaultStack, 'no_workspace'],
+    [{ default: source }, {}, 'no_volume'],
   ] as const) {
     const fake = fakeDocker({ volumes });
-    const notices: string[] = [];
+    const notices: Notice[] = [];
 
     const result = await resultOf(() =>
       createSeed({
@@ -454,7 +453,8 @@ Deno.test('seeding leaves a volume the workspace has and copies nothing it canno
     );
 
     assertEquals(result.success && result.data.map((v) => [v.source, v.strategy]), [[null, null]]);
-    assertEquals(notices, [line]);
+    assertEquals(notices, [{ id: 'volume_starts_empty', reason, key: 'pgdata', from: 'default' }]);
+
     assertEquals(fake.volumes.has(`${workspace}_pgdata`), false);
   }
 
@@ -556,11 +556,11 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
     overlay: true,
   });
 
-  const notices: string[] = [];
+  const notices: Notice[] = [];
 
   const Seed = createSeed({
     docker: fake.docker,
-    notice: (line) => notices.push(line),
+    notice: (notice) => notices.push(notice),
     trace: trace(),
   });
 
@@ -637,10 +637,10 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   );
 
   assertEquals(notices, [
-    'Snapshotting volume pgdata of workspace default for overlays (full copy, once)',
-    'Seeding volume pgdata from workspace default (overlay)',
-    'Reusing the snapshot of volume pgdata of workspace default made for an earlier workspace',
-    'Seeding volume pgdata from workspace default (overlay)',
+    { id: 'volume_snapshot_started', key: 'pgdata', from: 'default' },
+    { id: 'volume_seeding', key: 'pgdata', from: 'default', strategy: 'overlay' },
+    { id: 'volume_snapshot_reused', key: 'pgdata', from: 'default' },
+    { id: 'volume_seeding', key: 'pgdata', from: 'default', strategy: 'overlay' },
   ]);
 
   // Down -v of the first workspace takes its upper; the snapshot stays for the second.

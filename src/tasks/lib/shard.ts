@@ -14,7 +14,7 @@ import {
   type StepEnd,
   type StepOptions,
 } from '@/tasks/lib/run-state.ts';
-import { describeWait } from '@/tasks/lib/slot-notices.ts';
+import { waitNotice } from '@/tasks/lib/slot-notices.ts';
 import { runTask } from '@/tasks/lib/step.ts';
 import type { TaskPlan } from '@/tasks/plan.ts';
 import { writeShardLimits } from '@/tasks/shard-limits.ts';
@@ -142,7 +142,7 @@ export async function runShard(
       owner: { stack: context.composeProject, task: task.id, shard, shards: count },
       wait: waits,
       onWait: (others, holders) =>
-        host.notice(`[${tag}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`),
+        host.notice(waitNotice(tag, others, holders, capacity, memoryBytes !== null)),
     });
   } catch (error) {
     if (!(error instanceof Rejection)) {

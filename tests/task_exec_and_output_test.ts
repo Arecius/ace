@@ -2,6 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { fail } from '@/core/operation.ts';
 import { renderEnvelope } from '@/cli/output.ts';
+import { notices } from '@/cli/notices.ts';
 import { createProcessRunner, hostEnvironment } from '@/infrastructure/process.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
@@ -250,8 +251,12 @@ Deno.test('exec takes -w and runs in the stack of that workspace', async () => {
 // Identifiers the code returns: every literal handed to fail(), failWithDetails(), toolFailure(),
 // reject(), rejectWith() or rejectTool(), or pushed onto an error list, in src/ (its tests apart).
 // What `id:` also names in src/ that is no error: a diagnostic in the report of `ace down`, and
-// what `ace doctor` says of a marker that names another workspace.
-const notErrors = new Set(['volume_missing', 'workspace_marker_mismatch']);
+// what `ace doctor` says of a marker that names another workspace, and the identifiers of notices.
+const notErrors = new Set([
+  'volume_missing',
+  'workspace_marker_mismatch',
+  ...Object.keys(notices).map((key) => key.split(':')[0]),
+]);
 
 async function returnedIdentifiers(): Promise<Set<string>> {
   const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'src');

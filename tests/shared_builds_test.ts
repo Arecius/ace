@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertNotEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
+import type { Notice } from '@/core/notice.ts';
 import { fail, succeed } from '@/core/operation.ts';
 import { exitCode as exitCodeOf } from '@/cli/output.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
@@ -133,11 +134,11 @@ function fakeImages(images = new Map<string, string>()) {
   return { docker, images, calls, build, builds: () => built };
 }
 
-function sharedBuilds(docker: Docker, notices: string[] = []) {
+function sharedBuilds(docker: Docker, notices: Notice[] = []) {
   return createSharedBuilds({
     docker,
     slotsDir: () => slotsDir,
-    notice: (line) => notices.push(line),
+    notice: (notice) => notices.push(notice),
   });
 }
 
@@ -209,7 +210,7 @@ cleanTest(
   async () => {
     const { first, second } = await twoCopies('reuse');
     const fake = fakeImages();
-    const notices: string[] = [];
+    const notices: Notice[] = [];
     const builds = sharedBuilds(fake.docker, notices);
     const one = contextOf(first, 'default');
     const two = contextOf(second, 'ws1');
@@ -247,7 +248,14 @@ cleanTest(
     assertEquals(reused.data[0].outcome, 'reused');
     assertEquals(reused.data[0].savedSeconds, built.data[0].seconds);
     assertEquals(fake.images.get('ace-shop-ws1-0000abcd-app'), 'sha256:built1');
-    assertStringIncludes(notices.join('\n'), 'reused the app image from an identical build');
+    assertEquals(
+      notices.find(({ id }) => id === 'build_image_reused'),
+      {
+        id: 'build_image_reused',
+        service: 'app',
+        saved: built.data[0].seconds,
+      },
+    );
   },
 );
 
@@ -285,7 +293,7 @@ cleanTest(
   async () => {
     const { first, second } = await twoCopies('concurrent');
     const fake = fakeImages();
-    const notices: string[] = [];
+    const notices: Notice[] = [];
     const builds = sharedBuilds(fake.docker, notices);
     const one = contextOf(first, 'default');
     const two = contextOf(second, 'ws1');
@@ -315,7 +323,7 @@ cleanTest(
       }),
     );
 
-    while (!notices.some((line) => line.includes('waiting'))) {
+    while (!notices.some(({ id }) => id === 'build_identical_waiting')) {
       await pause(10);
     }
 
@@ -325,10 +333,10 @@ cleanTest(
     assert(built.success && reused.success);
     assertEquals(fake.builds(), 1);
     assertEquals(reused.data[0].outcome, 'reused');
-    assertStringIncludes(
-      notices.join('\n'),
-      '[build] waiting for an identical build by ace-shop-default-0000abcd to finish',
-    );
+    assertEquals(notices.filter(({ id }) => id === 'build_identical_waiting').at(0), {
+      id: 'build_identical_waiting',
+      stack: 'ace-shop-default-0000abcd',
+    });
   },
 );
 

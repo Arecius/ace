@@ -424,6 +424,18 @@ function withParameters({ id, ...parameters }: RejectionError): string {
 
 const placeholder = /\{error\.([a-zA-Z]+)\}/g;
 
+// A template with its `{<scope>.<parameter>}` placeholders filled from `parameters`; a list reads
+// as its items separated by commas and spaces.
+export function fillTemplate(
+  template: string,
+  scope: string,
+  parameters: Record<string, unknown>,
+): string {
+  return template.replace(new RegExp(`\\{${scope}\\.([a-zA-Z]+)\\}`, 'g'), (_, parameter) =>
+    String(parameters[parameter] ?? '').replaceAll(',', ', '),
+  );
+}
+
 export function exitCode(result: OperationResult<unknown>): number {
   if (result.success) {
     return 0;
@@ -477,9 +489,7 @@ export function renderEnvelope(
 
     const filled = template.search(placeholder) !== -1;
 
-    const message = template.replace(placeholder, (_, parameter) =>
-      String(error[parameter] ?? '').replaceAll(',', ', '),
-    );
+    const message = fillTemplate(template, 'error', error);
 
     // A message that names what the error is about is shown under the identifier alone.
     const label = filled ? id : withParameters(error);

@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createDeploy } from '@/deploys/operations/deploy.ts';
 import { createList, type DeployHistory } from '@/deploys/operations/list.ts';
@@ -52,7 +53,7 @@ export function runDeploy({
 }: DeployTarget & {
   abandon: AbortSignal;
   now: () => Date;
-  notice: (line: string) => void;
+  notice: NoticeSink;
 }): Promise<OperationResult<unknown>> {
   return untilHangup(signal, async (cancelled) => {
     const git = createGit({ runner, signal: cancelled });

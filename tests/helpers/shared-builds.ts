@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { createBuild } from '@/stacks/operations/build.ts';
 import { inputHash } from '@/stacks/lib/build-inputs.ts';
@@ -12,7 +13,7 @@ export function createSharedBuilds({
 }: {
   docker: Docker;
   slotsDir: () => string;
-  notice: (line: string) => void;
+  notice: NoticeSink;
   signal?: AbortSignal;
 }) {
   const Build = createBuild({

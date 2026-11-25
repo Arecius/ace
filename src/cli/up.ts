@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
@@ -27,7 +28,7 @@ type UpDependencies = {
   // Called as soon as the context is known so the envelope can name the project and workspace.
   onContext: (context: DerivedContext) => void;
   // A line of what Ace is doing, for a person: an image reused or built.
-  notice?: (line: string) => void;
+  notice?: NoticeSink;
   // Asks before a seed that stops another workspace's service; nobody to ask when omitted.
   question?: Question;
 };

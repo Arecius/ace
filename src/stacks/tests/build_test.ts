@@ -1,3 +1,4 @@
+import type { Notice } from '@/core/notice.ts';
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
@@ -37,7 +38,7 @@ async function withFolder(run: (folder: string) => Promise<void>): Promise<void>
 // words; `info` always fails, so no machine slot is held.
 function building(folder: string, { listing = '', exits = {} as Record<string, number> } = {}) {
   const calls: string[] = [];
-  const notices: string[] = [];
+  const notices: Notice[] = [];
   const { trace, events } = tracing();
 
   const docker = {
@@ -61,7 +62,7 @@ function building(folder: string, { listing = '', exits = {} as Record<string, n
   const Build = createBuild({
     docker,
     slotsDir: () => join(folder, 'slots'),
-    notice: (line) => notices.push(line),
+    notice: (notice) => notices.push(notice),
     trace,
   });
 
@@ -92,8 +93,8 @@ Deno.test('Stacks.Build builds what no earlier build holds, and says so', () =>
     assertEquals(built, [['app']]);
     assertEquals(calls.slice(0, 1), ['image ls --format {{.Tag}} ace-build-shop']);
     assertEquals(
-      notices.filter((line) => line.startsWith('[build] built')),
-      ['[build] built app in 0s'],
+      notices.filter(({ id }) => id === 'build_finished'),
+      [{ id: 'build_finished', services: ['app'], seconds: 0 }],
     );
 
     assertEquals(events, ['Stacks.Build started', 'Stacks.Build completed']);
@@ -131,9 +132,7 @@ Deno.test(
         `image tag ace-build-shop:${hash}-7s ace-shop-default-11111111-app`,
       );
 
-      assertEquals(notices, [
-        '[build] reused the app image from an identical build (saved about 7s)',
-      ]);
+      assertEquals(notices, [{ id: 'build_image_reused', service: 'app', saved: 7 }]);
     }),
 );
 

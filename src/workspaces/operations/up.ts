@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { operation, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
@@ -113,7 +114,7 @@ export function createUp({
   cancel?: () => void;
   probe?: Probe;
   // A line of what Ace is doing, for a person: an image reused or built, a volume seeded.
-  notice?: (line: string) => void;
+  notice?: NoticeSink;
   // Called as soon as the workspace is known, so a refusal after it can still name it and a
   // later call can resume from it. Not called by a call that resumes.
   located?: (reached: Reached) => void;

@@ -7,7 +7,7 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { sweep } from '@/tasks/lib/owned-containers.ts';
 import { hostOf, type Invocation, type PlannedTask, type RunState } from '@/tasks/lib/run-state.ts';
 import { runShard, type ShardPlan } from '@/tasks/lib/shard.ts';
-import { shardHeader } from '@/tasks/lib/slot-notices.ts';
+import { shardNotice } from '@/tasks/lib/slot-notices.ts';
 import type { TaskPlan } from '@/tasks/plan.ts';
 import { chooseShards, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
 
@@ -71,7 +71,7 @@ export async function runShards(
   };
 
   notes.shards = run;
-  host.notice(shardHeader(task.id, count, choice, memoryBytes));
+  host.notice(shardNotice(task.id, count, choice, memoryBytes));
 
   const folder = await Deno.makeTempDir({
     dir: host.temporaryFolder,

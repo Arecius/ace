@@ -1,11 +1,10 @@
 import { attempt } from '@/core/operation.ts';
+import type { NoticeSink } from '@/core/notice.ts';
 import { join } from '@std/path';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { ensurePoolDir } from '@/slots/pool.ts';
 import { withFileMutex } from '@/infrastructure/local-sockets.ts';
-
-type Notice = (line: string) => void;
 
 const budgetMs = 30000;
 
@@ -15,15 +14,13 @@ export function maintenanceHours(
   variable: string,
   fallback: string,
   label: string,
-  notice: Notice,
+  notice: NoticeSink,
 ): number | null {
   const value = Deno.env.get(variable) ?? fallback;
   const hours = Number(value);
 
   if (!/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(hours) || hours < 0) {
-    notice(
-      `[build] ${variable} must be a finite number of hours at least zero; ${label} prune skipped`,
-    );
+    notice({ id: 'build_maintenance_setting_invalid', variable, label });
 
     return null;
   }
@@ -60,7 +57,11 @@ export function claimMaintenance(dir: string, name: string, hours: number): Prom
 // process and maintenance never delays build start. The deadline has to cover a whole prune: with
 // one second, every prune of a 100 GB cache (7 s) was reported unfinished and entries unused for
 // days stayed.
-export async function pruneBuildCache(docker: Docker, dir: string, notice: Notice): Promise<void> {
+export async function pruneBuildCache(
+  docker: Docker,
+  dir: string,
+  notice: NoticeSink,
+): Promise<void> {
   try {
     const hours = maintenanceHours('ACE_BUILD_CACHE_HOURS', '24', 'cache', notice);
 
@@ -69,13 +70,13 @@ export async function pruneBuildCache(docker: Docker, dir: string, notice: Notic
     }
 
     if (!(await ensurePoolDir(dir))) {
-      notice('[build] cache prune skipped: slot folder unavailable');
+      notice({ id: 'build_cache_prune_skipped' });
 
       return;
     }
 
     if (await claimMaintenance(dir, 'build-cache', hours)) {
-      notice(`[build] cache prune: removing BuildKit entries unused for ${hours}h`);
+      notice({ id: 'build_cache_pruning', hours });
 
       const result = await attempt(null, () =>
         docker.command(
@@ -85,10 +86,10 @@ export async function pruneBuildCache(docker: Docker, dir: string, notice: Notic
       );
 
       if (!result.success || !processSucceeded(result.data)) {
-        notice('[build] cache prune did not finish successfully; build continues');
+        notice({ id: 'build_cache_prune_unfinished' });
       }
     }
   } catch {
-    notice('[build] cache prune failed; build continues');
+    notice({ id: 'build_cache_prune_failed' });
   }
 }

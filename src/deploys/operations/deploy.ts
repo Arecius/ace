@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { dirname, isAbsolute, join } from '@std/path';
 import { operation, reject, Rejection, unwrap, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
@@ -113,7 +114,7 @@ export function createDeploy({
   trace: Trace;
   now: () => Date;
   // A line for the person at the terminal; nothing with --json.
-  notice: (line: string) => void;
+  notice: NoticeSink;
 }) {
   const { report } = trace;
   let cleanupProject = trace.invocationId;
@@ -376,7 +377,7 @@ export function createDeploy({
   async function pushTag(prepared: Prepared, tag: string): Promise<boolean> {
     const { repository, commit } = prepared;
 
-    notice(`Pushing the deploy tag ${tag} to origin; approve the SSH key if your agent asks.`);
+    notice({ id: 'deploy_tag_pushing', tag });
 
     const pushed = await attempt(null, () => tagGit.pushTag(repository, commit, tag));
 

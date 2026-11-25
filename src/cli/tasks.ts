@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
@@ -43,7 +44,7 @@ export async function runTask({
   cleanupTimeoutMs?: number;
   // Aborted by a second signal, which gives up the shard teardowns a cancel still runs.
   abandon: AbortSignal;
-  notice: (line: string) => void;
+  notice: NoticeSink;
 }): Promise<OperationResult<unknown>> {
   const cancellation = new AbortController();
   const ending = AbortSignal.any([signal, cancellation.signal]);

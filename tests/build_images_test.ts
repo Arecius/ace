@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import type { Notice } from '@/core/notice.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { pruneBuildImages } from '@/stacks/build-images.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -127,10 +128,10 @@ async function prune(name: string, images: FakeImage[], options: FakeOptions & {
   }
 
   const fake = fakeDocker(images, options);
-  const notices: string[] = [];
+  const notices: Notice[] = [];
 
   const run = () =>
-    pruneBuildImages(fake.docker, dir, repository, (line) => notices.push(line), now);
+    pruneBuildImages(fake.docker, dir, repository, (notice) => notices.push(notice), now);
 
   try {
     await run();
@@ -149,7 +150,7 @@ Deno.test('builds no copy points at and unused for six hours lose their build ta
   const result = await prune('unused', [superseded, current, recent, twice, untimed], {});
 
   assertEquals(result.removed, [superseded.tags, twice.tags]);
-  assertEquals(result.notices, ['[build] removed 2 builds unused for 6h']);
+  assertEquals(result.notices, [{ id: 'build_images_removed', count: 2, hours: 6 }]);
   assertEquals(result.calls[0], [
     'image',
     'ls',
@@ -174,7 +175,11 @@ Deno.test('invalid image hours are logged and remove nothing', async () => {
 
     assertEquals(result.calls, []);
     assertEquals(result.notices, [
-      '[build] ACE_BUILD_IMAGE_HOURS must be a finite number of hours at least zero; image prune skipped',
+      {
+        id: 'build_maintenance_setting_invalid',
+        variable: 'ACE_BUILD_IMAGE_HOURS',
+        label: 'image',
+      },
     ]);
   }
 });
@@ -183,7 +188,7 @@ Deno.test('a build Docker refuses to remove is left and not counted', async () =
   const result = await prune('refused', [superseded, twice], { refuse: [superseded.tags[0]] });
 
   assertEquals(result.removed, [twice.tags]);
-  assertEquals(result.notices, ['[build] removed 1 build unused for 6h']);
+  assertEquals(result.notices, [{ id: 'build_images_removed', count: 1, hours: 6 }]);
 });
 
 Deno.test('a second run inside a quarter of the age does nothing', async () => {
@@ -196,7 +201,7 @@ Deno.test('a second run inside a quarter of the age does nothing', async () => {
 Deno.test('a run that could not list the builds is tried again by the next one', async () => {
   const result = await prune('retry', [superseded], { listFails: true });
   assertEquals(result.removed, []);
-  assertEquals(result.notices, ['[build] image prune did not finish; the next build goes on']);
+  assertEquals(result.notices, [{ id: 'build_image_prune_unfinished' }]);
 
   await result.run();
   assertEquals(result.calls.filter(([, verb]) => verb === 'ls').length, 2);
@@ -209,8 +214,8 @@ Deno.test(
 
     assertEquals(result.removed, [superseded.tags]);
     assertEquals(result.notices, [
-      '[build] removed 1 build unused for 6h',
-      '[build] image prune did not finish; the next build goes on',
+      { id: 'build_images_removed', count: 1, hours: 6 },
+      { id: 'build_image_prune_unfinished' },
     ]);
 
     await result.run();
@@ -238,16 +243,14 @@ Deno.test('ten new images of one service inside the hours are said, fewer are no
   assertEquals(quiet.notices, []);
 
   const said = await prune('churn-said', edits, { hours: '24' });
-  assertEquals(said.notices, [
-    '[build] 10 images of app in the last 24h: it changes with the files its build copies. Mounting them instead of copying them avoids an image per edit',
-  ]);
+  assertEquals(said.notices, [{ id: 'build_image_churn', count: 10, service: 'app', hours: 24 }]);
 });
 
 // One build of `app` whose image holds `contents[0]` before the build and `contents[1]` after it.
 async function rebuild(name: string, contents: [string, string], force = false) {
   const dir = join(testRoot, `build-images-${name}`);
   await Deno.remove(dir, { recursive: true }).catch(() => {});
-  const notices: string[] = [];
+  const notices: Notice[] = [];
   let built = false;
 
   const docker = {
@@ -261,7 +264,7 @@ async function rebuild(name: string, contents: [string, string], force = false) 
   const shared = createSharedBuilds({
     docker,
     slotsDir: () => dir,
-    notice: (line) => notices.push(line),
+    notice: (notice) => notices.push(notice),
   });
 
   const result = await resultOf(() =>
@@ -288,29 +291,27 @@ async function rebuild(name: string, contents: [string, string], force = false) 
 
   assertEquals(result.success, true);
 
-  return notices.filter((line) => !line.includes('prune'));
+  return notices.filter(({ id }) => !id.includes('prun'));
 }
 
-const sameNotice =
-  '[build] the app image was built again and came out the same: a file its build does not use changed. A .dockerignore that lets through only what the Dockerfile copies avoids this build';
+const sameNotice = { id: 'build_image_rebuilt_same', service: 'app' };
+const builtNotice = { id: 'build_finished', services: ['app'], seconds: 0 };
 
 Deno.test(
   'a build that leaves the image as it was is said, one that changes it is not',
   async () => {
     assertEquals(await rebuild('same', ['["layer-1"]\t{}', '["layer-1"]\t{}']), [
       sameNotice,
-      '[build] built app in 0s',
+      builtNotice,
     ]);
 
-    assertEquals(await rebuild('changed', ['["layer-1"]\t{}', '["layer-2"]\t{}']), [
-      '[build] built app in 0s',
-    ]);
+    assertEquals(await rebuild('changed', ['["layer-1"]\t{}', '["layer-2"]\t{}']), [builtNotice]);
   },
 );
 
 Deno.test('a first build and a forced build are not said to change nothing', async () => {
-  assertEquals(await rebuild('first', ['', '["layer-1"]\t{}']), ['[build] built app in 0s']);
+  assertEquals(await rebuild('first', ['', '["layer-1"]\t{}']), [builtNotice]);
   assertEquals(await rebuild('forced', ['["layer-1"]\t{}', '["layer-1"]\t{}'], true), [
-    '[build] built app in 0s',
+    builtNotice,
   ]);
 });

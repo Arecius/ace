@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { join } from '@std/path';
 import { attempt as attemptResult, operation, reject, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
@@ -37,7 +38,7 @@ export type BuildResult = {
 type BuildDependencies = {
   docker: Docker;
   slotsDir: () => string;
-  notice: (line: string) => void;
+  notice: NoticeSink;
   signal?: AbortSignal;
   trace: Trace;
 };
@@ -124,9 +125,7 @@ export function createBuild({ docker, slotsDir, notice, signal, trace }: BuildDe
 
         const seconds = Math.round((performance.now() - started) / 100) / 10;
         results.push({ service, outcome: 'reused', seconds, savedSeconds: found.seconds });
-        notice(
-          `[build] reused the ${service} image from an identical build (saved about ${found.seconds}s)`,
-        );
+        notice({ id: 'build_image_reused', service, saved: found.seconds });
 
         return true;
       };
@@ -158,9 +157,7 @@ export function createBuild({ docker, slotsDir, notice, signal, trace }: BuildDe
         for (const hash of hashed) {
           releases.push(
             await holdBuild(hash, owner, (other) =>
-              notice(
-                `[build] waiting for an identical build${other ? ` by ${other.stack}` : ''} to finish`,
-              ),
+              notice({ id: 'build_identical_waiting', stack: other ? other.stack : null }),
             ),
           );
         }
@@ -213,9 +210,7 @@ export function createBuild({ docker, slotsDir, notice, signal, trace }: BuildDe
           const name = builtImageName(model, context.composeProject, service);
 
           if (content && content === (await imageContent(docker, name))) {
-            notice(
-              `[build] the ${service} image was built again and came out the same: a file its build does not use changed. A .dockerignore that lets through only what the Dockerfile copies avoids this build`,
-            );
+            notice({ id: 'build_image_rebuilt_same', service });
           }
         }
 
@@ -238,7 +233,7 @@ export function createBuild({ docker, slotsDir, notice, signal, trace }: BuildDe
           }
         }
 
-        notice(`[build] built ${pending.join(', ')} in ${seconds}s`);
+        notice({ id: 'build_finished', services: pending, seconds });
 
         return results;
       } finally {
@@ -383,9 +378,7 @@ export function createBuild({ docker, slotsDir, notice, signal, trace }: BuildDe
         owner,
         wait,
         onWait: (held) =>
-          notice(
-            `[build] waiting for a machine slot: ${held.cpus} of ${pool.cpus} CPUs held by other runs`,
-          ),
+          notice({ id: 'build_slot_waiting', held: held.cpus, capacity: pool.cpus }),
       });
 
       return lease.release;

@@ -4,7 +4,7 @@ import { engineCapacity } from '@/infrastructure/docker.ts';
 import { acquireSlots, hostCapacity, type SlotLease } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { hostOf, type PlannedTask, type RunState } from '@/tasks/lib/run-state.ts';
-import { describeWait } from '@/tasks/lib/slot-notices.ts';
+import { waitNotice } from '@/tasks/lib/slot-notices.ts';
 
 // A step that declares cpus holds them from the machine's pool while it runs, waiting first while
 // other runs hold too much; its timeout starts once it holds them.
@@ -34,9 +34,7 @@ export async function holdSlots(
       owner: { stack: context.composeProject, task: task.id },
       wait: waits,
       onWait: (others, holders) =>
-        host.notice(
-          `[${task.id}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`,
-        ),
+        host.notice(waitNotice(task.id, others, holders, capacity, memoryBytes !== null)),
     });
   } catch (error) {
     if (error instanceof Rejection && error.errors.some(({ id }) => id === 'slot_wait_cancelled')) {
@@ -49,7 +47,7 @@ export async function holdSlots(
   const waitedMs = Math.round(performance.now() - started);
 
   if (lease.waitedMs) {
-    host.notice(`[${task.id}] got a machine slot after ${Math.round(waitedMs / 1000)}s`);
+    host.notice({ id: 'slot_acquired', task: task.id, seconds: Math.round(waitedMs / 1000) });
   }
 
   return { waitedMs: lease.waitedMs ? waitedMs : 0, release: lease.release };

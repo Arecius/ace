@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { basename, dirname } from '@std/path';
 import { fail, failWithDetails, Rejection, succeed } from '@/core/operation.ts';
+import type { Notice } from '@/core/notice.ts';
 import { createDeploy } from '@/deploys/operations/deploy.ts';
 import { commit, fakeGit, fakeRunner, testRoot, withProject } from '@/deploys/tests/fakes.ts';
 import { pushTagCommand } from '@/deploys/tags.ts';
@@ -29,7 +30,7 @@ function deploying(
   const { git, calls } = fakeGit(root, answers);
   const { runner, requests } = fakeRunner(outcome);
   const { trace, events } = tracing();
-  const notices: string[] = [];
+  const notices: Notice[] = [];
 
   const Deploy = createDeploy({
     git,
@@ -39,8 +40,8 @@ function deploying(
     signal: new AbortController().signal,
     trace,
     now: () => started,
-    notice: (line) => {
-      notices.push(line);
+    notice: (notice) => {
+      notices.push(notice);
     },
   });
 
@@ -122,7 +123,7 @@ Deno.test('Deploys.Run records the outcome as a tag: pushed, or kept in the chec
     assertEquals(pushed.calls.includes('pushTag'), true);
 
     assertEquals(pushed.notices, [
-      'Pushing the deploy tag deploy/pushed/20261031T050817Z-succeeded to origin; approve the SSH key if your agent asks.',
+      { id: 'deploy_tag_pushing', tag: 'deploy/pushed/20261031T050817Z-succeeded' },
     ]);
 
     const kept = deploying(context, root);

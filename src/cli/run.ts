@@ -2,6 +2,7 @@ import { fail, failureOf, Rejection, succeed } from '@/core/operation.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Notice } from '@/core/notice.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import { commandProblem, parseArguments } from './arguments.ts';
 import { type CallOptions, createCall, type Handler, type Outcome } from './commands/call.ts';
@@ -18,6 +19,7 @@ import { type Envelope, exitCode, renderEnvelope } from './output.ts';
 import { createPresenter, formatProgress } from './present.ts';
 import { stackOperations } from './stacks.ts';
 import { createStyle, plainStyle, type Style } from './style.ts';
+import { renderNotice } from './notices.ts';
 import { createWorking, idleWorking } from './working.ts';
 
 type RunOptions = {
@@ -414,9 +416,9 @@ export async function runCli({
         showHistory,
         warn,
         ask,
-        notice: (line: string) => {
+        notice: (notice: Notice) => {
           if (!input.json) {
-            stderr(`${line}\n`);
+            stderr(`${renderNotice(notice)}\n`);
           }
         },
         holdsTerminal,

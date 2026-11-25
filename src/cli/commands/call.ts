@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { attempt, type OperationResult } from '@/core/operation.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
@@ -30,7 +31,7 @@ export type CallOptions = {
   warn: (warning: string) => void;
   ask: (question: string) => void;
   // A line of what Ace is doing, for a person; --json carries the same in its result.
-  notice: (line: string) => void;
+  notice: NoticeSink;
   holdsTerminal: () => Promise<boolean>;
   inputIsTerminal: () => boolean;
 };

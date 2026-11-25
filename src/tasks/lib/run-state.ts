@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 // The state one run of Tasks.Run shares with the modules that do its steps, and what all of them
 // use: the clean-up deadline of a label, how a step ended and where the shards take their slots.
 import { Rejection, type RejectionError } from '@/core/operation.ts';
@@ -17,7 +18,7 @@ export type ShardHost = {
   slotsDir: string;
   temporaryFolder: string;
   signal?: AbortSignal;
-  notice: (line: string) => void;
+  notice: NoticeSink;
 };
 
 export type PlannedTask = TaskPlan['tasks'][number];

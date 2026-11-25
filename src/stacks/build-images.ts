@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { attempt } from '@/core/operation.ts';
 import { join } from '@std/path';
 import type { Docker } from '@/infrastructure/docker.ts';
@@ -120,7 +121,7 @@ export async function pruneBuildImages(
   docker: Docker,
   dir: string,
   repository: string,
-  notice: (line: string) => void,
+  notice: NoticeSink,
   now = Date.now(),
 ): Promise<void> {
   try {
@@ -131,7 +132,7 @@ export async function pruneBuildImages(
     }
 
     if (!(await ensurePoolDir(dir))) {
-      notice('[build] image prune skipped: slot folder unavailable');
+      notice({ id: 'build_image_prune_skipped' });
 
       return;
     }
@@ -150,22 +151,20 @@ export async function pruneBuildImages(
 
     for (const [service, count] of recent) {
       if (count >= churnBuilds) {
-        notice(
-          `[build] ${count} images of ${service} in the last ${hours}h: it changes with the files its build copies. Mounting them instead of copying them avoids an image per edit`,
-        );
+        notice({ id: 'build_image_churn', count, service, hours });
       }
     }
 
     if (removed > 0) {
-      notice(`[build] removed ${removed} build${removed === 1 ? '' : 's'} unused for ${hours}h`);
+      notice({ id: 'build_images_removed', count: removed, hours });
     }
 
     if (!finished) {
       await Deno.remove(join(dir, `${name}.stamp`)).catch(() => {});
-      notice('[build] image prune did not finish; the next build goes on');
+      notice({ id: 'build_image_prune_unfinished' });
     }
   } catch {
-    notice('[build] image prune failed; build continues');
+    notice({ id: 'build_image_prune_failed' });
   }
 }
 

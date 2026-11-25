@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection, rejectTool, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
@@ -95,7 +96,7 @@ export function createSeed({
   docker: Docker;
   // Starts the source's service again; built on a signal the caller never aborts.
   restartDocker?: Docker;
-  notice?: (line: string) => void;
+  notice?: NoticeSink;
   trace: Trace;
 }) {
   const Copy = createCopy({ docker, trace });
@@ -140,7 +141,7 @@ export function createSeed({
     const sourceProject = sources[from];
 
     if (!sourceProject) {
-      notice(`Volume ${key} starts empty: there is no workspace ${from} to seed it from`);
+      notice({ id: 'volume_starts_empty', reason: 'no_workspace', key, from });
 
       return entry;
     }
@@ -148,7 +149,7 @@ export function createSeed({
     const source = `${sourceProject}_${key}`;
 
     if (!(await exists(source))) {
-      notice(`Volume ${key} starts empty: workspace ${from} has no such volume yet`);
+      notice({ id: 'volume_starts_empty', reason: 'no_volume', key, from });
 
       return entry;
     }
@@ -178,7 +179,7 @@ export function createSeed({
 
       // A base made for an earlier workspace is reused: the source is not read again.
       if (!(await exists(base))) {
-        notice(`Snapshotting volume ${key} of workspace ${from} for overlays (full copy, once)`);
+        notice({ id: 'volume_snapshot_started', key, from });
 
         entry.paused = await copyPaused({
           running,
@@ -196,19 +197,17 @@ export function createSeed({
           image,
         });
       } else {
-        notice(
-          `Reusing the snapshot of volume ${key} of workspace ${from} made for an earlier workspace`,
-        );
+        notice({ id: 'volume_snapshot_reused', key, from });
       }
 
-      notice(`Seeding volume ${key} from workspace ${from} (overlay)`);
+      notice({ id: 'volume_seeding', key, from, strategy: 'overlay' });
 
       await layerOverlay({ composeProject, key, target, base, image });
 
       return entry;
     }
 
-    notice(`Seeding volume ${key} from workspace ${from} (${strategy})`);
+    notice({ id: 'volume_seeding', key, from, strategy });
 
     const paused = await copyPaused({
       running,
