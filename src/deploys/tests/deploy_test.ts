@@ -1,0 +1,370 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { basename, dirname } from '@std/path';
+import { fail, failWithDetails, Rejection, succeed } from '@/core/operation.ts';
+import { createDeploy } from '@/deploys/operations/deploy.ts';
+import { commit, fakeGit, fakeRunner, testRoot, withProject } from '@/deploys/tests/fakes.ts';
+import { pushTagCommand } from '@/deploys/tags.ts';
+import type { ProcessOutcome } from '@/infrastructure/process.ts';
+import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
+
+// The deploy makes its worktree folder in the temporary folder, which tests keep in their root.
+Deno.env.set('TMPDIR', testRoot);
+
+const deploy = {
+  production: { argv: ['deploy-it'], tags: 'off' },
+  pushed: { argv: ['deploy-it'] },
+  kept: { argv: ['deploy-it'], tags: 'local' },
+  scripted: { script: 'deploy.sh', tags: 'off' },
+};
+
+const started = new Date('2026-10-31T05:08:17Z');
+
+type Answers = Parameters<typeof fakeGit>[1];
+
+function deploying(
+  context: ReturnType<typeof contextOf>,
+  root: string,
+  { answers = {}, outcome = {} }: { answers?: Answers; outcome?: Partial<ProcessOutcome> } = {},
+) {
+  const { git, calls } = fakeGit(root, answers);
+  const { runner, requests } = fakeRunner(outcome);
+  const { trace, events } = tracing();
+  const notices: string[] = [];
+
+  const Deploy = createDeploy({
+    git,
+    cleanupGit: git,
+    tagGit: git,
+    runner,
+    signal: new AbortController().signal,
+    trace,
+    now: () => started,
+    notice: (line) => {
+      notices.push(line);
+    },
+  });
+
+  const run = (environment = 'production', ref = 'main') =>
+    Deploy.execute({ context, environment, ref, forwarded: ['--fast'] });
+
+  // The folder made for the deploy, as the script's working directory names it.
+  const folder = () => dirname(requests.at(-1)?.cwd as string);
+
+  return { run, calls, requests, events, trace, notices, folder };
+}
+
+async function gone(path: string): Promise<boolean> {
+  try {
+    await Deno.stat(path);
+
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes it', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const { run, calls, requests, events, trace, folder } = deploying(context, root);
+
+    const output = {
+      environment: 'production',
+      ref: 'main',
+      commit,
+      version: 'v1',
+      result: 'succeeded' as const,
+      exitCode: 0,
+      tag: null,
+    };
+
+    assertEquals(await run(), output);
+    assertEquals(requests.length, 1);
+
+    const [{ argv, cwd, env, stdin, timeoutMs }] = requests;
+
+    assertEquals(
+      [requests[0].executable, argv, stdin, timeoutMs],
+      ['/bin/sh', ['-c', 'exec "$0" "$@"', 'deploy-it', '--fast'], 'closed', 3600000],
+    );
+
+    assertEquals(cwd, `${folder()}/invocation-1`);
+    assertEquals(dirname(folder()), await Deno.realPath(testRoot));
+    assertEquals(await gone(folder()), true);
+
+    assertEquals(
+      [env?.ACE_DEPLOY_ENV, env?.ACE_DEPLOY_REF, env?.ACE_DEPLOY_COMMIT, env?.ACE_DEPLOY_VERSION],
+      ['production', 'main', commit, 'v1'],
+    );
+
+    assertEquals(calls.includes('fetchOrigin'), true);
+    assertEquals(calls.includes('pushTag') || calls.includes('createLocalTag'), false);
+
+    assertEquals(trace.report, {
+      childExitCode: 0,
+      deploy: output,
+      cleanupRemaining: [],
+      cleanupHelperComplete: true,
+    });
+
+    assertEquals(events, ['Deploys.Run started', 'Deploys.Run completed']);
+  }),
+);
+
+Deno.test('Deploys.Run records the outcome as a tag: pushed, or kept in the checkout', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const pushed = deploying(context, root);
+
+    assertEquals((await pushed.run('pushed')).tag, 'deploy/pushed/20261031T050817Z-succeeded');
+    assertEquals(pushed.calls.includes('pushTag'), true);
+
+    assertEquals(pushed.notices, [
+      'Pushing the deploy tag deploy/pushed/20261031T050817Z-succeeded to origin; approve the SSH key if your agent asks.',
+    ]);
+
+    const kept = deploying(context, root);
+
+    assertEquals((await kept.run('kept')).tag, 'deploy/kept/20261031T050817Z-succeeded');
+    assertEquals(kept.calls.includes('createLocalTag'), true);
+    assertEquals(kept.calls.includes('pushTag'), false);
+  }),
+);
+
+Deno.test('Deploys.Run stops at the first check that fails, and starts nothing', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const refusalOf = async (answers: Answers, environment = 'production', ref = 'main') => {
+      const refused = deploying(context, root, { answers });
+      const rejection = await assertRejects(() => refused.run(environment, ref), Rejection);
+
+      assertEquals(refused.requests, []);
+      assertEquals(refused.calls.includes('detachedWorktree'), false);
+      assertEquals(refused.events, ['Deploys.Run started', 'Deploys.Run rejected']);
+
+      return rejection;
+    };
+
+    assertEquals((await refusalOf({}, 'ghost')).errors, ['deploy_environment_unknown']);
+
+    assertEquals((await refusalOf({ checkoutTop: succeed(null) })).errors, [
+      'deploy_repository_missing',
+    ]);
+
+    const dirty = await refusalOf({
+      status: succeed([' M a.txt', '?? b.txt']),
+      commitOf: succeed(null),
+    });
+
+    assertEquals(dirty.errors, ['deploy_tree_dirty']);
+    assertEquals(dirty.details, { stderr: ' M a.txt\n?? b.txt', exitCode: null, truncated: false });
+
+    const unfetched = await refusalOf({
+      fetchOrigin: failWithDetails('git_failed', { stderr: 'no route', exitCode: 128 }, 'git'),
+    });
+
+    assertEquals(unfetched.errors, ['deploy_fetch_failed']);
+
+    assertEquals(unfetched.details, {
+      stderr: 'no route',
+      exitCode: 128,
+      truncated: false,
+      tool: 'git',
+    });
+
+    const silent = await refusalOf({ originTags: fail('operation_timeout') });
+
+    assertEquals(silent.errors, ['deploy_fetch_failed']);
+    assertEquals(silent.details?.stderr, 'Origin did not answer within the deadline.');
+    assertEquals((await refusalOf({}, 'production', '-x')).errors, ['deploy_ref_invalid']);
+    assertEquals((await refusalOf({ commitOf: succeed(null) })).errors, ['deploy_ref_unresolved']);
+
+    const moved = await refusalOf({
+      refExists: (_root, ref) => succeed(ref === 'refs/tags/main'),
+      originTags: succeed(new Map([['main', 'def456']])),
+    });
+
+    assertEquals(moved.errors, ['deploy_tag_differs']);
+
+    const unpublished = await refusalOf({ onOrigin: succeed(false) });
+
+    assertEquals(unpublished.errors, ['deploy_commit_unpublished']);
+
+    // The project sits one folder below the top of its checkout.
+    const below = await refusalOf(
+      { checkoutTop: succeed(dirname(root)), folderExists: succeed(false) },
+      'scripted',
+    );
+
+    assertEquals(below.errors, [`deploy_folder_missing:${basename(root)}`]);
+
+    assertEquals((await refusalOf({ fileMode: succeed(null) }, 'scripted')).errors, [
+      'deploy_script_missing:deploy.sh',
+    ]);
+
+    assertEquals((await refusalOf({ fetchOrigin: fail('operation_cancelled') })).errors, [
+      'operation_cancelled',
+    ]);
+  }),
+);
+
+Deno.test('Deploys.Run rejects a script that failed, was cancelled or ran out of time', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const failed = deploying(context, root, { outcome: { exitCode: 3 } });
+    const rejection = await assertRejects(() => failed.run(), Rejection);
+
+    assertEquals(rejection.errors, ['deploy_failed']);
+    assertEquals(rejection.details, { stderr: '', exitCode: 3, truncated: false });
+    assertEquals(rejection.fields, {});
+    assertEquals(await gone(failed.folder()), true);
+
+    assertEquals(failed.trace.report, {
+      childExitCode: 3,
+      deploy: {
+        environment: 'production',
+        ref: 'main',
+        commit,
+        version: 'v1',
+        result: 'failed',
+        exitCode: 3,
+        tag: null,
+      },
+      cleanupRemaining: [],
+      cleanupHelperComplete: true,
+    });
+
+    const cancelled = deploying(context, root, { outcome: { exitCode: null, cancelled: true } });
+
+    assertEquals((await assertRejects(() => cancelled.run(), Rejection)).errors, [
+      'operation_cancelled',
+    ]);
+
+    const late = deploying(context, root, { outcome: { exitCode: null, timedOut: true } });
+    const timedOut = await assertRejects(() => late.run('kept'), Rejection);
+
+    assertEquals(timedOut.errors, ['operation_timeout']);
+    assertEquals(timedOut.details, undefined);
+
+    assertEquals(
+      (late.trace.report.deploy as { tag: string }).tag,
+      'deploy/kept/20261031T050817Z-timed_out',
+    );
+  }),
+);
+
+Deno.test('Deploys.Run rejects when the worktree cannot be made or the folder runs nothing', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const unmade = deploying(context, root, {
+      answers: {
+        detachedWorktree: failWithDetails('git_failed', { stderr: 'locked', exitCode: 128 }, 'git'),
+      },
+    });
+
+    const rejection = await assertRejects(() => unmade.run(), Rejection);
+
+    assertEquals(rejection.errors, ['deploy_worktree_failed']);
+
+    assertEquals(rejection.details, {
+      stderr: 'locked',
+      exitCode: 128,
+      truncated: false,
+      tool: 'git',
+    });
+
+    assertEquals(unmade.requests, []);
+
+    const stopped = deploying(context, root, {
+      answers: { detachedWorktree: fail('operation_cancelled') },
+    });
+
+    assertEquals((await assertRejects(() => stopped.run(), Rejection)).errors, [
+      'operation_cancelled',
+    ]);
+
+    // The probe is the only program started: its refusal means the folder runs nothing.
+    const mounted = deploying(context, root, { outcome: { exitCode: 126 } });
+    const unusable = await assertRejects(() => mounted.run('scripted'), Rejection);
+
+    assertEquals(unusable.errors, [`deploy_temp_not_executable:${await Deno.realPath(testRoot)}`]);
+    assertEquals(mounted.requests.length, 1);
+    assertEquals(mounted.calls.includes('detachedWorktree'), false);
+  }),
+);
+
+Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const refusal = failWithDetails('git_failed', { stderr: 'remote hung up', exitCode: 128 });
+    const unpushed = deploying(context, root, { answers: { pushTag: refusal } });
+    const tag = 'deploy/pushed/20261031T050817Z-succeeded';
+
+    assertEquals((await assertRejects(() => unpushed.run('pushed'), Rejection)).errors, [
+      'deploy_tag_push_failed',
+    ]);
+
+    assertEquals(unpushed.trace.report.tagPush, {
+      tag,
+      command: pushTagCommand(root, commit, tag),
+      stderr: 'remote hung up',
+      recorded: true,
+    });
+
+    assertEquals(Object.keys(unpushed.trace.report), [
+      'childExitCode',
+      'deploy',
+      'tagPush',
+      'cleanupRemaining',
+      'cleanupHelperComplete',
+    ]);
+
+    const abandoned = deploying(context, root, {
+      answers: { pushTag: fail('operation_timeout'), recordPendingTag: fail('git_failed') },
+      outcome: { exitCode: 3 },
+    });
+
+    const both = await assertRejects(() => abandoned.run('pushed'), Rejection);
+
+    assertEquals(both.errors, ['deploy_failed', 'deploy_tag_push_failed']);
+    assertEquals(both.details, { stderr: '', exitCode: 3, truncated: false });
+
+    assertEquals(
+      [
+        (abandoned.trace.report.tagPush as Record<string, unknown>).recorded,
+        (abandoned.trace.report.tagPush as Record<string, unknown>).reason,
+      ],
+      [false, 'The push hit its deadline of 120 seconds.'],
+    );
+
+    const unkept = deploying(context, root, { answers: { createLocalTag: refusal } });
+
+    assertEquals((await assertRejects(() => unkept.run('kept'), Rejection)).errors, [
+      'deploy_tag_failed',
+    ]);
+
+    assertEquals(unkept.trace.report.tagLocal, {
+      tag: 'deploy/kept/20261031T050817Z-succeeded',
+      stderr: 'remote hung up',
+    });
+  }),
+);
+
+Deno.test('Deploys.Run adds a folder it could not remove to the outcome', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const answers = { worktrees: fail('git_failed') };
+    const left = deploying(context, root, { answers });
+    const rejection = await assertRejects(() => left.run(), Rejection);
+
+    assertEquals(rejection.errors, ['cleanup_incomplete']);
+
+    assertEquals(rejection.fields, {
+      cleanupComplete: false,
+      worktree: left.folder(),
+      cleanupRemaining: [],
+    });
+
+    assertEquals(left.trace.report.childExitCode, 0);
+
+    const failed = deploying(context, root, { answers, outcome: { exitCode: 3 } });
+    const both = await assertRejects(() => failed.run(), Rejection);
+
+    assertEquals(both.errors, ['deploy_failed', 'cleanup_incomplete']);
+    assertEquals(both.details, undefined);
+    assertEquals(both.fields.worktree, failed.folder());
+  }),
+);

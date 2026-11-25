@@ -913,7 +913,11 @@ async function dispatch({
     const opsTrace = { ...trace, projectId };
 
     if (!task) {
-      return complete(await createOpsList({ trace: opsTrace }).execute({ context, environment }));
+      return complete(
+        await attempt(opsTrace, () =>
+          createOpsList({ trace: opsTrace }).execute({ context, environment }),
+        ),
+      );
     }
 
     const target = { input, context, trace: opsTrace, environment, task };
@@ -950,8 +954,10 @@ async function dispatch({
 
     return complete(
       await (task
-        ? createOpsHelp({ trace: helpTrace }).execute({ ...helpInput, task })
-        : createDeployHelp({ trace: helpTrace }).execute(helpInput)),
+        ? attempt(helpTrace, () =>
+            createOpsHelp({ trace: helpTrace }).execute({ ...helpInput, task }),
+          )
+        : attempt(helpTrace, () => createDeployHelp({ trace: helpTrace }).execute(helpInput))),
     );
   }
 

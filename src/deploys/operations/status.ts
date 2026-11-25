@@ -1,8 +1,8 @@
 import { resolve } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
@@ -30,9 +30,15 @@ function warningOf({ exitCode, signal, timedOut }: ProcessOutcome): string | nul
   return exitCode ? `the status script exited with code ${exitCode}` : null;
 }
 
-// Runs the environment's status script from the primary checkout as it is now, with no worktree
-// and no clean-tree check. The history is already out by then, so nothing here is a failure but
-// the user's own cancel: whatever goes wrong is a warning.
+/**
+ * Deploys.Status: runs the environment's status script from the primary checkout as it is now,
+ * with no worktree and no clean-tree check. The history is already out by then, so nothing here is
+ * a failure but the user's own cancel: whatever goes wrong is a warning.
+ *
+ * @returns The script's exit code, null when it did not run, and a warning when something went
+ *   wrong.
+ * @error `operation_cancelled`: the user cancelled the script.
+ */
 export function createStatus({
   runner,
   signal,
@@ -42,15 +48,16 @@ export function createStatus({
   signal: AbortSignal;
   trace: Trace;
 }) {
-  return operation<StatusInput, DeployStatus>(
-    'Deploys.Status',
+  return operation({
+    name: 'Deploys.Status',
     trace,
-    async ({ context, environment, status }) => {
+
+    async process({ context, environment, status }: StatusInput): Promise<DeployStatus> {
       const folder = sourceFolder(context, context.manifest.deploy[environment]);
       const problem = await scriptProblem(resolve(folder, status));
 
       if (problem) {
-        return succeed({ exitCode: null, warning: `${status} ${problems[problem]}` });
+        return { exitCode: null, warning: `${status} ${problems[problem]}` };
       }
 
       const refused: string[] = [];
@@ -66,10 +73,10 @@ export function createStatus({
       );
 
       if (refused.length) {
-        return succeed({
+        return {
           exitCode: null,
           warning: `the status script did not run: ${refused.join(', ')}`,
-        });
+        };
       }
 
       const outcome = await runner.run(
@@ -86,20 +93,20 @@ export function createStatus({
       );
 
       if (!outcome.success) {
-        return succeed({
+        return {
           exitCode: null,
           warning: `the status script could not start: ${outcome.errors.join(', ')}`,
-        });
+        };
       }
 
       if (outcome.data.cancelled) {
-        return fail('operation_cancelled');
+        return reject('operation_cancelled');
       }
 
       const warning = warningOf(outcome.data);
       const { exitCode } = outcome.data;
 
-      return succeed(warning ? { exitCode, warning } : { exitCode });
+      return warning ? { exitCode, warning } : { exitCode };
     },
-  );
+  });
 }

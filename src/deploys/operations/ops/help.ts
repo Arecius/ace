@@ -1,72 +1,80 @@
 import { resolve } from '@std/path';
-import { succeed } from '@/core/operation.ts';
+import { operation } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { sourceFolder } from '@/deploys/checks.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { type Environment, findEnvironment, findTask } from '@/deploys/lib/ops-checks.ts';
+import { findEnvironment, findTask } from '@/deploys/lib/ops-checks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/lib/header.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type ScriptEntry = { script: string | null; summary: string | null; text: string | null };
 
+type DeployHelpInput = { context: ResolveOutput; environment: string };
+type OpsHelpInput = DeployHelpInput & { task: string };
+
 type DeployHelp = { environment: string; help: ScriptEntry[] };
 type OpsHelp = DeployHelp & { task: string };
+
+// Both read the file in the current checkout. They run nothing, read no environment file and need
+// neither Docker nor the network.
+
+/**
+ * Deploys.Help: the help written at the top of an environment's deploy and status scripts.
+ *
+ * @returns One entry for each script the environment declares, with its summary and text, null
+ *   where the script has none.
+ * @error `ops_environment_unknown`: the environment is not in ace.yaml.
+ */
+export function createDeployHelp({ trace }: { trace: Trace }) {
+  return operation({
+    name: 'Deploys.Help',
+    trace,
+    validate: ({ context, environment }: DeployHelpInput) => findEnvironment(context, environment),
+
+    async process({ context, environment }, found): Promise<DeployHelp> {
+      const folder = sourceFolder(context, found);
+
+      const scripts = [found.script, found.status].flatMap((path) =>
+        path === undefined ? [] : [path],
+      );
+
+      const help = await Promise.all(scripts.map((path) => entryOf(folder, path)));
+
+      return { environment, help };
+    },
+  });
+}
+
+/**
+ * Ops.Help: the help of one ops task: the top of its script, or the summary ace.yaml gives it.
+ *
+ * @returns One entry with the task's summary and text, null where it has none.
+ * @error `ops_environment_unknown`: the environment is not in ace.yaml.
+ * @error `ops_task_unknown`: the environment declares no such task.
+ */
+export function createOpsHelp({ trace }: { trace: Trace }) {
+  return operation({
+    name: 'Ops.Help',
+    trace,
+    validate: ({ context, environment, task }: OpsHelpInput) =>
+      findTask(context, environment, task),
+
+    async process({ context, environment, task }, { script, summary }): Promise<OpsHelp> {
+      const folder = sourceFolder(context, context.manifest.deploy[environment]);
+
+      if (script !== undefined) {
+        return { environment, task, help: [await entryOf(folder, script)] };
+      }
+
+      const said = summary === undefined ? null : printable(summary);
+
+      return { environment, task, help: [{ script: null, summary: said, text: said }] };
+    },
+  });
+}
 
 async function entryOf(folder: string, script: string): Promise<ScriptEntry> {
   const { help } = await readHeader(resolve(folder, script));
 
   return { script, summary: help?.summary ?? null, text: help?.text ?? null };
-}
-
-// Both read the file in the current checkout. They run nothing, read no environment file and need
-// neither Docker nor the network.
-export function createDeployHelp({ trace }: { trace: Trace }) {
-  return operation<{ context: ResolveOutput; environment: string }, DeployHelp>(
-    'Deploys.Help',
-    trace,
-    async ({ context, environment }) => {
-      const found = findEnvironment(context, environment);
-
-      if (!found.success) {
-        return found;
-      }
-
-      const folder = sourceFolder(context, found.data);
-      const { script, status } = found.data as Environment;
-
-      const scripts = [script, status].flatMap((path) => (path === undefined ? [] : [path]));
-      const help = await Promise.all(scripts.map((path) => entryOf(folder, path)));
-
-      return succeed({ environment, help });
-    },
-  );
-}
-
-export function createOpsHelp({ trace }: { trace: Trace }) {
-  return operation<{ context: ResolveOutput; environment: string; task: string }, OpsHelp>(
-    'Ops.Help',
-    trace,
-    async ({ context, environment, task }) => {
-      const found = findTask(context, environment, task);
-
-      if (!found.success) {
-        return found;
-      }
-
-      const { script, summary } = found.data;
-      const folder = sourceFolder(context, context.manifest.deploy[environment]);
-
-      if (script !== undefined) {
-        return succeed({ environment, task, help: [await entryOf(folder, script)] });
-      }
-
-      const said = summary === undefined ? null : printable(summary);
-
-      return succeed({
-        environment,
-        task,
-        help: [{ script: null, summary: said, text: said }],
-      });
-    },
-  );
 }

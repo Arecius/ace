@@ -1,6 +1,6 @@
-import { fail, succeed } from '@/core/operation.ts';
+import { operation } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { sourceFolder } from '@/deploys/checks.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { findEnvironment, summaryOf } from '@/deploys/lib/ops-checks.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
@@ -13,33 +13,48 @@ export type OpsListing = {
   }[];
 };
 
-// Reads the manifest and the headers of the checkout a run would use: no Docker, no network and no
-// environment files.
+/**
+ * Ops.List: the ops tasks of one environment, or of all, by name. It reads the manifest and the
+ * headers of the checkout a run would use: no Docker, no network and no environment files.
+ *
+ * @returns Each environment with its tasks, whether each is read-only and its summary.
+ * @error `ops_environment_unknown`: the environment is not in ace.yaml.
+ */
 export function createList({ trace }: { trace: Trace }) {
-  return operation<ListInput, OpsListing>('Ops.List', trace, async ({ context, environment }) => {
-    if (environment !== undefined && !findEnvironment(context, environment).success) {
-      return fail('ops_environment_unknown');
-    }
+  return operation({
+    name: 'Ops.List',
+    trace,
+    validate,
 
-    const names = environment === undefined ? Object.keys(context.manifest.deploy) : [environment];
-    const environments: OpsListing['environments'] = [];
+    async process({ context, environment }: ListInput): Promise<OpsListing> {
+      const names =
+        environment === undefined ? Object.keys(context.manifest.deploy) : [environment];
 
-    for (const name of names.sort()) {
-      const definition = context.manifest.deploy[name];
-      const folder = sourceFolder(context, definition);
-      const tasks: OpsListing['environments'][number]['tasks'] = [];
+      const environments: OpsListing['environments'] = [];
 
-      for (const [task, declared] of Object.entries(definition.ops).sort()) {
-        tasks.push({
-          name: task,
-          readOnly: declared.readOnly,
-          summary: await summaryOf(folder, declared),
-        });
+      for (const name of names.sort()) {
+        const definition = context.manifest.deploy[name];
+        const folder = sourceFolder(context, definition);
+        const tasks: OpsListing['environments'][number]['tasks'] = [];
+
+        for (const [task, declared] of Object.entries(definition.ops).sort()) {
+          tasks.push({
+            name: task,
+            readOnly: declared.readOnly,
+            summary: await summaryOf(folder, declared),
+          });
+        }
+
+        environments.push({ name, tasks });
       }
 
-      environments.push({ name, tasks });
-    }
-
-    return succeed({ environments });
+      return { environments };
+    },
   });
+
+  function validate({ context, environment }: ListInput): void {
+    if (environment !== undefined) {
+      findEnvironment(context, environment);
+    }
+  }
 }

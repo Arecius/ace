@@ -1,5 +1,5 @@
-import { fail, succeed } from '@/core/operation.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { operation, Rejection } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { inspectTask, summaryOf, type TaskInput } from '@/deploys/lib/ops-checks.ts';
 
 // `canAsk`: this invocation has a terminal to put the question on.
@@ -23,18 +23,29 @@ type OpsPlan = {
   ready: boolean;
 };
 
-// Everything `ace ops` would check, with every refusal at once. It starts nothing.
+/**
+ * Ops.Plan: everything `ace ops` would check, with every refusal at once. It starts nothing.
+ *
+ * @returns What a run would start, and whether it would ask first.
+ * @error `ops_environment_unknown`: the environment is not in ace.yaml.
+ * @error `ops_task_unknown`: the environment declares no such task.
+ * @error Every refusal of a run, in the order a run meets them, with the plan in the field `plan`:
+ *   `ops_script_missing:<script>`, `ops_script_not_executable:<script>`,
+ *   `ops_script_not_executable:<script>:not_regular`, `ops_environment_file_missing:<file>`,
+ *   `ops_environment_file_malformed:<file>`, `ops_environment_file_unreadable:<file>`,
+ *   `ops_environment_refused:<variable>`, `ops_environment_value_refused:<variable>`.
+ */
 export function createPlan({ trace }: { trace: Trace }) {
-  const { report } = trace;
+  return operation({
+    name: 'Ops.Plan',
+    trace,
+    validate,
+    process: (_input: PlanInput, plan) => plan,
+  });
 
-  return operation<PlanInput, OpsPlan>('Ops.Plan', trace, async (input) => {
-    const inspected = await inspectTask(input);
-
-    if (!inspected.success) {
-      return inspected;
-    }
-
-    const { definition, folder, command, environmentFiles, values, refusals } = inspected.data;
+  async function validate(input: PlanInput): Promise<OpsPlan> {
+    const { definition, folder, command, environmentFiles, values, refusals } =
+      await inspectTask(input);
 
     const confirms = !definition.readOnly && !input.yes;
     const unconfirmable = confirms && !input.canAsk;
@@ -55,11 +66,9 @@ export function createPlan({ trace }: { trace: Trace }) {
     };
 
     if (refusals.length) {
-      report.plan = plan;
-
-      return fail(...refusals);
+      throw new Rejection(refusals, { fields: { plan } });
     }
 
-    return succeed(plan);
-  });
+    return plan;
+  }
 }

@@ -1,0 +1,170 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { fail, failWithDetails, Rejection, succeed } from '@/core/operation.ts';
+import { createList } from '@/deploys/operations/list.ts';
+import { fakeGit, withProject } from '@/deploys/tests/fakes.ts';
+import { type DeployResult, pushTagCommand } from '@/deploys/tags.ts';
+import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
+
+const deploy = {
+  production: { argv: ['deploy-it'] },
+  staging: { argv: ['deploy-it'], tags: 'local' },
+  scratch: { argv: ['deploy-it'], tags: 'off' },
+};
+
+const older = 'deploy/production/20261030T120000Z-failed';
+const newer = 'deploy/production/20261031T050817Z-succeeded';
+const staged = 'deploy/staging/20261101T000000Z-succeeded';
+const unpushed = 'deploy/production/20261102T000000Z-timed_out';
+
+type Answers = Parameters<typeof fakeGit>[1];
+
+function listing(context: ReturnType<typeof contextOf>, root: string, answers: Answers = {}) {
+  const { git, calls } = fakeGit(root, answers);
+  const { trace, events } = tracing();
+  const List = createList({ git, trace });
+
+  return { list: (environment?: string) => List.execute({ context, environment }), calls, events };
+}
+
+const entry = (tag: string, startedAt: string, result: DeployResult, commit: string) => ({
+  environment: tag.split('/')[1],
+  startedAt,
+  result,
+  commit,
+  version: 'v1',
+  tag,
+});
+
+const production = {
+  older: entry(older, '2026-10-30T12:00:00Z', 'failed', 'c1'),
+  newer: entry(newer, '2026-10-31T05:08:17Z', 'succeeded', 'c2'),
+  unpushed: entry(unpushed, '2026-11-02T00:00:00Z', 'timed_out', 'c7'),
+};
+
+const staging = entry(staged, '2026-11-01T00:00:00Z', 'succeeded', 'c5');
+
+Deno.test(
+  'Deploys.List gives the deploys newest first: origin’s, this checkout’s, the pending',
+  () =>
+    withProject(deploy, {}, async ({ root, context }) => {
+      const answers = {
+        deployTags: succeed(
+          new Map([
+            [older, 'c1'],
+            [newer, 'c2'],
+            ['deploy/production/by-hand', 'c3'],
+            ['deploy/staging/20261029T000000Z-succeeded', 'c4'],
+          ]),
+        ),
+        localDeployTags: succeed(
+          new Map([
+            [staged, 'c5'],
+            ['deploy/production/20261028T000000Z-succeeded', 'c6'],
+          ]),
+        ),
+        pendingTags: succeed(
+          new Map([
+            [unpushed, 'c7'],
+            [newer, 'c2'],
+          ]),
+        ),
+      };
+
+      const all = listing(context, root, answers);
+
+      assertEquals(await all.list(), {
+        deploys: [staging, production.newer, production.older],
+        skipped: 1,
+        pending: [{ ...production.unpushed, push: pushTagCommand(root, 'c7', unpushed) }],
+      });
+
+      assertEquals(all.calls.filter((call) => call === 'dropPendingTag').length, 1);
+      assertEquals(all.events, ['Deploys.List started', 'Deploys.List completed']);
+
+      const one = await listing(context, root, answers).list('staging');
+
+      assertEquals(one, { deploys: [staging], skipped: 0, pending: [] });
+
+      const none = listing(context, root, answers);
+
+      assertEquals(await none.list('scratch'), { deploys: [], skipped: 0, pending: [] });
+      assertEquals(none.calls, []);
+    }),
+);
+
+Deno.test('Deploys.List rejects an unknown environment and a folder that is no checkout', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const unknown = listing(context, root);
+    const rejection = await assertRejects(() => unknown.list('ghost'), Rejection);
+
+    assertEquals(rejection.errors, ['deploy_environment_unknown']);
+    assertEquals(unknown.calls, []);
+    assertEquals(unknown.events, ['Deploys.List started', 'Deploys.List rejected']);
+
+    const missing = await assertRejects(
+      () => listing(context, root, { checkoutTop: succeed(null) }).list(),
+      Rejection,
+    );
+
+    assertEquals(missing.errors, ['deploy_repository_missing']);
+
+    const cancelled = await assertRejects(
+      () => listing(context, root, { deployTags: fail('operation_cancelled') }).list(),
+      Rejection,
+    );
+
+    assertEquals(cancelled.errors, ['operation_cancelled']);
+    assertEquals(cancelled.fields, {});
+  }),
+);
+
+Deno.test('Deploys.List rejects when origin cannot say, and still gives what is pending', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const pendingTags = succeed(
+      new Map([
+        [unpushed, 'c7'],
+        [newer, 'c2'],
+        ['deploy/staging/20261029T000000Z-succeeded', 'c4'],
+      ]),
+    );
+
+    const refused = await assertRejects(
+      () =>
+        listing(context, root, {
+          pendingTags,
+          deployTags: failWithDetails('git_failed', { stderr: 'no route', exitCode: 128 }, 'git'),
+        }).list(),
+      Rejection,
+    );
+
+    assertEquals(refused.errors, ['deploy_history_unreachable']);
+
+    assertEquals(refused.details, {
+      stderr: 'no route',
+      exitCode: 128,
+      truncated: false,
+      tool: 'git',
+    });
+
+    assertEquals(refused.fields, {
+      pendingDeploys: [
+        { ...production.unpushed, push: pushTagCommand(root, 'c7', unpushed) },
+        { ...production.newer, push: pushTagCommand(root, 'c2', newer) },
+      ],
+    });
+
+    const late = await assertRejects(
+      () => listing(context, root, { deployTags: fail('operation_timeout') }).list(),
+      Rejection,
+    );
+
+    assertEquals(late.errors, ['deploy_history_unreachable']);
+    assertEquals(late.fields, { pendingDeploys: [] });
+
+    assertEquals(late.details, {
+      stderr: 'Origin did not answer within the deadline.',
+      exitCode: null,
+      truncated: false,
+    });
+  }),
+);

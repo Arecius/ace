@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { type ProcessRunner, terminalGroups } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlan } from '@/deploys/operations/ops/plan.ts';
@@ -75,21 +75,23 @@ export async function runOps({
   const foreground = !relays && (await holdsTerminal());
 
   return untilHangup(signal, (cancelled) =>
-    createRun({
-      runner,
-      signal: cancelled,
-      trace,
-      confirm: confirmWith(
-        createQuestion({ input, inputIsTerminal, ask, runner, signal: cancelled }),
-      ),
-    }).execute({
-      context,
-      environment,
-      task,
-      forwarded: input.forwarded,
-      yes: input.yes === true,
-      foreground,
-    }),
+    attempt(trace, () =>
+      createRun({
+        runner,
+        signal: cancelled,
+        trace,
+        confirm: confirmWith(
+          createQuestion({ input, inputIsTerminal, ask, runner, signal: cancelled }),
+        ),
+      }).execute({
+        context,
+        environment,
+        task,
+        forwarded: input.forwarded,
+        yes: input.yes === true,
+        foreground,
+      }),
+    ),
   );
 }
 
@@ -103,12 +105,14 @@ export function planOps({
 }: Omit<OpsCommand, 'runner' | 'signal'> & {
   inputIsTerminal: () => boolean;
 }): Promise<OperationResult<unknown>> {
-  return createPlan({ trace }).execute({
-    context,
-    environment,
-    task,
-    forwarded: input.forwarded,
-    yes: input.yes === true,
-    canAsk: !input.json && inputIsTerminal(),
-  });
+  return attempt(trace, () =>
+    createPlan({ trace }).execute({
+      context,
+      environment,
+      task,
+      forwarded: input.forwarded,
+      yes: input.yes === true,
+      canAsk: !input.json && inputIsTerminal(),
+    }),
+  );
 }

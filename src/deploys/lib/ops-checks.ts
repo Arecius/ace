@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import { commandOf, readEnvironment, sourceFolder } from '@/deploys/checks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/lib/header.ts';
@@ -44,30 +44,19 @@ function renamed(error: string): string {
   return [environmentRefusals[id], ...detail].join(':');
 }
 
-// Own keys only, so `constructor` is no environment and no task.
-export function findEnvironment(
-  { manifest }: ResolveOutput,
-  environment: string,
-): OperationResult<Environment> {
+// Own keys only, so `constructor` is no environment and no task. Rejects with
+// `ops_environment_unknown`.
+export function findEnvironment({ manifest }: ResolveOutput, environment: string): Environment {
   return Object.hasOwn(manifest.deploy, environment)
-    ? succeed(manifest.deploy[environment])
-    : fail('ops_environment_unknown');
+    ? manifest.deploy[environment]
+    : reject('ops_environment_unknown');
 }
 
-export function findTask(
-  context: ResolveOutput,
-  environment: string,
-  task: string,
-): OperationResult<OpsTask> {
-  const found = findEnvironment(context, environment);
+// Rejects with `ops_environment_unknown` or `ops_task_unknown`.
+export function findTask(context: ResolveOutput, environment: string, task: string): OpsTask {
+  const { ops } = findEnvironment(context, environment);
 
-  if (!found.success) {
-    return found;
-  }
-
-  return Object.hasOwn(found.data.ops, task)
-    ? succeed(found.data.ops[task])
-    : fail('ops_task_unknown');
+  return Object.hasOwn(ops, task) ? ops[task] : reject('ops_task_unknown');
 }
 
 // Decided as the caller, by the shell that will start it, and a script is read as well as executed.
@@ -104,19 +93,14 @@ export async function summaryOf(folder: string, task: OpsTask): Promise<string |
 
 // What a run and a plan both establish, in the same order. A run stops at the first refusal; a plan
 // shows them all. Every refusal comes before the question, so nobody confirms what cannot start.
+// An environment or a task that is not declared is a rejection: there is nothing to inspect.
 export async function inspectTask({
   context,
   environment,
   task,
   forwarded,
-}: TaskInput): Promise<OperationResult<Inspection>> {
-  const found = findTask(context, environment, task);
-
-  if (!found.success) {
-    return found;
-  }
-
-  const definition = found.data;
+}: TaskInput): Promise<Inspection> {
+  const definition = findTask(context, environment, task);
   const { environmentFiles } = context.manifest.deploy[environment];
   const folder = sourceFolder(context, context.manifest.deploy[environment]);
   const refusals: string[] = [];
@@ -135,14 +119,14 @@ export async function inspectTask({
     }
   });
 
-  return succeed({
+  return {
     definition,
     folder,
     command: commandOf(definition, forwarded),
     environmentFiles,
     values,
     refusals,
-  });
+  };
 }
 
 export type HelpWarning = {
