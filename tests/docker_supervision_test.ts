@@ -59,17 +59,15 @@ function checkedSource(source: string, path: string): string {
     'ops/checks.ts': [
       `new Deno.Command('/bin/sh', {\n    args: ['-c', 'test -r "$0" && test -x "$0"', path],`,
     ],
-    'cli/ops.ts': [
-      `new Deno.Command('/bin/sh', {\n    args: ['-c', terminalGroups],`,
-      `executable: '/bin/sh',\n      argv: ['-c', readLine],`,
-    ],
+    'cli/ops.ts': [`new Deno.Command('/bin/sh', {\n    args: ['-c', terminalGroups],`],
+    'cli/question.ts': [`executable: '/bin/sh',\n      argv: ['-c', readLine],`],
     'deploys/operations/deploy.ts': [
       `executable: '/bin/sh',\n        argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
       `executable: '/bin/sh',\n      argv: shellStart([probe]),`,
     ],
   };
 
-  if (path === 'cli/ops.ts') {
+  if (path === 'cli/question.ts') {
     assert(source.includes(`const readLine = 'IFS= read -r answer && printf %s "$answer"';`));
   }
 

@@ -40,6 +40,7 @@ import { runDoctor } from './doctor.ts';
 import { runSkillInstall } from './skill.ts';
 import { type Arguments, parseArguments } from './arguments.ts';
 import { refuseArguments } from './refusal.ts';
+import { createQuestion } from './question.ts';
 import { importVolumes } from './volumes.ts';
 import { renderDeployHistory } from './human.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
@@ -548,6 +549,7 @@ async function dispatch({
   holdsTerminal,
   inputIsTerminal,
 }: DispatchOptions): Promise<Pick<Envelope, 'operation' | 'result' | 'projectId' | 'workspace'>> {
+  const question = createQuestion({ input, inputIsTerminal, ask, runner, signal });
   let operationName = 'CLI.Execute';
   let projectId: string | null = null;
   let workspaceName: string | null = null;
@@ -902,8 +904,8 @@ async function dispatch({
 
     return complete(
       await (planningOps
-        ? planOps(target)
-        : runOps({ ...target, runner, signal, ask, holdsTerminal })),
+        ? planOps({ ...target, inputIsTerminal })
+        : runOps({ ...target, runner, signal, ask, holdsTerminal, inputIsTerminal })),
     );
   }
 
@@ -991,6 +993,7 @@ async function dispatch({
         probe,
         onContext,
         notice,
+        question,
       });
 
       return complete(alreadyUpIsSuccess(started));
@@ -1157,7 +1160,9 @@ async function dispatch({
     projectId = derived.data.manifest.project.id;
     workspaceName = derived.data.workspaceName;
 
-    return complete(await importVolumes({ input, context: derived.data, trace, runner, signal }));
+    return complete(
+      await importVolumes({ input, context: derived.data, trace, runner, signal, question }),
+    );
   }
 
   if (pruningImages) {
@@ -1194,7 +1199,7 @@ async function dispatch({
   }
 
   if (command === 'workspace') {
-    const workspaceCommand = { input, cwd, trace, runner, signal };
+    const workspaceCommand = { input, cwd, trace, runner, signal, question };
     operationName = `Workspaces.${action[0].toUpperCase()}${action.slice(1)}`;
 
     if (creating) {

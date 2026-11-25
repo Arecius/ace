@@ -19,6 +19,7 @@ import type { SeededVolume } from '@/volumes/operations/seed.ts';
 import type { Arguments } from './arguments.ts';
 import { deriveContext, type Probe } from './stacks.ts';
 import { refuseArguments } from './refusal.ts';
+import type { Question } from './question.ts';
 import { seedVolumes } from './volumes.ts';
 
 type UpResult = {
@@ -43,6 +44,8 @@ type UpDependencies = {
   onContext: (context: DerivedContext) => void;
   // A line of what Ace is doing, for a person: an image reused or built.
   notice?: (line: string) => void;
+  // Asks before a seed that stops another workspace's service; nobody to ask when omitted.
+  question?: Question;
 };
 
 // Creation-only options: they pick how a new workspace is made, so an existing one rejects them.
@@ -63,6 +66,7 @@ export async function runUp({
   probe,
   onContext,
   notice = () => {},
+  question = () => Promise.resolve(succeed(null)),
 }: UpDependencies): Promise<OperationResult<UpResult>> {
   const cancellation = new AbortController();
   const signal = AbortSignal.any([callerSignal, cancellation.signal]);
@@ -153,6 +157,7 @@ export async function runUp({
     trace,
     runner,
     signal,
+    question,
     notice,
     modelOf: async () => {
       const prepared = await compose.prepare({ context });

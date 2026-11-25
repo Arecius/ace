@@ -8,6 +8,7 @@ import { createList } from '@/workspaces/operations/list.ts';
 import { createRemove } from '@/workspaces/operations/remove.ts';
 import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import type { Arguments } from './arguments.ts';
+import type { Question } from './question.ts';
 import { refuseArguments } from './refusal.ts';
 
 type WorkspaceCommand = {
@@ -120,39 +121,14 @@ export async function workspacePath({
 }
 
 // --yes (or Docker's -f) acknowledges the removal; otherwise only a terminal can confirm it.
-function confirmed(input: Arguments, name: string): boolean {
-  if (input.yes || input.force) {
-    return true;
-  }
-
-  try {
-    if (input.json || !Deno.stdin.isTerminal()) {
-      return false;
-    }
-
-    Deno.stderr.writeSync(new TextEncoder().encode(`Remove workspace ${name}? [y/N]: `));
-
-    const buffer = new Uint8Array(32);
-    const read = Deno.stdin.readSync(buffer);
-
-    const answer = new TextDecoder()
-      .decode(buffer.subarray(0, read ?? 0))
-      .trim()
-      .toLowerCase();
-
-    return answer === 'y' || answer === 'yes';
-  } catch {
-    return false;
-  }
-}
-
-export function removeWorkspace({
+export async function removeWorkspace({
   input,
   cwd,
   trace,
   runner,
   signal,
-}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  question,
+}: WorkspaceCommand & { question: Question }): Promise<OperationResult<unknown>> {
   const [, , name, ...extra] = input.command;
 
   // Removal never infers its target: the name is a required positional, as for create.
@@ -161,11 +137,19 @@ export function removeWorkspace({
       ? 'workspace remove takes the name as an argument, not -w.'
       : nameProblem(name, extra);
 
-    return Promise.resolve(refuseArguments(trace, problem));
+    return refuseArguments(trace, problem);
   }
 
-  if (name !== 'default' && !confirmed(input, name)) {
-    return Promise.resolve(fail('confirmation_required'));
+  if (name !== 'default' && !input.yes && !input.force) {
+    const answer = await question(`Remove workspace ${name}? [y/N]: `);
+
+    if (!answer.success) {
+      return answer;
+    }
+
+    if (!answer.data) {
+      return fail('confirmation_required');
+    }
   }
 
   const docker = createDocker({ runner, signal });
@@ -201,44 +185,14 @@ function pruneListing(stacks: PrunedStack[]): string {
     .join('');
 }
 
-// Asks on the terminal, as `docker system prune` does; -f answers yes. A script without -f gets
-// `confirmation_required` and the listing in the report.
-function pruneConfirmed(input: Arguments, stacks: PrunedStack[]): boolean {
-  if (input.force) {
-    return true;
-  }
-
-  try {
-    if (input.json || !Deno.stdin.isTerminal()) {
-      return false;
-    }
-
-    const encoder = new TextEncoder();
-
-    Deno.stderr.writeSync(encoder.encode(`Ace will remove:\n${pruneListing(stacks)}`));
-    Deno.stderr.writeSync(encoder.encode('Are you sure you want to continue? [y/N]: '));
-
-    const buffer = new Uint8Array(32);
-    const read = Deno.stdin.readSync(buffer);
-
-    const answer = new TextDecoder()
-      .decode(buffer.subarray(0, read ?? 0))
-      .trim()
-      .toLowerCase();
-
-    return answer === 'y' || answer === 'yes';
-  } catch {
-    return false;
-  }
-}
-
 export async function pruneWorkspaces({
   input,
   cwd,
   trace,
   runner,
   signal,
-}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  question,
+}: WorkspaceCommand & { question: Question }): Promise<OperationResult<unknown>> {
   if (input.workspace) {
     return refuseArguments(trace, 'workspace prune covers every workspace: drop -w.');
   }
@@ -258,12 +212,24 @@ export async function pruneWorkspaces({
     return listed;
   }
 
-  if (!pruneConfirmed(input, listed.data.stacks)) {
-    const { report } = trace;
+  // Asked on the terminal, as `docker system prune` does; -f answers yes. A script without -f gets
+  // `confirmation_required` and the listing in the report.
+  if (!input.force) {
+    const answer = await question(
+      `Ace will remove:\n${pruneListing(listed.data.stacks)}Are you sure you want to continue? [y/N]: `,
+    );
 
-    report.prune = listed.data.stacks;
+    if (!answer.success) {
+      return answer;
+    }
 
-    return fail('confirmation_required');
+    if (!answer.data) {
+      const { report } = trace;
+
+      report.prune = listed.data.stacks;
+
+      return fail('confirmation_required');
+    }
   }
 
   return Prune.execute({ ...request, apply: true });

@@ -1,7 +1,8 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import type { ProcessRequest } from '@/infrastructure/process.ts';
-import { composeTail, fakeStack } from './helpers/fake-docker.ts';
+import { succeed } from '@/core/operation.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
 import {
   createProject,
   createRepositoryProject,
@@ -738,4 +739,36 @@ Deno.test('doctor tells two projects with a shared name prefix apart', async () 
 
   assertEquals(await orphansOf(shop.project), ['ace-shop-gone-12345678']);
   assertEquals(await orphansOf(admin), ['ace-shop-admin-gone-12345678']);
+});
+
+Deno.test('workspace remove asks on the streams it was given and obeys the answer', async () => {
+  const answering = (answer: string, stack = fakeStack()): ProcessRunner => ({
+    run: (request: ProcessRequest) =>
+      request.executable === '/bin/sh' && request.argv.at(-1)?.includes('read -r answer')
+        ? Promise.resolve(succeed(outcome({ stdout: answer })))
+        : stack.runner.run(request),
+  });
+
+  const kept = await withWorkspace();
+
+  const refused = await runAce({
+    args: ['workspace', 'remove', 'feature'],
+    cwd: kept.project,
+    runner: answering('n'),
+    inputIsTerminal: true,
+  });
+
+  assertEquals(refused.code, 2);
+  assertEquals(refused.stderr.includes('Remove workspace feature? [y/N]: '), true);
+  assertEquals((await Deno.stat(kept.workspace)).isDirectory, true);
+
+  const removed = await runAce({
+    args: ['workspace', 'remove', 'feature'],
+    cwd: kept.project,
+    runner: answering('yes\n'),
+    inputIsTerminal: true,
+  });
+
+  assertEquals(removed.code, 0, removed.stderr);
+  assertEquals(await Deno.stat(kept.workspace).catch(() => null), null);
 });
