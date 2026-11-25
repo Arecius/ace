@@ -824,6 +824,177 @@ Deno.test(
   },
 );
 
+const removals = (requests: ProcessRequest[]) =>
+  requests.filter(({ argv }) => argv[0] === 'rm').map(({ argv }) => argv);
+
+// The labels each site checks before it removes a container, pinned as they are today.
+Deno.test(
+  'the sweep after a failed run removes what carries its project and operation, a stand-in too',
+  async () => {
+    const { project } = await fixture();
+    const stack = fakeStack({ runOutcome: { exitCode: 7 }, containers: [web] });
+    const left = `${composeProject}-web-left`;
+    const standIn = `${composeProject}-web-standin`;
+    const otherRun = `${composeProject}-web-other-run`;
+    const elsewhere = 'ace-other-web-run-1';
+    let looks = 0;
+
+    const plant = (name: string, owner: string, labels: Record<string, string>) =>
+      stack.containers.set(name, {
+        name,
+        project: owner,
+        service: 'web',
+        status: 'created',
+        hostPorts: {},
+        labels,
+      });
+
+    const runner = {
+      run(request: ProcessRequest) {
+        const { argv } = request;
+        const filter = argv[0] === 'ps' ? argv[argv.indexOf('--filter') + 1] : '';
+
+        if (filter.startsWith('label=dev.ace.operation=')) {
+          looks += 1;
+
+          // The first look is the step's own cleanup; the second is the sweep.
+          if (looks === 2) {
+            const operation = filter.slice('label=dev.ace.operation='.length);
+
+            plant(left, composeProject, { 'dev.ace.operation': operation });
+            plant(standIn, composeProject, {
+              'dev.ace.operation': operation,
+              'dev.ace.standin': 'true',
+            });
+
+            plant(elsewhere, 'ace-other', { 'dev.ace.operation': operation });
+            plant(otherRun, composeProject, {
+              'dev.ace.operation': '00000000-0000-4000-8000-000000000000',
+            });
+          }
+        }
+
+        return stack.runner.run(request);
+      },
+    };
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner,
+    });
+
+    assertEquals(code, 5, stdout);
+    assertEquals(looks, 2);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'task_failed' }]);
+    // The first is the name holder of the step.
+    assertEquals(removals(stack.requests), [
+      ['rm', '--force', 'standin-1'],
+      ['rm', '--force', `cid-${left}`],
+      ['rm', '--force', `cid-${standIn}`],
+    ]);
+
+    assertEquals([...stack.containers.keys()], [web.name, elsewhere, otherRun]);
+    assertEquals(reportOf(stdout).cleanupComplete, true);
+  },
+);
+
+Deno.test(
+  "another run's container of the same project with the run's exact name is left alone and the run is cleanup_incomplete",
+  async () => {
+    const { project } = await fixture();
+    const other = '00000000-0000-4000-8000-000000000000';
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      runLeavesNothing: true,
+      onRun: ({ name }, containers) =>
+        containers.set(name, {
+          name,
+          project: composeProject,
+          service: 'web',
+          status: 'running',
+          hostPorts: {},
+          labels: { 'dev.ace.operation': other },
+        }),
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    const [name] = runNames(stack.requests);
+
+    assertEquals(code, 6, stdout);
+    assertEquals(envelope(stdout).result.errors, [
+      { id: 'operation_cancelled' },
+      { id: 'cleanup_incomplete' },
+    ]);
+
+    assertEquals(reportOf(stdout).cleanupPending, [name]);
+    assertEquals(removals(stack.requests), []);
+    assertEquals(stack.containers.get(name)?.labels, { 'dev.ace.operation': other });
+  },
+);
+
+Deno.test(
+  "the run's own container under its name that Docker is removing is waited for by the claim, which sends no rm",
+  async () => {
+    const { project } = await fixture();
+    let gone: Promise<void> = Promise.resolve();
+
+    const stack = fakeStack({
+      runOutcome: { cancelled: true, exitCode: null },
+      containers: [web],
+      runLeavesNothing: true,
+      // With no create or destroy event, so the claim finds it and not the step's watch.
+      onRun: ({ name, operation }, containers) => {
+        Map.prototype.set.call(containers, name, {
+          name,
+          project: composeProject,
+          service: 'web',
+          status: 'removing',
+          hostPorts: {},
+          labels: { 'dev.ace.operation': operation },
+        });
+
+        gone = new Promise((done) => {
+          setTimeout(() => {
+            Map.prototype.delete.call(containers, name);
+            done();
+          }, 400);
+        });
+      },
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['run', 'fails', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    await gone;
+
+    const [name] = runNames(stack.requests);
+    const claims = stack.requests.filter(({ argv }) => argv[0] === 'create');
+
+    assertEquals(code, 130, stdout);
+    assertEquals(reportOf(stdout).cleanupComplete, true);
+    assert(claims.length > 1, `${claims.length} claims`);
+    // The first is the step's own look by label, which Docker answers is already in progress;
+    // the second is the name holder. The claim sent none while the container was going.
+    assertEquals(removals(stack.requests), [
+      ['rm', '--force', `cid-${name}`],
+      ['rm', '--force', 'standin-1'],
+    ]);
+
+    assertEquals([...stack.containers.keys()], [web.name]);
+  },
+);
+
 Deno.test('task commands read and write nothing outside the project', async () => {
   const { base, project } = await fixture();
   const before = await listTree(base);

@@ -861,6 +861,254 @@ for (const command of ['run', 'down']) {
   );
 }
 
+// Docker's own requests about containers, as `[verb, last argument]`.
+const containerCalls = (requests: ProcessRequest[]) =>
+  requests
+    .filter(({ argv }) => ['rm', 'ps'].includes(argv[0]) || argv[1] === 'inspect')
+    .filter(({ argv }) => argv[0] !== 'image')
+    .map(({ argv }) => [argv[0] === 'container' ? 'inspect' : argv[0], argv.at(-1)]);
+
+const removals = (requests: ProcessRequest[]) =>
+  requests.filter(({ argv }) => argv[0] === 'rm').map(({ argv }) => argv);
+
+// The labels each site checks before it removes a container, pinned as they are today.
+cleanTest(
+  'stand-in recovery keeps one with no operation label and reports one Docker is already removing',
+  async () => {
+    const cwd = await project('standin-labels');
+    const stack = fakeStack();
+    let planted = false;
+
+    const runner: ProcessRunner = {
+      async run(request) {
+        const result = await stack.runner.run(request);
+
+        if (composeTail(request.argv)[0] === 'config' && !planted) {
+          planted = true;
+          const own = request.argv[request.argv.indexOf('--project-name') + 1];
+
+          for (const [name, status, labels] of [
+            ['app-held', 'created', { 'dev.ace.standin': 'true', 'dev.ace.operation': 'old' }],
+            ['app-no-operation', 'created', { 'dev.ace.standin': 'true' }],
+            ['app-removing', 'removing', { 'dev.ace.standin': 'true', 'dev.ace.operation': 'old' }],
+          ] as const) {
+            stack.containers.set(name, {
+              name,
+              project: own,
+              labels,
+              service: '',
+              status,
+              hostPorts: {},
+            });
+          }
+        }
+
+        return result;
+      },
+    };
+
+    const result = await runAce({ args: ['run', 'test', '--json'], cwd, runner });
+    const data = JSON.parse(result.stdout);
+
+    assertEquals(removals(stack.requests), [
+      ['rm', '--force', 'cid-app-held'],
+      ['rm', '--force', 'cid-app-removing'],
+    ]);
+
+    assertEquals([...stack.containers.keys()], ['app-no-operation', 'app-removing']);
+    assertEquals(result.code, 6, result.stdout);
+    assertEquals(data.result.errors, [{ id: 'cleanup_incomplete' }]);
+    assertEquals(data.report.cleanupComplete, false);
+    assertEquals(data.report.cleanupPending, ['/app-removing']);
+  },
+);
+
+cleanTest(
+  'dead-run recovery keeps a container with no owner label and one whose labels change before removal',
+  async () => {
+    const cwd = await project('dead-labels');
+    const stack = fakeStack();
+    const root = await Deno.makeTempDir({ dir: testRoot });
+    const deadPath = join(root, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
+    const dead = Deno.listen({ transport: 'unix', path: deadPath });
+    dead.close();
+    const previous = Deno.env.get('ACE_SLOTS_DIR');
+    Deno.env.set('ACE_SLOTS_DIR', root);
+    let planted = false;
+    let recovering = false;
+
+    const runner: ProcessRunner = {
+      async run(request) {
+        const result = await stack.runner.run(request);
+
+        if (composeTail(request.argv)[0] === 'config' && !planted) {
+          planted = true;
+          const own = request.argv[request.argv.indexOf('--project-name') + 1];
+
+          for (const [name, labels] of [
+            ['app-dead', { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
+            ['app-no-owner', { 'dev.ace.operation': 'old' }],
+            ['app-changing', { 'dev.ace.operation': 'old', 'dev.ace.owner': deadPath }],
+          ] as const) {
+            stack.containers.set(name, {
+              name,
+              project: own,
+              labels,
+              service: '',
+              status: 'running',
+              hostPorts: {},
+            });
+          }
+        }
+
+        // The fake lists every container of the project, so stand-in recovery looks at it too.
+        recovering ||= request.argv[0] === 'ps' && request.argv.includes('label=dev.ace.operation');
+
+        // Between the first look, by the listed name, and the second, by ID.
+        if (recovering && request.argv[1] === 'inspect' && request.argv.at(-1) === 'app-changing') {
+          stack.containers.get('app-changing')!.labels = {
+            'dev.ace.operation': 'new',
+            'dev.ace.owner': deadPath,
+          };
+        }
+
+        return result;
+      },
+    };
+
+    try {
+      const result = await runAce({ args: ['run', 'test', '--json'], cwd, runner });
+
+      assertEquals(result.code, 0, result.stdout);
+      // The last one is the name holder of the task's own step.
+      assertEquals(removals(stack.requests), [
+        ['rm', '--force', 'cid-app-dead'],
+        ['rm', '--force', 'standin-1'],
+      ]);
+
+      assertEquals([...stack.containers.keys()], ['app-no-owner', 'app-changing']);
+    } finally {
+      if (previous === undefined) {
+        Deno.env.delete('ACE_SLOTS_DIR');
+      } else {
+        Deno.env.set('ACE_SLOTS_DIR', previous);
+      }
+
+      await Deno.remove(root, { recursive: true });
+    }
+  },
+);
+
+cleanTest(
+  'a name claim whose answer was lost does not remove a replacement with no stand-in label',
+  async () => {
+    const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
+    let name = '';
+    let operation = '';
+
+    const runner: ProcessRunner = {
+      async run(request) {
+        const result = await stack.runner.run(request);
+        const { argv } = request;
+
+        if (argv[0] === 'create' && result.success && result.data.exitCode === 0) {
+          name = argv[argv.indexOf('--name') + 1];
+
+          const labels = Object.fromEntries(
+            argv.flatMap((value, index) =>
+              argv[index - 1] === '--label' ? [value.split('=')] : [],
+            ),
+          );
+
+          operation = labels['dev.ace.operation'];
+
+          // Under the stand-in's name, with the run's labels but not the stand-in's, and with no
+          // create event: the watch would take it for the step's own container.
+          Map.prototype.set.call(stack.containers, name, {
+            name,
+            project: labels['com.docker.compose.project'],
+            service: 'web',
+            status: 'running',
+            hostPorts: {},
+            labels: { 'dev.ace.operation': labels['dev.ace.operation'] },
+          });
+
+          throw new Error('create response lost');
+        }
+
+        return result;
+      },
+    };
+
+    const result = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: await project('claim-replaced'),
+      runner,
+    });
+
+    const data = JSON.parse(result.stdout);
+    const created = stack.requests.findIndex(({ argv }) => argv[0] === 'create');
+
+    // The claim looks by name and removes nothing; the sweep at the end of the run, which checks
+    // the project and the operation only, removes it.
+    assertEquals(containerCalls(stack.requests.slice(created + 1)), [
+      ['inspect', name],
+      ['ps', `label=dev.ace.operation=${operation}`],
+      ['inspect', name],
+      ['rm', `cid-${name}`],
+    ]);
+
+    assertEquals(removals(stack.requests), [['rm', '--force', `cid-${name}`]]);
+    assertEquals(result.code, 6, result.stdout);
+    assertEquals(data.report.cleanupComplete, false);
+    assertEquals(data.report.cleanupPending, [name]);
+    assertEquals([...stack.containers.keys()], []);
+  },
+);
+
+cleanTest(
+  'cleanup proof keeps a witnessed container whose operation label changed, and is incomplete',
+  async () => {
+    const stack = fakeStack({
+      runOutcome: { cancelled: true },
+      runLeavesNothing: true,
+      onRun: ({ operation, project: owner, name }, containers) => {
+        const container = {
+          name,
+          project: owner,
+          service: 'web',
+          status: 'running',
+          hostPorts: {},
+          labels: { 'dev.ace.operation': operation },
+        };
+
+        // Created as the step's own, so the watch has its ID; then its label is another run's.
+        containers.set(name, container);
+        container.labels = { 'dev.ace.operation': 'changed' };
+      },
+    });
+
+    const result = await runAce({
+      args: ['run', 'test', '--json'],
+      cwd: await project('witnessed-relabelled'),
+      runner: stack.runner,
+    });
+
+    const data = JSON.parse(result.stdout);
+    const [name] = [...stack.containers.keys()];
+
+    assertEquals(removals(stack.requests), []);
+    assertEquals(stack.containers.get(name)?.labels, { 'dev.ace.operation': 'changed' });
+    assert(
+      stack.requests.some(({ argv }) => argv[1] === 'inspect' && argv.at(-1) === `cid-${name}`),
+    );
+
+    assertEquals(result.code, 6, result.stdout);
+    assertEquals(data.report.cleanupComplete, false);
+    assertEquals(data.report.cleanupPending, [name]);
+  },
+);
+
 for (const interrupted of [false, true]) {
   cleanTest(
     `a ${interrupted ? 'killed' : 'naturally exited'} pull client needs no available image`,

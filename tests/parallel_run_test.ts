@@ -1242,6 +1242,75 @@ Deno.test(
   },
 );
 
+// Pinned as it is today: the sweep checks the project and the operation label, nothing else.
+Deno.test(
+  "ace run: the shard sweep removes a container with the shard's label that is marked as a stand-in",
+  async () => {
+    await withShardFolders(async () => {
+      const { project } = await createProject('shards-sweep-standin', [
+        'tasks:',
+        '  teardown: { service: web, argv: [teardown] }',
+        '  test:',
+        '    service: web',
+        '    argv: [test]',
+        '    timeoutSeconds: 1',
+        '    parallel: { shards: 2, cpus: 0.5, shardTeardown: teardown }',
+      ]);
+
+      const planted: string[] = [];
+
+      const stack = shardStack({
+        respond: (call) => {
+          if (call.command[0] === 'test') {
+            return runUntilEnded(call);
+          }
+
+          // Shows up only after the step's own cleanup looked, as the sweep's late container does.
+          const operation = call.operation.replace(/-teardown$/, '');
+
+          for (const [suffix, labels] of [
+            ['late', {}],
+            ['standin', { 'dev.ace.standin': 'true' }],
+          ] as const) {
+            planted.push(`cid-${operation}-${suffix}`);
+            stack.fake.containers.set(`${operation}-${suffix}`, {
+              name: `${operation}-${suffix}`,
+              project: call.project,
+              service: 'web',
+              status: 'created',
+              hostPorts: {},
+              labels: { 'dev.ace.operation': operation, ...labels },
+            });
+          }
+
+          return {};
+        },
+      });
+
+      const { code, stdout } = await within(
+        20000,
+        runAce({ args: ['run', 'test', '--json'], cwd: project, runner: stack.runner }),
+      );
+
+      const removed = stack.fake.requests
+        .filter(({ argv }) => argv[0] === 'rm')
+        .map(({ argv }) => argv.join(' '));
+
+      assertEquals(code, 124, stdout);
+      assertEquals(planted.length, 4);
+      assertEquals(
+        removed.filter((argv) => /-(late|standin)$/.test(argv)).sort(),
+        planted.map((id) => `rm --force ${id}`).sort(),
+      );
+
+      assertEquals(
+        [...stack.fake.containers.keys()].filter((name) => !name.endsWith('-1')),
+        [],
+      );
+    });
+  },
+);
+
 Deno.test('ace run: a shard that waits for slots says so on its own line', async () => {
   await withShardFolders(async ({ pool }) => {
     const { project } = await createProject('shards-wait', shardTasks('{ shards: 1, cpus: 2 }'));

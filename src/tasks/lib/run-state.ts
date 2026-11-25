@@ -1,0 +1,182 @@
+// The state one run of Tasks.Run shares with the modules that do its steps, and what all of them
+// use: the clean-up deadline of a label, how a step ended and where the shards take their slots.
+import { Rejection, type RejectionError } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
+import type { ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import { slotPoolDir } from '@/slots/pool.ts';
+import type { Compose } from '@/stacks/compose.ts';
+import type { openRunOwner } from '@/stacks/run-owner.ts';
+import type { SharedBuilds } from '@/stacks/shared-builds.ts';
+import { createExec } from '@/tasks/operations/exec.ts';
+import type { TaskPlan } from '@/tasks/plan.ts';
+
+// Where the shards of a run take their slots and write their limits, and where Ace says what it
+// does while they run (the count, a wait for slots).
+export type ShardHost = {
+  slotsDir: string;
+  temporaryFolder: string;
+  signal?: AbortSignal;
+  notice: (line: string) => void;
+};
+
+export type PlannedTask = TaskPlan['tasks'][number];
+
+export type Invocation = ComposeInvocation;
+
+export type Steps = { compose: Compose; Exec: ReturnType<typeof createExec> };
+
+export type StepOptions = {
+  steps?: Steps;
+  // Added to the task's own environment: a shard's ACE_SHARD and ACE_SHARDS.
+  environment?: Record<string, string>;
+  // The label value of the step's container, so ending it never ends another step's.
+  operation?: string;
+  linePrefix?: string;
+  // Ends the step early, as a cancel does: the sharded run's task deadline.
+  until?: AbortSignal;
+};
+
+export type RunState = {
+  compose: Compose;
+  cleanupDocker: Docker;
+  cleanupTimeoutMs: number;
+  builds?: SharedBuilds;
+  // Kept as it was given: the host is resolved where it is used.
+  shardHost?: ShardHost;
+  operationId: string;
+  // The trace's own object, never a copy.
+  report: Trace['report'];
+  live: Steps;
+  lasting: Steps;
+  // The task the run was asked for, which every step's container carries as a label.
+  task: string;
+  // The promise, not its value: closing the run awaits the same one, rejected or not.
+  owner: ReturnType<typeof openRunOwner> | undefined;
+  cleanupDeadlines: Map<string, number>;
+  // Step containers started so far, which tells apart the names of a run's steps.
+  names: { next: number };
+};
+
+// What every run of one factory shares; the rest of the state is made for each run.
+export type RunShared = Pick<RunState, 'live' | 'lasting' | 'names' | 'cleanupDeadlines'>;
+
+export function createRunShared({
+  compose,
+  inspection,
+  teardownCompose,
+  teardownInspection,
+  trace,
+}: {
+  compose: Compose;
+  inspection: DockerInspection;
+  teardownCompose?: Compose;
+  teardownInspection?: DockerInspection;
+  trace: Trace;
+}): RunShared {
+  const Exec = createExec({ compose, inspection, trace });
+  const live: Steps = { compose, Exec };
+
+  const lasting: Steps = teardownCompose
+    ? {
+        compose: teardownCompose,
+        Exec: createExec({
+          compose: teardownCompose,
+          inspection: teardownInspection ?? inspection,
+          trace,
+        }),
+      }
+    : live;
+
+  return { live, lasting, names: { next: 0 }, cleanupDeadlines: new Map<string, number>() };
+}
+
+export function createRunState(
+  {
+    compose,
+    cleanupDocker,
+    cleanupTimeoutMs,
+    builds,
+    shardHost,
+    trace,
+  }: {
+    compose: Compose;
+    cleanupDocker: Docker;
+    cleanupTimeoutMs: number;
+    builds?: SharedBuilds;
+    shardHost?: ShardHost;
+    trace: Trace;
+  },
+  shared: RunShared,
+  task: string,
+): RunState {
+  return {
+    compose,
+    cleanupDocker,
+    cleanupTimeoutMs,
+    builds,
+    shardHost,
+    operationId: trace.invocationId,
+    report: trace.report,
+    task,
+    owner: undefined,
+    ...shared,
+  };
+}
+
+export function cleanupDeadline(state: RunState, label: string): number {
+  const deadline = state.cleanupDeadlines.get(label) ?? Date.now() + state.cleanupTimeoutMs;
+  state.cleanupDeadlines.set(label, deadline);
+
+  return deadline;
+}
+
+// What a rejection says beside its identifiers goes to the report at once, not when the caller
+// reads the rejection: closing the run's owner reads `cleanupComplete` from the report, and the
+// run goes on after a shard's step is refused.
+export async function reporting<T>(state: RunState, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof Rejection) {
+      Object.assign(state.report, error.fields);
+    }
+
+    throw error;
+  }
+}
+
+// How a step ended: null when it succeeded, its rejection when it was refused.
+export type StepEnd = Rejection | null;
+
+export const exitOf = (end: StepEnd): number | null => (end ? (end.details?.exitCode ?? null) : 0);
+
+// The same rejection under other identifiers, keeping its fields and the tool's message.
+export const renamed = (rejection: Rejection, errors: (string | RejectionError)[]) =>
+  new Rejection(errors, { fields: rejection.fields, details: rejection.details });
+
+// How a step ended.
+export async function endOf(state: RunState, step: () => Promise<void>): Promise<StepEnd> {
+  try {
+    await reporting(state, step);
+
+    return null;
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return error;
+  }
+}
+
+function defaultShardHost(): ShardHost {
+  return {
+    slotsDir: slotPoolDir(),
+    temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
+    notice: () => {},
+  };
+}
+
+// Resolved at each use: the default reads the slot pool's folder when it is made.
+export const hostOf = (state: RunState): ShardHost => state.shardHost ?? defaultShardHost();

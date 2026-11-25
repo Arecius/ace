@@ -500,6 +500,42 @@ Deno.test('ace up runs the startup tasks in order after the stack is up, every t
   }
 });
 
+// One `ace up` runs every startup task through the same Tasks.Run, which numbers the containers
+// of all its steps one after the other.
+Deno.test(
+  'the startup tasks of one ace up number their containers one after the other',
+  async () => {
+    const { project } = await createProject('taskup', startupTasks);
+    const stack = fakeStack();
+
+    const { code, stdout } = await runAce({
+      args: ['up', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    const runs = lifecycle(stack.requests)
+      .map((request) => composeTail(request.argv))
+      .filter(([verb]) => verb === 'run');
+
+    const names = runs.map((tail) => tail[tail.indexOf('--name') + 1]);
+
+    const operations = runs.map((tail) =>
+      tail
+        .find((entry) => entry.startsWith('dev.ace.operation='))!
+        .slice('dev.ace.operation='.length),
+    );
+
+    assertEquals(code, 0, stdout);
+    assertEquals(runs.length, 2);
+    assertEquals(operations[1], operations[0]);
+    assertEquals(names, [
+      `${startupProject}-web-${operations[0]}-1`,
+      `${startupProject}-web-${operations[0]}-2`,
+    ]);
+  },
+);
+
 Deno.test(
   'the first failing startup task stops the rest and fails ace up with its error',
   async () => {
