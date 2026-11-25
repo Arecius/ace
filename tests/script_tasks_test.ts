@@ -83,7 +83,7 @@ Deno.test('forwardArgs: none on a script task refuses forwarded arguments', asyn
   });
 
   assertEquals(refused.code, 2);
-  assertEquals(envelope(refused.stdout).result.errors, ['task_arguments_not_allowed']);
+  assertEquals(envelope(refused.stdout).result.errors, [{ id: 'task_arguments_not_allowed' }]);
   assertEquals(lifecycle(stack.requests), []);
 
   assertEquals(
@@ -103,7 +103,7 @@ Deno.test('an argv task still refuses forwarded arguments unless it appends', as
     runner: fakeStack().runner,
   });
 
-  assertEquals(envelope(refused.stdout).result.errors, ['task_arguments_not_allowed']);
+  assertEquals(envelope(refused.stdout).result.errors, [{ id: 'task_arguments_not_allowed' }]);
 });
 
 Deno.test('a script task in exec mode runs the script in the running service', async () => {
@@ -163,7 +163,7 @@ Deno.test(
     };
 
     assertEquals(code, 5);
-    assertEquals(parsed.result.errors, ['task_failed']);
+    assertEquals(parsed.result.errors, [{ id: 'task_failed' }]);
     assertEquals(parsed.report.childExitCode, 127);
   },
 );

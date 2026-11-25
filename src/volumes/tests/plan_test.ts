@@ -46,7 +46,7 @@ Deno.test('Volumes.Plan says what an import would copy and changes nothing', asy
         image: null,
         usedKb: null,
         imported: false,
-        problem: 'volume_source_missing',
+        problem: { id: 'volume_source_missing' },
       },
     ],
     unmatched: ['shop_cache'],
@@ -103,7 +103,11 @@ Deno.test('Volumes.Plan reports each volume that cannot be copied as a problem',
       input,
     );
 
-    assertEquals(plan.problems, problems);
+    assertEquals(
+      plan.problems,
+      problems.map((id) => ({ id })),
+    );
+
     assertEquals(plan.volumes[0].imported, imported);
   }
 });

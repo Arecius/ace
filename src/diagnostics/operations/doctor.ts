@@ -1,5 +1,5 @@
 import { join, relative, SEPARATOR } from '@std/path';
-import { attempt, legacyIdentifier, operation, Rejection, unwrap } from '@/core/operation.ts';
+import { attempt, operation, type RejectionError, Rejection, unwrap } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
@@ -23,15 +23,16 @@ const workingDirectoryLabel = 'com.docker.compose.project.working_dir';
 
 type Project = NonNullable<DoctorOutput['project']>;
 
-type Tool = { available: boolean; version: string | null; message: string | null };
+// `message` is the tool's own words, or the error when the tool could not be run at all.
+type Tool = { available: boolean; version: string | null; message: string | RejectionError | null };
 
 export type DoctorOutput = {
   tools: { docker: Tool; compose: Tool; git: Tool };
   // `null` outside a project: only the tools are checked there.
   project: null | {
     id: string | null;
-    manifest: { valid: boolean; error: string | null };
-    workspaces: { name: string; path: string; isolation: 'ok' | string[] }[];
+    manifest: { valid: boolean; error: RejectionError | null };
+    workspaces: { name: string; path: string; isolation: 'ok' | RejectionError[] }[];
     // `command` removes the containers and network; `deleteDataCommand` removes the volumes.
     orphans: {
       composeProject: string;
@@ -48,7 +49,7 @@ export type DoctorOutput = {
       deleteDataCommand: string;
       note: string;
     }[];
-    invalidMarkers: { folder: string; error: string }[];
+    invalidMarkers: { folder: string; error: RejectionError }[];
     // Scripts with no help, for a person to add it. They never fail the check.
     helpWarnings: HelpWarning[];
     // Tasks that run as shards, with their parallel block as the manifest resolves it.
@@ -115,7 +116,7 @@ export function createDoctor({
     const selected = await refusalOr(() => Select.execute({ directory }));
 
     if (selected instanceof Rejection) {
-      return { tools, project: unusableProject(legacyIdentifier(selected.errors[0])) };
+      return { tools, project: unusableProject(selected.errors[0]) };
     }
 
     const { manifest, projectRoot } = selected;
@@ -140,12 +141,12 @@ export function createDoctor({
       workspaces.push({
         name,
         path,
-        isolation: prepared instanceof Rejection ? prepared.errors.map(legacyIdentifier) : 'ok',
+        isolation: prepared instanceof Rejection ? prepared.errors : 'ok',
       });
     }
 
     // Folders that carry a marker no workspace can use: unreadable, or naming another workspace.
-    const invalidMarkers: { folder: string; error: string }[] = [];
+    const invalidMarkers: { folder: string; error: RejectionError }[] = [];
 
     try {
       const primaryRoot = await canonical(projectRoot);
@@ -156,14 +157,14 @@ export function createDoctor({
           const marker = await refusalOr(() => readWorkspaceMarker(folder));
 
           if (marker instanceof Rejection) {
-            invalidMarkers.push({ folder, error: legacyIdentifier(marker.errors[0]) });
+            invalidMarkers.push({ folder, error: marker.errors[0] });
           } else if (
             marker &&
             (marker.workspace !== entry.name ||
               marker.project !== manifest.project.id ||
               (await canonical(marker.primaryRoot)) !== primaryRoot)
           ) {
-            invalidMarkers.push({ folder, error: 'workspace_marker_mismatch' });
+            invalidMarkers.push({ folder, error: { id: 'workspace_marker_mismatch' } });
           }
         }
       }
@@ -313,7 +314,7 @@ export function createDoctor({
         throw error;
       }
 
-      return { available: false, version: null, message: legacyIdentifier(error.errors[0]) };
+      return { available: false, version: null, message: error.errors[0] };
     }
 
     return processSucceeded(outcome)
@@ -323,8 +324,8 @@ export function createDoctor({
 }
 
 // Outside a project only the tools are checked; a project that cannot be read says why.
-function unusableProject(error: string): DoctorOutput['project'] {
-  if (error === 'project_required') {
+function unusableProject(error: RejectionError): DoctorOutput['project'] {
+  if (error.id === 'project_required') {
     return null;
   }
 

@@ -148,7 +148,10 @@ Deno.test('exec with another variant than the running stack is refused', async (
 
   assertEquals(code, 3);
 
-  assertEquals(envelope(stdout).result.errors, ['variant_mismatch:online:SHOP_OFFLINE']);
+  assertEquals(envelope(stdout).result.errors, [
+    { id: 'variant_mismatch', running: 'online', asked: 'SHOP_OFFLINE' },
+  ]);
+
   assertEquals(lifecycle(stack.requests, 'exec'), undefined);
 });
 
@@ -190,7 +193,7 @@ Deno.test('variant arguments are checked before anything runs', async () => {
   });
 
   assertEquals(unknown.code, 2);
-  assertEquals(envelope(unknown.stdout).result.errors, ['variant_unknown']);
+  assertEquals(envelope(unknown.stdout).result.errors, [{ id: 'variant_unknown' }]);
 
   const refusals: Array<[string[], string]> = [
     [['up', '--set', 'lower=1'], '--set needs NAME=value with a capitalized name, not lower=1.'],
@@ -229,5 +232,5 @@ Deno.test('variant variables follow the project variable rules', async () => {
   });
 
   assertEquals(code, 3);
-  assertEquals(envelope(stdout).result.errors, ['variable_name_reserved']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'variable_name_reserved' }]);
 });

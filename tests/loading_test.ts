@@ -24,7 +24,7 @@ Deno.test(
       await Deno.writeTextFile(manifestPath, `${definition}\nschemaVersion: 1\n`);
       assertEquals(await resultOf(() => loadProject(manifestPath)), {
         success: false,
-        errors: ['manifest_invalid'],
+        errors: [{ id: 'manifest_invalid' }],
       });
 
       await Deno.writeTextFile(
@@ -34,7 +34,7 @@ Deno.test(
 
       assertEquals(await resultOf(() => loadProject(manifestPath)), {
         success: false,
-        errors: ['task_environment_path_invalid'],
+        errors: [{ id: 'task_environment_path_invalid' }],
       });
     } finally {
       await Deno.remove(root, { recursive: true });

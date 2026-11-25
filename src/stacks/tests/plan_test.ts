@@ -61,7 +61,7 @@ Deno.test('Stacks.Plan names the missing Compose files without asking Compose', 
       builds: [],
       repositories: [],
       ports,
-      unresolved: [{ id: 'definition_missing', path: 'api/compose.yaml' }],
+      unresolved: [{ id: 'definition_missing', file: 'api/compose.yaml' }],
     },
   );
 });

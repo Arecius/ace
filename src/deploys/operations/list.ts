@@ -183,7 +183,7 @@ function createVersions(git: Git, repository: string) {
     if (!versions.has(commit)) {
       const version = await attempt(null, () => git.describe(repository, commit));
 
-      if (!version.success && version.errors[0] === 'operation_cancelled') {
+      if (!version.success && version.errors[0].id === 'operation_cancelled') {
         return unwrap(version);
       }
 
@@ -224,7 +224,7 @@ async function readPending(
 async function readRepository(git: Git, repository: string): Promise<DeployHistory> {
   const read = await attempt(null, () => git.deployTags(repository));
 
-  if (!read.success && read.errors[0] !== 'operation_cancelled') {
+  if (!read.success && read.errors[0].id !== 'operation_cancelled') {
     throw originRejection(read, 'deploy_history_unreachable');
   }
 

@@ -35,8 +35,8 @@ const skillFile = new URL('../../../skills/ace/SKILL.md', import.meta.url);
  * @error `skill_install_home_required`: no home folder was given.
  * @error `skill_install_root_invalid`: the home or the Codex folder is not an absolute path.
  * @error `skill_install_source_missing`: this Ace has no skill file to install.
- * @error `skill_install_root_unusable:<agent>:<folder>`: the agent's skills folder cannot be made.
- * @error `skill_install_conflict:<agent>:<path>`: the destination holds what Ace did not write.
+ * @error `skill_install_root_unusable` (`agent`, `root`): the agent's skills folder cannot be made.
+ * @error `skill_install_conflict` (`agent`, `path`): the destination holds what Ace did not write.
  */
 export function createInstall({ trace }: { trace: Trace }) {
   return operation({

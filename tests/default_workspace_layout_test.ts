@@ -95,8 +95,9 @@ Deno.test(
 
       assertEquals(code, 2, args.join(' '));
       assertEquals(
-        (envelope(stdout).result as { errors: string[] }).errors,
-        ['resource_ownership_unknown'],
+        (envelope(stdout).result as { errors: { id: string; [parameter: string]: unknown }[] })
+          .errors,
+        [{ id: 'resource_ownership_unknown' }],
         args.join(' '),
       );
     }

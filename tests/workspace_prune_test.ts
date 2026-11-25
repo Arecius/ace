@@ -66,7 +66,7 @@ Deno.test(
     const asked = await prune();
 
     assertEquals(asked.code, 2, asked.stdout);
-    assertEquals(envelope(asked.stdout).result.errors, ['confirmation_required']);
+    assertEquals(envelope(asked.stdout).result.errors, [{ id: 'confirmation_required' }]);
 
     const listed = (envelope(asked.stdout) as unknown as { report: { prune: Pruned[] } }).report;
 
@@ -226,5 +226,5 @@ Deno.test('workspace prune -a also removes the images of the stacks it prunes', 
   });
 
   assertEquals(refused.code, 2, refused.stdout);
-  assertEquals(envelope(refused.stdout).result.errors, ['arguments_invalid']);
+  assertEquals(envelope(refused.stdout).result.errors, [{ id: 'arguments_invalid' }]);
 });

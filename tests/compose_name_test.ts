@@ -83,13 +83,13 @@ Deno.test('an empty project or workspace is rejected as invalid input', async ()
     await resultOf(() =>
       composeProjectName({ project: '', workspace: 'default', folder: '/tmp/work/shop' }),
     ),
-    { success: false, errors: ['project_name_invalid'] },
+    { success: false, errors: [{ id: 'project_name_invalid' }] },
   );
 
   assertEquals(
     await resultOf(() =>
       composeProjectName({ project: 'shop', workspace: '', folder: '/tmp/work/shop' }),
     ),
-    { success: false, errors: ['workspace_name_invalid'] },
+    { success: false, errors: [{ id: 'workspace_name_invalid' }] },
   );
 });

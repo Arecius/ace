@@ -7,7 +7,7 @@ import { buildCacheRepository } from '@/stacks/shared-builds.ts';
 import { hasComposeNameShape } from '@/projects/compose-name.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 
-export type ImagesPruneInput = {
+export type PruneImagesInput = {
   projectId: string;
   composeProject: string;
   legacy?: boolean;
@@ -25,7 +25,7 @@ export type ImageDecision = {
   command?: string;
 };
 
-export type ImagesPruneOutput = {
+export type PruneImagesOutput = {
   removed: PrunedImage[];
   freedBytes: number;
   kept: number;
@@ -79,7 +79,7 @@ function legacyOwner(project: string, stack: string): 'own' | 'foreign' | 'ambig
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /**
- * Images.Prune: removes the project's images no container uses: its cached builds and, on
+ * Stacks.PruneImages: removes the project's images no container uses: its cached builds and, on
  * request, the images of its older stacks. With `dryRun` it only says what it would do.
  *
  * @returns The images removed, the bytes freed, how many were kept and the decision per image.
@@ -87,9 +87,9 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
  *   answer was cut.
  * @error `image_remove_failed`: Docker refused to remove an image.
  */
-export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Trace }) {
+export function createPruneImages({ docker, trace }: { docker: Docker; trace: Trace }) {
   return operation({
-    name: 'Images.Prune',
+    name: 'Stacks.PruneImages',
     trace,
 
     async process({
@@ -97,7 +97,7 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
       composeProject,
       legacy = false,
       dryRun = false,
-    }: ImagesPruneInput): Promise<ImagesPruneOutput> {
+    }: PruneImagesInput): Promise<PruneImagesOutput> {
       const repository = buildCacheRepository(projectId);
       const listed = await read(['image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}']);
       const containers = await read(['ps', '--all', '--quiet', '--no-trunc']);

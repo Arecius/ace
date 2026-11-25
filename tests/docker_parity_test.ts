@@ -44,7 +44,7 @@ Deno.test('--format json is --json, and no other format exists', () => {
 
   assertEquals(parseArguments(['status', '--format', 'yaml']), {
     success: false,
-    errors: ['arguments_invalid'],
+    errors: [{ id: 'arguments_invalid' }],
     problem: '--format only takes json.',
     command: ['status'],
   });
@@ -97,7 +97,7 @@ Deno.test('up takes -d and --detach, which change nothing: ace up is always deta
     });
 
     assertEquals(code, 0, stdout);
-    assertEquals(envelope(stdout).operation, 'CLI.Up');
+    assertEquals(envelope(stdout).operation, 'Workspaces.Up');
   }
 
   const elsewhere = await runAce({
@@ -106,7 +106,7 @@ Deno.test('up takes -d and --detach, which change nothing: ace up is always deta
     runner: fakeStack().runner,
   });
 
-  assertEquals(envelope(elsewhere.stdout).result.errors, ['arguments_invalid']);
+  assertEquals(envelope(elsewhere.stdout).result.errors, [{ id: 'arguments_invalid' }]);
 });
 
 // `ace compose <args>`: any Compose command, on this workspace's stack and nothing else.

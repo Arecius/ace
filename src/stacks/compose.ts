@@ -23,7 +23,7 @@ export function createCompose({
 
   // Argv and environment come from ace.yaml and the derived context. The only files written are a
   // named workspace's Git mounts, which Ace adds after checking the project's own model, and the
-  // variant the stack is rendered with. Rejects with `definition_missing:<file>`, what Compose
+  // variant the stack is rendered with. Rejects with `definition_missing` (`file`), what Compose
   // refused of the model, or the identifiers of the isolation check.
   async function prepare({ context }: { context: DerivedContext }): Promise<ComposeInvocation> {
     const { project, manifest, composeProject } = context;

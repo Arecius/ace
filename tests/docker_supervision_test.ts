@@ -213,7 +213,7 @@ for (const available of [true, false]) {
       assertEquals(data.report.cleanupPending.length, 1);
       assertEquals(result.code, 6, result.stdout);
       assertEquals(data.report.cleanupComplete, false);
-      assert(data.result.errors.includes('cleanup_incomplete'));
+      assert(data.result.errors.some(({ id }: { id: string }) => id === 'cleanup_incomplete'));
     }
   });
 }
@@ -585,7 +585,7 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
       const result = JSON.parse(text);
 
       if (mode === 'abort') {
-        assertEquals(result.errors, ['operation_cancelled'], text);
+        assertEquals(result.errors, [{ id: 'operation_cancelled' }], text);
 
         return;
       }

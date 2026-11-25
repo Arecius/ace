@@ -45,7 +45,7 @@ Deno.test('planner rejects build-owner cycles even when images happen to match',
 
   assertEquals(await resultOf(() => plan(manifest, model, ['alpha'])), {
     success: false,
-    errors: ['dependency_cycle'],
+    errors: [{ id: 'dependency_cycle' }],
   });
 });
 
@@ -61,6 +61,6 @@ Deno.test('explicit roots do not hide invalid default service references', async
 
   assertEquals(await resultOf(() => plan(manifest, model, ['web'])), {
     success: false,
-    errors: ['service_unknown'],
+    errors: [{ id: 'service_unknown' }],
   });
 });

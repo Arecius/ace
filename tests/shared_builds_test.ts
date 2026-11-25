@@ -10,7 +10,7 @@ import {
   type ProcessOutcome,
 } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
-import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
+import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { readHolders } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -430,7 +430,7 @@ cleanTest(
     };
 
     const pruned = await resultOf(() =>
-      createImagesPrune({ docker, trace }).execute({
+      createPruneImages({ docker, trace }).execute({
         projectId: 'shop',
         composeProject: 'ace-shop-default-0000abcd',
       }),

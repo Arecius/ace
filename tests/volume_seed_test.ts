@@ -363,7 +363,10 @@ Deno.test('without reflinks a full copy asks before stopping a running source', 
   const refused = await resultOf(() => Seed.execute(request()));
 
   assertEquals(refused.success, false);
-  assertEquals(refused.success ? [] : refused.errors, ['volume_seed_confirmation_required']);
+  assertEquals(refused.success ? [] : refused.errors, [
+    { id: 'volume_seed_confirmation_required' },
+  ]);
+
   assertEquals(fake.volumes.has(`${workspace}_pgdata`), false);
   assertEquals(
     fake.calls.filter((argv) => argv[0] === 'stop'),
@@ -488,7 +491,7 @@ Deno.test(
         createSeed({ docker: fake.docker, trace: trace() }).execute(request(overrides)),
       );
 
-      assertEquals(result.success ? [] : result.errors, [error]);
+      assertEquals(result.success ? [] : result.errors, [{ id: error }]);
       assertEquals(fake.volumes.has(`${workspace}_pgdata`), false);
       assertEquals(
         fake.calls.filter((argv) => argv[0] === 'stop'),
@@ -508,7 +511,10 @@ Deno.test(
       createSeed({ docker: stuck.docker, trace: trace() }).execute(request()),
     );
 
-    assertEquals(result.success ? [] : result.errors, ['volume_seed_source_restart_failed']);
+    assertEquals(result.success ? [] : result.errors, [
+      { id: 'volume_seed_source_restart_failed' },
+    ]);
+
     assertEquals(stuck.volumes.get(`${workspace}_pgdata`)?.files, 'restored-dump');
   },
 );
@@ -529,7 +535,7 @@ Deno.test('seed only goes on a workspace volume, and --seed-strategy only with u
   const invalid = await runAce({ args: ['status', '--json'], cwd: project, runner: stack.runner });
 
   assertEquals(invalid.code, 2);
-  assertEquals(envelope(invalid.stdout).result.errors, ['volume_seed_invalid']);
+  assertEquals(envelope(invalid.stdout).result.errors, [{ id: 'volume_seed_invalid' }]);
 
   const refused = await runAce({
     args: ['logs', '--seed-strategy', 'copy', '--json'],
@@ -677,7 +683,7 @@ Deno.test('where overlays cannot mount the seed falls back to a full copy', asyn
     createSeed({ docker: forced.docker, trace: trace() }).execute(request({ strategy: 'overlay' })),
   );
 
-  assertEquals(refused.success ? [] : refused.errors, ['volume_overlay_unavailable']);
+  assertEquals(refused.success ? [] : refused.errors, [{ id: 'volume_overlay_unavailable' }]);
 });
 
 Deno.test('seed cleanup keeps to its own project', async () => {

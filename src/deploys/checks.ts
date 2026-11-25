@@ -368,7 +368,7 @@ async function checkContents({
 // A failure to read origin under the caller's identifier. Git says nothing at a deadline, so the
 // rejection says what happened in its place.
 export function originRejection(failure: Failure, error: string): Rejection {
-  return failure.errors[0] === 'operation_timeout'
+  return failure.errors[0].id === 'operation_timeout'
     ? refusalWith(error, 'Origin did not answer within the deadline.')
     : new Rejection([error], { details: failure.details });
 }
@@ -383,7 +383,7 @@ async function readOrigin(
   const fetched = await attempt(null, () => git.fetchOrigin(root));
   const tags = fetched.success ? await attempt(null, () => git.originTags(root)) : fetched;
 
-  if (tags.success || tags.errors[0] === 'operation_cancelled') {
+  if (tags.success || tags.errors[0].id === 'operation_cancelled') {
     const read = unwrap(tags);
 
     record('origin was fetched', null);

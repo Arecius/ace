@@ -104,7 +104,7 @@ Deno.test('a cancelled remote-HEAD lookup stops with operation_cancelled', async
       }),
     );
 
-    assertEquals(result, { success: false, errors: ['operation_cancelled'] });
+    assertEquals(result, { success: false, errors: [{ id: 'operation_cancelled' }] });
     assertEquals(
       calls.filter((argv) => argv.includes('worktree')),
       [],
@@ -139,7 +139,7 @@ Deno.test('ref probe failures other than absence stop with their own identifier'
           ? processOutcome({ exitCode: null, timedOut: true })
           : null,
       ),
-      { result: { success: false, errors: ['operation_timeout'] }, added: [] },
+      { result: { success: false, errors: [{ id: 'operation_timeout' }] }, added: [] },
     );
 
     assertEquals(
@@ -149,7 +149,7 @@ Deno.test('ref probe failures other than absence stop with their own identifier'
       {
         result: {
           success: false,
-          errors: ['git_failed'],
+          errors: [{ id: 'git_failed' }],
           details: { stderr: '', exitCode: 128, truncated: false, tool: 'git' },
         },
         added: [],
@@ -162,7 +162,7 @@ Deno.test('ref probe failures other than absence stop with their own identifier'
           ? processOutcome({ exitCode: null, cancelled: true })
           : null,
       ),
-      { result: { success: false, errors: ['operation_cancelled'] }, added: [] },
+      { result: { success: false, errors: [{ id: 'operation_cancelled' }] }, added: [] },
     );
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -185,7 +185,7 @@ Deno.test('a genuinely absent remote HEAD without a base ref is base_ref_unresol
       }),
     );
 
-    assertEquals(result, { success: false, errors: ['base_ref_unresolved'] });
+    assertEquals(result, { success: false, errors: [{ id: 'base_ref_unresolved' }] });
     await assertRejects(() => Deno.stat(join(root, 'feature')), Deno.errors.NotFound);
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -219,7 +219,7 @@ Deno.test(
 
       const refused = await resultOf(() => Git.removeWorktree(primary, dirty));
 
-      assertEquals(refused.errors, ['git_failed']);
+      assertEquals(refused.errors, [{ id: 'git_failed' }]);
       assertEquals(!refused.success && refused.details?.tool, 'git');
       assertEquals(!refused.success && refused.details?.exitCode, 128);
       assertEquals(
@@ -232,7 +232,7 @@ Deno.test(
 
       assertEquals(await resultOf(() => Git.removeWorktree(primary, 'relative/path')), {
         success: false,
-        errors: ['repository_path_invalid'],
+        errors: [{ id: 'repository_path_invalid' }],
       });
 
       assertEquals(await resultOf(() => Git.removeWorktree(primary, dirty, { force: true })), {

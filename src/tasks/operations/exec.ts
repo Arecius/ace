@@ -85,7 +85,7 @@ export function createExec({
       // design.md §18.1: Ace stops its own exec client but cannot safely terminate what that
       // process started inside a shared service container, so it never kills the service.
       const interrupted =
-        !result.success && result.errors.some((error) => interruptions.includes(error));
+        !result.success && result.errors.some(({ id }) => interruptions.includes(id));
 
       const outcome = unwrap(
         result,

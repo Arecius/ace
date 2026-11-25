@@ -67,7 +67,7 @@ Deno.test('Ops.Plan gives what a run would start and whether it would ask', () =
 
     assertEquals(
       [cannotAsk.asks, cannotAsk.wouldRefuse, cannotAsk.ready],
-      [false, 'ops_confirmation_required', false],
+      [false, { id: 'ops_confirmation_required' }, false],
     );
 
     const confirmed = await Plan.execute({ ...target, ...asked, task: 'restart', yes: true });

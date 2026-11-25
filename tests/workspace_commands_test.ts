@@ -75,7 +75,7 @@ Deno.test('workspace create default is refused: default is the project itself', 
   assertEquals(code, 3);
   assertEquals(envelope(stdout).result, {
     success: false,
-    errors: ['workspace_default_protected'],
+    errors: [{ id: 'workspace_default_protected' }],
   });
 
   assertEquals(await listTree(base), before);
@@ -139,7 +139,7 @@ Deno.test('workspace create no longer takes --services, --root or --profile', as
     });
 
     assertEquals(code, 2, flags.join(' '));
-    assertEquals(envelope(stdout).result.errors, ['arguments_invalid']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'arguments_invalid' }]);
   }
 
   assertEquals(await listTree(base), before);
@@ -208,7 +208,7 @@ Deno.test('workspace path prints the folder of a named workspace', async () => {
     runner: fakeStack().runner,
   });
 
-  assertEquals(envelope(unknown.stdout).result.errors, ['workspace_not_found']);
+  assertEquals(envelope(unknown.stdout).result.errors, [{ id: 'workspace_not_found' }]);
 });
 
 async function withWorkspace(extra: string[] = []) {
@@ -244,7 +244,7 @@ Deno.test(
     });
 
     assertEquals(code, 2);
-    assertEquals(envelope(stdout).result.errors, ['data_deletion_not_authorized']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'data_deletion_not_authorized' }]);
     assertEquals([...stack.containers.keys()], [`${featureProject}-web-1`]);
     assertEquals((await Deno.stat(workspace)).isDirectory, true);
   },
@@ -348,7 +348,7 @@ Deno.test('workspace remove needs --yes under --json and never removes default',
   });
 
   assertEquals(refused.code, 2);
-  assertEquals(envelope(refused.stdout).result.errors, ['confirmation_required']);
+  assertEquals(envelope(refused.stdout).result.errors, [{ id: 'confirmation_required' }]);
   assertEquals(stack.requests, []);
 
   const protectedRun = await runAce({
@@ -357,7 +357,9 @@ Deno.test('workspace remove needs --yes under --json and never removes default',
     runner: fakeStack().runner,
   });
 
-  assertEquals(envelope(protectedRun.stdout).result.errors, ['workspace_default_protected']);
+  assertEquals(envelope(protectedRun.stdout).result.errors, [
+    { id: 'workspace_default_protected' },
+  ]);
 
   const missing = await runAce({
     args: ['workspace', 'remove', 'ghost', '--yes', '--json'],
@@ -365,7 +367,7 @@ Deno.test('workspace remove needs --yes under --json and never removes default',
     runner: fakeStack().runner,
   });
 
-  assertEquals(envelope(missing.stdout).result.errors, ['workspace_not_found']);
+  assertEquals(envelope(missing.stdout).result.errors, [{ id: 'workspace_not_found' }]);
   assertEquals((await Deno.stat(workspace)).isDirectory, true);
 });
 
@@ -404,7 +406,7 @@ Deno.test(
 
     const dirty = await remove();
 
-    assertEquals(envelope(dirty.stdout).result.errors, ['workspace_dirty']);
+    assertEquals(envelope(dirty.stdout).result.errors, [{ id: 'workspace_dirty' }]);
     assertEquals((await Deno.stat(workspace)).isDirectory, true);
 
     // Committed but unpublished work.
@@ -413,7 +415,7 @@ Deno.test(
 
     const unpublished = await remove();
 
-    assertEquals(envelope(unpublished.stdout).result.errors, ['workspace_dirty']);
+    assertEquals(envelope(unpublished.stdout).result.errors, [{ id: 'workspace_dirty' }]);
 
     const discarded = await remove('--discard-source');
 
@@ -474,7 +476,7 @@ Deno.test('the registry-era commands and --allow-destructive are gone', async ()
     });
 
     assertEquals(code, 2, args.join(' '));
-    assertEquals(envelope(stdout).result.errors, ['arguments_invalid'], args.join(' '));
+    assertEquals(envelope(stdout).result.errors, [{ id: 'arguments_invalid' }], args.join(' '));
     assertEquals(stack.requests, []);
   }
 
@@ -539,7 +541,7 @@ Deno.test(
 
     assertEquals(code, 0, stdout);
     assertEquals((envelope(stdout).result.data as { unresolved: unknown }).unresolved, [
-      { id: 'definition_missing', path: composePath },
+      { id: 'definition_missing', file: composePath },
     ]);
 
     assertEquals(
@@ -636,7 +638,10 @@ Deno.test('doctor reports tools, workspace isolation, orphan stacks and bad mark
       ],
       leftoverVolumes: [],
       invalidMarkers: [
-        { folder: join(base, 'shop-workspaces', 'broken'), error: 'workspace_marker_invalid' },
+        {
+          folder: join(base, 'shop-workspaces', 'broken'),
+          error: { id: 'workspace_marker_invalid' },
+        },
       ],
       helpWarnings: [],
       parallelTasks: [],
@@ -694,7 +699,7 @@ Deno.test('doctor reports a missing tool and an isolation failure without failin
 
   assertEquals(code, 0);
   assertEquals(data.tools.git, { available: false, version: null, message: 'git: not found' });
-  assertEquals(data.project.workspaces[0].isolation, ['port_binding_invalid']);
+  assertEquals(data.project.workspaces[0].isolation, [{ id: 'port_binding_invalid' }]);
 });
 
 Deno.test('doctor tells two projects with a shared name prefix apart', async () => {

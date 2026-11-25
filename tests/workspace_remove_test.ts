@@ -15,7 +15,11 @@ import {
 } from './helpers/derived-project.ts';
 import { resultOf } from './helpers/result.ts';
 
-type Refusal = { success: boolean; errors: string[]; details?: Record<string, unknown> };
+type Refusal = {
+  success: boolean;
+  errors: { id: string; [parameter: string]: unknown }[];
+  details?: Record<string, unknown>;
+};
 
 const refusal = (stdout: string) => envelope(stdout).result as Refusal;
 
@@ -49,7 +53,7 @@ Deno.test(
     const refused = await remove('feature', project);
 
     assertEquals(refused.code, 3);
-    assertEquals(refusal(refused.stdout).errors, ['workspace_dirty']);
+    assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_dirty' }]);
     assertEquals(refusal(refused.stdout).details?.stderr, 'notes.txt');
     assertEquals(await Deno.readTextFile(join(workspace, 'notes.txt')), 'precious');
     assertEquals(await exists(join(workspace, 'app', '.git')), true);
@@ -72,7 +76,7 @@ Deno.test('remove deletes the definition files Ace copied but keeps an edited co
 
   const refused = await remove('feature', project);
 
-  assertEquals(refusal(refused.stdout).errors, ['workspace_dirty']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_dirty' }]);
   assertEquals(refusal(refused.stdout).details?.stderr, 'compose.yaml');
 
   // Refused before anything was removed: the worktree is still there.
@@ -111,7 +115,7 @@ Deno.test('remove of a multi-repository workspace needs nothing extra', async ()
 
   const refused = await remove('feature', project);
 
-  assertEquals(refusal(refused.stdout).errors, ['workspace_dirty']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_dirty' }]);
   assertEquals(refusal(refused.stdout).details?.stderr, '?? frontend/draft.txt');
 
   await Deno.remove(join(workspace, 'frontend', 'draft.txt'));
@@ -188,7 +192,7 @@ Deno.test('a workspace folder that is the project itself is never removed', asyn
   const refused = await remove('shop', project);
 
   assertEquals(refused.code, 2);
-  assertEquals(refusal(refused.stdout).errors, ['workspace_root_invalid']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_root_invalid' }]);
   assertEquals(await exists(join(project, 'ace.yaml')), true);
   assertEquals(await exists(base), true);
 });
@@ -224,7 +228,7 @@ Deno.test('a failed Docker removal keeps the folder and a retry finishes it', as
   assertEquals(refused.code, 4);
   assertEquals(refusal(refused.stdout), {
     success: false,
-    errors: ['docker_remove_failed'],
+    errors: [{ id: 'docker_remove_failed' }],
     details: {
       stderr: 'error while removing network: in use',
       exitCode: 1,
@@ -279,7 +283,7 @@ Deno.test(
     });
 
     assertEquals(code, 3);
-    assertEquals(refusal(stdout).errors, ['workspace_dirty']);
+    assertEquals(refusal(stdout).errors, [{ id: 'workspace_dirty' }]);
     assertEquals(refusal(stdout).details?.stderr, 'late.txt');
     assertEquals(await Deno.readTextFile(join(workspace, 'late.txt')), 'appeared');
   },

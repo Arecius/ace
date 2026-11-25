@@ -3,7 +3,6 @@ import {
   attempt,
   fail,
   failureOf,
-  legacyIdentifier,
   operation,
   reject,
   Rejection,
@@ -99,7 +98,7 @@ Deno.test('a rejection is logged with its identifiers and the process never runs
       event: 'rejected',
       level: 'warn',
       name: 'Numbers.Double',
-      context: { label: 'b', errors: ['value_negative', 'value_odd'] },
+      context: { label: 'b', errors: [{ id: 'value_negative' }, { id: 'value_odd' }] },
     },
   ]);
 });
@@ -122,7 +121,7 @@ Deno.test('a defect is logged as failed and thrown again as it was', async () =>
       event: 'failed',
       level: 'error',
       name: 'Numbers.Broken',
-      context: { errors: ['internal_error'] },
+      context: { errors: [{ id: 'internal_error' }] },
     },
   ]);
 });
@@ -171,7 +170,7 @@ Deno.test(
       ),
       {
         success: false,
-        errors: ['compose_failed'],
+        errors: [{ id: 'compose_failed' }],
         details: { stderr: 'no such service', exitCode: 1, truncated: false, tool: 'docker' },
       },
     );
@@ -196,7 +195,7 @@ Deno.test(
           unwrap(
             {
               success: false,
-              errors: ['permission_denied'],
+              errors: [{ id: 'permission_denied' }],
               details: { stderr: 'denied', exitCode: 126, truncated: false },
             },
             { path: '/x' },
@@ -235,7 +234,7 @@ Deno.test(
       { id: 'stack_task_running', task: 'test' },
     ]);
 
-    assertEquals(mixed.message, 'cleanup_incomplete, stack_task_running:test');
+    assertEquals(mixed.message, 'cleanup_incomplete, stack_task_running');
 
     const withFields = await assertRejects(
       () =>
@@ -283,28 +282,8 @@ Deno.test(
   },
 );
 
-Deno.test('legacyIdentifier writes the identifier, then its parameters in their order', () => {
-  assertEquals(legacyIdentifier({ id: 'service_unknown' }), 'service_unknown');
-  assertEquals(
-    legacyIdentifier({ id: 'stack_task_running', task: 'test' }),
-    'stack_task_running:test',
-  );
-
-  assertEquals(
-    legacyIdentifier({ id: 'variant_mismatch', running: 'none', asked: 'debug, EXTRA' }),
-    'variant_mismatch:none:debug, EXTRA',
-  );
-
-  assertEquals(
-    legacyIdentifier({ id: 'variant_mismatch', asked: 'debug', running: 'none' }),
-    'variant_mismatch:debug:none',
-  );
-
-  assertEquals(legacyIdentifier({ shards: 2, id: 'task_shards_invalid' }), 'task_shards_invalid:2');
-});
-
 Deno.test(
-  'failureOf gives the result a caller of results reads, and the log the same strings',
+  'failureOf gives the result a caller of results reads, and the log the same errors',
   async () => {
     const rejection = new Rejection(
       [
@@ -316,13 +295,16 @@ Deno.test(
 
     assertEquals(failureOf(rejection), {
       success: false,
-      errors: ['cleanup_incomplete', 'stack_already_running:feature:migrate,web'],
+      errors: [
+        { id: 'cleanup_incomplete' },
+        { id: 'stack_already_running', workspace: 'feature', services: 'migrate,web' },
+      ],
       details: { stderr: 'busy', exitCode: 1, truncated: false },
     });
 
     assertEquals(failureOf(new Rejection(['service_unknown'])), {
       success: false,
-      errors: ['service_unknown'],
+      errors: [{ id: 'service_unknown' }],
     });
 
     const { trace, logged } = tracing();
@@ -335,20 +317,20 @@ Deno.test(
 
     assertEquals(await attempt(trace, () => Down.execute(undefined)), {
       success: false,
-      errors: ['stack_task_running:test'],
+      errors: [{ id: 'stack_task_running', task: 'test' }],
     });
 
     assertEquals(logged().at(-1), {
       event: 'rejected',
       level: 'warn',
       name: 'Stacks.Down',
-      context: { errors: ['stack_task_running:test'] },
+      context: { errors: [{ id: 'stack_task_running', task: 'test' }] },
     });
   },
 );
 
-Deno.test('unwrap of a result gives a rejection that renders as the same strings', () => {
-  const result = fail('definition_missing:compose.yaml', 'service_unknown');
+Deno.test('unwrap of a result gives a rejection with the same errors', () => {
+  const result = fail({ id: 'definition_missing', file: 'compose.yaml' }, 'service_unknown');
 
   let rejection: Rejection | undefined;
 
@@ -359,7 +341,7 @@ Deno.test('unwrap of a result gives a rejection that renders as the same strings
   }
 
   assertEquals(rejection?.errors, [
-    { id: 'definition_missing:compose.yaml' },
+    { id: 'definition_missing', file: 'compose.yaml' },
     { id: 'service_unknown' },
   ]);
 

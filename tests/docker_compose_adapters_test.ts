@@ -206,7 +206,7 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
 
   assertEquals(result, {
     success: false,
-    errors: ['compose_failed'],
+    errors: [{ id: 'compose_failed' }],
     details: { stderr: 'boom', exitCode: 3, truncated: false, tool: 'docker compose' },
   });
 
@@ -308,7 +308,10 @@ Deno.test('an unmanaged published port is rejected', async () => {
   assertEquals(result.success, false);
 
   if (!result.success) {
-    assertEquals(result.errors.includes('port_binding_invalid'), true);
+    assertEquals(
+      result.errors.some(({ id }: { id: string }) => id === 'port_binding_invalid'),
+      true,
+    );
   }
 });
 
@@ -341,7 +344,10 @@ Deno.test('a bind-mount source outside the workspace root is rejected', async ()
   assertEquals(result.success, false);
 
   if (!result.success) {
-    assertEquals(result.errors.includes('resource_ownership_unknown'), true);
+    assertEquals(
+      result.errors.some(({ id }: { id: string }) => id === 'resource_ownership_unknown'),
+      true,
+    );
   }
 });
 
@@ -369,7 +375,10 @@ Deno.test('a build image tag outside the workspace namespace is rejected', async
   assertEquals(result.success, false);
 
   if (!result.success) {
-    assertEquals(result.errors.includes('build_image_not_isolated'), true);
+    assertEquals(
+      result.errors.some(({ id }: { id: string }) => id === 'build_image_not_isolated'),
+      true,
+    );
   }
 });
 
@@ -699,7 +708,7 @@ Deno.test('inspect rejects unrelated daemon errors with docker_inspect_failed', 
 
   assertEquals(result, {
     success: false,
-    errors: ['docker_inspect_failed'],
+    errors: [{ id: 'docker_inspect_failed' }],
     details: {
       stderr: 'Cannot connect to the Docker daemon. Is it running?\n',
       exitCode: 1,
@@ -730,7 +739,7 @@ Deno.test('docker inspection rejects parseable truncated JSON', async () => {
 
   assertEquals(await resultOf(() => docker.inspect('container', 'abcdef123456')), {
     success: false,
-    errors: ['docker_output_invalid'],
+    errors: [{ id: 'docker_output_invalid' }],
     details: { stderr: '', exitCode: 0, truncated: false, tool: 'docker' },
   });
 });

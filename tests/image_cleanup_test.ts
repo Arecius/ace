@@ -7,7 +7,7 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createDown } from '@/stacks/operations/down.ts';
-import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
+import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
@@ -66,7 +66,7 @@ async function prune(images: Image[], options = {}, used: string[] = []) {
   const request = { projectId: 'shop', composeProject: own, ...options };
 
   const result = await resultOf(() =>
-    createImagesPrune({ docker: fake.docker, trace }).execute(request),
+    createPruneImages({ docker: fake.docker, trace }).execute(request),
   );
 
   assert(result.success);
@@ -307,7 +307,7 @@ Deno.test('legacy ownership accounts for truncated project IDs and workspace hyp
   const fake = inventory([{ id: 'truncated', tags: [`${stack}-app:latest`], stack }]);
 
   const result = await resultOf(() =>
-    createImagesPrune({ docker: fake.docker, trace }).execute({
+    createPruneImages({ docker: fake.docker, trace }).execute({
       projectId: 'abcdefghijklmnopqrst',
       composeProject: 'own',
       legacy: true,
@@ -328,7 +328,7 @@ Deno.test('legacy images with a container in the compose project are kept', asyn
       : command(argv);
 
   const result = await resultOf(() =>
-    createImagesPrune({ docker: fake.docker, trace }).execute({
+    createPruneImages({ docker: fake.docker, trace }).execute({
       projectId: 'shop',
       composeProject: own,
       legacy: true,
@@ -447,7 +447,7 @@ Deno.test('image inventory tolerates Docker images whose Config has no Labels ke
       : command(argv);
 
   const result = await resultOf(() =>
-    createImagesPrune({ docker: fake.docker, trace }).execute({
+    createPruneImages({ docker: fake.docker, trace }).execute({
       projectId: 'shop',
       composeProject: own,
       dryRun: true,
@@ -465,7 +465,7 @@ Deno.test(
     const fake = inventory([{ id: 'owned', tags, stack }]);
 
     const result = await resultOf(() =>
-      createImagesPrune({ docker: fake.docker, trace }).execute({
+      createPruneImages({ docker: fake.docker, trace }).execute({
         projectId: 'shop-foo',
         composeProject: 'ace-shop-foo-default-11111111',
       }),
@@ -486,7 +486,7 @@ Deno.test('truncated Docker inventory is refused before any tags are removed', a
   };
 
   const result = await resultOf(() =>
-    createImagesPrune({ docker: fake.docker, trace }).execute({
+    createPruneImages({ docker: fake.docker, trace }).execute({
       projectId: 'shop',
       composeProject: own,
     }),

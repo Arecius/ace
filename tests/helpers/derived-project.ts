@@ -57,7 +57,7 @@ export async function fixtureProjectName(name: string, workspace = 'default'): P
   const result = await resultOf(() => composeProjectName({ project: 'shop', workspace, folder }));
 
   if (!result.success) {
-    throw new Error(result.errors.join(', '));
+    throw new Error(result.errors.map(({ id }) => id).join(', '));
   }
 
   return result.data;
@@ -166,7 +166,11 @@ export function envelope(stdout: string): {
   projectId: string | null;
   installationId: string | null;
   workspace: string | null;
-  result: { success: boolean; data?: unknown; errors: string[] };
+  result: {
+    success: boolean;
+    data?: unknown;
+    errors: { id: string; [parameter: string]: unknown }[];
+  };
 } {
   return JSON.parse(stdout);
 }

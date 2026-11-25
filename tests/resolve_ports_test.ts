@@ -286,7 +286,7 @@ Deno.test('a missing compose project is rejected before touching Docker', async 
     operation.execute({ ports: only(['web']), composeProject: '' }),
   );
 
-  assertEquals(result, { success: false, errors: ['stack_project_invalid'] });
+  assertEquals(result, { success: false, errors: [{ id: 'stack_project_invalid' }] });
   assertEquals(
     events.map((event) => [event.operation, event.event]),
     [
@@ -419,7 +419,7 @@ Deno.test('an empty ports map is rejected as required', async () => {
 
   assertEquals(await resultOf(() => operation.execute({ ports: {}, composeProject })), {
     success: false,
-    errors: ['ports_required'],
+    errors: [{ id: 'ports_required' }],
   });
 });
 

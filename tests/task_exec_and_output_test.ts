@@ -77,7 +77,7 @@ Deno.test(
     };
 
     assertEquals(code, 124);
-    assertEquals(parsed.result.errors, ['operation_timeout']);
+    assertEquals(parsed.result.errors, [{ id: 'operation_timeout' }]);
     assertEquals(parsed.report.limitations, ['exec_descendants_not_terminated']);
     assertEquals([...stack.containers.keys()].length, 1);
     assertEquals(
@@ -103,7 +103,7 @@ Deno.test(
     };
 
     assertEquals(code, 5);
-    assertEquals(parsed.result.errors, ['task_failed']);
+    assertEquals(parsed.result.errors, [{ id: 'task_failed' }]);
     assertEquals(parsed.report.childExitCode, 7);
   },
 );
@@ -118,7 +118,7 @@ Deno.test('exec without a command after -- is invalid input and runs nothing', a
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['arguments_invalid']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'arguments_invalid' }]);
   assertEquals(stack.requests, []);
 });
 
@@ -141,7 +141,7 @@ Deno.test(
     });
 
     assertEquals(code, 130);
-    assertEquals(envelope(stdout).result.errors, ['operation_cancelled']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'operation_cancelled' }]);
 
     // The stack's own containers stay; the task's container is gone.
     assertEquals([...stack.containers.values()].map((c) => c.service).sort(), ['store', 'web']);
@@ -242,15 +242,16 @@ Deno.test('exec takes -w and runs in the stack of that workspace', async () => {
     runner: stack.runner,
   });
 
-  assertEquals(envelope(other.stdout).result.errors, ['target_not_running']);
+  assertEquals(envelope(other.stdout).result.errors, [{ id: 'target_not_running' }]);
 });
 
 // ── every identifier has prose ────────────────────────────────────────────
 
 // Identifiers the code returns: every literal handed to fail(), failWithDetails(), toolFailure(),
 // reject(), rejectWith() or rejectTool(), or pushed onto an error list, in src/ (its tests apart).
-// What `id:` also names in src/ that is no error: a diagnostic in the report of `ace down`.
-const notErrors = new Set(['volume_missing']);
+// What `id:` also names in src/ that is no error: a diagnostic in the report of `ace down`, and
+// what `ace doctor` says of a marker that names another workspace.
+const notErrors = new Set(['volume_missing', 'workspace_marker_mismatch']);
 
 async function returnedIdentifiers(): Promise<Set<string>> {
   const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'src');
@@ -267,9 +268,15 @@ async function returnedIdentifiers(): Promise<Set<string>> {
       } else if (entry.name.endsWith('.ts')) {
         const text = await Deno.readTextFile(path);
 
-        // reject() takes several identifiers at once.
+        // reject() takes several identifiers at once. One written as an object names its
+        // identifier under `id`; the other values of the object are its parameters.
         for (const call of text.matchAll(/\breject\(([^()]*)\)/g)) {
-          for (const literal of call[1].matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)) {
+          const given = call[1].replace(
+            /\{[^{}]*\}/g,
+            (object) => object.match(/\bid:\s*'[^']*'/)?.[0] ?? '',
+          );
+
+          for (const literal of given.matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)) {
             found.add(literal[1]);
           }
         }
@@ -299,10 +306,10 @@ async function returnedIdentifiers(): Promise<Set<string>> {
   return found;
 }
 
-const render = (id: string) =>
+const render = (id: string | { id: string; task: string }) =>
   renderEnvelope(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'i',
       projectId: null,
       workspace: null,
@@ -428,12 +435,12 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
   assertEquals(result.data.stderr.includes('child-stderr-marker'), true);
   assertEquals(result.data.stdout.includes('marker'), false);
   assertEquals(result.data.stdout.trim().split('\n').length, 1);
-  assertEquals(JSON.parse(result.data.stdout).result.errors, ['task_failed']);
+  assertEquals(JSON.parse(result.data.stdout).result.errors, [{ id: 'task_failed' }]);
   assertEquals(JSON.parse(result.data.stdout).report.childExitCode, 7);
 });
 
 Deno.test('owner cancellation timeout names colon tasks and explains the bound', () => {
-  const text = render('stack_task_cancel_timeout:test:unit');
+  const text = render({ id: 'stack_task_cancel_timeout', task: 'test:unit' });
   assert(text.includes('test:unit'));
   assert(text.includes('30 seconds'));
   assertEquals(text.includes(fallback), false);

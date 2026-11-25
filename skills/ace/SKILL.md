@@ -99,6 +99,23 @@ progress events. Interactive tasks cannot be used with `--json`. Exit codes: `0`
 command or project files, `3` something refused, `4` Docker/Compose/program could not run, `5` a
 task, deploy or ops script failed, `6` cleanup incomplete, `7` deploy tag not pushed, `124` timeout, `130` cancelled.
 
+The envelope is `schemaVersion: 2`: `schemaVersion`, `invocationId`, `projectId`, `workspace`,
+`operation`, `result`, `report`. `result` is `{ "success": true, "data": ... }` or
+`{ "success": false, "errors": [...] }`. Each error is an object: `id` is the identifier, and the
+other fields say what it is about, by name.
+
+```json
+{"success":false,"errors":[{"id":"service_unknown"}]}
+{"success":false,"errors":[{"id":"stack_task_running","task":"test"}]}
+{"success":false,"errors":[{"id":"variant_mismatch","running":"none","asked":"debug"}]}
+```
+
+Read `errors[].id` to know what failed; never split a string. Identifiers elsewhere in the data
+(a shard's `errors`, a deploy plan's `checks[].error`, `wouldRefuse` of `ace plan ops`, `problem`
+and `problems` of `ace volume import`, and in `ace doctor` the manifest `error`, a workspace's
+`isolation` when it is not `"ok"`, a bad marker's `error`) are the same objects. Version 1 printed
+each error as one string, `"id"` or `"id:data"`.
+
 When a `mode: run` task (including a dependency or shard) times out, is cancelled with
 Ctrl-C or SIGTERM, or fails, Ace removes only containers whose inspected ownership labels match
 that run and Compose project. All removals use immutable container IDs, so a replacement under a

@@ -9,7 +9,7 @@ Deno.test('renderEnvelope plain-text includes failure details (stderr and exitCo
   });
 
   const envelope: Parameters<typeof renderEnvelope>[0] = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId: 'test-invocation',
     projectId: null,
     workspace: null,
@@ -44,7 +44,7 @@ Deno.test('renderEnvelope JSON mode is unchanged for failures with details', () 
   });
 
   const envelope: Parameters<typeof renderEnvelope>[0] = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId: 'test-invocation',
     projectId: null,
     workspace: null,
@@ -66,7 +66,7 @@ Deno.test('renderEnvelope plain-text for failure without details omits detail se
   const result = fail('docker_output_invalid');
 
   const envelope: Parameters<typeof renderEnvelope>[0] = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId: 'test-invocation',
     projectId: null,
     workspace: null,
@@ -90,7 +90,7 @@ Deno.test('renderEnvelope plain-text success prints the data as text, not JSON',
   const result = succeed({ key: 'value' });
 
   const envelope: Parameters<typeof renderEnvelope>[0] = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId: 'test-invocation',
     projectId: null,
     workspace: null,
@@ -126,7 +126,7 @@ Deno.test("identifiers of the derive-don't-remember units have a message and an 
 
     const text = renderEnvelope(
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         invocationId: 'i',
         projectId: null,
         workspace: null,
@@ -144,7 +144,7 @@ Deno.test("identifiers of the derive-don't-remember units have a message and an 
 const render = (result: ReturnType<typeof fail>) =>
   renderEnvelope(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'i',
       projectId: null,
       workspace: null,
@@ -155,10 +155,49 @@ const render = (result: ReturnType<typeof fail>) =>
     false,
   );
 
+Deno.test('a value that holds a colon is printed whole', () => {
+  assertEquals(
+    render(fail({ id: 'ops_script_missing', script: 'scripts/ops/db:backup.sh' })),
+    'ops_script_missing: scripts/ops/db:backup.sh does not exist in the checkout. Create it, or ' +
+      'fix the path in ace.yaml.\n',
+  );
+
+  assertEquals(
+    render(
+      fail({ id: 'ops_script_not_executable', script: 'ops/db:backup.sh', reason: 'not_regular' }),
+    ),
+    'ops_script_not_executable: ops/db:backup.sh is not a regular file. Put the script there, or ' +
+      'fix the path in ace.yaml.\n',
+  );
+
+  assertEquals(
+    render(fail({ id: 'deploy_temp_not_executable', folder: '/mnt/a:b/tmp' })),
+    'deploy_temp_not_executable: /mnt/a:b/tmp does not allow running programs, so the script ' +
+      'could not start. Point TMPDIR at a folder that does.\n',
+  );
+
+  assertEquals(
+    render(fail({ id: 'stack_task_running', task: 'db:migrate' })),
+    'stack_task_running: Task db:migrate is still running. Stop it with Ctrl-C in the terminal ' +
+      'running it, or use ace down --force.\n',
+  );
+
+  // A message that does not name the value shows it after the identifier, as before.
+  assertEquals(
+    render(fail({ id: 'definition_missing', file: 'api/compose.yaml' })),
+    'definition_missing:api/compose.yaml: A Compose file of the definition is missing from the ' +
+      'workspace.\n',
+  );
+});
+
 Deno.test(
   'stack_already_running names the workspace and lists the services from its suffix',
   () => {
-    const result = fail('stack_already_running:feature:web,store');
+    const result = fail({
+      id: 'stack_already_running',
+      workspace: 'feature',
+      services: 'web,store',
+    });
 
     assertEquals(exitCode(result), 3);
     assertEquals(
@@ -223,7 +262,7 @@ async function readTree(directory: URL): Promise<string> {
 function succeeded(operation: string, data: unknown, report: Record<string, unknown> = {}) {
   return renderEnvelope(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'test-invocation',
       projectId: 'shop',
       workspace: 'feature',
@@ -237,7 +276,7 @@ function succeeded(operation: string, data: unknown, report: Record<string, unkn
 
 Deno.test('plain-text up names the stack, each service state and what setup did', () => {
   const output = succeeded(
-    'CLI.Up',
+    'Workspaces.Up',
     {
       created: true,
       workspaceName: 'feature',
@@ -331,7 +370,7 @@ Deno.test(
 
     const output = render({
       ...result,
-      errors: ['task_shard_failed', 'task_failed', 'cleanup_incomplete'],
+      errors: [{ id: 'task_shard_failed' }, { id: 'task_failed' }, { id: 'cleanup_incomplete' }],
     });
 
     assertEquals(output.split('app failed').length - 1, 2);

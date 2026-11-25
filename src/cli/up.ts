@@ -87,7 +87,7 @@ export async function runUp({
 
   const refused = await attempt(trace, () => Up.execute(request));
 
-  if (refused.success || refused.errors[0] !== 'volume_seed_confirmation_required') {
+  if (refused.success || refused.errors[0].id !== 'volume_seed_confirmation_required') {
     return refused;
   }
 

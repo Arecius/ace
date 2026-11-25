@@ -57,7 +57,7 @@ Deno.test('Diagnostics.Doctor reports a manifest it cannot read instead of faili
         tools,
         project: {
           id: null,
-          manifest: { valid: false, error: 'manifest_invalid' },
+          manifest: { valid: false, error: { id: 'manifest_invalid' } },
           workspaces: [],
           orphans: [],
           leftoverVolumes: [],
@@ -103,8 +103,8 @@ Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data'
     assertEquals(project?.manifest, { valid: true, error: null });
 
     assertEquals(project?.workspaces, [
-      { name: 'default', path: primary, isolation: ['compose_output_invalid'] },
-      { name: 'feature', path: feature, isolation: ['compose_output_invalid'] },
+      { name: 'default', path: primary, isolation: [{ id: 'compose_output_invalid' }] },
+      { name: 'feature', path: feature, isolation: [{ id: 'compose_output_invalid' }] },
     ]);
 
     assertEquals(project?.orphans, [
@@ -120,8 +120,8 @@ Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data'
     assertEquals(
       project?.invalidMarkers.sort((left, right) => left.folder.localeCompare(right.folder)),
       [
-        { folder: join(workspaces, 'broken'), error: 'workspace_marker_invalid' },
-        { folder: join(workspaces, 'renamed'), error: 'workspace_marker_mismatch' },
+        { folder: join(workspaces, 'broken'), error: { id: 'workspace_marker_invalid' } },
+        { folder: join(workspaces, 'renamed'), error: { id: 'workspace_marker_mismatch' } },
       ],
     );
 

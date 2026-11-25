@@ -151,7 +151,7 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
       }).execute({ project: loaded.data }),
     );
 
-    assertEquals(result, { success: false, errors: ['operation_cancelled'] });
+    assertEquals(result, { success: false, errors: [{ id: 'operation_cancelled' }] });
     assertEquals(report.setup, { cloned: [], environmentFiles: [] });
     assertEquals(await pathMissing(join(project, 'first.env')), true);
     assertEquals(await pathMissing(join(project, 'second.env')), true);
@@ -268,7 +268,7 @@ Deno.test(
           ['config'],
         );
 
-        assertEquals(envelope.result, { success: false, errors: [identifier] });
+        assertEquals(envelope.result, { success: false, errors: [{ id: identifier }] });
         assertEquals(exit, identifier === 'operation_cancelled' ? 130 : 124);
       }
     } finally {
@@ -303,7 +303,7 @@ Deno.test(
       assertEquals(exit, 4);
       assertEquals(envelope.result, {
         success: false,
-        errors: ['compose_failed'],
+        errors: [{ id: 'compose_failed' }],
         details: {
           stderr: composeDiagnostic,
           exitCode: 17,

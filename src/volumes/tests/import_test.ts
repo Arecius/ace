@@ -89,10 +89,10 @@ Deno.test(
 
     const plan = {
       ...planned,
-      volumes: [{ ...planned.volumes[0], usedKb: null, problem: 'volume_in_use' }],
+      volumes: [{ ...planned.volumes[0], usedKb: null, problem: { id: 'volume_in_use' } }],
       freeKb: null,
       neededKb: 0,
-      problems: ['volume_in_use'],
+      problems: [{ id: 'volume_in_use' }],
     };
 
     assertEquals(rejection.errors, [{ id: 'volume_in_use' }]);

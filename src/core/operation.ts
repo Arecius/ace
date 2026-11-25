@@ -14,9 +14,15 @@ export type FailureDetails = {
   tool?: string;
 };
 
+// An error: its identifier and the named parameters that say what it is about.
+export type RejectionError = {
+  id: string;
+  [parameter: string]: string | number | boolean | null;
+};
+
 export type Failure = {
   success: false;
-  errors: string[];
+  errors: RejectionError[];
   details?: FailureDetails;
 };
 
@@ -36,12 +42,17 @@ export function succeed<T>(data: T): Success<T> {
 
 export const MaxStderrLength = 2000;
 
-export function fail(...errors: string[]): Failure {
-  return { success: false, errors };
+// An identifier alone as the object an error is.
+export function rejectionError(error: string | RejectionError): RejectionError {
+  return typeof error === 'string' ? { id: error } : error;
+}
+
+export function fail(...errors: (string | RejectionError)[]): Failure {
+  return { success: false, errors: errors.map(rejectionError) };
 }
 
 export function failWithDetails(
-  error: string,
+  error: string | RejectionError,
   output: { stderr: string; exitCode: number | null },
   tool?: string,
 ): Failure {
@@ -50,7 +61,7 @@ export function failWithDetails(
 
   return {
     success: false,
-    errors: [error],
+    errors: [rejectionError(error)],
     details: { stderr, exitCode: output.exitCode, truncated, ...(tool ? { tool } : {}) },
   };
 }
@@ -61,7 +72,7 @@ const permissionRefusal = /permission denied|operation not permitted|access is d
 // as the generic identifier the caller would use for any other refusal.
 export function toolFailure(
   tool: string,
-  error: string,
+  error: string | RejectionError,
   output: { stderr: string; exitCode: number | null },
 ): Failure {
   return failWithDetails(
@@ -72,29 +83,8 @@ export function toolFailure(
 }
 
 // The same failure under another identifier, keeping the tool's message.
-export function renameFailure(failure: Failure, error: string): Failure {
-  return { ...failure, errors: [error] };
-}
-
-// An error inside the code: its identifier and the named parameters that say what it is about.
-export type RejectionError = {
-  id: string;
-  [parameter: string]: string | number | boolean | null;
-};
-
-// The one place that writes an error as `id:value:value`, the form the command line's results
-// and the logs still carry: the identifier, then its parameters in the order they were given.
-export function legacyIdentifier(error: RejectionError): string {
-  const values = Object.entries(error)
-    .filter(([parameter]) => parameter !== 'id')
-    .map(([, value]) => String(value));
-
-  return [error.id, ...values].join(':');
-}
-
-// An identifier alone as the object an error is inside the code.
-export function rejectionError(error: string | RejectionError): RejectionError {
-  return typeof error === 'string' ? { id: error } : error;
+export function renameFailure(failure: Failure, error: string | RejectionError): Failure {
+  return { ...failure, errors: [rejectionError(error)] };
 }
 
 // A business failure: the one exception an operation raises for a refusal. It carries error
@@ -113,7 +103,7 @@ export class Rejection extends Error {
   ) {
     const errors = given.map(rejectionError);
 
-    super(errors.map(legacyIdentifier).join(', '));
+    super(errors.map(({ id }) => id).join(', '));
     this.name = 'Rejection';
     this.errors = errors;
     this.fields = fields;
@@ -121,7 +111,7 @@ export class Rejection extends Error {
   }
 }
 
-// An identifier alone is written as its string; one that carries data, as an object with the
+// An identifier alone may be given as its string; one that carries data, as an object with the
 // identifier and its named parameters.
 export function reject(...errors: (string | RejectionError)[]): never {
   throw new Rejection(errors);
@@ -139,10 +129,9 @@ export function rejectTool(
   output: { stderr: string; exitCode: number | null },
   fields: Record<string, unknown> = {},
 ): never {
-  const { errors, details } = toolFailure(tool, rejectionError(error).id, output);
-  const [refusal] = errors;
+  const { errors, details } = toolFailure(tool, error, output);
 
-  throw new Rejection([refusal === 'permission_denied' ? refusal : error], { fields, details });
+  throw new Rejection(errors, { fields, details });
 }
 
 export type Executable<I, O> = {
@@ -187,10 +176,13 @@ export function operation<I, O, L = void>({
         if (error instanceof Rejection) {
           logOperation(trace, name, 'rejected', {
             ...identifiers,
-            errors: error.errors.map(legacyIdentifier),
+            errors: error.errors,
           });
         } else {
-          logOperation(trace, name, 'failed', { ...identifiers, errors: ['internal_error'] });
+          logOperation(trace, name, 'failed', {
+            ...identifiers,
+            errors: [{ id: 'internal_error' }],
+          });
         }
 
         throw error;
@@ -203,7 +195,7 @@ export function operation<I, O, L = void>({
 export function failureOf({ errors, details }: Rejection): Failure {
   return {
     success: false,
-    errors: errors.map(legacyIdentifier),
+    errors,
     ...(details ? { details } : {}),
   };
 }
@@ -232,7 +224,7 @@ export async function attempt<T>(
 }
 
 // Bridge, the other way: the data of an operation that returns results, or its failure as a
-// rejection. Each string of the result becomes an identifier whole, so it renders as it was.
+// rejection, with the same errors.
 // Removed with the last operation that returns results.
 export function unwrap<T>(result: OperationResult<T>, fields: Record<string, unknown> = {}): T {
   if (result.success) {

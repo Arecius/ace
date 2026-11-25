@@ -252,7 +252,7 @@ Deno.test('the task plan carries the parallel block, and null for a task without
 
 const human = (operation: string, data: unknown) =>
   renderHuman({
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId: 'i',
     projectId: 'shop',
     workspace: 'default',
@@ -401,13 +401,13 @@ Deno.test('engine capacity refuses a failed or unreadable docker info', async ()
   );
 
   assert(!down.success);
-  assertEquals(down.errors, ['docker_info_failed']);
+  assertEquals(down.errors, [{ id: 'docker_info_failed' }]);
 
   for (const stdout of ['', 'not json', '{"cpus":0,"memoryBytes":1}', '{"cpus":2}']) {
     const unreadable = await capacity(() => outcome({ stdout }));
 
     assert(!unreadable.success, stdout);
-    assertEquals(unreadable.errors, ['docker_output_invalid'], stdout);
+    assertEquals(unreadable.errors, [{ id: 'docker_output_invalid' }], stdout);
   }
 });
 

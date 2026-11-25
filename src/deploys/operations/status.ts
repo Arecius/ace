@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { legacyIdentifier, operation, reject, type RejectionError } from '@/core/operation.ts';
+import { operation, reject, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
@@ -12,6 +12,11 @@ type StatusInput = { context: ResolveOutput; environment: string; status: string
 type DeployStatus = { exitCode: number | null; warning?: string };
 
 const timeoutSeconds = 60;
+
+// An error inside a warning sentence a person reads: its identifier, then what it is about.
+function named({ id, ...parameters }: RejectionError): string {
+  return [id, ...Object.values(parameters)].join(':');
+}
 
 const problems = {
   missing: 'does not exist in the checkout',
@@ -75,7 +80,7 @@ export function createStatus({
       if (refused.length) {
         return {
           exitCode: null,
-          warning: `the status script did not run: ${refused.map(legacyIdentifier).join(', ')}`,
+          warning: `the status script did not run: ${refused.map(named).join(', ')}`,
         };
       }
 
@@ -95,7 +100,7 @@ export function createStatus({
       if (!outcome.success) {
         return {
           exitCode: null,
-          warning: `the status script could not start: ${outcome.errors.join(', ')}`,
+          warning: `the status script could not start: ${outcome.errors.map(named).join(', ')}`,
         };
       }
 

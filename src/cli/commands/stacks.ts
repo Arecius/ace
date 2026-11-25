@@ -3,7 +3,7 @@ import { createDocker } from '@/infrastructure/docker.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
-import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
+import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { createPlan } from '@/stacks/operations/plan.ts';
 import {
   runOpen,
@@ -61,7 +61,7 @@ export async function stackCommand(call: Call): Promise<Outcome> {
   }
 
   if (command === 'up') {
-    call.performs('CLI.Up');
+    call.performs('Workspaces.Up');
 
     // `ace up [service ...]`: operands after the command are services to start.
     const positional = action === undefined ? [] : [action, ...operands];
@@ -125,7 +125,7 @@ export async function stackCommand(call: Call): Promise<Outcome> {
 export async function imagesCommand(call: Call): Promise<Outcome> {
   const { input, trace, runner, signal, refuse, complete } = call;
 
-  call.performs('Images.Prune');
+  call.performs('Stacks.PruneImages');
 
   if (input.workspace) {
     return refuse(
@@ -141,7 +141,7 @@ export async function imagesCommand(call: Call): Promise<Outcome> {
 
   return complete(
     await attempt(trace, () =>
-      createImagesPrune({ docker: createDocker({ runner, signal }), trace }).execute({
+      createPruneImages({ docker: createDocker({ runner, signal }), trace }).execute({
         projectId: derived.data.manifest.project.id,
         composeProject: derived.data.composeProject,
         legacy: input.legacy,

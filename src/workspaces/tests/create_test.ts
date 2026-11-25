@@ -35,14 +35,14 @@ Deno.test(
 
       assertEquals(events, [
         'Workspaces.Create started',
-        'Workspaces.Select started',
-        'Workspaces.Resolve started',
-        'Workspaces.Resolve completed',
-        'Workspaces.Select rejected',
-        'Workspaces.Select started',
-        'Workspaces.Resolve started',
-        'Workspaces.Resolve completed',
-        'Workspaces.Select completed',
+        'Projects.Select started',
+        'Projects.Resolve started',
+        'Projects.Resolve completed',
+        'Projects.Select rejected',
+        'Projects.Select started',
+        'Projects.Resolve started',
+        'Projects.Resolve completed',
+        'Projects.Select completed',
         'Workspaces.Ensure started',
         'Workspaces.Ensure completed',
         'Workspaces.Create completed',
@@ -61,10 +61,7 @@ Deno.test(
       });
 
       assertEquals(await Deno.readTextFile(join(feature, '.ace', 'workspace.json')), marker);
-      assertEquals(events.slice(-2), [
-        'Workspaces.Select completed',
-        'Workspaces.Create completed',
-      ]);
+      assertEquals(events.slice(-2), ['Projects.Select completed', 'Workspaces.Create completed']);
 
       assertEquals(events.filter((event) => event.startsWith('Workspaces.Ensure')).length, 2);
     }),

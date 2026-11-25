@@ -73,14 +73,14 @@ Deno.test('loading a project reports a file it cannot use and lets a defect thro
 
     assertEquals(await resultOf(() => loadProject(join(root, 'missing.yaml'))), {
       success: false,
-      errors: ['manifest_invalid'],
+      errors: [{ id: 'manifest_invalid' }],
     });
 
     await Deno.writeTextFile(manifestPath, 'project: [unclosed');
 
     assertEquals(await resultOf(() => loadProject(manifestPath)), {
       success: false,
-      errors: ['manifest_invalid'],
+      errors: [{ id: 'manifest_invalid' }],
     });
 
     await Deno.writeTextFile(manifestPath, manifest);
@@ -101,7 +101,7 @@ Deno.test('resolving a workspace lets a defect through', async () => {
 
     assertEquals(await resultOf(() => resolve.execute({ directory: empty })), {
       success: false,
-      errors: ['project_required'],
+      errors: [{ id: 'project_required' }],
     });
 
     await Deno.writeTextFile(join(root, 'ace.yaml'), manifest);
@@ -133,7 +133,7 @@ Deno.test('listing the slots lets a defect in finding their folder through', asy
 
   assertEquals(await resultOf(() => unreadable.execute()), {
     success: false,
-    errors: ['slot_pool_unusable'],
+    errors: [{ id: 'slot_pool_unusable' }],
   });
 
   await assertRejects(() => broken.execute(), TypeError, 'defect');

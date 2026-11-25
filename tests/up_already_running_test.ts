@@ -4,7 +4,11 @@ import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts'
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
 import { createProject, envelope, git, runAce, withRealGit } from './helpers/derived-project.ts';
 
-type Refusal = { success: boolean; errors: string[]; details?: Record<string, unknown> };
+type Refusal = {
+  success: boolean;
+  errors: { id: string; [parameter: string]: unknown }[];
+  details?: Record<string, unknown>;
+};
 
 const refusal = (stdout: string) => envelope(stdout).result as Refusal;
 
@@ -120,7 +124,7 @@ Deno.test('the removed ace stack up is invalid input and starts nothing', async 
   });
 
   assertEquals(code, 2);
-  assertEquals(refusal(stdout).errors, ['arguments_invalid']);
+  assertEquals(refusal(stdout).errors, [{ id: 'arguments_invalid' }]);
   assertEquals(verbs(stack, 'up').length, 1);
 });
 
@@ -313,7 +317,7 @@ Deno.test(
     assertEquals(code, 3);
     assertEquals(refusal(stdout), {
       success: false,
-      errors: ['stack_start_conflict'],
+      errors: [{ id: 'stack_start_conflict' }],
       details: { stderr: conflict, exitCode: 1, truncated: false, tool: 'docker compose' },
     });
 

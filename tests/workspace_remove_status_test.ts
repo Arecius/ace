@@ -10,7 +10,11 @@ import {
   withRealGit,
 } from './helpers/derived-project.ts';
 
-type Refusal = { success: boolean; errors: string[]; details?: { stderr: string } };
+type Refusal = {
+  success: boolean;
+  errors: { id: string; [parameter: string]: unknown }[];
+  details?: { stderr: string };
+};
 
 const refusal = (stdout: string) => envelope(stdout).result as Refusal;
 
@@ -66,7 +70,7 @@ async function assertRefused(project: string, workspace: string, stderr: string)
   const refused = await remove(project);
 
   assertEquals(refused.code, 3, refused.stdout);
-  assertEquals(refusal(refused.stdout).errors, ['workspace_dirty']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_dirty' }]);
   assertEquals(refusal(refused.stdout).details?.stderr, stderr);
   assertEquals(await exists(join(workspace, '.git')), true);
   assertEquals(await exists(join(workspace, '.env')), true);

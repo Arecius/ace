@@ -1,3 +1,4 @@
+import type { RejectionError } from '@/core/operation.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { SlotAmount } from '@/slots/pool.ts';
 
@@ -23,7 +24,7 @@ export type ShardResult = {
   exitCode: number | null;
   durationMs: number;
   slotWaitMs: number;
-  errors: string[];
+  errors: RejectionError[];
 };
 
 // What a sharded run did, for --json and the summary. Nothing of it is kept after the run.

@@ -144,9 +144,9 @@ Deno.test(
 
     assertEquals(refused.code, 2);
     assertEquals(refused.stderr.includes('Are you sure'), false);
-    assertEquals(refusal.operation, 'CLI.Up');
+    assertEquals(refusal.operation, 'Workspaces.Up');
     assertEquals(refusal.workspace, 'feature');
-    assertEquals(refusal.result.errors, ['volume_seed_confirmation_required']);
+    assertEquals(refusal.result.errors, [{ id: 'volume_seed_confirmation_required' }]);
     assertEquals(reportOf(refused.stdout), {
       setup: { cloned: [], environmentFiles: [] },
       seeded: [],

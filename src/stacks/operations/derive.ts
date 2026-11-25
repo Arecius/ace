@@ -44,14 +44,14 @@ export type DerivedContext = {
 };
 
 /**
- * Workspaces.Derive: everything a stack operation needs for the selected workspace, from the
+ * Stacks.Derive: everything a stack operation needs for the selected workspace, from the
  * directory, ace.yaml, Git and Docker: its Compose project, ports, variant and environment.
  *
  * @returns The derived context.
  * @error `variant_unknown`: ace.yaml does not declare the variant asked for.
  * @error `endpoint_unavailable`: an endpoint's port has no host port.
  * @error `endpoint_invalid`: two endpoints give the same variable name.
- * @error `variant_mismatch:<running>:<asked>`: the variant asked for is not the one the stack
+ * @error `variant_mismatch` (`running`, `asked`): the variant asked for is not the one the stack
  *   runs, and the caller may not change it.
  */
 export function createDerive({
@@ -67,7 +67,7 @@ export function createDerive({
   const ResolvePorts = createResolvePorts({ inspection, probe, trace });
 
   return operation({
-    name: 'Workspaces.Derive',
+    name: 'Stacks.Derive',
     trace,
     validate,
 

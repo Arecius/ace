@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { fail, Rejection, succeed } from '@/core/operation.ts';
-import { type Confirm, createRun } from '@/deploys/operations/ops/run.ts';
+import { Rejection } from '@/core/operation.ts';
+import { createRun } from '@/deploys/operations/ops/run.ts';
 import { fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
 import type { ProcessOutcome } from '@/infrastructure/process.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
@@ -22,46 +22,31 @@ const files = { 'prod.env': { text: 'REGION=mx\n' } };
 
 function running(
   context: ReturnType<typeof contextOf>,
-  { outcome = {}, answer = succeed(true) as Awaited<ReturnType<Confirm>> } = {} as {
-    outcome?: Partial<ProcessOutcome>;
-    answer?: Awaited<ReturnType<Confirm>>;
-  },
+  { outcome = {} }: { outcome?: Partial<ProcessOutcome> } = {},
 ) {
   const { runner, requests } = fakeRunner(outcome);
   const { trace, events } = tracing();
-  const questions: string[] = [];
+  const Run = createRun({ runner, signal: new AbortController().signal, trace });
 
-  const Run = createRun({
-    runner,
-    signal: new AbortController().signal,
-    trace,
-    confirm: (question) => {
-      questions.push(question);
-
-      return Promise.resolve(answer);
-    },
-  });
-
-  const run = (task: string, input: { environment?: string; yes?: boolean } = {}) =>
+  const run = (task: string, input: { environment?: string; confirmed?: boolean } = {}) =>
     Run.execute({
       context,
       environment: 'production',
       task,
       forwarded: ['-f'],
-      yes: false,
+      confirmed: false,
       foreground: false,
       ...input,
     });
 
-  return { run, requests, questions, events, trace };
+  return { run, requests, events, trace };
 }
 
 Deno.test('Ops.Run runs a read-only task from the checkout without asking', () =>
   withProject(deploy, files, async ({ root, context }) => {
-    const { run, requests, questions, events, trace } = running(context);
+    const { run, requests, events, trace } = running(context);
 
     assertEquals(await run('logs'), { environment: 'production', task: 'logs', exitCode: 0 });
-    assertEquals(questions, []);
     assertEquals(requests.length, 1);
 
     const [{ argv, cwd, env, stdin, timeoutMs }] = requests;
@@ -81,43 +66,43 @@ Deno.test('Ops.Run runs a read-only task from the checkout without asking', () =
   }),
 );
 
-Deno.test('Ops.Run asks before a task that changes things, unless told yes', () =>
+Deno.test('Ops.Run runs a task that changes things only when the run is confirmed', () =>
   withProject(deploy, files, async ({ context }) => {
     const confirmed = running(context);
 
-    assertEquals(await confirmed.run('restart'), {
+    assertEquals(await confirmed.run('restart', { confirmed: true }), {
       environment: 'production',
       task: 'restart',
       exitCode: 0,
     });
 
-    assertEquals(confirmed.questions, ['Run restart on production? [y/N] ']);
+    assertEquals(confirmed.requests.length, 1);
+    assertEquals(confirmed.requests[0].argv, ['-c', 'exec "$0" "$@"', 'restart-it', '-f']);
+    assertEquals(confirmed.events, ['Ops.Run started', 'Ops.Run completed']);
 
-    const told = running(context);
+    const unconfirmed = running(context);
 
-    await told.run('restart', { yes: true });
+    const refused = await assertRejects(
+      () => unconfirmed.run('restart', { confirmed: false }),
+      Rejection,
+    );
 
-    assertEquals(told.questions, []);
-    assertEquals(told.requests.length, 1);
+    assertEquals(refused.errors, [{ id: 'ops_confirmation_required' }]);
+    assertEquals(refused.fields, {});
+    assertEquals(unconfirmed.requests, []);
+    assertEquals(unconfirmed.events, ['Ops.Run started', 'Ops.Run rejected']);
 
-    const declined = running(context, { answer: succeed(false) });
-    const no = await assertRejects(() => declined.run('restart'), Rejection);
+    // A read-only task needs no confirmation either way.
+    const readOnly = running(context);
 
-    assertEquals(no.errors, [{ id: 'ops_declined' }]);
-    assertEquals(declined.requests, []);
-    assertEquals(declined.events, ['Ops.Run started', 'Ops.Run rejected']);
-
-    const nowhere = running(context, { answer: fail('ops_confirmation_required') });
-    const unasked = await assertRejects(() => nowhere.run('restart'), Rejection);
-
-    assertEquals(unasked.errors, [{ id: 'ops_confirmation_required' }]);
-    assertEquals(nowhere.requests, []);
+    assertEquals((await readOnly.run('logs', { confirmed: true })).exitCode, 0);
+    assertEquals(readOnly.requests.length, 1);
   }),
 );
 
-Deno.test('Ops.Run rejects what cannot start, before the question', () =>
+Deno.test('Ops.Run rejects what cannot start, before the confirmation', () =>
   withProject(deploy, files, async ({ context }) => {
-    const { run, requests, questions } = running(context);
+    const { run, requests } = running(context);
 
     const refusalOf = async (task: string, environment = 'production') =>
       (await assertRejects(() => run(task, { environment }), Rejection)).errors;
@@ -130,7 +115,6 @@ Deno.test('Ops.Run rejects what cannot start, before the question', () =>
     ]);
 
     assertEquals(requests, []);
-    assertEquals(questions, []);
   }),
 );
 

@@ -158,7 +158,7 @@ cleanTest('owner cancellation reports a live owner that exceeds its deadline', a
     const result = await resultOf(() => cancelTaskRuns([{ path: owner.path, task: 'test' }], 10));
     assertEquals(result, {
       success: false,
-      errors: ['cleanup_incomplete', 'stack_task_cancel_timeout:test'],
+      errors: [{ id: 'cleanup_incomplete' }, { id: 'stack_task_cancel_timeout', task: 'test' }],
     });
   } finally {
     await owner.close(false);

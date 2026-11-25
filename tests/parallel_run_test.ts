@@ -517,7 +517,7 @@ Deno.test(
         });
 
         assertEquals(refused.code, 2, value);
-        assertEquals(envelope(refused.stdout).result.errors, ['arguments_invalid'], value);
+        assertEquals(envelope(refused.stdout).result.errors, [{ id: 'arguments_invalid' }], value);
       }
 
       const plain = await runAce({
@@ -527,7 +527,7 @@ Deno.test(
       });
 
       assertEquals(plain.code, 2);
-      assertEquals(envelope(plain.stdout).result.errors, ['task_shards_invalid']);
+      assertEquals(envelope(plain.stdout).result.errors, [{ id: 'task_shards_invalid' }]);
 
       const elsewhere = await runAce({
         args: ['status', '--shards', '2', '--json'],
@@ -535,7 +535,7 @@ Deno.test(
         runner: shardStack().runner,
       });
 
-      assertEquals(envelope(elsewhere.stdout).result.errors, ['arguments_invalid']);
+      assertEquals(envelope(elsewhere.stdout).result.errors, [{ id: 'arguments_invalid' }]);
     });
   },
 );
@@ -605,7 +605,7 @@ Deno.test('ace run: a failed shard does not stop the others and every teardown r
     );
 
     assertEquals(json.code, 5, json.stdout);
-    assertEquals(envelope(json.stdout).result.errors, ['task_shard_failed']);
+    assertEquals(envelope(json.stdout).result.errors, [{ id: 'task_shard_failed' }]);
 
     for (const shard of [1, 2, 3]) {
       assertEquals(steps(stack.calls, shard), ['setup', 'test', 'teardown']);
@@ -688,7 +688,7 @@ Deno.test('ace run: a failed teardown fails the run', async () => {
     );
 
     assertEquals(code, 5, stdout);
-    assertEquals(envelope(stdout).result.errors, ['task_shard_failed']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'task_shard_failed' }]);
     assertEquals(
       shardsOf(stdout).results.map(({ result, exitCode }) => [result, exitCode]),
       [
@@ -725,7 +725,11 @@ Deno.test('ace run: a failed dependsOn starts no shard and fails as a shard run'
     );
 
     assertEquals(json.code, 5, json.stdout);
-    assertEquals(envelope(json.stdout).result.errors, ['task_shard_failed', 'task_failed']);
+    assertEquals(envelope(json.stdout).result.errors, [
+      { id: 'task_shard_failed' },
+      { id: 'task_failed' },
+    ]);
+
     assertEquals(
       stack.calls.map(({ command }) => command[0]),
       ['prepare'],
@@ -819,7 +823,10 @@ Deno.test('ace run: a cancel ends every shard container and still runs the teard
     );
 
     assertEquals(code, 130, stdout);
-    assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_cancelled']);
+    assertEquals(envelope(stdout).result.errors, [
+      { id: 'task_shard_failed' },
+      { id: 'operation_cancelled' },
+    ]);
 
     for (const shard of [1, 2, 3]) {
       assertEquals(steps(stack.calls, shard), ['setup', 'test', 'teardown']);
@@ -904,7 +911,11 @@ Deno.test(
       const elapsed = performance.now() - started;
 
       assertEquals(code, 124, stdout);
-      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+      assertEquals(envelope(stdout).result.errors, [
+        { id: 'task_shard_failed' },
+        { id: 'operation_timeout' },
+      ]);
+
       assert(elapsed < 4000, `the run took ${elapsed} ms`);
 
       for (const shard of [1, 2, 3]) {
@@ -924,9 +935,9 @@ Deno.test(
       assertEquals(
         shardsOf(stdout).results.map(({ result, exitCode, errors }) => [result, exitCode, errors]),
         [
-          ['timed_out', null, ['operation_timeout']],
-          ['timed_out', null, ['operation_timeout']],
-          ['timed_out', null, ['operation_timeout']],
+          ['timed_out', null, [{ id: 'operation_timeout' }]],
+          ['timed_out', null, [{ id: 'operation_timeout' }]],
+          ['timed_out', null, [{ id: 'operation_timeout' }]],
         ],
       );
 
@@ -1023,7 +1034,11 @@ Deno.test(
       );
 
       assertEquals(code, 124, stdout);
-      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+      assertEquals(envelope(stdout).result.errors, [
+        { id: 'task_shard_failed' },
+        { id: 'operation_timeout' },
+      ]);
+
       assertEquals(
         [...stack.fake.containers.keys()].filter((name) => name.endsWith('-late')),
         [],
@@ -1058,7 +1073,10 @@ Deno.test(
       );
 
       assertEquals(code, 124, stdout);
-      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+      assertEquals(envelope(stdout).result.errors, [
+        { id: 'task_shard_failed' },
+        { id: 'operation_timeout' },
+      ]);
 
       for (const shard of [1, 2]) {
         assertEquals(steps(stack.calls, shard), ['setup', 'teardown']);
@@ -1072,8 +1090,8 @@ Deno.test(
       assertEquals(
         shardsOf(stdout).results.map(({ result, exitCode, errors }) => [result, exitCode, errors]),
         [
-          ['timed_out', null, ['operation_timeout']],
-          ['timed_out', null, ['operation_timeout']],
+          ['timed_out', null, [{ id: 'operation_timeout' }]],
+          ['timed_out', null, [{ id: 'operation_timeout' }]],
         ],
       );
 
@@ -1118,7 +1136,11 @@ Deno.test(
       const names = stack.calls.map(({ name }) => name);
 
       assertEquals(code, 124, stdout);
-      assertEquals(envelope(stdout).result.errors, ['task_shard_failed', 'operation_timeout']);
+      assertEquals(envelope(stdout).result.errors, [
+        { id: 'task_shard_failed' },
+        { id: 'operation_timeout' },
+      ]);
+
       assertEquals(new Set(names).size, 2);
       assertEquals(
         names.filter((name) => stack.fake.containers.has(name)),
@@ -1395,7 +1417,7 @@ const sampleRun: ShardRun = {
       exitCode: 1,
       durationMs: 62000,
       slotWaitMs: 5000,
-      errors: ['task_failed'],
+      errors: [{ id: 'task_failed' }],
     },
     {
       shard: 5,
@@ -1403,7 +1425,7 @@ const sampleRun: ShardRun = {
       exitCode: 2,
       durationMs: 1000,
       slotWaitMs: 0,
-      errors: ['task_failed'],
+      errors: [{ id: 'task_failed' }],
     },
     {
       shard: 6,
@@ -1411,7 +1433,7 @@ const sampleRun: ShardRun = {
       exitCode: 4,
       durationMs: 9000,
       slotWaitMs: 0,
-      errors: ['task_failed'],
+      errors: [{ id: 'task_failed' }],
     },
   ],
 };
@@ -1419,7 +1441,7 @@ const sampleRun: ShardRun = {
 Deno.test('shard summary: a table per shard, then a total line', () => {
   const rendered = renderEnvelope(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'i',
       projectId: 'shop',
       workspace: 'default',
@@ -1455,7 +1477,7 @@ Deno.test('shard summary: a table per shard, then a total line', () => {
 
   assertEquals(
     renderHuman({
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'i',
       projectId: 'shop',
       workspace: 'default',
@@ -1475,7 +1497,7 @@ Deno.test('shard summary: a table per shard, then a total line', () => {
   // A task that runs once still prints nothing more than its own output.
   assertEquals(
     renderHuman({
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'i',
       projectId: 'shop',
       workspace: 'default',
@@ -1757,7 +1779,7 @@ Deno.test('ace run: a task with more cpus than the pool is refused before it wai
     );
 
     assertEquals(code, exitCodeOf(fail('slot_request_exceeds_capacity')), stdout);
-    assertEquals(envelope(stdout).result.errors, ['slot_request_exceeds_capacity']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'slot_request_exceeds_capacity' }]);
     assertEquals(stack.calls, []);
   });
 });

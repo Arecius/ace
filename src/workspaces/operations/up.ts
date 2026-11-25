@@ -75,7 +75,7 @@ export const branchProblem = '--branch only goes with up -w <name> when it creat
  *   `arguments` says so.
  * @error `volume_seed_confirmation_required`: that of `Volumes.Seed`; the caller can ask and call
  *   again with `resume`, given what `located` received.
- * @error Those of `Workspaces.Derive`, `Workspaces.Ensure`, `Projects.Setup`, `Volumes.Seed`,
+ * @error Those of `Stacks.Derive`, `Workspaces.Ensure`, `Projects.Setup`, `Volumes.Seed`,
  *   `Stacks.Up` and Compose pass through. That of a startup task's `Tasks.Run` passes through
  *   with the task in the field `startupFailed`.
  */

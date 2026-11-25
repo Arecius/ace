@@ -32,9 +32,9 @@ export function createPlan({ compose, trace }: { compose: Compose; trace: Trace 
           builds: [],
           repositories: [],
           ports,
-          unresolved: project.unresolvedDefinitions.map((path) => ({
+          unresolved: project.unresolvedDefinitions.map((file) => ({
             id: 'definition_missing',
-            path,
+            file,
           })),
         };
       }

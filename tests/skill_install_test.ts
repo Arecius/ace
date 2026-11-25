@@ -165,7 +165,7 @@ Deno.test(
     const result = await install(home);
 
     assert(!result.success);
-    assertEquals(result.errors, [`skill_install_conflict:claude:${claude}`]);
+    assertEquals(result.errors, [{ id: 'skill_install_conflict', agent: 'claude', path: claude }]);
     assertEquals(await Deno.readTextFile(claude), 'mine');
     assert(await copied(join(home, '.codex', 'skills', 'ace')));
   },
@@ -186,8 +186,8 @@ Deno.test('[skill] a folder holding another skill or extra files is refused inta
 
   assert(!result.success);
   assertEquals(result.errors, [
-    `skill_install_conflict:claude:${claude}`,
-    `skill_install_conflict:codex:${codex}`,
+    { id: 'skill_install_conflict', agent: 'claude', path: claude },
+    { id: 'skill_install_conflict', agent: 'codex', path: codex },
   ]);
 
   assertStringIncludes(await Deno.readTextFile(join(claude, 'SKILL.md')), 'other skill');
@@ -206,8 +206,8 @@ Deno.test('[skill] a link to somewhere else, even a dangling one, is a conflict'
 
   assert(!result.success);
   assertEquals(result.errors, [
-    `skill_install_conflict:claude:${join(home, '.claude', 'skills', 'ace')}`,
-    `skill_install_conflict:codex:${join(home, '.codex', 'skills', 'ace')}`,
+    { id: 'skill_install_conflict', agent: 'claude', path: join(home, '.claude', 'skills', 'ace') },
+    { id: 'skill_install_conflict', agent: 'codex', path: join(home, '.codex', 'skills', 'ace') },
   ]);
 
   assertEquals(await Deno.readLink(join(home, '.claude', 'skills', 'ace')), elsewhere);
@@ -225,7 +225,10 @@ Deno.test(
     let result = await install(home);
 
     assert(!result.success);
-    assertEquals(result.errors, [`skill_install_root_unusable:claude:${claudeRoot}`]);
+    assertEquals(result.errors, [
+      { id: 'skill_install_root_unusable', agent: 'claude', root: claudeRoot },
+    ]);
+
     assertEquals(await Deno.readLink(claudeRoot), join(home, 'moved', 'skills'));
     assert(await copied(join(codexRoot, 'ace')));
 
@@ -237,8 +240,8 @@ Deno.test(
 
     assert(!result.success);
     assertEquals(result.errors, [
-      `skill_install_root_unusable:claude:${claudeRoot}`,
-      `skill_install_root_unusable:codex:${codexRoot}`,
+      { id: 'skill_install_root_unusable', agent: 'claude', root: claudeRoot },
+      { id: 'skill_install_root_unusable', agent: 'codex', root: codexRoot },
     ]);
 
     assertEquals(await Deno.readTextFile(codexRoot), 'mine');
@@ -269,8 +272,11 @@ Deno.test(
   async () => {
     const home = await fresh('bad-roots');
 
-    assertEquals((await install(undefined)).errors, ['skill_install_home_required']);
-    assertEquals((await install(home, 'relative/codex')).errors, ['skill_install_root_invalid']);
+    assertEquals((await install(undefined)).errors, [{ id: 'skill_install_home_required' }]);
+    assertEquals((await install(home, 'relative/codex')).errors, [
+      { id: 'skill_install_root_invalid' },
+    ]);
+
     await Deno.lstat(join(home, '.claude')).then(
       () => assert(false, 'nothing may be written when the roots are invalid'),
       (error) => assert(error instanceof Deno.errors.NotFound),
@@ -396,7 +402,7 @@ Deno.test(
     assertEquals(json.code, 3);
     assertEquals(JSON.parse(json.stdout).result, {
       success: false,
-      errors: [`skill_install_conflict:claude:${claude}`],
+      errors: [{ id: 'skill_install_conflict', agent: 'claude', path: claude }],
     });
   },
 );

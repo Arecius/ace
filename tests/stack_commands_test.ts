@@ -200,7 +200,7 @@ Deno.test('open of an undeclared endpoint is invalid input and launches nothing'
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['endpoint_unknown']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'endpoint_unknown' }]);
   assertEquals(
     stack.requests.filter((r) => r.executable !== 'docker'),
     [],
@@ -251,7 +251,7 @@ Deno.test('stop of an unknown service stops nothing', async () => {
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['service_unknown']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'service_unknown' }]);
   assertEquals(lifecycle(stack.requests), []);
 });
 
@@ -351,7 +351,7 @@ Deno.test('down --volumes deletes the volumes of this stack only and says which'
     runner: fakeStack().runner,
   });
 
-  assertEquals(envelope(elsewhere.stdout).result.errors, ['arguments_invalid']);
+  assertEquals(envelope(elsewhere.stdout).result.errors, [{ id: 'arguments_invalid' }]);
 });
 
 Deno.test('down reports a missing persistent volume without recreating it', async () => {
@@ -396,7 +396,7 @@ Deno.test('logs is finite by default and rejects an unknown service', async () =
   });
 
   assertEquals(unknown.code, 2);
-  assertEquals(envelope(unknown.stdout).result.errors, ['service_unknown']);
+  assertEquals(envelope(unknown.stdout).result.errors, [{ id: 'service_unknown' }]);
 });
 
 Deno.test('restart is one compose restart and refuses an undeclared service', async () => {
@@ -418,7 +418,7 @@ Deno.test('restart is one compose restart and refuses an undeclared service', as
   });
 
   assertEquals(result.code, 2);
-  assertEquals(envelope(result.stdout).result.errors, ['service_unknown']);
+  assertEquals(envelope(result.stdout).result.errors, [{ id: 'service_unknown' }]);
   assertEquals(lifecycle(refused.requests), []);
 });
 
@@ -447,7 +447,7 @@ Deno.test(
     });
 
     assertEquals(result.code, 4);
-    assertEquals(envelope(result.stdout).result.errors, ['compose_failed']);
+    assertEquals(envelope(result.stdout).result.errors, [{ id: 'compose_failed' }]);
   },
 );
 
@@ -462,7 +462,7 @@ Deno.test('a model that publishes another host port than the resolved one is ref
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['port_binding_invalid']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'port_binding_invalid' }]);
   assertEquals(lifecycle(stack.requests), []);
 });
 
@@ -565,7 +565,7 @@ Deno.test('a nonzero opener exit is opener_failed with the opener output', async
   const parsed = envelope(stdout);
 
   assertEquals(code, 3);
-  assertEquals(parsed.result.errors, ['opener_failed']);
+  assertEquals(parsed.result.errors, [{ id: 'opener_failed' }]);
 });
 
 Deno.test('an opener that cannot be started keeps the runner error', async () => {
@@ -582,7 +582,7 @@ Deno.test('an opener that cannot be started keeps the runner error', async () =>
   const { code, stdout } = await runAce({ args: ['open', '--json'], cwd: project, runner });
 
   assertEquals(code, 4);
-  assertEquals(envelope(stdout).result.errors, ['process_unavailable']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'process_unavailable' }]);
 });
 
 Deno.test('stack commands outside any project are refused before any process runs', async () => {
@@ -608,7 +608,7 @@ Deno.test('stack commands outside any project are refused before any process run
     });
 
     assertEquals(code, 2, args.join(' '));
-    assertEquals(envelope(stdout).result.errors, ['project_required'], args.join(' '));
+    assertEquals(envelope(stdout).result.errors, [{ id: 'project_required' }], args.join(' '));
     assertEquals(stack.requests, [], args.join(' '));
   }
 });
@@ -631,7 +631,7 @@ Deno.test('lifecycle flags outside their commands are invalid input', async () =
     });
 
     assertEquals(code, 2, args.join(' '));
-    assertEquals(envelope(stdout).result.errors, ['arguments_invalid'], args.join(' '));
+    assertEquals(envelope(stdout).result.errors, [{ id: 'arguments_invalid' }], args.join(' '));
     assertEquals(stack.requests, [], args.join(' '));
   }
 });
@@ -650,7 +650,7 @@ Deno.test('a compose cancellation while starting is operation_cancelled', async 
   const { code, stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner });
 
   assertEquals(code, 130);
-  assertEquals(envelope(stdout).result.errors, ['operation_cancelled']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'operation_cancelled' }]);
 });
 
 Deno.test('ace up reports a missing container when compose created none', async () => {
@@ -665,5 +665,5 @@ Deno.test('ace up reports a missing container when compose created none', async 
   const { code, stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner });
 
   assertEquals(code, 3);
-  assertEquals(envelope(stdout).result.errors, ['container_missing']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'container_missing' }]);
 });

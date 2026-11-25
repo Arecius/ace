@@ -1,4 +1,4 @@
-import { operation, Rejection } from '@/core/operation.ts';
+import { operation, Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { inspectTask, summaryOf, type TaskInput } from '@/deploys/lib/ops-checks.ts';
 
@@ -19,7 +19,7 @@ type OpsPlan = {
   // Whether a run would stop at the confirmation question.
   asks: boolean;
   // The refusal of a run that needs the question and has nowhere to ask it. A plan still succeeds.
-  wouldRefuse: 'ops_confirmation_required' | null;
+  wouldRefuse: RejectionError | null;
   ready: boolean;
 };
 
@@ -30,10 +30,10 @@ type OpsPlan = {
  * @error `ops_environment_unknown`: the environment is not in ace.yaml.
  * @error `ops_task_unknown`: the environment declares no such task.
  * @error Every refusal of a run, in the order a run meets them, with the plan in the field `plan`:
- *   `ops_script_missing:<script>`, `ops_script_not_executable:<script>`,
- *   `ops_script_not_executable:<script>:not_regular`, `ops_environment_file_missing:<file>`,
- *   `ops_environment_file_malformed:<file>`, `ops_environment_file_unreadable:<file>`,
- *   `ops_environment_refused:<variable>`, `ops_environment_value_refused:<variable>`.
+ *   `ops_script_missing`, `ops_script_not_executable` (`script`, and `reason` `not_regular`),
+ *   `ops_environment_file_missing`, `ops_environment_file_malformed`,
+ *   `ops_environment_file_unreadable` (`file`), `ops_environment_refused`,
+ *   `ops_environment_value_refused` (`variable`).
  */
 export function createPlan({ trace }: { trace: Trace }) {
   return operation({
@@ -61,7 +61,7 @@ export function createPlan({ trace }: { trace: Trace }) {
       environmentVariables: Object.keys(values).sort(),
       timeoutSeconds: definition.timeoutSeconds,
       asks: confirms && input.canAsk,
-      wouldRefuse: unconfirmable ? 'ops_confirmation_required' : null,
+      wouldRefuse: unconfirmable ? { id: 'ops_confirmation_required' } : null,
       ready: refusals.length === 0 && !unconfirmable,
     };
 

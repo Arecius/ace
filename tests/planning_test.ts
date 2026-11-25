@@ -63,7 +63,7 @@ Deno.test(
 
     assertEquals(await resultOf(() => plan(value, model, ['worker'])), {
       success: false,
-      errors: ['service_unknown'],
+      errors: [{ id: 'service_unknown' }],
     });
   },
 );
@@ -84,7 +84,7 @@ Deno.test(
           ['worker'],
         ),
       ),
-      { success: false, errors: ['service_unknown'] },
+      { success: false, errors: [{ id: 'service_unknown' }] },
     );
 
     assertEquals(
@@ -93,7 +93,7 @@ Deno.test(
       ),
       {
         success: false,
-        errors: ['volume_unknown'],
+        errors: [{ id: 'volume_unknown' }],
       },
     );
   },
@@ -118,7 +118,7 @@ Deno.test(
           ['worker'],
         ),
       ),
-      { success: false, errors: ['dependency_cycle'] },
+      { success: false, errors: [{ id: 'dependency_cycle' }] },
     );
 
     assertEquals(
@@ -129,7 +129,7 @@ Deno.test(
           ['worker'],
         ),
       ),
-      { success: false, errors: ['service_unknown'] },
+      { success: false, errors: [{ id: 'service_unknown' }] },
     );
   },
 );
@@ -154,7 +154,7 @@ Deno.test('planner rejects all build-owner cycles and accepts self ownership', a
 
   assertEquals(await resultOf(() => plan(value, model, ['worker'])), {
     success: false,
-    errors: ['dependency_cycle'],
+    errors: [{ id: 'dependency_cycle' }],
   });
 });
 

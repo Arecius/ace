@@ -3,7 +3,11 @@ import { join } from '@std/path';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import { envelope, runAce, testRoot } from './helpers/derived-project.ts';
 
-type Refusal = { errors: string[]; problem?: string; usage?: string | null };
+type Refusal = {
+  errors: { id: string; [parameter: string]: unknown }[];
+  problem?: string;
+  usage?: string | null;
+};
 
 async function refusal(args: string[]): Promise<Refusal> {
   const cwd = join(testRoot, 'argument-problems');
@@ -17,7 +21,7 @@ async function refusal(args: string[]): Promise<Refusal> {
   });
 
   const parsed = envelope(stdout) as unknown as {
-    result: { errors: string[] };
+    result: { errors: { id: string; [parameter: string]: unknown }[] };
     report: { arguments?: { problem: string; usage: string | null } };
   };
 
@@ -80,7 +84,7 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
   for (const [args, problem, usage] of cases) {
     assertEquals(
       await refusal(args),
-      { errors: ['arguments_invalid'], problem, usage },
+      { errors: [{ id: 'arguments_invalid' }], problem, usage },
       args.join(' '),
     );
   }

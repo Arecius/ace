@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool } from '@/core/operation.ts';
+import { operation, reject, type RejectionError, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -33,7 +33,7 @@ export type VolumePlan = {
   // The target already holds a copy that checks out against the source: an earlier import made it.
   imported: boolean;
   // Why this volume cannot be copied, as an error identifier; null when it can.
-  problem: string | null;
+  problem: RejectionError | null;
 };
 
 export type ImportPlan = {
@@ -42,7 +42,7 @@ export type ImportPlan = {
   unmatched: string[];
   freeKb: number | null;
   neededKb: number;
-  problems: string[];
+  problems: RejectionError[];
 };
 
 const projectLabel = 'com.docker.compose.project';
@@ -117,7 +117,7 @@ export function createPlan({
       );
 
       const problems = volumes.flatMap((volume) =>
-        volume.problem && volume.problem !== 'volume_source_missing' ? [volume.problem] : [],
+        volume.problem && volume.problem.id !== 'volume_source_missing' ? [volume.problem.id] : [],
       );
 
       if (freeKb !== null && neededKb > freeKb) {
@@ -128,7 +128,13 @@ export function createPlan({
         problems.push('volume_source_missing');
       }
 
-      return { volumes, unmatched, freeKb, neededKb, problems: [...new Set(problems)] };
+      return {
+        volumes,
+        unmatched,
+        freeKb,
+        neededKb,
+        problems: [...new Set(problems)].map((id) => ({ id })),
+      };
     },
   });
 
@@ -201,16 +207,16 @@ export function createPlan({
     const entry = { key, target, source, image, usedKb: null, freeKb: null, imported: false };
 
     if (!source) {
-      return { ...entry, problem: 'volume_source_missing' };
+      return { ...entry, problem: { id: 'volume_source_missing' } };
     }
 
     if (!image || !(await imageExists(image))) {
-      return { ...entry, problem: 'volume_copy_image_missing' };
+      return { ...entry, problem: { id: 'volume_copy_image_missing' } };
     }
 
     for (const volume of [source, target]) {
       if (await inUse(volume)) {
-        return { ...entry, problem: 'volume_in_use' };
+        return { ...entry, problem: { id: 'volume_in_use' } };
       }
     }
 
@@ -226,7 +232,7 @@ export function createPlan({
       if (first.trim()) {
         return (await sameListing(source, target, image))
           ? { ...entry, imported: true, problem: null }
-          : { ...entry, problem: 'volume_not_empty' };
+          : { ...entry, problem: { id: 'volume_not_empty' } };
       }
     }
 

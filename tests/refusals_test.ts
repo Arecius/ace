@@ -11,7 +11,11 @@ import {
 } from './helpers/derived-project.ts';
 
 type Refusal = {
-  result: { success: boolean; errors: string[]; details?: { stderr: string; tool?: string } };
+  result: {
+    success: boolean;
+    errors: { id: string; [parameter: string]: unknown }[];
+    details?: { stderr: string; tool?: string };
+  };
 };
 
 const parse = (stdout: string): Refusal => JSON.parse(stdout);
@@ -36,7 +40,7 @@ Deno.test(
     const { result } = parse(stdout);
 
     assertEquals(code, 3);
-    assertEquals(result.errors, ['branch_in_use']);
+    assertEquals(result.errors, [{ id: 'branch_in_use' }]);
     assertEquals(result.details?.tool, 'git');
     assert(
       /already (used by worktree|checked out)/.test(result.details?.stderr ?? ''),
@@ -63,7 +67,7 @@ Deno.test(
     const { result } = parse(stdout);
 
     assertEquals(code, 3);
-    assertEquals(result.errors, ['workspace_path_exists']);
+    assertEquals(result.errors, [{ id: 'workspace_path_exists' }]);
     assertEquals(result.details?.stderr, 'in-the-way.txt');
   },
 );
@@ -95,7 +99,7 @@ Deno.test('a permission error from git is permission_denied, never git_failed', 
 
   const { result } = parse(json.stdout);
 
-  assertEquals(result.errors, ['permission_denied']);
+  assertEquals(result.errors, [{ id: 'permission_denied' }]);
   assertEquals(result.details?.tool, 'git');
 
   // The plain output names the identifier, the tool and the tool's own message.
@@ -116,7 +120,7 @@ Deno.test('a taken port on compose up names the tool and keeps its message', asy
   const json = await runAce({ args: ['up', '--json'], cwd: project, runner: stack.runner });
 
   assertEquals(json.code, 4);
-  assertEquals(parse(json.stdout).result.errors, ['compose_failed']);
+  assertEquals(parse(json.stdout).result.errors, [{ id: 'compose_failed' }]);
   assertEquals(parse(json.stdout).result.details?.tool, 'docker compose');
   assertEquals(parse(json.stdout).result.details?.stderr, stderr);
 
@@ -133,7 +137,7 @@ Deno.test('a permission error from Docker is permission_denied with its message'
   const stack = fakeStack({ failCompose: { verb: 'up', exitCode: 1, stderr } });
   const { stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner: stack.runner });
 
-  assertEquals(parse(stdout).result.errors, ['permission_denied']);
+  assertEquals(parse(stdout).result.errors, [{ id: 'permission_denied' }]);
   assertEquals(parse(stdout).result.details?.stderr, stderr);
 });
 
@@ -148,5 +152,5 @@ Deno.test('an unknown plan target is an invalid command, not an unimplemented on
   });
 
   assertEquals(code, 2);
-  assertEquals(parse(stdout).result.errors, ['arguments_invalid']);
+  assertEquals(parse(stdout).result.errors, [{ id: 'arguments_invalid' }]);
 });

@@ -37,7 +37,7 @@ Deno.test(
 
     const parsed = envelope(stdout);
 
-    assertEquals(parsed.operation, 'CLI.Up');
+    assertEquals(parsed.operation, 'Workspaces.Up');
     assertEquals(parsed.projectId, 'shop');
     assertEquals(parsed.workspace, 'default');
     assertEquals(parsed.result.data, {
@@ -107,7 +107,7 @@ Deno.test('ace up of an unknown service is refused before anything starts', asyn
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['service_unknown']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'service_unknown' }]);
   assertEquals(lifecycle(stack.requests), []);
 });
 
@@ -130,7 +130,7 @@ Deno.test(
 
     assertEquals(code, 3);
     assertEquals(envelope(stdout).result.errors, [
-      `foreign_resource_conflict:container:${defaultProject}-web-1`,
+      { id: 'foreign_resource_conflict', kind: 'container', name: `${defaultProject}-web-1` },
     ]);
 
     assertEquals(lifecycle(stack.requests), []);
@@ -163,7 +163,7 @@ Deno.test('ace up reports a failing compose up and keeps its exit details', asyn
   });
 
   assertEquals(code, 4);
-  assertEquals(envelope(stdout).result.errors, ['compose_failed']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'compose_failed' }]);
 });
 
 Deno.test('ace up -w feature creates the workspace folder and marker, then starts it', async () => {
@@ -299,7 +299,7 @@ Deno.test('ace up -w with an invalid name creates nothing', async () => {
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['workspace_name_invalid']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'workspace_name_invalid' }]);
   assertEquals(await listTree(base), before);
   assertEquals(lifecycle(stack.requests), []);
 });
@@ -340,7 +340,7 @@ Deno.test('ace up outside a project needs a project', async () => {
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['project_required']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'project_required' }]);
 });
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
@@ -451,7 +451,7 @@ Deno.test('ace up --branch for an undeclared repository creates nothing', async 
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['repository_unknown']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'repository_unknown' }]);
   assertEquals(await listTree(base), before);
 });
 
@@ -513,7 +513,7 @@ Deno.test(
     });
 
     assertEquals(code, 5);
-    assertEquals(envelope(stdout).result.errors, ['task_failed']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'task_failed' }]);
     assertEquals(
       lifecycle(stack.requests).filter((r) => composeTail(r.argv)[0] === 'run').length,
       1,
@@ -540,7 +540,7 @@ Deno.test(
     await stack.settled();
 
     assertEquals(code, 124, stdout);
-    assertEquals(envelope(stdout).result.errors, ['operation_timeout']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'operation_timeout' }]);
     assertEquals(
       [...stack.containers.values()].filter(({ labels }) => labels?.['dev.ace.operation']),
       [],

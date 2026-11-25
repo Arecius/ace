@@ -56,5 +56,5 @@ Deno.test('Slots.List rejects a pool folder it cannot read', async () => {
   const rejection = await assertRejects(() => Slots.execute(), Rejection);
 
   assertEquals(rejection.errors, [{ id: 'slot_pool_unusable' }]);
-  assertEquals(events, ['started {}', 'rejected {"errors":["slot_pool_unusable"]}']);
+  assertEquals(events, ['started {}', 'rejected {"errors":[{"id":"slot_pool_unusable"}]}']);
 });

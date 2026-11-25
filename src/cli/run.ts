@@ -259,7 +259,7 @@ export async function runCli({
   const invocationId = crypto.randomUUID();
 
   const envelope: Envelope = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId,
     projectId: null,
     workspace: null,
@@ -442,7 +442,10 @@ export async function runCli({
   }
 
   // Every refused command line, wherever it was refused, shows how the command goes.
-  if (!envelope.result.success && envelope.result.errors.includes('arguments_invalid')) {
+  if (
+    !envelope.result.success &&
+    envelope.result.errors.some(({ id }) => id === 'arguments_invalid')
+  ) {
     const { problem } = (envelope.report.arguments ?? {}) as { problem?: string };
 
     envelope.report.arguments = {

@@ -67,14 +67,14 @@ function resultOf(outcome: ProcessOutcome): DeployResult {
  * @error `deploy_branch_differs`: the local branch is not what origin has.
  * @error `deploy_tag_differs`: the tag points elsewhere on origin.
  * @error `deploy_commit_unpublished`: no branch or tag of origin reaches the commit.
- * @error `deploy_folder_missing:<folder>`, `deploy_script_missing:<script>`,
- *   `deploy_script_not_executable:<script>`: the commit does not hold what the deploy runs.
- * @error `deploy_environment_file_missing:<file>`, `deploy_environment_file_malformed:<file>`,
- *   `deploy_environment_file_unreadable:<file>`: an environment file cannot be used.
- * @error `deploy_environment_refused:<variable>`, `deploy_environment_value_refused:<variable>`:
- *   a variable cannot be passed on to the script.
+ * @error `deploy_folder_missing` (`folder`), `deploy_script_missing` (`script`),
+ *   `deploy_script_not_executable` (`script`): the commit does not hold what the deploy runs.
+ * @error `deploy_environment_file_missing` (`file`), `deploy_environment_file_malformed` (`file`),
+ *   `deploy_environment_file_unreadable` (`file`): an environment file cannot be used.
+ * @error `deploy_environment_refused`, `deploy_environment_value_refused` (`variable`): a
+ *   variable cannot be passed on to the script.
  * @error `deploy_temp_unavailable`: no temporary folder could be made or written.
- * @error `deploy_temp_not_executable:<folder>`: the temporary folder forbids running programs.
+ * @error `deploy_temp_not_executable` (`folder`): the temporary folder forbids running programs.
  * @error `deploy_worktree_failed`: Git could not make the worktree.
  * @error `deploy_failed`: the script exited with an error; its exit code goes in the details.
  * @error `operation_cancelled`, `operation_timeout`: the deploy was cancelled or ran out of time.
@@ -320,7 +320,7 @@ export function createDeploy({
   async function addWorktree(repository: string, worktree: string, commit: string): Promise<void> {
     const added = await attempt(null, () => git.detachedWorktree(repository, worktree, commit));
 
-    if (!added.success && added.errors[0] === 'git_failed') {
+    if (!added.success && added.errors[0].id === 'git_failed') {
       throw new Rejection(['deploy_worktree_failed'], { details: added.details });
     }
 
@@ -362,7 +362,7 @@ export function createDeploy({
       return true;
     }
 
-    const reason = pushStops[pushed.errors[0]];
+    const reason = pushStops[pushed.errors[0].id];
 
     // Kept here so `ace deploys` still shows this deploy until the tag reaches origin.
     const recorded = await attempt(null, () =>

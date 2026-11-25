@@ -194,7 +194,7 @@ Deno.test('colour is used on a terminal only, and never with NO_COLOR', () => {
 Deno.test('coloured status keeps its columns and paints each state by what it means', () => {
   const output = renderEnvelope(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'x',
       projectId: 'shop',
       workspace: 'default',
@@ -224,11 +224,11 @@ Deno.test('coloured status keeps its columns and paints each state by what it me
 Deno.test('a coloured error shows its identifier in red and the tool output dimmed', () => {
   const output = renderEnvelope(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       invocationId: 'x',
       projectId: null,
       workspace: null,
-      operation: 'CLI.Up',
+      operation: 'Workspaces.Up',
       result: failWithDetails(
         'compose_failed',
         { stderr: 'port taken\n', exitCode: 1 },

@@ -113,7 +113,7 @@ export function createRemove({
         );
 
         if (!gone.success) {
-          if (gone.errors.includes('permission_denied')) {
+          if (gone.errors.some(({ id }) => id === 'permission_denied')) {
             blocked.push(worktree);
           } else {
             unwrap(gone, remainingFields(await remainingPaths(worktree.path)));

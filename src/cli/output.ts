@@ -1,4 +1,4 @@
-import type { OperationResult } from '@/core/operation.ts';
+import type { OperationResult, RejectionError } from '@/core/operation.ts';
 import {
   type DeployPlan,
   type OpsPlan,
@@ -12,7 +12,7 @@ import type { ShardRun } from '@/tasks/shards.ts';
 import { plainStyle, type Style } from '@/cli/style.ts';
 
 export type Envelope = {
-  schemaVersion: 1;
+  schemaVersion: 2;
   invocationId: string;
   projectId: string | null;
   workspace: string | null;
@@ -21,13 +21,15 @@ export type Envelope = {
   report: Record<string, unknown>;
 };
 
+// What a person reads for each identifier. `{error.<parameter>}` is filled from the error's
+// parameter of that name; a message under `<id>:<reason>` goes with that `reason` of the error.
 const messages: Record<string, string> = {
   run_owner_invalid:
     'Ace could not verify a task owner. Inspect the runtime owner records before retrying down.',
   stack_task_cancel_timeout:
-    'Task {1} did not end within 30 seconds of cancellation. Inspect its terminal and retry down after it ends.',
+    'Task {error.task} did not end within 30 seconds of cancellation. Inspect its terminal and retry down after it ends.',
   stack_task_running:
-    'Task {1} is still running. Stop it with Ctrl-C in the terminal running it, or use ace down --force.',
+    'Task {error.task} is still running. Stop it with Ctrl-C in the terminal running it, or use ace down --force.',
   arguments_invalid: 'Check the command and options with ace help.',
   base_ref_unresolved:
     'The repository base ref could not be resolved. Check the remote and branch.',
@@ -80,7 +82,7 @@ const messages: Record<string, string> = {
   deploy_repository_missing:
     'The deploy repository is not a Git checkout of its own. Clone it there, or set repository on the environment.',
   deploy_folder_missing:
-    '{1} does not exist at that commit, so the deploy has no folder to run from. Deploy a commit that has it.',
+    '{error.folder} does not exist at that commit, so the deploy has no folder to run from. Deploy a commit that has it.',
   deploy_tree_dirty:
     'The working tree has changes. Commit, stash or ignore them, then deploy again.',
   deploy_fetch_failed:
@@ -97,23 +99,23 @@ const messages: Record<string, string> = {
   deploy_tag_differs:
     'Origin has that tag at a different commit. Update yours with git fetch origin tag <name> --force, or deploy another ref.',
   deploy_script_missing:
-    '{1} does not exist at that commit. Deploy a commit that has it, or fix the path in ace.yaml.',
+    '{error.script} does not exist at that commit. Deploy a commit that has it, or fix the path in ace.yaml.',
   deploy_script_not_executable:
-    '{1} is not executable at that commit. Run git update-index --chmod=+x on it and commit.',
+    '{error.script} is not executable at that commit. Run git update-index --chmod=+x on it and commit.',
   deploy_environment_file_missing:
-    '{1} does not exist in the checkout. Create it, then deploy again.',
+    '{error.file} does not exist in the checkout. Create it, then deploy again.',
   deploy_environment_file_malformed:
-    '{1} has a malformed assignment. Use KEY=value lines. The line is not shown; it may hold a secret.',
+    '{error.file} has a malformed assignment. Use KEY=value lines. The line is not shown; it may hold a secret.',
   deploy_environment_file_unreadable:
-    '{1} cannot be read. Make it a readable file, then deploy again.',
+    '{error.file} cannot be read. Make it a readable file, then deploy again.',
   deploy_environment_value_refused:
-    '{1} holds a NUL character, which no program can receive. Remove it from the environment file. The value is not shown.',
+    '{error.variable} holds a NUL character, which no program can receive. Remove it from the environment file. The value is not shown.',
   deploy_environment_refused:
-    '{1} cannot reach a deploy script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
+    '{error.variable} cannot reach a deploy script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
   deploy_temp_unavailable:
     'Ace could not make its temporary folder. Point TMPDIR at a writable folder with room for a checkout.',
   deploy_temp_not_executable:
-    '{1} does not allow running programs, so the script could not start. Point TMPDIR at a folder that does.',
+    '{error.folder} does not allow running programs, so the script could not start. Point TMPDIR at a folder that does.',
   deploy_worktree_failed:
     "Git could not create the temporary worktree. If the temporary folder is full, point TMPDIR at one with room. Git's own message is below.",
   deploy_failed: 'The deploy script exited unsuccessfully. See the exit code and output above.',
@@ -132,23 +134,25 @@ const messages: Record<string, string> = {
     'The environment is not declared under deploy in ace.yaml. Run ace ops to see the declared ones.',
   ops_task_unknown:
     'The task is not declared under ops for that environment. Run ace ops <environment> to see them.',
-  ops_script_missing: '{1} does not exist in the checkout. Create it, or fix the path in ace.yaml.',
-  ops_script_not_executable: '{1} is not executable. Run chmod u+rx on it.',
+  ops_script_missing:
+    '{error.script} does not exist in the checkout. Create it, or fix the path in ace.yaml.',
+  ops_script_not_executable: '{error.script} is not executable. Run chmod u+rx on it.',
   'ops_script_not_executable:not_regular':
-    '{1} is not a regular file. Put the script there, or fix the path in ace.yaml.',
-  ops_environment_file_missing: '{1} does not exist in the checkout. Create it, then run it again.',
+    '{error.script} is not a regular file. Put the script there, or fix the path in ace.yaml.',
+  ops_environment_file_missing:
+    '{error.file} does not exist in the checkout. Create it, then run it again.',
   ops_environment_file_malformed:
-    '{1} has a malformed assignment. Use KEY=value lines. The line is not shown; it may hold a secret.',
+    '{error.file} has a malformed assignment. Use KEY=value lines. The line is not shown; it may hold a secret.',
   ops_environment_file_unreadable:
-    '{1} cannot be read. Make it a readable file, then run it again.',
+    '{error.file} cannot be read. Make it a readable file, then run it again.',
   ops_environment_value_refused:
-    '{1} holds a NUL character, which no program can receive. Remove it from the environment file. The value is not shown.',
+    '{error.variable} holds a NUL character, which no program can receive. Remove it from the environment file. The value is not shown.',
   ops_environment_refused:
-    '{1} cannot reach an ops script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
+    '{error.variable} cannot reach an ops script: Ace may not start a program with a variable that changes how programs load. Unset it or remove it from the environment file.',
   ops_confirmation_required:
     'This task changes things and asks you to confirm, and there is no terminal to ask on. Pass --yes to confirm it.',
   ops_temp_folder_unusable:
-    '{1} cannot hold a temporary file, and a task on a terminal needs one. Create the folder, make it writable, or point TMPDIR at one that is.',
+    '{error.folder} cannot hold a temporary file, and a task on a terminal needs one. Create the folder, make it writable, or point TMPDIR at one that is.',
   ops_declined: 'Nothing ran.',
   ops_failed: 'The ops script exited unsuccessfully. See the exit code and output above.',
   dotenv_malformed: 'A task environment file has a malformed assignment.',
@@ -223,9 +227,9 @@ const messages: Record<string, string> = {
     "The volume was seeded, but Ace could not start the source workspace's service again: run ace up in that workspace.",
   variant_unknown: 'That variant is not in ace.yaml: name one under variants.',
   variant_mismatch:
-    'The stack runs variant {1}, not {2}. Change it with ace up --variant (or --set), or ace down first; without --variant or --set, commands use the running one.',
+    'The stack runs variant {error.running}, not {error.asked}. Change it with ace up --variant (or --set), or ace down first; without --variant or --set, commands use the running one.',
   stack_already_running:
-    'Workspace {1} is already running (services: {2}), so nothing was started and no setup or startup task ran. Use ace status to see it, ace restart to restart it or ace open to open it.',
+    'Workspace {error.workspace} is already running (services: {error.services}), so nothing was started and no setup or startup task ran. Use ace status to see it, ace restart to restart it or ace open to open it.',
   stack_start_conflict:
     "Another command was starting the same stack at the same time and Docker refused a name the other command had just taken. Docker's own message is below. Run the command again.",
   workspace_dirty:
@@ -408,17 +412,28 @@ const exitCodeOf = new Map(
   ),
 );
 
+function has(errors: RejectionError[], identifier: string): boolean {
+  return errors.some(({ id }) => id === identifier);
+}
+
+// An error as one word: its identifier, then what it is about. The heading of a message that does
+// not say the parameters itself.
+function withParameters({ id, ...parameters }: RejectionError): string {
+  return [id, ...Object.values(parameters)].join(':');
+}
+
+const placeholder = /\{error\.([a-zA-Z]+)\}/g;
+
 export function exitCode(result: OperationResult<unknown>): number {
   if (result.success) {
     return 0;
   }
 
-  // An identifier may still carry what it is about after a colon.
-  const codes = new Set(result.errors.map((error) => exitCodeOf.get(error.split(':')[0]) ?? 3));
+  const codes = new Set(result.errors.map(({ id }) => exitCodeOf.get(id) ?? 3));
 
   for (const code of exitPrecedence) {
     // `ace compose` ends as Compose did, unless something above already decided.
-    if (code === 4 && result.errors.includes('compose_command_failed')) {
+    if (code === 4 && has(result.errors, 'compose_command_failed')) {
       return result.details?.exitCode ?? 1;
     }
 
@@ -453,26 +468,21 @@ export function renderEnvelope(
       .join('');
 
   const lines = envelope.result.errors.map((error) => {
-    // Some ids carry a ':kind:name' detail suffix; the prose is keyed by the bare id. A message
-    // with {1}, {2} placeholders is filled from the suffix parts and is shown under the bare id.
-    const [id, ...parts] = error.split(':');
-
-    if (id === 'stack_task_running' || id === 'stack_task_cancel_timeout') {
-      parts.splice(0, parts.length, parts.join(':'));
-    }
+    const { id } = error;
 
     const template =
-      messages[`${id}:${parts.at(-1)}`] ??
+      messages[`${id}:${error.reason}`] ??
       messages[id] ??
       'Check the project definition and selected operation.';
 
-    const filled = /\{\d\}/.test(template);
+    const filled = template.search(placeholder) !== -1;
 
-    const message = template.replace(/\{(\d)\}/g, (_, index) =>
-      (parts[Number(index) - 1] ?? '').replaceAll(',', ', '),
+    const message = template.replace(placeholder, (_, parameter) =>
+      String(error[parameter] ?? '').replaceAll(',', ', '),
     );
 
-    const label = filled ? id : error;
+    // A message that names what the error is about is shown under the identifier alone.
+    const label = filled ? id : withParameters(error);
     const heading = `${style.bad(style.bold(label))}: ${message}`;
 
     // A refused command line says what was wrong, then how the command goes.
@@ -499,7 +509,7 @@ export function renderEnvelope(
     }
 
     if (
-      error !== 'task_shard_failed' &&
+      id !== 'task_shard_failed' &&
       !envelope.result.success &&
       'details' in envelope.result &&
       envelope.result.details !== undefined
@@ -536,14 +546,14 @@ export function renderEnvelope(
     pendingDeploys?: Parameters<typeof renderPendingDeploys>[0];
   };
 
-  const pendingLines = envelope.result.errors.includes('deploy_history_unreachable')
+  const pendingLines = has(envelope.result.errors, 'deploy_history_unreachable')
     ? renderPendingDeploys(pendingDeploys ?? [], style)
     : [];
 
   const remaining = envelope.report.cleanupRemaining;
 
   const left =
-    worktree && envelope.result.errors.includes('cleanup_incomplete')
+    worktree && has(envelope.result.errors, 'cleanup_incomplete')
       ? [`  Left behind: ${style.dim(String(worktree))}`]
       : [];
 

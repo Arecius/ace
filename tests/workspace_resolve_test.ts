@@ -99,8 +99,8 @@ Deno.test('a directory under ace.yaml without a marker is the default workspace'
     assertEquals(
       events.map((event) => [event.operation, event.event]),
       [
-        ['Workspaces.Resolve', 'started'],
-        ['Workspaces.Resolve', 'completed'],
+        ['Projects.Resolve', 'started'],
+        ['Projects.Resolve', 'completed'],
       ],
     );
   });
@@ -183,7 +183,7 @@ Deno.test('a marker for a different project is rejected', async () => {
     const { operation, events } = resolver();
     const result = await resultOf(() => operation.execute({ directory: checkout }));
 
-    assertEquals(result, { success: false, errors: ['workspace_project_mismatch'] });
+    assertEquals(result, { success: false, errors: [{ id: 'workspace_project_mismatch' }] });
     assertEquals(events.at(-1)?.event, 'rejected');
   });
 });
@@ -197,7 +197,7 @@ Deno.test('a marker that is not valid JSON or has the wrong shape is rejected', 
 
     assertEquals(await resultOf(() => resolver().operation.execute({ directory: project })), {
       success: false,
-      errors: ['workspace_marker_invalid'],
+      errors: [{ id: 'workspace_marker_invalid' }],
     });
 
     // The old registry-based marker shape is not the new one.
@@ -209,7 +209,7 @@ Deno.test('a marker that is not valid JSON or has the wrong shape is rejected', 
 
     assertEquals(await resultOf(() => resolver().operation.execute({ directory: project })), {
       success: false,
-      errors: ['workspace_marker_invalid'],
+      errors: [{ id: 'workspace_marker_invalid' }],
     });
   });
 });
@@ -224,7 +224,7 @@ Deno.test('a directory with no ace.yaml above it needs a project', async () => {
       ),
       {
         success: false,
-        errors: ['project_required'],
+        errors: [{ id: 'project_required' }],
       },
     );
   });
@@ -397,7 +397,7 @@ Deno.test('a marker name must be a valid workspace name and not default', async 
 
       assertEquals(await resultOf(() => resolver().operation.execute({ directory: checkout })), {
         success: false,
-        errors: ['workspace_marker_invalid'],
+        errors: [{ id: 'workspace_marker_invalid' }],
       });
     }
   });

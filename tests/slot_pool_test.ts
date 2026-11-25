@@ -172,7 +172,7 @@ cleanTest('slot pool: half cpus add up exactly and a third half waits', async ()
       ),
     );
 
-    assertEquals(third, { success: false, errors: ['slot_wait_cancelled'] });
+    assertEquals(third, { success: false, errors: [{ id: 'slot_wait_cancelled' }] });
 
     await first.data.release();
     await second.data.release();
@@ -209,7 +209,7 @@ cleanTest('slot pool: memory is budgeted against the memory capacity', async () 
       ),
     );
 
-    assertEquals(tooMuch, { success: false, errors: ['slot_wait_cancelled'] });
+    assertEquals(tooMuch, { success: false, errors: [{ id: 'slot_wait_cancelled' }] });
     assertEquals(seen, [{ cpus: 1, memoryBytes: 600 }]);
 
     const fits = await within(
@@ -235,7 +235,7 @@ cleanTest('slot pool: a request larger than the capacity fails instead of waitin
       ),
       {
         success: false,
-        errors: ['slot_request_exceeds_capacity'],
+        errors: [{ id: 'slot_request_exceeds_capacity' }],
       },
     );
 
@@ -250,7 +250,7 @@ cleanTest('slot pool: a request larger than the capacity fails instead of waitin
           }),
         ),
       ),
-      { success: false, errors: ['slot_request_exceeds_capacity'] },
+      { success: false, errors: [{ id: 'slot_request_exceeds_capacity' }] },
     );
 
     assertEquals(
@@ -260,7 +260,7 @@ cleanTest('slot pool: a request larger than the capacity fails instead of waitin
       ),
       {
         success: false,
-        errors: ['slot_request_invalid'],
+        errors: [{ id: 'slot_request_invalid' }],
       },
     );
 
@@ -338,7 +338,7 @@ cleanTest(
 
       assertEquals(await within(5000, waiting), {
         success: false,
-        errors: ['slot_wait_cancelled'],
+        errors: [{ id: 'slot_wait_cancelled' }],
       });
 
       await first.data.release();
@@ -347,7 +347,7 @@ cleanTest(
           5000,
           resultOf(() => acquireSlots(dir, { cpus: 1, capacity, signal: controller.signal })),
         ),
-        { success: false, errors: ['slot_wait_cancelled'] },
+        { success: false, errors: [{ id: 'slot_wait_cancelled' }] },
       );
 
       assertEquals(await readHeld(dir), noMemory);
@@ -594,7 +594,7 @@ Deno.test(
     for (const bad of ['0', '-2', 'many', 'Infinity']) {
       assertEquals(await resultOf(() => hostCapacity(engine(16), env(bad))), {
         success: false,
-        errors: ['host_cpus_invalid'],
+        errors: [{ id: 'host_cpus_invalid' }],
       });
     }
   },
@@ -612,7 +612,7 @@ cleanTest('slot pool: a pool folder that is a file or open to others is refused'
       ),
       {
         success: false,
-        errors: ['slot_pool_unusable'],
+        errors: [{ id: 'slot_pool_unusable' }],
       },
     );
 
@@ -626,7 +626,7 @@ cleanTest('slot pool: a pool folder that is a file or open to others is refused'
       ),
       {
         success: false,
-        errors: ['slot_pool_unusable'],
+        errors: [{ id: 'slot_pool_unusable' }],
       },
     );
   });
@@ -658,7 +658,7 @@ cleanTest(
         ),
         {
           success: false,
-          errors: ['slot_pool_unusable:path_too_long'],
+          errors: [{ id: 'slot_pool_unusable', reason: 'path_too_long' }],
         },
       );
 
@@ -694,7 +694,7 @@ cleanTest(
         ),
         {
           success: false,
-          errors: ['slot_pool_unusable:path_too_long'],
+          errors: [{ id: 'slot_pool_unusable', reason: 'path_too_long' }],
         },
       );
     });
@@ -774,7 +774,7 @@ cleanTest(
 
       assertEquals(await within(10000, waiting), {
         success: false,
-        errors: ['slot_wait_cancelled'],
+        errors: [{ id: 'slot_wait_cancelled' }],
       });
 
       assertEquals((await within(5000, child.status)).code, 0);

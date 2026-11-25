@@ -380,7 +380,7 @@ cleanTest({
     const json = await onTerminal(project, ['plan', 'ops', 'homelab', 'backup', '--json']).end();
 
     assertEquals(json.code, 0, json.output);
-    assertStringIncludes(json.output, '"wouldRefuse":"ops_confirmation_required"');
+    assertStringIncludes(json.output, '"wouldRefuse":{"id":"ops_confirmation_required"}');
   },
 });
 

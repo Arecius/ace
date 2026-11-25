@@ -42,7 +42,7 @@ Deno.test('an endpoint whose port key has no resolved port is unavailable', asyn
     await resultOf(() => endpointUrlVariables(manifest, [{ key: 'web', port: 20001 }])),
     {
       success: false,
-      errors: ['endpoint_unavailable'],
+      errors: [{ id: 'endpoint_unavailable' }],
     },
   );
 });
@@ -79,7 +79,7 @@ Deno.test('endpointUrlVariables fails instead of overwriting colliding keys', as
     await resultOf(() => endpointUrlVariables(colliding, [{ key: 'web', port: 20001 }])),
     {
       success: false,
-      errors: ['endpoint_invalid'],
+      errors: [{ id: 'endpoint_invalid' }],
     },
   );
 });

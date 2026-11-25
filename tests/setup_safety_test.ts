@@ -148,14 +148,14 @@ Deno.test('setup rejects a repository path escaping through a symlinked parent',
 
     const plan = await planSetup(project);
 
-    assertEquals(plan.result, { success: false, errors: ['repository_path_invalid'] });
+    assertEquals(plan.result, { success: false, errors: [{ id: 'repository_path_invalid' }] });
     assertEquals(requests, []);
     assertEquals([...Deno.readDirSync(outside)], []);
     assertEquals(await pathMissing(join(root, 'state', 'journals')), true);
 
     const done = await setup(project, runner);
 
-    assertEquals(done.result, { success: false, errors: ['repository_path_invalid'] });
+    assertEquals(done.result, { success: false, errors: [{ id: 'repository_path_invalid' }] });
     assertEquals(
       requests.filter((request) => request.executable === 'git' && request.argv[0] === 'clone'),
       [],
@@ -193,7 +193,7 @@ Deno.test('setup rejects an environment source symlink escaping the repository',
 
     const done = await setup(project, createHarness().runner);
 
-    assertEquals(done.result, { success: false, errors: ['source_path_invalid'] });
+    assertEquals(done.result, { success: false, errors: [{ id: 'source_path_invalid' }] });
     assertEquals(await Deno.readTextFile(outside), 'OUTSIDE=secret\n');
     assertEquals(await pathMissing(join(project, 'backend', '.env')), true);
   } finally {
@@ -233,7 +233,7 @@ Deno.test('setup rejects an environment destination parent escaping the reposito
 
     const done = await setup(project, createHarness().runner);
 
-    assertEquals(done.result, { success: false, errors: ['source_path_invalid'] });
+    assertEquals(done.result, { success: false, errors: [{ id: 'source_path_invalid' }] });
     assertEquals(await pathMissing(join(outside, '.env')), true);
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -266,7 +266,7 @@ Deno.test('failed setup exposes the exact completed inventory', async () => {
     const done = await setup(project, createHarness().runner);
 
     assert(!done.result.success);
-    assertEquals(done.result.errors, ['source_missing']);
+    assertEquals(done.result.errors, [{ id: 'source_missing' }]);
     assertEquals('data' in done.result, false);
     assertEquals(done.report.setup, {
       cloned: ['a'],
@@ -324,7 +324,7 @@ Deno.test(
         const envelope = JSON.parse(outputs.pop()!);
 
         assertEquals(exit, 2, args.join(' '));
-        assertEquals(envelope.result.errors, ['arguments_invalid'], args.join(' '));
+        assertEquals(envelope.result.errors, [{ id: 'arguments_invalid' }], args.join(' '));
       }
 
       assertEquals(requests, []);

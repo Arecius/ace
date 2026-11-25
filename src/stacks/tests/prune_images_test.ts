@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
+import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { composeProject, fakeDocker, tracing } from './fakes.ts';
 
 const request = { projectId: 'shop', composeProject };
@@ -50,53 +50,56 @@ const decisions = [
 
 const removed = [{ id: 'sha256:build', tags: ['ace-build-shop:abc-3s'], sizeBytes: 100 }];
 
-Deno.test('Images.Prune removes the cached builds no container uses, or only says so', async () => {
-  const applying = images();
-  const { trace, events } = tracing();
+Deno.test(
+  'Stacks.PruneImages removes the cached builds no container uses, or only says so',
+  async () => {
+    const applying = images();
+    const { trace, events } = tracing();
 
-  assertEquals(await createImagesPrune({ docker: applying.docker, trace }).execute(request), {
-    removed,
-    freedBytes: 100,
-    kept: 1,
-    dryRun: false,
-    decisions,
-  });
+    assertEquals(await createPruneImages({ docker: applying.docker, trace }).execute(request), {
+      removed,
+      freedBytes: 100,
+      kept: 1,
+      dryRun: false,
+      decisions,
+    });
 
-  assertEquals(applying.calls.at(-1), ['image', 'rm', 'ace-build-shop:abc-3s']);
-  assertEquals(events, ['Images.Prune started', 'Images.Prune completed']);
+    assertEquals(applying.calls.at(-1), ['image', 'rm', 'ace-build-shop:abc-3s']);
+    assertEquals(events, ['Stacks.PruneImages started', 'Stacks.PruneImages completed']);
 
-  const dry = images();
+    const dry = images();
 
-  assertEquals(
-    await createImagesPrune({ docker: dry.docker, trace }).execute({ ...request, dryRun: true }),
-    { removed, freedBytes: 0, kept: 1, dryRun: true, decisions },
-  );
+    assertEquals(
+      await createPruneImages({ docker: dry.docker, trace }).execute({ ...request, dryRun: true }),
+      { removed, freedBytes: 0, kept: 1, dryRun: true, decisions },
+    );
 
-  assertEquals(
-    dry.calls.some(([, action]) => action === 'rm'),
-    false,
-  );
-});
+    assertEquals(
+      dry.calls.some(([, action]) => action === 'rm'),
+      false,
+    );
+  },
+);
 
-Deno.test('Images.Prune rejects when Docker cannot list the images', async () => {
+Deno.test('Stacks.PruneImages rejects when Docker cannot list the images', async () => {
   const { docker, calls } = images('ls');
   const { trace, events } = tracing();
 
   const rejection = await assertRejects(
-    () => createImagesPrune({ docker, trace }).execute(request),
+    () => createPruneImages({ docker, trace }).execute(request),
     Rejection,
   );
 
   assertEquals(rejection.errors, [{ id: 'image_list_failed' }]);
   assertEquals(calls.length, 1);
-  assertEquals(events, ['Images.Prune started', 'Images.Prune rejected']);
+  assertEquals(events, ['Stacks.PruneImages started', 'Stacks.PruneImages rejected']);
 });
 
-Deno.test('Images.Prune rejects when Docker refuses to remove an image', async () => {
+Deno.test('Stacks.PruneImages rejects when Docker refuses to remove an image', async () => {
   const { docker } = images('rm');
 
   const rejection = await assertRejects(
-    () => createImagesPrune({ docker, trace: tracing().trace }).execute(request),
+    () => createPruneImages({ docker, trace: tracing().trace }).execute(request),
     Rejection,
   );
 

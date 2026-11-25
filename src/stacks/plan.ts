@@ -45,7 +45,7 @@ function hasBuildOwnerCycle(manifest: Manifest): boolean {
 
   const result = closure(Object.keys(owners), owners);
 
-  return !result.success && result.errors.includes('dependency_cycle');
+  return !result.success && result.errors.some(({ id }) => id === 'dependency_cycle');
 }
 
 function validateComposeDependencies(model: ComposeModel): string | null {
@@ -55,7 +55,9 @@ function validateComposeDependencies(model: ComposeModel): string | null {
     return null;
   }
 
-  return dependencies.errors.includes('dependency_cycle') ? 'dependency_cycle' : 'service_unknown';
+  return dependencies.errors.some(({ id }) => id === 'dependency_cycle')
+    ? 'dependency_cycle'
+    : 'service_unknown';
 }
 
 function validateModelReferences(

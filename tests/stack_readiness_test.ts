@@ -62,9 +62,9 @@ Deno.test('up --json starts the named root and reports readiness in one envelope
 
   const parsed = JSON.parse(stdout);
 
-  assertEquals(parsed.schemaVersion, 1);
+  assertEquals(parsed.schemaVersion, 2);
   assertEquals(typeof parsed.invocationId, 'string');
-  assertEquals(parsed.operation, 'CLI.Up');
+  assertEquals(parsed.operation, 'Workspaces.Up');
   assertEquals(parsed.result.success, true);
   assertEquals(parsed.report.readinessUnverified, true);
 
@@ -109,7 +109,7 @@ Deno.test('an unhealthy container fails up with readiness_unhealthy', async () =
   });
 
   assertEquals(code, 3);
-  assertEquals(envelope(stdout).result.errors, ['readiness_unhealthy']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'readiness_unhealthy' }]);
 });
 
 Deno.test(
@@ -132,7 +132,7 @@ Deno.test(
       runner: failing.runner,
     });
 
-    assertEquals(envelope(run.stdout).result.errors, ['task_failed']);
+    assertEquals(envelope(run.stdout).result.errors, [{ id: 'task_failed' }]);
   },
 );
 
@@ -143,7 +143,7 @@ Deno.test('a compose up that times out is operation_timeout with exit 124', asyn
   const { code, stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner });
 
   assertEquals(code, 124);
-  assertEquals(envelope(stdout).result.errors, ['operation_timeout']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'operation_timeout' }]);
   assertEquals(lifecycle(stack.requests).length, 0);
 });
 
@@ -174,7 +174,7 @@ Deno.test('up -w new keeps the workspace it created when compose up fails', asyn
   });
 
   assertEquals(code, 4);
-  assertEquals(envelope(stdout).result.errors, ['compose_failed']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'compose_failed' }]);
   assertEquals(lifecycle(stack.requests).length, 1);
 
   const workspace = join(base, 'shop-workspaces', 'fresh');
@@ -271,7 +271,7 @@ Deno.test("following logs ends on the caller's AbortSignal with operation_cancel
   const { code, stdout } = await pending;
 
   assertEquals(code, 130);
-  assertEquals(envelope(stdout).result.errors, ['operation_cancelled']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'operation_cancelled' }]);
 });
 
 // ── start ─────────────────────────────────────────────────────────────────
@@ -292,7 +292,7 @@ Deno.test('start reports the exit code of compose up in the failure details', as
   const { result } = JSON.parse(stdout);
 
   assertEquals(code, 4);
-  assertEquals(result.errors, ['compose_failed']);
+  assertEquals(result.errors, [{ id: 'compose_failed' }]);
   assertEquals(result.details, {
     stderr: 'port is already allocated',
     exitCode: 3,
@@ -311,7 +311,7 @@ Deno.test('a cancelled start is operation_cancelled', async () => {
   const { code, stdout } = await runAce({ args: ['start', '--json'], cwd: project, runner });
 
   assertEquals(code, 130);
-  assertEquals(envelope(stdout).result.errors, ['operation_cancelled']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'operation_cancelled' }]);
 });
 
 Deno.test('an attached start runs until the AbortSignal ends it', async () => {
@@ -337,7 +337,7 @@ Deno.test('an attached start runs until the AbortSignal ends it', async () => {
   const { code, stdout } = await pending;
 
   assertEquals(code, 130);
-  assertEquals(envelope(stdout).result.errors, ['operation_cancelled']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'operation_cancelled' }]);
 });
 
 // ── open ──────────────────────────────────────────────────────────────────
@@ -409,7 +409,7 @@ Deno.test('a failing opener is opener_failed with its own message and exit code'
   const { result } = JSON.parse(stdout);
 
   assertEquals(code, 3);
-  assertEquals(result.errors, ['opener_failed']);
+  assertEquals(result.errors, [{ id: 'opener_failed' }]);
   assertEquals(result.details, {
     stderr: 'no application knows how to open',
     exitCode: 1,
@@ -433,7 +433,7 @@ Deno.test('restart --json is one envelope naming the services it restarted', asy
 
   assertEquals(code, 0);
   assertEquals(stdout.trim().split('\n').length, 1);
-  assertEquals([parsed.schemaVersion, typeof parsed.invocationId], [1, 'string']);
+  assertEquals([parsed.schemaVersion, typeof parsed.invocationId], [2, 'string']);
   assertEquals(parsed.operation, 'Stacks.Restart');
   assertEquals(parsed.result.data, { services: ['web', 'store'] });
 });

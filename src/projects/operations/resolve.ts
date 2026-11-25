@@ -23,7 +23,7 @@ export type ResolveOutput = {
 type Located = { marker: WorkspaceMarker | null; folder: string } | null;
 
 /**
- * Workspaces.Resolve: the project and the workspace a directory belongs to.
+ * Projects.Resolve: the project and the workspace a directory belongs to.
  *
  * @returns The project, its root, the workspace's name and root, and its Compose project name.
  * @error `directory_required`: no directory was given.
@@ -38,7 +38,7 @@ type Located = { marker: WorkspaceMarker | null; folder: string } | null;
  */
 export function createResolve({ trace }: { trace: Trace }) {
   return operation({
-    name: 'Workspaces.Resolve',
+    name: 'Projects.Resolve',
     trace,
     validate,
 

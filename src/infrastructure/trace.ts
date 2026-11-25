@@ -26,7 +26,7 @@ export function operation<I, O>(
 
         return result;
       } catch (error) {
-        logOperation(trace, name, 'failed', { errors: ['internal_error'] });
+        logOperation(trace, name, 'failed', { errors: [{ id: 'internal_error' }] });
         throw error;
       }
     },

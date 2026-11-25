@@ -106,7 +106,7 @@ Deno.test('task diamond executes once and cycles retain exact path', () => {
     }),
     {
       success: false,
-      errors: ['dependency_cycle'],
+      errors: [{ id: 'dependency_cycle' }],
     },
   );
 });

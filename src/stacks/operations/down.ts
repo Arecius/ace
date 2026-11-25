@@ -54,13 +54,13 @@ function persistentVolumes(
  * task run can start in between.
  *
  * @returns The stack's volumes kept, missing and deleted.
- * @error `stack_task_running:<task>`: a task run of this workspace is live and `force` was not
+ * @error `stack_task_running` (`task`): a task run of this workspace is live and `force` was not
  *   given; one per run.
  * @error `run_owner_invalid`: a record of a task run cannot be trusted.
  * @error `docker_inspect_failed`: Docker could not list the task containers.
  * @error `cleanup_incomplete`: leftovers of a task run could not be removed (the fields
  *   `cleanupComplete` and `cleanupPending` say which), or a cancelled run did not end in time
- *   (with `stack_task_cancel_timeout:<task>` per run).
+ *   (with `stack_task_cancel_timeout` (`task`) per run).
  * @error `compose_failed`: Compose refused; its exit code goes in the field `childExitCode`.
  * @error `image_list_failed`: Docker could not list a built image.
  * @error `image_remove_failed`: Docker refused to remove a built image.

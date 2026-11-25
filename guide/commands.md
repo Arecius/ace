@@ -49,6 +49,28 @@ only its own, the project's `variables` and the running stack's variant; set one
 `--quiet` works on every command. `--json` prints one envelope (`schemaVersion`, `invocationId`,
 `operation`, `projectId`, `workspace`, `result`, `report`) instead of readable output.
 
+### Errors in `--json`
+
+The envelope's `schemaVersion` is `2`. When a command fails, `result.errors` is a list of objects.
+Each has an `id`, the identifier, and may have more fields that say what the error is about:
+
+```json
+{ "success": false, "errors": [{ "id": "service_unknown" }] }
+{ "success": false, "errors": [{ "id": "stack_task_running", "task": "test" }] }
+{ "success": false, "errors": [{ "id": "variant_mismatch", "running": "none", "asked": "debug" }] }
+```
+
+A script reads `errors[].id` and the named fields; it never splits a string. The same objects appear
+wherever the data names an error: the `errors` of a shard, `checks[].error` of `ace plan deploy`,
+`wouldRefuse` of `ace plan ops`, `problem` and `problems` of `ace volume import`, and the `rejected`
+events on standard error. In `ace doctor`, a workspace's `isolation` is the word `"ok"` or a list of
+these objects, and a tool's `message` is the tool's own text or one of these objects.
+
+Version 1 printed each error as one string: `"service_unknown"`, `"stack_task_running:test"`. Check
+`schemaVersion` if a script must read both.
+
+What a person reads without `--json` did not change, and neither did the exit codes.
+
 ## Output
 
 Every command prints its result on standard output as a few plain lines (a table for `ace status`).

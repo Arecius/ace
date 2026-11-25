@@ -149,7 +149,7 @@ Deno.test('ace task is no longer a command: it is invalid input and runs nothing
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['arguments_invalid']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'arguments_invalid' }]);
   assertEquals(stack.requests, []);
 });
 
@@ -164,7 +164,7 @@ Deno.test('a dependency runs once, first, and its failure halts the dependent', 
   });
 
   assertEquals(code, 5);
-  assertEquals(envelope(stdout).result.errors, ['task_failed']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'task_failed' }]);
   assertEquals(lifecycle(stack.requests).filter((r) => composeTail(r.argv)[0] === 'run').length, 1);
 });
 
@@ -200,7 +200,7 @@ Deno.test('forwarded arguments use targetedArgv and only for append tasks', asyn
   });
 
   assertEquals(result.code, 2);
-  assertEquals(envelope(result.stdout).result.errors, ['task_arguments_not_allowed']);
+  assertEquals(envelope(result.stdout).result.errors, [{ id: 'task_arguments_not_allowed' }]);
   assertEquals(lifecycle(refused.requests), []);
 });
 
@@ -215,7 +215,7 @@ Deno.test('an unknown task is task_unknown before any compose call', async () =>
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['task_unknown']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'task_unknown' }]);
   assertEquals(lifecycle(stack.requests), []);
 });
 
@@ -275,7 +275,7 @@ Deno.test(
       });
 
       assertEquals(code, 2, task);
-      assertEquals(envelope(stdout).result.errors, ['interactive_json_not_allowed'], task);
+      assertEquals(envelope(stdout).result.errors, [{ id: 'interactive_json_not_allowed' }], task);
       assertEquals(lifecycle(stack.requests), [], task);
     }
   },
@@ -346,7 +346,7 @@ Deno.test('ace exec needs a running target and a declared service', async () => 
   });
 
   assertEquals(notRunning.code, 3);
-  assertEquals(envelope(notRunning.stdout).result.errors, ['target_not_running']);
+  assertEquals(envelope(notRunning.stdout).result.errors, [{ id: 'target_not_running' }]);
 
   const unknown = await runAce({
     args: ['exec', 'ghost', '--json', '--', 'ls'],
@@ -354,7 +354,7 @@ Deno.test('ace exec needs a running target and a declared service', async () => 
     runner: fakeStack().runner,
   });
 
-  assertEquals(envelope(unknown.stdout).result.errors, ['service_unknown']);
+  assertEquals(envelope(unknown.stdout).result.errors, [{ id: 'service_unknown' }]);
 });
 
 Deno.test('ace plan task prints the plan from the derived context and runs nothing', async () => {
@@ -396,8 +396,8 @@ Deno.test(
     const { project } = await fixture();
 
     for (const [runOutcome, errors, code] of [
-      [{ timedOut: true }, ['operation_timeout'], 124],
-      [{ cancelled: true }, ['operation_cancelled'], 130],
+      [{ timedOut: true }, [{ id: 'operation_timeout' }], 124],
+      [{ cancelled: true }, [{ id: 'operation_cancelled' }], 130],
     ] as const) {
       const stack = fakeStack({
         runOutcome,
@@ -428,7 +428,10 @@ Deno.test('a task container that cannot be removed is cleanup_incomplete with ex
   });
 
   assertEquals(code, 6);
-  assertEquals(envelope(stdout).result.errors, ['operation_timeout', 'cleanup_incomplete']);
+  assertEquals(envelope(stdout).result.errors, [
+    { id: 'operation_timeout' },
+    { id: 'cleanup_incomplete' },
+  ]);
 });
 
 Deno.test(
@@ -438,10 +441,10 @@ Deno.test(
 
     // `seed` is ended in its dependsOn step `migrate`, `fails` in its own.
     for (const [task, runOutcome, errors, code] of [
-      ['fails', { timedOut: true, exitCode: null }, ['operation_timeout'], 124],
-      ['fails', { cancelled: true, exitCode: null }, ['operation_cancelled'], 130],
-      ['seed', { timedOut: true, exitCode: null }, ['operation_timeout'], 124],
-      ['seed', { cancelled: true, exitCode: null }, ['operation_cancelled'], 130],
+      ['fails', { timedOut: true, exitCode: null }, [{ id: 'operation_timeout' }], 124],
+      ['fails', { cancelled: true, exitCode: null }, [{ id: 'operation_cancelled' }], 130],
+      ['seed', { timedOut: true, exitCode: null }, [{ id: 'operation_timeout' }], 124],
+      ['seed', { cancelled: true, exitCode: null }, [{ id: 'operation_cancelled' }], 130],
     ] as const) {
       const stack = fakeStack({ runOutcome, containers: [web], lateContainerMs: 200 });
 
@@ -482,8 +485,8 @@ Deno.test(
     const { project } = await fixture();
 
     for (const [runOutcome, errors, code] of [
-      [{ timedOut: true, exitCode: null }, ['operation_timeout'], 124],
-      [{ cancelled: true, exitCode: null }, ['operation_cancelled'], 130],
+      [{ timedOut: true, exitCode: null }, [{ id: 'operation_timeout' }], 124],
+      [{ cancelled: true, exitCode: null }, [{ id: 'operation_cancelled' }], 130],
     ] as const) {
       const stack = fakeStack({ runOutcome, containers: [web], lateContainerMs: 4000 });
 
@@ -555,7 +558,7 @@ Deno.test(
     await stack.settled();
 
     assertEquals(code, 130, stdout);
-    assertEquals(envelope(stdout).result.errors, ['operation_cancelled']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(reportOf(stdout).cleanupComplete, true);
     assertEquals([...stack.containers.keys()], [web.name]);
   },
@@ -584,7 +587,11 @@ Deno.test(
     const [name] = runNames(stack.requests);
 
     assertEquals(code, 6, stdout);
-    assertEquals(envelope(stdout).result.errors, ['operation_cancelled', 'cleanup_incomplete']);
+    assertEquals(envelope(stdout).result.errors, [
+      { id: 'operation_cancelled' },
+      { id: 'cleanup_incomplete' },
+    ]);
+
     assertEquals(reportOf(stdout).cleanupComplete, false);
     assertEquals(reportOf(stdout).cleanupPending, [name]);
   },
@@ -618,7 +625,11 @@ Deno.test(
     const [name] = runNames(stack.requests);
 
     assertEquals(code, 6, stdout);
-    assertEquals(envelope(stdout).result.errors, ['operation_cancelled', 'cleanup_incomplete']);
+    assertEquals(envelope(stdout).result.errors, [
+      { id: 'operation_cancelled' },
+      { id: 'cleanup_incomplete' },
+    ]);
+
     assertEquals(reportOf(stdout).cleanupPending, [name]);
     assertEquals(stack.containers.get(name)?.project, 'ace-other');
   },
@@ -683,7 +694,11 @@ Deno.test(
     });
 
     assertEquals(code, 6, stdout);
-    assertEquals(envelope(stdout).result.errors, ['operation_cancelled', 'cleanup_incomplete']);
+    assertEquals(envelope(stdout).result.errors, [
+      { id: 'operation_cancelled' },
+      { id: 'cleanup_incomplete' },
+    ]);
+
     assert(performance.now() - started < 5000);
   },
 );
@@ -712,7 +727,11 @@ Deno.test(
     const standIns = stack.requests.filter((request) => request.argv[0] === 'create');
 
     assertEquals(code, 6, stdout);
-    assertEquals(envelope(stdout).result.errors, ['operation_timeout', 'cleanup_incomplete']);
+    assertEquals(envelope(stdout).result.errors, [
+      { id: 'operation_timeout' },
+      { id: 'cleanup_incomplete' },
+    ]);
+
     assertEquals(reportOf(stdout).cleanupComplete, false);
     assertEquals(reportOf(stdout).cleanupPending, [name]);
     // Tried again within the bound, never with an image that is not the service's.
@@ -747,7 +766,7 @@ Deno.test('a task that failed by itself still has its leftover container removed
   });
 
   assertEquals(code, 5, stdout);
-  assertEquals(envelope(stdout).result.errors, ['task_failed']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'task_failed' }]);
   assertEquals([...stack.containers.keys()], [web.name]);
 });
 
@@ -841,7 +860,7 @@ Deno.test('a task that still declares effect is rejected as an unknown manifest 
   });
 
   assertEquals(code, 2);
-  assertEquals(envelope(stdout).result.errors, ['manifest_invalid']);
+  assertEquals(envelope(stdout).result.errors, [{ id: 'manifest_invalid' }]);
 });
 
 Deno.test('--allow-destructive is no longer a task flag', async () => {

@@ -466,7 +466,11 @@ cleanTest('cleanup proof reports a failed events watch as incomplete', async () 
 
   assertEquals(result.code, 6, result.stdout);
   assertEquals(JSON.parse(result.stdout).report.cleanupComplete, false);
-  assert(JSON.parse(result.stdout).result.errors.includes('cleanup_incomplete'));
+  assert(
+    JSON.parse(result.stdout).result.errors.some(
+      ({ id }: { id: string }) => id === 'cleanup_incomplete',
+    ),
+  );
 });
 
 cleanTest(
@@ -892,7 +896,10 @@ for (const interrupted of [false, true]) {
       const data = JSON.parse(result.stdout);
       assertEquals(result.code, interrupted ? 6 : 5, result.stdout);
       assertEquals(data.report.cleanupComplete, !interrupted);
-      assertEquals(data.result.errors.includes('cleanup_incomplete'), interrupted);
+      assertEquals(
+        data.result.errors.some(({ id }: { id: string }) => id === 'cleanup_incomplete'),
+        interrupted,
+      );
 
       if (!interrupted) {
         assert(Date.now() - started < 1000, 'natural pull failure waited for cleanup deadline');

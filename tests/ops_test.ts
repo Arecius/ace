@@ -3,6 +3,7 @@ import { dirname, fromFileUrl, join } from '@std/path';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
+import { succeed } from '@/core/operation.ts';
 import {
   createProject,
   envelope,
@@ -11,7 +12,7 @@ import {
   runAce,
   withRealGit,
 } from './helpers/derived-project.ts';
-import { fakeStack } from './helpers/fake-docker.ts';
+import { fakeStack, outcome } from './helpers/fake-docker.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 
 const sentinel = 'sentinel-value-must-stay-hidden';
@@ -308,7 +309,7 @@ cleanTest('a bad task is refused when the manifest loads', async () => {
   const { code, stdout } = await ace(project, ['ops', '--json'], noProcess);
 
   assertEquals(code, 2);
-  assertEquals(errorsOf(stdout), ['ops_command_invalid']);
+  assertEquals(errorsOf(stdout), [{ id: 'ops_command_invalid' }]);
 });
 
 // ── listings ──────────────────────────────────────────────────────────────
@@ -405,7 +406,7 @@ cleanTest('an unknown environment or task is refused by own key', async () => {
     const { code, stdout } = await ace(project, args, noProcess);
 
     assertEquals(code, 2, args.join(' '));
-    assertEquals(errorsOf(stdout), ['ops_environment_unknown'], args.join(' '));
+    assertEquals(errorsOf(stdout), [{ id: 'ops_environment_unknown' }], args.join(' '));
   }
 
   for (const args of [
@@ -417,7 +418,7 @@ cleanTest('an unknown environment or task is refused by own key', async () => {
     const { code, stdout } = await ace(project, args, noProcess);
 
     assertEquals(code, 2, args.join(' '));
-    assertEquals(errorsOf(stdout), ['ops_task_unknown'], args.join(' '));
+    assertEquals(errorsOf(stdout), [{ id: 'ops_task_unknown' }], args.join(' '));
   }
 
   assertEquals(await ran(mark), '');
@@ -439,7 +440,7 @@ cleanTest('ops takes what its commands take and nothing else', async () => {
     const { code, stdout } = await ace(project, ['--json', ...args], noProcess);
 
     assertEquals(code, 2, args.join(' '));
-    assertEquals(errorsOf(stdout), ['arguments_invalid'], args.join(' '));
+    assertEquals(errorsOf(stdout), [{ id: 'arguments_invalid' }], args.join(' '));
   }
 });
 
@@ -468,7 +469,7 @@ cleanTest('ace plan ops shows what would run and runs nothing', async () => {
     environmentVariables: ['DEPLOY_SECRET'],
     timeoutSeconds: 3600,
     asks: false,
-    wouldRefuse: 'ops_confirmation_required',
+    wouldRefuse: { id: 'ops_confirmation_required' },
     ready: false,
   });
 
@@ -496,7 +497,7 @@ cleanTest('a plan says a run would be refused where nobody can answer, and exits
   const data = dataOf(json.stdout);
 
   assertEquals(json.code, 0);
-  assertEquals(data.wouldRefuse, 'ops_confirmation_required');
+  assertEquals(data.wouldRefuse, { id: 'ops_confirmation_required' });
   assertEquals(data.asks, false);
   assertEquals(data.ready, false);
 
@@ -539,11 +540,16 @@ for (const [name, mode] of [
 
     const planned = await ace(project, ['plan', 'ops', 'homelab', 'backup', '--json'], noProcess);
 
-    assertEquals(errorsOf(planned.stdout), ['ops_script_not_executable:scripts/ops/backup.sh']);
+    assertEquals(errorsOf(planned.stdout), [
+      { id: 'ops_script_not_executable', script: 'scripts/ops/backup.sh' },
+    ]);
 
     const run = await ace(project, ['ops', 'homelab', 'backup', '--json']);
 
-    assertEquals(errorsOf(run.stdout), ['ops_script_not_executable:scripts/ops/backup.sh']);
+    assertEquals(errorsOf(run.stdout), [
+      { id: 'ops_script_not_executable', script: 'scripts/ops/backup.sh' },
+    ]);
+
     await Deno.chmod(script, 0o755);
     assertEquals(await ran(mark), '');
   });
@@ -599,8 +605,8 @@ cleanTest('a plan that would be refused shows the plan and every reason', async 
   assertEquals(json.code, 3);
 
   assertEquals(errorsOf(json.stdout), [
-    'ops_script_missing:scripts/ops/absent.sh',
-    'ops_environment_file_missing:.env.absent',
+    { id: 'ops_script_missing', script: 'scripts/ops/absent.sh' },
+    { id: 'ops_environment_file_missing', file: '.env.absent' },
   ]);
 
   const human = await ace(project, args, noProcess);
@@ -671,7 +677,7 @@ cleanTest('a failing task exits non-zero with its own identifier', async () => {
   const json = await ace(project, ['ops', 'homelab', 'fails', '--json']);
 
   assertEquals(json.code, 5);
-  assertEquals(errorsOf(json.stdout), ['ops_failed']);
+  assertEquals(errorsOf(json.stdout), [{ id: 'ops_failed' }]);
 
   const human = await ace(project, ['ops', 'homelab', 'fails']);
 
@@ -685,7 +691,7 @@ cleanTest('a timeout ends the script and its children', async () => {
   const { code, stdout } = await ace(project, ['ops', 'homelab', 'slow', '--json']);
 
   assertEquals(code, 124);
-  assertEquals(errorsOf(stdout), ['operation_timeout']);
+  assertEquals(errorsOf(stdout), [{ id: 'operation_timeout' }]);
   assertEquals((await waitForText(mark)).split('\n').length, 2);
   assertEquals(await alive(mark), []);
 
@@ -711,7 +717,7 @@ cleanTest('a cancel ends the script and its children', async () => {
   const { code, stdout } = await running;
 
   assertEquals(code, 130);
-  assertEquals(errorsOf(stdout), ['operation_cancelled']);
+  assertEquals(errorsOf(stdout), [{ id: 'operation_cancelled' }]);
   assertEquals(await alive(mark), []);
 });
 
@@ -738,7 +744,7 @@ cleanTest('a failing task ends the children it left running', async () => {
   const { code, stdout } = await ace(project, ['ops', 'homelab', 'fails', '--json']);
 
   assertEquals(code, 5);
-  assertEquals(errorsOf(stdout), ['ops_failed']);
+  assertEquals(errorsOf(stdout), [{ id: 'ops_failed' }]);
   assertEquals((await waitForText(mark)).split('\n').length, 2);
   assertEquals(await alive(mark), []);
 
@@ -823,9 +829,15 @@ cleanTest('refusals come before the question, in their order', async () => {
     errorsOf((await ace(project, ['ops', ...args, '--json'], noProcess)).stdout);
 
   // Nothing here can reach the question: --json refuses it last.
-  assertEquals(await errors('needs', 'absent'), ['ops_script_missing:scripts/ops/absent.sh']);
-  assertEquals(await errors('needs', 'backup'), ['ops_environment_file_missing:.env.absent']);
-  assertEquals(await errors('homelab', 'backup'), ['ops_confirmation_required']);
+  assertEquals(await errors('needs', 'absent'), [
+    { id: 'ops_script_missing', script: 'scripts/ops/absent.sh' },
+  ]);
+
+  assertEquals(await errors('needs', 'backup'), [
+    { id: 'ops_environment_file_missing', file: '.env.absent' },
+  ]);
+
+  assertEquals(await errors('homelab', 'backup'), [{ id: 'ops_confirmation_required' }]);
 });
 
 cleanTest('the environment-file refusals of deploy apply, under their own names', async () => {
@@ -837,15 +849,22 @@ cleanTest('the environment-file refusals of deploy apply, under their own names'
 
   const malformed = await run();
 
-  assertEquals(errorsOf(malformed.stdout), ['ops_environment_file_malformed:.env.deploy']);
+  assertEquals(errorsOf(malformed.stdout), [
+    { id: 'ops_environment_file_malformed', file: '.env.deploy' },
+  ]);
+
   assertFalse(malformed.stdout.includes(sentinel));
 
   await Deno.writeTextFile(file, `NUL_VALUE="a\\0b"\nDEPLOY_SECRET=${sentinel}\nLD_PRELOAD=x\n`);
-  assertEquals(errorsOf((await run()).stdout), ['ops_environment_refused:LD_PRELOAD']);
+  assertEquals(errorsOf((await run()).stdout), [
+    { id: 'ops_environment_refused', variable: 'LD_PRELOAD' },
+  ]);
 
   await Deno.remove(file);
   await Deno.mkdir(file);
-  assertEquals(errorsOf((await run()).stdout), ['ops_environment_file_unreadable:.env.deploy']);
+  assertEquals(errorsOf((await run()).stdout), [
+    { id: 'ops_environment_file_unreadable', file: '.env.deploy' },
+  ]);
 
   assertEquals(await ran(mark), '');
 });
@@ -857,7 +876,7 @@ cleanTest('--json without --yes refuses a task that is not read-only', async () 
   const { code, stdout } = await ace(project, ['ops', 'homelab', 'backup', '--json'], noProcess);
 
   assertEquals(code, 2);
-  assertEquals(errorsOf(stdout), ['ops_confirmation_required']);
+  assertEquals(errorsOf(stdout), [{ id: 'ops_confirmation_required' }]);
   assertEquals(await ran(mark), '');
 });
 
@@ -1240,4 +1259,110 @@ cleanTest('a project whose scripts all have help draws no warning', async () => 
   const { stdout } = await ace(project, ['doctor', '--json'], withRealGit(stack.runner));
 
   assertEquals(dataOf<{ project: { helpWarnings: unknown[] } }>(stdout).project.helpWarnings, []);
+});
+
+// ── the question is the command line's ─────────────────────────────────────
+
+// A terminal whose person types `answer` when Ace asks; every other process runs for real.
+const answering = (answer: string): ProcessRunner => ({
+  run: (request) =>
+    request.executable === '/bin/sh' && request.argv.at(-1)?.includes('read -r answer')
+      ? Promise.resolve(succeed(outcome({ stdout: `${answer}\n` })))
+      : runner.run(request),
+});
+
+const onTerminal = (project: string, args: string[], answer: string) =>
+  runAce({ args, cwd: project, runner: answering(answer), inputIsTerminal: true });
+
+cleanTest('on a terminal a task that changes things runs after a yes, once', async () => {
+  const { project, mark } = await opsProject('ops-asked-yes');
+  const { code, stderr } = await onTerminal(project, ['ops', 'homelab', 'backup'], 'y');
+
+  assertEquals(code, 0);
+  assertEquals(stderr.split('Run backup on homelab? [y/N] ').length, 2);
+  assertEquals(await ran(mark), 'backup.sh \n');
+});
+
+cleanTest('on a terminal a no runs nothing and says so', async () => {
+  const { project, mark } = await opsProject('ops-asked-no');
+  const { code, stdout, stderr } = await onTerminal(project, ['ops', 'homelab', 'backup'], 'n');
+
+  assertEquals(code, 3);
+  assertEquals(stdout, 'ops_declined: Nothing ran.\n');
+  assertEquals(stderr.split('Run backup on homelab? [y/N] ').length, 2);
+  assertEquals(await ran(mark), '');
+});
+
+cleanTest(
+  '--yes and a read-only task are not asked, and a refusal comes before the question',
+  async () => {
+    const { project, mark } = await opsProject('ops-asked-never');
+    const told = await onTerminal(project, ['ops', 'homelab', 'backup', '--yes'], 'n');
+
+    assertEquals(told.code, 0);
+    assertEquals(told.stderr.includes('[y/N]'), false);
+    assertEquals(await ran(mark), 'backup.sh \n');
+
+    const readOnly = await onTerminal(project, ['ops', 'homelab', 'logs'], 'n');
+
+    assertEquals(readOnly.code, 0);
+    assertEquals(readOnly.stderr.includes('[y/N]'), false);
+
+    const absent = await onTerminal(project, ['ops', 'homelab', 'absent'], 'y');
+
+    assertEquals(absent.code, 3);
+    assertEquals(absent.stderr.includes('[y/N]'), false);
+    assertEquals(
+      absent.stdout,
+      'ops_script_missing: scripts/ops/absent.sh does not exist in the checkout. Create it, or fix ' +
+        'the path in ace.yaml.\n',
+    );
+  },
+);
+
+// ── errors in the envelope, schema version 2 ───────────────────────────────
+
+cleanTest('an error is an object in --json and the same words as before without it', async () => {
+  const { project } = await opsProject('ops-error-objects');
+
+  await Deno.remove(join(project, 'scripts', 'ops', 'logs.sh'));
+  await Deno.mkdir(join(project, 'scripts', 'ops', 'logs.sh'));
+
+  const cases: [string, number, Record<string, string>, string][] = [
+    [
+      'nothing',
+      2,
+      { id: 'ops_task_unknown' },
+      'ops_task_unknown: The task is not declared under ops for that environment. Run ace ops ' +
+        '<environment> to see them.\n',
+    ],
+    [
+      'absent',
+      3,
+      { id: 'ops_script_missing', script: 'scripts/ops/absent.sh' },
+      'ops_script_missing: scripts/ops/absent.sh does not exist in the checkout. Create it, or ' +
+        'fix the path in ace.yaml.\n',
+    ],
+    [
+      'logs',
+      3,
+      { id: 'ops_script_not_executable', script: 'scripts/ops/logs.sh', reason: 'not_regular' },
+      'ops_script_not_executable: scripts/ops/logs.sh is not a regular file. Put the script ' +
+        'there, or fix the path in ace.yaml.\n',
+    ],
+  ];
+
+  for (const [task, code, error, words] of cases) {
+    const json = await ace(project, ['ops', 'homelab', task, '--json']);
+    const parsed = JSON.parse(json.stdout);
+
+    assertEquals(parsed.schemaVersion, 2);
+    assertEquals(parsed.operation, 'Ops.Run');
+    assertEquals(parsed.result, { success: false, errors: [error] });
+
+    const human = await ace(project, ['ops', 'homelab', task]);
+
+    assertEquals(human.stdout, words);
+    assertEquals([json.code, human.code], [code, code], task);
+  }
 });

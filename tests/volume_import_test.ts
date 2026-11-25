@@ -281,7 +281,10 @@ Deno.test('volume import refuses before copying anything', async () => {
       [],
     );
 
-    assertEquals((traced.report.volumes as { problems: string[] }).problems, errors);
+    assertEquals(
+      (traced.report.volumes as { problems: { id: string }[] }).problems,
+      errors.map((id) => ({ id })),
+    );
   }
 
   // --move needs only the largest volume (4400 KB) free.
@@ -426,7 +429,7 @@ Deno.test(
         planned.data.volumes.map(({ key, source, problem }) => [key, source, problem]),
       [
         ['pgdata', 'cru_postgres_data', null],
-        ['redisdata', null, 'volume_source_missing'],
+        ['redisdata', null, { id: 'volume_source_missing' }],
       ],
     );
 

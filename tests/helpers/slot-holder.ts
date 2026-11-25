@@ -24,7 +24,10 @@ if (mode === 'hold') {
   );
 
   if (!lease.success) {
-    Deno.stderr.writeSync(new TextEncoder().encode(`${lease.errors.join(',')}\n`));
+    Deno.stderr.writeSync(
+      new TextEncoder().encode(`${lease.errors.map(({ id }) => id).join(',')}\n`),
+    );
+
     Deno.exit(2);
   }
 
@@ -44,7 +47,10 @@ if (mode === 'race') {
   );
 
   if (!lease.success) {
-    Deno.stderr.writeSync(new TextEncoder().encode(`${lease.errors.join(',')}\n`));
+    Deno.stderr.writeSync(
+      new TextEncoder().encode(`${lease.errors.map(({ id }) => id).join(',')}\n`),
+    );
+
     Deno.exit(2);
   }
 

@@ -46,7 +46,7 @@ cleanTest('invalid scoped owner fails closed for its workspace only', async () =
       runner: fakeStack().runner,
     });
 
-    assertEquals(JSON.parse(down.stdout).result.errors, ['run_owner_invalid']);
+    assertEquals(JSON.parse(down.stdout).result.errors, [{ id: 'run_owner_invalid' }]);
     await Deno.remove(path);
     await Deno.writeTextFile(`${folder}/r-01234567.sock.app-other.json`, '{');
 

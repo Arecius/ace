@@ -2,7 +2,6 @@ import { resolve } from '@std/path';
 import { z } from 'zod';
 import {
   attempt,
-  legacyIdentifier,
   operation,
   reject,
   Rejection,
@@ -229,7 +228,7 @@ function shardOutcome(
   teardown: StepEnd,
 ): Pick<ShardResult, 'result' | 'exitCode' | 'errors'> {
   const steps = [setup, task, teardown].filter((step) => step instanceof Rejection);
-  const errors = [...new Set(steps.flatMap((step) => step.errors.map(legacyIdentifier)))];
+  const errors = distinct(steps.flatMap((step) => step.errors));
 
   const endedBy = (error: string) => (step: StepEnd | undefined) =>
     step instanceof Rejection && step.errors.some(({ id }) => id === error);
@@ -258,6 +257,17 @@ function shardOutcome(
   }
 
   return { result: 'ok', exitCode: 0, errors };
+}
+
+// Each error once, the first time it appears.
+function distinct(errors: RejectionError[]): RejectionError[] {
+  const seen = new Set<string>();
+
+  return errors.filter((error) => {
+    const key = JSON.stringify(error);
+
+    return !seen.has(key) && Boolean(seen.add(key));
+  });
 }
 
 function defaultShardHost(): ShardHost {
@@ -1428,7 +1438,7 @@ export function createRun({
           exitCode: null,
           durationMs: 0,
           slotWaitMs,
-          errors: error.errors.map(legacyIdentifier),
+          errors: error.errors,
         };
       }
 
@@ -1539,9 +1549,9 @@ export function createRun({
     for (const { shard, errors } of ended) {
       if (
         labelsOf(shard).some((label) => incomplete.has(label)) &&
-        !errors.includes('cleanup_incomplete')
+        !errors.some(({ id }) => id === 'cleanup_incomplete')
       ) {
-        errors.push('cleanup_incomplete');
+        errors.push({ id: 'cleanup_incomplete' });
       }
     }
 
@@ -1551,7 +1561,7 @@ export function createRun({
       return run;
     }
 
-    const errors = results.flatMap((result) => result.errors);
+    const errors = results.flatMap((result) => result.errors.map(({ id }) => id));
     const childExitCode = failed.find(({ exitCode }) => exitCode !== null)?.exitCode ?? null;
 
     if (errors.includes('cleanup_incomplete')) {

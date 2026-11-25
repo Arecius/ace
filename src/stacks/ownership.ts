@@ -31,7 +31,7 @@ export type ExistingResource = {
 /**
  * Check planned resources against existing objects for foreign same-name conflicts.
  * Per section 16.3: a matching name is not proof of ownership; check labels.
- * Rejects with `foreign_resource_conflict:<kind>:<name>` for every existing object
+ * Rejects with `foreign_resource_conflict` (`kind`, `name`) for every existing object
  * that shares a planned name but does not carry our exact ownership labels.
  */
 export function checkNameConflicts(

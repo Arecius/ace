@@ -48,54 +48,52 @@ function deriving(containers = [container('web')]) {
   return { Derive, events };
 }
 
-Deno.test(
-  'Workspaces.Derive gives the ports, the URLs and the variant variables of a workspace',
-  () =>
-    withProject(async (primary) => {
-      const { Derive, events } = deriving();
-      const derived = await Derive.execute({ directory: primary });
+Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of a workspace', () =>
+  withProject(async (primary) => {
+    const { Derive, events } = deriving();
+    const derived = await Derive.execute({ directory: primary });
 
-      assertEquals(derived.workspaceName, 'default');
-      assertEquals(derived.workspaceRoot, primary);
-      assertEquals(derived.ports, [{ key: 'web', port: 20001 }]);
-      assertEquals(derived.variant, { name: null, set: {} });
-      assertEquals(derived.runningVariant, { name: null, set: {} });
+    assertEquals(derived.workspaceName, 'default');
+    assertEquals(derived.workspaceRoot, primary);
+    assertEquals(derived.ports, [{ key: 'web', port: 20001 }]);
+    assertEquals(derived.variant, { name: null, set: {} });
+    assertEquals(derived.runningVariant, { name: null, set: {} });
 
-      assertEquals(derived.environment, {
-        ACE_PROJECT_ID: 'shop',
-        ACE_WORKSPACE: 'default',
-        ACE_NAMESPACE: derived.composeProject,
-        ACE_WORKSPACE_ROOT: primary,
-        ACE_PORT_WEB: '20001',
-        ACE_URL_WEB: 'http://127.0.0.1:20001/',
-        APP_URL: 'http://127.0.0.1:20001/',
-        MODE: 'plain',
-      });
+    assertEquals(derived.environment, {
+      ACE_PROJECT_ID: 'shop',
+      ACE_WORKSPACE: 'default',
+      ACE_NAMESPACE: derived.composeProject,
+      ACE_WORKSPACE_ROOT: primary,
+      ACE_PORT_WEB: '20001',
+      ACE_URL_WEB: 'http://127.0.0.1:20001/',
+      APP_URL: 'http://127.0.0.1:20001/',
+      MODE: 'plain',
+    });
 
-      assertEquals(events, [
-        'Workspaces.Derive started',
-        'Workspaces.Select started',
-        'Workspaces.Resolve started',
-        'Workspaces.Resolve completed',
-        'Workspaces.Select completed',
-        'Stacks.ResolvePorts started',
-        'Stacks.ResolvePorts completed',
-        'Workspaces.Derive completed',
-      ]);
+    assertEquals(events, [
+      'Stacks.Derive started',
+      'Projects.Select started',
+      'Projects.Resolve started',
+      'Projects.Resolve completed',
+      'Projects.Select completed',
+      'Stacks.ResolvePorts started',
+      'Stacks.ResolvePorts completed',
+      'Stacks.Derive completed',
+    ]);
 
-      const asked = await deriving([]).Derive.execute({
-        directory: primary,
-        variant: { name: 'debug', set: { EXTRA: '1' } },
-      });
+    const asked = await deriving([]).Derive.execute({
+      directory: primary,
+      variant: { name: 'debug', set: { EXTRA: '1' } },
+    });
 
-      assertEquals(asked.variant, { name: 'debug', set: { EXTRA: '1' } });
-      assertEquals(asked.runningVariant, null);
-      assertEquals(asked.environment.MODE, 'debug');
-      assertEquals(asked.environment.EXTRA, '1');
-    }),
+    assertEquals(asked.variant, { name: 'debug', set: { EXTRA: '1' } });
+    assertEquals(asked.runningVariant, null);
+    assertEquals(asked.environment.MODE, 'debug');
+    assertEquals(asked.environment.EXTRA, '1');
+  }),
 );
 
-Deno.test('Workspaces.Derive rejects a variant ace.yaml does not declare', () =>
+Deno.test('Stacks.Derive rejects a variant ace.yaml does not declare', () =>
   withProject(async (primary) => {
     const { Derive, events } = deriving();
 
@@ -105,12 +103,12 @@ Deno.test('Workspaces.Derive rejects a variant ace.yaml does not declare', () =>
     );
 
     assertEquals(rejection.errors, [{ id: 'variant_unknown' }]);
-    assertEquals(events.at(-1), 'Workspaces.Derive rejected');
+    assertEquals(events.at(-1), 'Stacks.Derive rejected');
     assertEquals(events.includes('Stacks.ResolvePorts started'), false);
   }),
 );
 
-Deno.test('Workspaces.Derive passes on the refusal of the selection', async () => {
+Deno.test('Stacks.Derive passes on the refusal of the selection', async () => {
   const { Derive, events } = deriving();
 
   const rejection = await assertRejects(
@@ -119,11 +117,11 @@ Deno.test('Workspaces.Derive passes on the refusal of the selection', async () =
   );
 
   assertEquals(rejection.errors, [{ id: 'project_required' }]);
-  assertEquals(events.at(-1), 'Workspaces.Derive rejected');
+  assertEquals(events.at(-1), 'Stacks.Derive rejected');
 });
 
 Deno.test(
-  'Workspaces.Derive rejects a variant other than the running one unless it may change it',
+  'Stacks.Derive rejects a variant other than the running one unless it may change it',
   () =>
     withProject(async (primary) => {
       const { Derive, events } = deriving();
@@ -144,7 +142,7 @@ Deno.test(
       assertEquals(events.slice(-3), [
         'Stacks.ResolvePorts started',
         'Stacks.ResolvePorts completed',
-        'Workspaces.Derive rejected',
+        'Stacks.Derive rejected',
       ]);
 
       const changing = await deriving().Derive.execute({

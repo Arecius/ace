@@ -91,7 +91,7 @@ for (const state of ['live', 'shards', 'dead', 'none', 'foreign', 'workspace', '
           if (json) {
             const envelope = JSON.parse(result.stdout);
             assertEquals(envelope.result.errors, [
-              state === 'colon' ? 'stack_task_running:test:unit' : 'stack_task_running:test',
+              { id: 'stack_task_running', task: state === 'colon' ? 'test:unit' : 'test' },
             ]);
           } else {
             assertStringIncludes(result.stdout, 'stack_task_running');

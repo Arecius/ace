@@ -1,12 +1,12 @@
-import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, fail, type OperationResult } from '@/core/operation.ts';
 import { type ProcessRunner, terminalGroups } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createPlan } from '@/deploys/operations/ops/plan.ts';
-import { type Confirm, createRun } from '@/deploys/operations/ops/run.ts';
+import { createRun } from '@/deploys/operations/ops/run.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import type { Arguments } from './arguments.ts';
 import { untilHangup } from './deploys.ts';
-import { createQuestion, type Question } from './question.ts';
+import { createQuestion } from './question.ts';
 
 type OpsCommand = {
   input: Arguments;
@@ -17,19 +17,6 @@ type OpsCommand = {
   environment: string;
   task: string;
 };
-
-// A terminal can answer; a program cannot, so with no terminal, or with --json, the task is refused.
-function confirmWith(question: Question): Confirm {
-  return async (text) => {
-    const answer = await question(text);
-
-    if (!answer.success) {
-      return answer;
-    }
-
-    return answer.data === null ? fail('ops_confirmation_required') : succeed(answer.data);
-  };
-}
 
 // Whether stdin is the terminal and Ace is its foreground job. Not when Ace was started in the
 // background, or under `setsid`: a shell taking the terminal then would stop, or find none.
@@ -74,25 +61,44 @@ export async function runOps({
   const relays = input.json || !Deno.stdout.isTerminal() || !Deno.stderr.isTerminal();
   const foreground = !relays && (await holdsTerminal());
 
-  return untilHangup(signal, (cancelled) =>
-    attempt(trace, () =>
-      createRun({
-        runner,
-        signal: cancelled,
-        trace,
-        confirm: confirmWith(
-          createQuestion({ input, inputIsTerminal, ask, runner, signal: cancelled }),
-        ),
-      }).execute({
-        context,
-        environment,
-        task,
-        forwarded: input.forwarded,
-        yes: input.yes === true,
-        foreground,
-      }),
-    ),
-  );
+  return untilHangup(signal, async (cancelled) => {
+    const Run = createRun({ runner, signal: cancelled, trace });
+
+    const run = (confirmed: boolean) =>
+      attempt(trace, () =>
+        Run.execute({
+          context,
+          environment,
+          task,
+          forwarded: input.forwarded,
+          confirmed,
+          foreground,
+        }),
+      );
+
+    // The operation never asks: it refuses a task that changes things until the run is confirmed,
+    // after every other refusal. Only then is the person asked, and the task run.
+    const refused = await run(input.yes === true);
+
+    if (refused.success || refused.errors[0].id !== 'ops_confirmation_required') {
+      return refused;
+    }
+
+    const question = createQuestion({ input, inputIsTerminal, ask, runner, signal: cancelled });
+    const answer = await question(`Run ${task} on ${environment}? [y/N] `);
+
+    if (!answer.success) {
+      return answer;
+    }
+
+    // A terminal can answer; a program cannot, so with no terminal, or with --json, the refusal
+    // stands.
+    if (answer.data === null) {
+      return refused;
+    }
+
+    return answer.data ? run(true) : fail('ops_declined');
+  });
 }
 
 export function planOps({

@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { type Envelope, exitCode, renderEnvelope } from '@/cli/output.ts';
-import { succeed } from '@/core/operation.ts';
+import { fail, succeed } from '@/core/operation.ts';
 import { resolveRef } from '@/deploys/checks.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import { createGit } from '@/infrastructure/git.ts';
@@ -187,7 +187,7 @@ cleanTest('an unknown environment is refused before anything else', async () => 
   const refused = await withState(state, () => deploy(project, 'nowhere', 'main'));
 
   assertEquals(refused.code, 2);
-  assertEquals(errorsOf(refused.stdout), ['deploy_environment_unknown']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_environment_unknown' }]);
 });
 
 cleanTest('a tracked change refuses the deploy and names the file', async () => {
@@ -197,7 +197,7 @@ cleanTest('a tracked change refuses the deploy and names the file', async () => 
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_tree_dirty']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_tree_dirty' }]);
   assertStringIncludes(refused.stdout, '.gitignore');
 });
 
@@ -211,7 +211,7 @@ cleanTest('an untracked file refuses the deploy, an ignored one does not', async
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_tree_dirty']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_tree_dirty' }]);
 });
 
 cleanTest('a failed fetch refuses the deploy and keeps git words', async () => {
@@ -221,7 +221,7 @@ cleanTest('a failed fetch refuses the deploy and keeps git words', async () => {
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_fetch_failed']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_fetch_failed' }]);
   assertEquals(await deployTags(state), []);
 });
 
@@ -233,14 +233,14 @@ cleanTest('a fetch that fails is checked after the working tree', async () => {
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_tree_dirty']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_tree_dirty' }]);
 });
 
 cleanTest('a ref that does not resolve is refused', async () => {
   const { project, state } = await deployProject('deploy-ref');
   const refused = await withState(state, () => deploy(project, 'homelab', 'no-such-ref'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_ref_unresolved']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_ref_unresolved' }]);
 });
 
 cleanTest('a ref that could be read as an option never reaches git', async () => {
@@ -276,7 +276,7 @@ cleanTest('a commit that is on no origin branch is refused', async () => {
   const refused = await withState(state, () => deploy(project, 'homelab', commit));
 
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_commit_unpublished' }]);
 });
 
 cleanTest('a local tag on an unpublished commit is refused', async () => {
@@ -287,7 +287,7 @@ cleanTest('a local tag on an unpublished commit is refused', async () => {
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'v9'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_commit_unpublished' }]);
 });
 
 cleanTest('a branch that never reached origin is refused', async () => {
@@ -297,7 +297,7 @@ cleanTest('a branch that never reached origin is refused', async () => {
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'feature'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_commit_unpublished' }]);
 });
 
 cleanTest('a local branch ahead of origin is refused', async () => {
@@ -307,7 +307,7 @@ cleanTest('a local branch ahead of origin is refused', async () => {
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_branch_differs']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_branch_differs' }]);
 });
 
 cleanTest('a local branch behind origin is refused and origin is what was fetched', async () => {
@@ -320,7 +320,7 @@ cleanTest('a local branch behind origin is refused and origin is what was fetche
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_branch_differs']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_branch_differs' }]);
 });
 
 cleanTest('a branch only on origin deploys origin/<branch>', async () => {
@@ -371,7 +371,10 @@ cleanTest('a script missing at the commit is refused, even when present now', as
 
   const refused = await withState(state, () => deploy(project, 'absent', 'v1.0'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_script_missing:scripts/absent.sh']);
+  assertEquals(errorsOf(refused.stdout), [
+    { id: 'deploy_script_missing', script: 'scripts/absent.sh' },
+  ]);
+
   assertEquals(await deployTags(state), []);
   assertEquals(await worktreeCount(project), 1);
 });
@@ -386,14 +389,19 @@ cleanTest('a script without the executable bit is refused', async () => {
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_script_not_executable:scripts/deploy.sh']);
+  assertEquals(errorsOf(refused.stdout), [
+    { id: 'deploy_script_not_executable', script: 'scripts/deploy.sh' },
+  ]);
 });
 
 cleanTest('a missing environment file is refused by name', async () => {
   const { project, state } = await deployProject('deploy-missing-file');
   const refused = await withState(state, () => deploy(project, 'needs', 'main'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_environment_file_missing:.env.absent']);
+  assertEquals(errorsOf(refused.stdout), [
+    { id: 'deploy_environment_file_missing', file: '.env.absent' },
+  ]);
+
   assertEquals(await deployTags(state), []);
 });
 
@@ -420,7 +428,10 @@ cleanTest('LD_ and DYLD_ names are a clear refusal without their value', async (
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_environment_refused:LD_PRELOAD']);
+  assertEquals(errorsOf(refused.stdout), [
+    { id: 'deploy_environment_refused', variable: 'LD_PRELOAD' },
+  ]);
+
   assertEquals(refused.stdout.includes(sentinel), false);
   assertEquals(await worktreeCount(project), 1);
 
@@ -430,7 +441,10 @@ cleanTest('LD_ and DYLD_ names are a clear refusal without their value', async (
   try {
     const host = await withState(state, () => deploy(project, 'homelab', 'main'));
 
-    assertEquals(errorsOf(host.stdout), ['deploy_environment_refused:DYLD_LIBRARY_PATH']);
+    assertEquals(errorsOf(host.stdout), [
+      { id: 'deploy_environment_refused', variable: 'DYLD_LIBRARY_PATH' },
+    ]);
+
     assertEquals(host.stdout.includes(sentinel), false);
   } finally {
     Deno.env.delete('DYLD_LIBRARY_PATH');
@@ -523,7 +537,7 @@ cleanTest('a failing script exits non-zero, tags its result and leaves no worktr
   const failed = await withState(state, () => deploy(project, 'fails', 'main'));
 
   assertEquals(failed.code, 5);
-  assertEquals(errorsOf(failed.stdout), ['deploy_failed']);
+  assertEquals(errorsOf(failed.stdout), [{ id: 'deploy_failed' }]);
 
   assertEquals(
     (await deployTags(state)).map(({ result }) => result),
@@ -546,7 +560,7 @@ cleanTest('a timeout ends the script and its children and still pushes the tag',
     const timedOut = await withState(state, () => deploy(project, 'slow', 'main'));
 
     assertEquals(timedOut.code, 124);
-    assertEquals(errorsOf(timedOut.stdout), ['operation_timeout']);
+    assertEquals(errorsOf(timedOut.stdout), [{ id: 'operation_timeout' }]);
     assert(Date.now() - started < 8000, 'the script must not run on');
   } finally {
     Deno.env.delete('MARK');
@@ -622,7 +636,7 @@ cleanTest('cancelling ends the script, still pushes the tag and removes the work
     await waiting;
 
     assertEquals(cancelled.code, 130);
-    assertEquals(errorsOf(cancelled.stdout), ['operation_cancelled']);
+    assertEquals(errorsOf(cancelled.stdout), [{ id: 'operation_cancelled' }]);
   } finally {
     Deno.env.delete('MARK');
   }
@@ -664,7 +678,7 @@ async function cancelDuringCheckout(project: string, state: string, mark: string
 
   await waiting;
 
-  assertEquals(errorsOf(cancelled.stdout), ['operation_cancelled']);
+  assertEquals(errorsOf(cancelled.stdout), [{ id: 'operation_cancelled' }]);
   assert(Date.now() - started < 8000, 'a running checkout must not hold the cancel up');
 
   // A checkout process that outlived the cancel would write the folder back: give it the time.
@@ -785,7 +799,7 @@ cleanTest('deploy takes no workspace: it is about the checkout', async () => {
     ace({ args: ['deploy', 'homelab', 'main', '-w', 'x', '--json'], cwd: project, runner }),
   );
 
-  assertEquals(errorsOf(refused.stdout), ['arguments_invalid']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'arguments_invalid' }]);
 });
 
 // ── plan deploy ───────────────────────────────────────────────────────────
@@ -845,9 +859,9 @@ cleanTest('plan deploy reports every failed check, not the first one', async () 
   assertEquals(planned.code, 3);
 
   assertEquals(parsed.result.errors, [
-    'deploy_tree_dirty',
-    'deploy_branch_differs',
-    'deploy_environment_file_missing:.env.deploy',
+    { id: 'deploy_tree_dirty' },
+    { id: 'deploy_branch_differs' },
+    { id: 'deploy_environment_file_missing', file: '.env.deploy' },
   ]);
 
   assertEquals(parsed.report.plan.ready, false);
@@ -868,9 +882,9 @@ cleanTest('plan deploy of an unknown environment still checks the rest', async (
   const planned = await withState(state, () => plan(project, 'nowhere', 'nope', '--json'));
 
   assertEquals(errorsOf(planned.stdout), [
-    'deploy_environment_unknown',
-    'deploy_tree_dirty',
-    'deploy_ref_unresolved',
+    { id: 'deploy_environment_unknown' },
+    { id: 'deploy_tree_dirty' },
+    { id: 'deploy_ref_unresolved' },
   ]);
 });
 
@@ -942,7 +956,7 @@ cleanTest('a deploy environment file cannot escape its folder', async () => {
 
   const refused = await ace({ args: ['deploys', '--json'], cwd: project, runner });
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_environment_path_invalid']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_environment_path_invalid' }]);
 });
 
 // Deno's code cache would be a file in the temporary folder that outlives every run.
@@ -974,10 +988,16 @@ cleanTest('a loader variable in any case is refused by name, before anything run
       const planned = await withState(state, () => plan(project, 'homelab', 'main', '--json'));
 
       assertEquals(refused.code, 3);
-      assertEquals(errorsOf(refused.stdout), [`deploy_environment_refused:${name}`]);
+      assertEquals(errorsOf(refused.stdout), [
+        { id: 'deploy_environment_refused', variable: name },
+      ]);
+
       assertEquals(refused.stdout.includes(sentinel), false);
       assertEquals(planned.code, 3);
-      assertEquals(errorsOf(planned.stdout), [`deploy_environment_refused:${name}`]);
+      assertEquals(errorsOf(planned.stdout), [
+        { id: 'deploy_environment_refused', variable: name },
+      ]);
+
       assertEquals(planned.stdout.includes(sentinel), false);
     } finally {
       Deno.env.delete(name);
@@ -1034,8 +1054,8 @@ cleanTest('plan deploy reports a missing file as well as an unresolved ref', asy
   assertEquals(planned.code, 3);
 
   assertEquals(errorsOf(planned.stdout), [
-    'deploy_ref_unresolved',
-    'deploy_environment_file_missing:.env.deploy',
+    { id: 'deploy_ref_unresolved' },
+    { id: 'deploy_environment_file_missing', file: '.env.deploy' },
   ]);
 });
 
@@ -1071,9 +1091,9 @@ cleanTest('a working folder missing at the commit is refused in plan and deploy'
   const refused = await withState(state, () => deploy(folder, 'plain', 'v1.0'));
 
   assertEquals(planned.code, 3);
-  assertEquals(errorsOf(planned.stdout), ['deploy_folder_missing:app']);
+  assertEquals(errorsOf(planned.stdout), [{ id: 'deploy_folder_missing', folder: 'app' }]);
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_folder_missing:app']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_folder_missing', folder: 'app' }]);
   assertEquals(await deployTags(state), []);
   assertEquals(await worktreesLeft(state), []);
 });
@@ -1100,8 +1120,8 @@ repositories: { other: { path: vendor/other } }
   const planned = await withState(state, () => plan(project, 'other', 'main', '--json'));
 
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_repository_missing']);
-  assertEquals(errorsOf(planned.stdout), ['deploy_repository_missing']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_repository_missing' }]);
+  assertEquals(errorsOf(planned.stdout), [{ id: 'deploy_repository_missing' }]);
   assertEquals(await deployTags(state), []);
 });
 
@@ -1252,12 +1272,12 @@ cleanTest('an unpushed HEAD is refused, not read as the default branch of origin
   const refused = await withState(state, () => deploy(project, 'homelab', 'HEAD'));
 
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_commit_unpublished' }]);
   assertEquals(await deployTags(state), []);
 
   const planned = await withState(state, () => plan(project, 'homelab', 'HEAD', '--json'));
 
-  assertEquals(errorsOf(planned.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(planned.stdout), [{ id: 'deploy_commit_unpublished' }]);
 });
 
 cleanTest('a pushed HEAD deploys that commit, on any branch and detached', async () => {
@@ -1307,17 +1327,17 @@ cleanTest(
     const named = await withState(state, () => deploy(project, 'homelab', 'gone'));
 
     assertEquals(named.code, 3);
-    assertEquals(errorsOf(named.stdout), ['deploy_commit_unpublished']);
+    assertEquals(errorsOf(named.stdout), [{ id: 'deploy_commit_unpublished' }]);
 
     const bySha = await withState(state, () => deploy(project, 'homelab', commit));
 
-    assertEquals(errorsOf(bySha.stdout), ['deploy_commit_unpublished']);
+    assertEquals(errorsOf(bySha.stdout), [{ id: 'deploy_commit_unpublished' }]);
 
     await git(project, 'branch', '-q', '-D', 'gone');
 
     const noBranch = await withState(state, () => deploy(project, 'homelab', 'gone'));
 
-    assertEquals(errorsOf(noBranch.stdout), ['deploy_ref_unresolved']);
+    assertEquals(errorsOf(noBranch.stdout), [{ id: 'deploy_ref_unresolved' }]);
     assertEquals(await deployTags(state), []);
   },
 );
@@ -1331,7 +1351,7 @@ cleanTest('a tag origin has at another commit is refused, in either form of the 
     const refused = await withState(state, () => deploy(project, 'homelab', ref));
 
     assertEquals(refused.code, 3);
-    assertEquals(errorsOf(refused.stdout), ['deploy_tag_differs']);
+    assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_tag_differs' }]);
   }
 
   const human = await withState(state, () =>
@@ -1359,7 +1379,7 @@ cleanTest('an annotated tag is compared by the commit it holds', async () => {
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'v2.0'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_tag_differs']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_tag_differs' }]);
 });
 
 cleanTest('a tag on origin publishes a commit no branch holds', async () => {
@@ -1424,7 +1444,7 @@ cleanTest('tags that cannot be read from origin refuse like a failed fetch', asy
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_fetch_failed']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_fetch_failed' }]);
   assertStringIncludes(refused.stdout, 'tags refused');
   assertEquals(await deployTags(state), []);
 });
@@ -1465,7 +1485,7 @@ cleanTest('a plan cannot confirm a local tag: it says so, and deploy decides', a
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'v5.0'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_commit_unpublished' }]);
 
   await git(project, 'push', '-q', 'origin', 'refs/tags/v5.0');
 
@@ -1495,17 +1515,21 @@ cleanTest('revision syntax resolves as a commit and has to be published', async 
 
   const refused = await withState(state, () => deploy(project, 'homelab', 'HEAD^0'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_commit_unpublished' }]);
 
   for (const ref of ['main~9', 'a..b']) {
     const missing = await withState(state, () => plan(project, 'homelab', ref, '--json'));
 
-    assertEquals(errorsOf(missing.stdout), ['deploy_ref_unresolved'], ref);
+    assertEquals(errorsOf(missing.stdout), [{ id: 'deploy_ref_unresolved' }], ref);
   }
 });
 
 // Both commands refuse the same way, before anything is pushed.
-async function assertEnvironmentRefused(project: string, state: string, error: string) {
+async function assertEnvironmentRefused(
+  project: string,
+  state: string,
+  error: { id: string; [parameter: string]: string },
+) {
   const planned = await withState(state, () => plan(project, 'homelab', 'main', '--json'));
 
   assertEquals(planned.code, 3);
@@ -1526,7 +1550,10 @@ cleanTest('an environment file that is a folder is refused by name', async () =>
   await Deno.remove(join(project, '.env.deploy'));
   await Deno.mkdir(join(project, '.env.deploy'));
 
-  await assertEnvironmentRefused(project, state, 'deploy_environment_file_unreadable:.env.deploy');
+  await assertEnvironmentRefused(project, state, {
+    id: 'deploy_environment_file_unreadable',
+    file: '.env.deploy',
+  });
 });
 
 cleanTest('an unreadable environment file is not called malformed', async () => {
@@ -1534,7 +1561,10 @@ cleanTest('an unreadable environment file is not called malformed', async () => 
 
   await Deno.chmod(join(project, '.env.deploy'), 0o000);
 
-  await assertEnvironmentRefused(project, state, 'deploy_environment_file_unreadable:.env.deploy');
+  await assertEnvironmentRefused(project, state, {
+    id: 'deploy_environment_file_unreadable',
+    file: '.env.deploy',
+  });
 
   const human = await withState(state, () =>
     ace({ args: ['deploy', 'homelab', 'main'], cwd: project, runner }),
@@ -1549,11 +1579,10 @@ cleanTest('a value holding NUL is refused by variable name, without the value', 
 
   await Deno.writeTextFile(join(project, '.env.deploy'), `HOLDS_NUL=a\0${sentinel}\n`);
 
-  const refused = await assertEnvironmentRefused(
-    project,
-    state,
-    'deploy_environment_value_refused:HOLDS_NUL',
-  );
+  const refused = await assertEnvironmentRefused(project, state, {
+    id: 'deploy_environment_value_refused',
+    variable: 'HOLDS_NUL',
+  });
 
   assertEquals(refused.stdout.includes(sentinel), false);
   assertEquals(refused.stderr.includes(sentinel), false);
@@ -1564,7 +1593,7 @@ cleanTest('a task environment file that is a folder is an identifier, not a cras
 
   assertEquals(await resultOf(() => loadEnvironmentFiles([base])), {
     success: false,
-    errors: ['environment_file_unreadable'],
+    errors: [{ id: 'environment_file_unreadable' }],
   });
 });
 
@@ -1572,12 +1601,12 @@ cleanTest('cleanup_incomplete names the worktree left behind', () => {
   const path = '/tmp/ace-deploy-one/one';
 
   const failedDeploy: Envelope = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId: 'one',
     projectId: 'shop',
     workspace: null,
     operation: 'Deploys.Run',
-    result: { success: false, errors: ['deploy_failed', 'cleanup_incomplete'] },
+    result: { success: false, errors: [{ id: 'deploy_failed' }, { id: 'cleanup_incomplete' }] },
     report: { cleanupComplete: false, worktree: path },
   };
 
@@ -1754,7 +1783,7 @@ cleanTest('a push the remote refuses is deploy_tag_push_failed, with the command
   const tag = 'deploy/homelab/20261031T050809Z-succeeded';
 
   assertEquals(done.code, 7);
-  assertEquals(parsed.result.errors, ['deploy_tag_push_failed']);
+  assertEquals(parsed.result.errors, [{ id: 'deploy_tag_push_failed' }]);
   assertEquals(parsed.report.deploy.result, 'succeeded');
   assertEquals(parsed.report.tagPush.tag, tag);
 
@@ -1790,7 +1819,7 @@ cleanTest('a failed script keeps its exit code when the push fails too', async (
   };
 
   assertEquals(failed.code, 5);
-  assertEquals(parsed.result.errors, ['deploy_failed', 'deploy_tag_push_failed']);
+  assertEquals(parsed.result.errors, [{ id: 'deploy_failed' }, { id: 'deploy_tag_push_failed' }]);
   assertEquals(parsed.report.childExitCode, 7);
 
   const human = await withState(state, () =>
@@ -1813,7 +1842,10 @@ cleanTest('a cancelled or timed out deploy keeps 130 or 124 when the push fails'
   const cancelled = await cancelOnce(state, project, mark);
 
   assertEquals(cancelled.code, 130);
-  assertEquals(errorsOf(cancelled.stdout), ['operation_cancelled', 'deploy_tag_push_failed']);
+  assertEquals(errorsOf(cancelled.stdout), [
+    { id: 'operation_cancelled' },
+    { id: 'deploy_tag_push_failed' },
+  ]);
 
   Deno.env.set('MARK', join(base, 'pids'));
 
@@ -1821,14 +1853,17 @@ cleanTest('a cancelled or timed out deploy keeps 130 or 124 when the push fails'
     const timedOut = await withState(state, () => deploy(project, 'slow', 'main'));
 
     assertEquals(timedOut.code, 124);
-    assertEquals(errorsOf(timedOut.stdout), ['operation_timeout', 'deploy_tag_push_failed']);
+    assertEquals(errorsOf(timedOut.stdout), [
+      { id: 'operation_timeout' },
+      { id: 'deploy_tag_push_failed' },
+    ]);
   } finally {
     Deno.env.delete('MARK');
   }
 });
 
 cleanTest('the push failure has an exit code of its own, below every other failure', () => {
-  const failure = (...errors: string[]) => ({ success: false as const, errors });
+  const failure = (...errors: string[]) => fail(...errors);
 
   assertEquals(exitCode(failure('deploy_tag_push_failed')), 7);
   assertEquals(exitCode(failure('deploy_failed', 'deploy_tag_push_failed')), 5);
@@ -1930,7 +1965,7 @@ cleanTest('a second deploy of the same commit in the same second is a failed pus
 
   assertEquals(first.code, 0, first.stdout);
   assertEquals(second.code, 7);
-  assertEquals(errorsOf(second.stdout), ['deploy_tag_push_failed']);
+  assertEquals(errorsOf(second.stdout), [{ id: 'deploy_tag_push_failed' }]);
   assertEquals(await deployTags(state), pushed);
   assertEquals(pushed.length, 1);
 
@@ -2019,7 +2054,7 @@ cleanTest('a cancel after the worktree and before the script pushes nothing', as
   );
 
   assertEquals(cancelled.code, 130);
-  assertEquals(errorsOf(cancelled.stdout), ['operation_cancelled']);
+  assertEquals(errorsOf(cancelled.stdout), [{ id: 'operation_cancelled' }]);
   assertEquals(await deployTags(state), []);
   assertEquals(await Deno.stat(mark).catch(() => null), null);
   assertEquals(await worktreesLeft(state), []);
@@ -2280,18 +2315,18 @@ cleanTest('a deploy tag does not publish a commit from a deleted branch', async 
 
   const bySha = await withState(state, () => deploy(project, 'homelab', commit));
 
-  assertEquals(errorsOf(bySha.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(bySha.stdout), [{ id: 'deploy_commit_unpublished' }]);
 
   // The fetch above brought the tag in, so the plan sees it as a local tag and still says no.
   await git(project, 'fetch', '-q', 'origin', `refs/tags/${tag}:refs/tags/${tag}`);
 
   const planned = await withState(state, () => plan(project, 'homelab', commit, '--json'));
 
-  assertEquals(errorsOf(planned.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(planned.stdout), [{ id: 'deploy_commit_unpublished' }]);
 
   const byTag = await withState(state, () => deploy(project, 'homelab', tag));
 
-  assertEquals(errorsOf(byTag.stdout), ['deploy_commit_unpublished']);
+  assertEquals(errorsOf(byTag.stdout), [{ id: 'deploy_commit_unpublished' }]);
 });
 
 cleanTest('a deploy tag used as the ref deploys when a branch of origin holds it', async () => {
@@ -2335,7 +2370,7 @@ cleanTest('a temporary folder that cannot be made is a clear refusal', async () 
   const refused = await withState(state, () => deploy(project, 'homelab', 'main'));
 
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_temp_unavailable']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_temp_unavailable' }]);
   assertEquals(await deployTags(state), []);
 
   const human = await withState(state, () =>
@@ -2502,7 +2537,7 @@ cleanTest('deploys filters by environment and refuses an unknown one', async () 
 
   const refused = await withState(state, () => deploys(project, 'nowhere', '--json'));
 
-  assertEquals(errorsOf(refused.stdout), ['deploy_environment_unknown']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_environment_unknown' }]);
 });
 
 for (const name of ['constructor', 'toString', '__proto__']) {
@@ -2514,10 +2549,10 @@ for (const name of ['constructor', 'toString', '__proto__']) {
     const refused = await withState(state, () => deploy(project, name, 'main'));
 
     assertEquals(listed.code, 2, listed.stdout);
-    assertEquals(errorsOf(listed.stdout), ['deploy_environment_unknown']);
-    assertEquals(errorsOf(planned.stdout), ['deploy_environment_unknown']);
+    assertEquals(errorsOf(listed.stdout), [{ id: 'deploy_environment_unknown' }]);
+    assertEquals(errorsOf(planned.stdout), [{ id: 'deploy_environment_unknown' }]);
     assertEquals(refused.code, 2, refused.stdout);
-    assertEquals(errorsOf(refused.stdout), ['deploy_environment_unknown']);
+    assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_environment_unknown' }]);
   });
 }
 
@@ -2630,7 +2665,7 @@ cleanTest('an origin that cannot be reached has its own identifier and no fallba
     const refused = await withState(state, () => deploys(project, ...args, '--json'));
 
     assertEquals(refused.code, 3);
-    assertEquals(errorsOf(refused.stdout), ['deploy_history_unreachable']);
+    assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_history_unreachable' }]);
   }
 
   const human = await withState(state, () => deploys(project, 'homelab'));
@@ -2653,7 +2688,7 @@ cleanTest('a history read at its deadline says origin did not answer', async () 
 
   const parsed = await withState(state, () => ace({ args: ['deploys', '--json'], ...runs }));
 
-  assertEquals(errorsOf(parsed.stdout), ['deploy_history_unreachable']);
+  assertEquals(errorsOf(parsed.stdout), [{ id: 'deploy_history_unreachable' }]);
 });
 
 for (const command of ['fetch', 'ls-remote']) {
@@ -3048,7 +3083,7 @@ cleanTest('cancelling the status script exits as a cancel', async () => {
   await waiting;
 
   assertEquals(cancelled.code, 130);
-  assertEquals(errorsOf(cancelled.stdout), ['operation_cancelled']);
+  assertEquals(errorsOf(cancelled.stdout), [{ id: 'operation_cancelled' }]);
 });
 
 cleanTest('a status path follows the rules of a script path', () => {
@@ -3065,7 +3100,7 @@ cleanTest('a status path need not exist when the manifest is read', async () => 
   const planned = await withState(state, () => plan(project, 'homelab', 'main', '--json'));
 
   // The manifest was read: all that stands in the way is its own uncommitted change.
-  assertEquals(errorsOf(planned.stdout), ['deploy_tree_dirty']);
+  assertEquals(errorsOf(planned.stdout), [{ id: 'deploy_tree_dirty' }]);
 });
 
 // ── a tag that could not be pushed ────────────────────────────────────────
@@ -3151,7 +3186,7 @@ cleanTest('an unreachable origin still shows the deploys recorded here', async (
   const refused = await withState(state, () => ace({ args: ['deploys', '--json'], ...runs }));
 
   assertEquals(refused.code, 3);
-  assertEquals(errorsOf(refused.stdout), ['deploy_history_unreachable']);
+  assertEquals(errorsOf(refused.stdout), [{ id: 'deploy_history_unreachable' }]);
 
   const { pendingDeploys } = reportOf(refused.stdout) as {
     pendingDeploys: { tag: string; commit: string }[];

@@ -32,7 +32,7 @@ function working(afterMs = 400) {
 Deno.test('the working line shows after a quiet moment, names the step and counts seconds', () => {
   const { line, written, at } = working();
 
-  line.step('Workspaces.Derive');
+  line.step('Stacks.Derive');
   at(399);
   line.tick();
   assertEquals(written, []);

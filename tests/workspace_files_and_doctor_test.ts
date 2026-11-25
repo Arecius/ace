@@ -48,7 +48,7 @@ Deno.test(
       runner,
     });
 
-    assertEquals(envelope(refused.stdout).result.errors, ['workspace_creation_failed']);
+    assertEquals(envelope(refused.stdout).result.errors, [{ id: 'workspace_creation_failed' }]);
     assertEquals(await exists(join(workspace, '.ace', 'workspace.json')), false);
     assertEquals(await exists(join(workspace, '.env')), false);
 
@@ -162,16 +162,16 @@ Deno.test('doctor reports a marker that names another workspace, project or chec
   });
 
   const data = envelope(stdout).result.data as {
-    project: { invalidMarkers: { folder: string; error: string }[] };
+    project: { invalidMarkers: { folder: string; error: { id: string } }[] };
   };
 
   assertEquals(code, 0);
   assertEquals(
     [...data.project.invalidMarkers].sort((left, right) => left.folder.localeCompare(right.folder)),
     [
-      { folder: join(root, 'alpha'), error: 'workspace_marker_mismatch' },
-      { folder: join(root, 'beta'), error: 'workspace_marker_mismatch' },
-      { folder: join(root, 'gamma'), error: 'workspace_marker_mismatch' },
+      { folder: join(root, 'alpha'), error: { id: 'workspace_marker_mismatch' } },
+      { folder: join(root, 'beta'), error: { id: 'workspace_marker_mismatch' } },
+      { folder: join(root, 'gamma'), error: { id: 'workspace_marker_mismatch' } },
     ],
   );
 });
@@ -242,7 +242,7 @@ Deno.test('doctor accepts a marker whose main checkout is reached through a syml
   });
 
   const data = envelope(stdout).result.data as {
-    project: { invalidMarkers: { folder: string; error: string }[] };
+    project: { invalidMarkers: { folder: string; error: { id: string } }[] };
   };
 
   assertEquals(code, 0);

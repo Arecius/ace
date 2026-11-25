@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
-import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
+import { createPruneImages } from '@/stacks/operations/prune-images.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
 
@@ -81,7 +81,7 @@ Deno.test('docker reads return output past 64 KB whole', async () => {
 Deno.test('images prune dry run reads a host with more image IDs than 64 KB holds', async () => {
   await withFakeDocker(async (docker) => {
     const result = await resultOf(() =>
-      createImagesPrune({ docker, trace }).execute({
+      createPruneImages({ docker, trace }).execute({
         projectId: 'shop',
         composeProject: 'ace-shop-default-11111111',
         dryRun: true,

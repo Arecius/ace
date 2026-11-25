@@ -164,7 +164,7 @@ function runningSource() {
 
 // The log without the steps of finding the project and the plan of its setup.
 function steps(events: string[]): string[] {
-  const inner = /^(Workspaces\.(Select|Resolve)|Projects\.Setup\.Plan) |^Projects\.Setup planned$/;
+  const inner = /^Projects\.(Select|Resolve|Setup\.Plan) |^Projects\.Setup planned$/;
 
   return events.filter((event) => !inner.test(event));
 }
@@ -197,8 +197,8 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
 
       assertEquals(steps(events), [
         'Workspaces.Up started',
-        'Workspaces.Derive started',
-        'Workspaces.Derive completed',
+        'Stacks.Derive started',
+        'Stacks.Derive completed',
         'Stacks.UpCheck started',
         'Stacks.UpCheck completed',
         'Projects.Setup started',
@@ -286,8 +286,8 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
 
       assertEquals(steps(events), [
         'Workspaces.Up started',
-        'Workspaces.Derive started',
-        'Workspaces.Derive completed',
+        'Stacks.Derive started',
+        'Stacks.Derive completed',
         'Stacks.UpCheck started',
         'Stacks.UpCheck rejected',
         'Workspaces.Up completed',
@@ -378,8 +378,8 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
         steps(seeded.events.slice(before)).filter((event) => !event.startsWith('Volumes.Copy ')),
         [
           'Workspaces.Up started',
-          'Workspaces.Derive started',
-          'Workspaces.Derive completed',
+          'Stacks.Derive started',
+          'Stacks.Derive completed',
           'Volumes.Seed started',
           'Volumes.Seed completed',
           'Stacks.Up started',

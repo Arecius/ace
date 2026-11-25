@@ -42,7 +42,9 @@ Deno.test('checkNameConflicts rejects a foreign container by name', async () => 
   assertEquals(result.success, false);
 
   if (!result.success) {
-    assertEquals(result.errors, ['foreign_resource_conflict:container:my-web']);
+    assertEquals(result.errors, [
+      { id: 'foreign_resource_conflict', kind: 'container', name: 'my-web' },
+    ]);
   }
 });
 
@@ -84,7 +86,9 @@ Deno.test('checkNameConflicts rejects a foreign network by name', async () => {
   assertEquals(result.success, false);
 
   if (!result.success) {
-    assertEquals(result.errors, ['foreign_resource_conflict:network:my-network']);
+    assertEquals(result.errors, [
+      { id: 'foreign_resource_conflict', kind: 'network', name: 'my-network' },
+    ]);
   }
 });
 

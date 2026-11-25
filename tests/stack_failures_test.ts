@@ -2,7 +2,11 @@ import { assert, assertEquals } from '@std/assert';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce } from './helpers/derived-project.ts';
 
-type Refusal = { success: boolean; errors: string[]; details?: Record<string, unknown> };
+type Refusal = {
+  success: boolean;
+  errors: { id: string; [parameter: string]: unknown }[];
+  details?: Record<string, unknown>;
+};
 
 const refusal = (stdout: string) => envelope(stdout).result as Refusal;
 
@@ -28,7 +32,7 @@ Deno.test('a compose config failure carries the tool and its own message', async
   assertEquals(code, 4);
   assertEquals(refusal(stdout), {
     success: false,
-    errors: ['compose_failed'],
+    errors: [{ id: 'compose_failed' }],
     details: { stderr: 'yaml: bad indent', exitCode: 1, truncated: false, tool: 'docker compose' },
   });
 });
@@ -53,7 +57,7 @@ Deno.test('a Docker daemon that is not running reaches the user with its message
   assertEquals(code, 4);
   assertEquals(refusal(stdout), {
     success: false,
-    errors: ['docker_inspect_failed'],
+    errors: [{ id: 'docker_inspect_failed' }],
     details: {
       stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.',
       exitCode: 1,
@@ -77,7 +81,7 @@ Deno.test('a failed docker inspect of one object carries the tool and its messag
 
   const { stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner: stack.runner });
 
-  assertEquals(refusal(stdout).errors, ['permission_denied']);
+  assertEquals(refusal(stdout).errors, [{ id: 'permission_denied' }]);
   assertEquals(refusal(stdout).details?.tool, 'docker');
 });
 
@@ -99,7 +103,7 @@ Deno.test('a task prerequisite that Compose refuses carries the tool and its mes
   assertEquals(code, 4);
   assertEquals(refusal(stdout), {
     success: false,
-    errors: ['compose_failed'],
+    errors: [{ id: 'compose_failed' }],
     details: {
       stderr: 'no such image: store',
       exitCode: 1,
@@ -143,7 +147,7 @@ Deno.test('restart fails with the tool and its message when Compose fails', asyn
   assertEquals(code, 4);
   assertEquals(refusal(stdout), {
     success: false,
-    errors: ['compose_failed'],
+    errors: [{ id: 'compose_failed' }],
     details: { stderr: 'restart failed', exitCode: 1, truncated: false, tool: 'docker compose' },
   });
 });
@@ -176,7 +180,7 @@ Deno.test('when the retry also fails, the original refusal is reported', async (
   });
 
   assertEquals(code, 4);
-  assertEquals(refusal(stdout).errors, ['compose_failed']);
+  assertEquals(refusal(stdout).errors, [{ id: 'compose_failed' }]);
   assertEquals(refusal(stdout).details?.stderr, conflict);
   assertEquals(upRequests(stack).length, 2);
 });

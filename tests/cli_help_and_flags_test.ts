@@ -63,7 +63,7 @@ Deno.test('flags that belong to one command are invalid on every other', async (
 
     assertEquals(code, 2, args.join(' '));
     assertEquals(stdout.trim().split('\n').length, 1);
-    assertEquals(envelope(stdout).result.errors, ['arguments_invalid'], args.join(' '));
+    assertEquals(envelope(stdout).result.errors, [{ id: 'arguments_invalid' }], args.join(' '));
     assertEquals(stack.requests, [], args.join(' '));
   }
 });
@@ -85,7 +85,7 @@ Deno.test('workspace remove needs one name and takes no -w', async () => {
     });
 
     assertEquals(code, 2, args.join(' '));
-    assertEquals(envelope(stdout).result.errors, ['arguments_invalid'], args.join(' '));
+    assertEquals(envelope(stdout).result.errors, [{ id: 'arguments_invalid' }], args.join(' '));
     assertEquals(stack.requests, [], args.join(' '));
   }
 });
@@ -107,7 +107,7 @@ Deno.test(
 
     assertEquals(code, 0);
     assertEquals(stdout.trim().split('\n').length, 1);
-    assertEquals(parsed.schemaVersion, 1);
+    assertEquals(parsed.schemaVersion, 2);
     assertEquals(typeof parsed.invocationId, 'string');
     assertEquals(parsed.invocationId.length, 36);
     assertEquals(Object.keys(parsed).sort(), [
@@ -200,7 +200,7 @@ Deno.test(
       });
 
       assertEquals(code, 3, args.join(' '));
-      assertEquals(envelope(stdout).result.errors, ['workspace_not_found'], args.join(' '));
+      assertEquals(envelope(stdout).result.errors, [{ id: 'workspace_not_found' }], args.join(' '));
       assertEquals(
         stack.requests.filter((r) => r.argv[0] === 'compose'),
         [],
@@ -236,7 +236,7 @@ Deno.test(
     });
 
     assertEquals(code, 4);
-    assertEquals(envelope(stdout).result.errors, ['docker_output_invalid']);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'docker_output_invalid' }]);
   },
 );
 
@@ -359,7 +359,7 @@ Deno.test(
     const { result } = JSON.parse(stdout);
 
     assertEquals(code, 4);
-    assertEquals(result.errors, ['docker_output_invalid']);
+    assertEquals(result.errors, [{ id: 'docker_output_invalid' }]);
     assertEquals(result.details, {
       stderr: 'warning: odd',
       exitCode: 0,

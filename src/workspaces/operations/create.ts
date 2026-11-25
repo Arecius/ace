@@ -25,7 +25,7 @@ type Found = { existing: ResolveOutput } | { project: ResolveOutput };
  * @returns The name and the folder of the workspace, and whether this call created it.
  * @error `workspace_default_protected`: `default` is the project's own checkout, never a named
  *   workspace.
- * @error Those of `Workspaces.Select` other than `workspace_not_found`, and those of
+ * @error Those of `Projects.Select` other than `workspace_not_found`, and those of
  *   `Workspaces.Ensure`, pass through.
  */
 export function createCreate({

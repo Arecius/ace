@@ -15,7 +15,11 @@ import {
   withRealGit,
 } from './helpers/derived-project.ts';
 
-type Refusal = { success: boolean; errors: string[]; details?: Record<string, unknown> };
+type Refusal = {
+  success: boolean;
+  errors: { id: string; [parameter: string]: unknown }[];
+  details?: Record<string, unknown>;
+};
 
 const refusal = (stdout: string) => envelope(stdout).result as Refusal;
 
@@ -47,7 +51,7 @@ Deno.test('a second clone cannot take over a workspace the first clone made', as
   const refused = await create('feature', copy);
 
   assertEquals(refused.code, 3);
-  assertEquals(refusal(refused.stdout).errors, ['workspace_owned_elsewhere']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_owned_elsewhere' }]);
   assertEquals(refusal(refused.stdout).details?.stderr, `The workspace belongs to ${project}`);
 
   const upRefused = await runAce({
@@ -56,7 +60,7 @@ Deno.test('a second clone cannot take over a workspace the first clone made', as
     runner: withRealGit(fakeStack().runner),
   });
 
-  assertEquals(refusal(upRefused.stdout).errors, ['workspace_owned_elsewhere']);
+  assertEquals(refusal(upRefused.stdout).errors, [{ id: 'workspace_owned_elsewhere' }]);
   assertEquals(await Deno.readTextFile(markerFile), marker);
 
   const listed = await runAce({
@@ -88,7 +92,7 @@ Deno.test('a marker of another project makes the folder owned elsewhere', async 
 
   const refused = await create('feature', project);
 
-  assertEquals(refusal(refused.stdout).errors, ['workspace_owned_elsewhere']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_owned_elsewhere' }]);
   assertEquals(refusal(refused.stdout).details?.stderr, `The workspace belongs to ${project}`);
   assertEquals(
     JSON.parse(await Deno.readTextFile(join(workspace, '.ace', 'workspace.json'))),
@@ -106,7 +110,7 @@ Deno.test('a folder with unrelated content is refused before anything is changed
   const refused = await create('feature', project);
 
   assertEquals(refused.code, 3);
-  assertEquals(refusal(refused.stdout).errors, ['workspace_path_exists']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_path_exists' }]);
   assertEquals(refusal(refused.stdout).details?.stderr, 'mine.txt');
   assertEquals(await Deno.readTextFile(join(workspace, 'mine.txt')), 'user data');
   assertEquals(await exists(join(workspace, '.ace')), false);
@@ -176,7 +180,7 @@ Deno.test('a workspace folder that is a symlink is refused', async () => {
 
   const refused = await create('feature', project);
 
-  assertEquals(refusal(refused.stdout).errors, ['source_path_invalid']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'source_path_invalid' }]);
   assertEquals([...Deno.readDirSync(outside)], []);
 });
 
@@ -192,7 +196,7 @@ Deno.test('a checked-out .ace symlink is refused and nothing is written outside'
   const refused = await create('feature', project);
 
   assertEquals(refused.code, 2);
-  assertEquals(refusal(refused.stdout).errors, ['source_path_invalid']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'source_path_invalid' }]);
   assertEquals([...Deno.readDirSync(outside)], []);
 });
 
@@ -208,7 +212,7 @@ Deno.test('a marker file that is a symlink is not written through', async () => 
 
   const refused = await create('feature', project);
 
-  assertEquals(refusal(refused.stdout).errors, ['source_path_invalid']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'source_path_invalid' }]);
   assertEquals(await Deno.readTextFile(outside), 'untouched');
 });
 
@@ -238,7 +242,7 @@ Deno.test(
     const refused = await create('other', project, runner, ['--branch', 'app:ace/taken/deeper']);
 
     assertEquals(refused.code, 3);
-    assertEquals(refusal(refused.stdout).errors, ['git_failed']);
+    assertEquals(refusal(refused.stdout).errors, [{ id: 'git_failed' }]);
     assertEquals(refusal(refused.stdout).details?.tool, 'git');
     assert(String(refusal(refused.stdout).details?.stderr).includes('ace/taken'), refused.stdout);
   },
@@ -299,7 +303,7 @@ Deno.test(
     const refused = await create('feature', project);
 
     assertEquals(refused.code, 2);
-    assertEquals(refusal(refused.stdout).errors, ['source_path_invalid']);
+    assertEquals(refusal(refused.stdout).errors, [{ id: 'source_path_invalid' }]);
     assertEquals(
       refusal(refused.stdout).details?.stderr,
       `${join(project, '.env.example')} does not exist`,
@@ -354,7 +358,7 @@ Deno.test('a workspace-sourced file that is missing keeps its path in the failur
 
   const refused = await create('feature', project);
 
-  assertEquals(refusal(refused.stdout).errors, ['workspace_creation_failed']);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_creation_failed' }]);
   assert(String(refusal(refused.stdout).details?.stderr).includes('missing.env'), refused.stdout);
 });
 
@@ -449,7 +453,7 @@ Deno.test('a compose file missing from the workspace is named in the failure', a
 
   const refused = await runAce({ args: ['up', '-w', 'feature', '--json'], cwd: project, runner });
 
-  assertEquals(refusal(refused.stdout).errors, [`definition_missing:${missing}`]);
+  assertEquals(refusal(refused.stdout).errors, [{ id: 'definition_missing', file: `${missing}` }]);
 });
 
 Deno.test('task environment files of a named workspace come from the workspace', async () => {

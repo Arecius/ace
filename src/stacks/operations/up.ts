@@ -104,8 +104,8 @@ function inspectedLabels(inspection: Inspection): Record<string, string> | undef
   return inspection.Config?.Labels ?? inspection.Labels ?? undefined;
 }
 
-// Rejects with `stack_already_running:<workspace>:<services>` when every service `up` would start
-// already has what `up` would give it: a running container, or, for a one-shot service, a
+// Rejects with `stack_already_running` (`workspace`, `services`) when every service `up` would
+// start already has what `up` would give it: a running container, or, for a one-shot service, a
 // container that finished successfully. Reads Docker's state; nothing is written.
 async function refuseRunningStack({
   context,
@@ -164,7 +164,7 @@ async function refuseOnlyRunning(check: () => Promise<void>): Promise<void> {
  * file, Docker not answering) is left for `ace up` itself to report.
  *
  * @returns Nothing.
- * @error `stack_already_running:<workspace>:<services>`: every service `up` would start is
+ * @error `stack_already_running` (`workspace`, `services`): every service `up` would start is
  *   already running, or finished successfully when it is a one-shot.
  */
 export function createUpCheck({
@@ -209,8 +209,8 @@ export function createUpCheck({
  *
  * @returns The roots, the services started with their readiness, the builds and their outcomes.
  * @error `arguments_invalid`: `all` was named together with services.
- * @error `stack_already_running:<workspace>:<services>`: there is nothing to start.
- * @error `foreign_resource_conflict:<kind>:<name>`: an object the stack would create exists
+ * @error `stack_already_running` (`workspace`, `services`): there is nothing to start.
+ * @error `foreign_resource_conflict` (`kind`, `name`): an object the stack would create exists
  *   under another Compose project; one per object.
  * @error `compose_failed`: Compose refused to build or start; its exit code goes in the field
  *   `childExitCode`.
