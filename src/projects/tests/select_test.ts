@@ -125,12 +125,12 @@ Deno.test('Workspaces.Select gives the named workspace of the same project, or i
 Deno.test('Workspaces.Select rejects a missing directory and a workspace the project lacks', () =>
   withProject(async ({ primary }) => {
     assertEquals(await errorsOf({ directory: '' }), {
-      errors: ['directory_required'],
+      errors: [{ id: 'directory_required' }],
       events: ['Workspaces.Select started', 'Workspaces.Select rejected'],
     });
 
     assertEquals(await errorsOf({ directory: primary, workspace: 'ghost' }), {
-      errors: ['workspace_not_found'],
+      errors: [{ id: 'workspace_not_found' }],
       events: [
         'Workspaces.Select started',
         'Workspaces.Resolve started',
@@ -144,7 +144,7 @@ Deno.test('Workspaces.Select rejects a missing directory and a workspace the pro
 Deno.test('Workspaces.Select passes on the rejection of Workspaces.Resolve', () =>
   withProject(async ({ workspaces }) => {
     assertEquals(await errorsOf({ directory: workspaces, workspace: 'feature' }), {
-      errors: ['project_required'],
+      errors: [{ id: 'project_required' }],
       events: [
         'Workspaces.Select started',
         'Workspaces.Resolve started',
@@ -160,7 +160,7 @@ Deno.test('Workspaces.Select rejects when the folder of the workspaces cannot be
     await Deno.chmod(workspaces, 0o000);
 
     assertEquals((await errorsOf({ directory: primary, workspace: 'feature' })).errors, [
-      'permission_required',
+      { id: 'permission_required' },
     ]);
 
     await Deno.chmod(workspaces, 0o755);
@@ -168,7 +168,7 @@ Deno.test('Workspaces.Select rejects when the folder of the workspaces cannot be
     await Deno.writeTextFile(workspaces, '');
 
     assertEquals((await errorsOf({ directory: primary, workspace: 'feature' })).errors, [
-      'workspace_marker_invalid',
+      { id: 'workspace_marker_invalid' },
     ]);
   }),
 );

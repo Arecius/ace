@@ -116,7 +116,7 @@ export function createList({ git, trace }: { git: Git; trace: Trace }) {
     try {
       return await readRepository(git, repository);
     } catch (error) {
-      if (!(error instanceof Rejection) || error.errors[0] !== 'deploy_history_unreachable') {
+      if (!(error instanceof Rejection) || error.errors[0].id !== 'deploy_history_unreachable') {
         throw error;
       }
 

@@ -76,21 +76,44 @@ export function renameFailure(failure: Failure, error: string): Failure {
   return { ...failure, errors: [error] };
 }
 
+// An error inside the code: its identifier and the named parameters that say what it is about.
+export type RejectionError = {
+  id: string;
+  [parameter: string]: string | number | boolean | null;
+};
+
+// The one place that writes an error as `id:value:value`, the form the command line's results
+// and the logs still carry: the identifier, then its parameters in the order they were given.
+export function legacyIdentifier(error: RejectionError): string {
+  const values = Object.entries(error)
+    .filter(([parameter]) => parameter !== 'id')
+    .map(([, value]) => String(value));
+
+  return [error.id, ...values].join(':');
+}
+
+// An identifier alone as the object an error is inside the code.
+export function rejectionError(error: string | RejectionError): RejectionError {
+  return typeof error === 'string' ? { id: error } : error;
+}
+
 // A business failure: the one exception an operation raises for a refusal. It carries error
 // identifiers, the fields that go with them (what was refused, never text glued to the identifier)
 // and, when a tool refused, what the tool said. Anything else that is thrown is a defect.
 export class Rejection extends Error {
-  readonly errors: string[];
+  readonly errors: RejectionError[];
 
   readonly fields: Record<string, unknown>;
 
   readonly details?: FailureDetails;
 
   constructor(
-    errors: string[],
+    given: (string | RejectionError)[],
     { fields = {}, details }: { fields?: Record<string, unknown>; details?: FailureDetails } = {},
   ) {
-    super(errors.join(', '));
+    const errors = given.map(rejectionError);
+
+    super(errors.map(legacyIdentifier).join(', '));
     this.name = 'Rejection';
     this.errors = errors;
     this.fields = fields;
@@ -98,25 +121,28 @@ export class Rejection extends Error {
   }
 }
 
-export function reject(...errors: string[]): never {
+// An identifier alone is written as its string; one that carries data, as an object with the
+// identifier and its named parameters.
+export function reject(...errors: (string | RejectionError)[]): never {
   throw new Rejection(errors);
 }
 
 // A rejection with the fields that say what was refused.
-export function rejectWith(error: string, fields: Record<string, unknown>): never {
+export function rejectWith(error: string | RejectionError, fields: Record<string, unknown>): never {
   throw new Rejection([error], { fields });
 }
 
 // A tool's refusal as a rejection, under the rules of `toolFailure`.
 export function rejectTool(
   tool: string,
-  error: string,
+  error: string | RejectionError,
   output: { stderr: string; exitCode: number | null },
   fields: Record<string, unknown> = {},
 ): never {
-  const { errors, details } = toolFailure(tool, error, output);
+  const { errors, details } = toolFailure(tool, rejectionError(error).id, output);
+  const [refusal] = errors;
 
-  throw new Rejection(errors, { fields, details });
+  throw new Rejection([refusal === 'permission_denied' ? refusal : error], { fields, details });
 }
 
 export type Executable<I, O> = {
@@ -159,7 +185,10 @@ export function operation<I, O, L = void>({
         return data;
       } catch (error) {
         if (error instanceof Rejection) {
-          logOperation(trace, name, 'rejected', { ...identifiers, errors: error.errors });
+          logOperation(trace, name, 'rejected', {
+            ...identifiers,
+            errors: error.errors.map(legacyIdentifier),
+          });
         } else {
           logOperation(trace, name, 'failed', { ...identifiers, errors: ['internal_error'] });
         }
@@ -172,7 +201,11 @@ export function operation<I, O, L = void>({
 
 // The result of a rejection, for a caller that still reads results.
 export function failureOf({ errors, details }: Rejection): Failure {
-  return { success: false, errors, ...(details ? { details } : {}) };
+  return {
+    success: false,
+    errors: errors.map(legacyIdentifier),
+    ...(details ? { details } : {}),
+  };
 }
 
 // Bridge, for a caller not yet moved: the outcome of an operation of the base above as the result
@@ -199,7 +232,8 @@ export async function attempt<T>(
 }
 
 // Bridge, the other way: the data of an operation that returns results, or its failure as a
-// rejection. Removed with the last operation that returns results.
+// rejection. Each string of the result becomes an identifier whole, so it renders as it was.
+// Removed with the last operation that returns results.
 export function unwrap<T>(result: OperationResult<T>, fields: Record<string, unknown> = {}): T {
   if (result.success) {
     return result.data;

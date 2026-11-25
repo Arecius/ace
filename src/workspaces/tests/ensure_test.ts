@@ -71,7 +71,11 @@ Deno.test('Workspaces.Ensure rejects a bad name and an unknown repository togeth
     const { refusal, events } = ensuring(primary);
     const rejection = await refusal('Not A Name', { ghost: 'main' });
 
-    assertEquals(rejection.errors, ['workspace_name_invalid', 'repository_unknown']);
+    assertEquals(rejection.errors, [
+      { id: 'workspace_name_invalid' },
+      { id: 'repository_unknown' },
+    ]);
+
     assertEquals(events, ['Workspaces.Ensure started', 'Workspaces.Ensure rejected']);
     assertEquals(
       [...Deno.readDirSync(workspaces)].map(({ name }) => name),
@@ -84,7 +88,7 @@ Deno.test('Workspaces.Ensure rejects what it can know before the first change', 
   withProject(async ({ primary, workspaces }) => {
     const outside = ensuring(primary, { repositories: { api: { path: '../outside' } } });
 
-    assertEquals((await outside.refusal('fresh')).errors, ['repository_path_invalid']);
+    assertEquals((await outside.refusal('fresh')).errors, [{ id: 'repository_path_invalid' }]);
 
     const missing = await ensuring(primary, {
       repositories: {
@@ -95,20 +99,20 @@ Deno.test('Workspaces.Ensure rejects what it can know before the first change', 
       },
     }).refusal('fresh');
 
-    assertEquals(missing.errors, ['source_path_invalid']);
+    assertEquals(missing.errors, [{ id: 'source_path_invalid' }]);
     assertEquals(missing.details, words(`${join(primary, 'api', '.env')} does not exist`));
 
     const { refusal } = ensuring(primary);
 
     await Deno.writeTextFile(join(workspaces, 'taken'), '');
-    assertEquals((await refusal('taken')).errors, ['workspace_path_exists']);
+    assertEquals((await refusal('taken')).errors, [{ id: 'workspace_path_exists' }]);
 
     await Deno.mkdir(join(workspaces, 'used', 'notes'), { recursive: true });
     await Deno.writeTextFile(join(workspaces, 'used', 'todo.txt'), '');
 
     const used = await refusal('used');
 
-    assertEquals(used.errors, ['workspace_path_exists']);
+    assertEquals(used.errors, [{ id: 'workspace_path_exists' }]);
     assertEquals(used.details, words('notes\ntodo.txt'));
 
     await Deno.mkdir(join(workspaces, 'theirs', '.ace'), { recursive: true });
@@ -120,7 +124,7 @@ Deno.test('Workspaces.Ensure rejects what it can know before the first change', 
 
     const theirs = await refusal('theirs');
 
-    assertEquals(theirs.errors, ['workspace_owned_elsewhere']);
+    assertEquals(theirs.errors, [{ id: 'workspace_owned_elsewhere' }]);
     assertEquals(theirs.details, words('The workspace belongs to /elsewhere/shop'));
 
     assertEquals([...Deno.readDirSync(workspaces)].map(({ name }) => name).sort(), [
@@ -135,14 +139,16 @@ Deno.test('Workspaces.Ensure rejects what it can know before the first change', 
 Deno.test('Workspaces.Ensure answers a refusal of the system with a rejection', () =>
   withProject(async ({ root, primary, workspaces }) => {
     await Deno.chmod(workspaces, 0o555);
-    assertEquals((await ensuring(primary).refusal('fresh')).errors, ['permission_required']);
+    assertEquals((await ensuring(primary).refusal('fresh')).errors, [
+      { id: 'permission_required' },
+    ]);
 
     // The folder the workspaces live in is a file: no path below it can be looked at.
     await Deno.writeTextFile(join(root, 'flat'), '');
 
     const failed = await ensuring(primary, { workspaces: { root: '../flat' } }).refusal('fresh');
 
-    assertEquals(failed.errors, ['workspace_creation_failed']);
+    assertEquals(failed.errors, [{ id: 'workspace_creation_failed' }]);
     assertEquals(failed.details?.exitCode, null);
     assertEquals(failed.details?.stderr.startsWith('Not a directory'), true);
   }),

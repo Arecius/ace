@@ -80,7 +80,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['workspace_default_protected']);
+    assertEquals(rejection.errors, [{ id: 'workspace_default_protected' }]);
     assertEquals(rejection.fields, {});
     assertEquals(events, ['Workspaces.Create started', 'Workspaces.Create rejected']);
   },
@@ -95,14 +95,14 @@ Deno.test('Workspaces.Create passes on the rejections of the selection and of En
       Rejection,
     );
 
-    assertEquals(outside.errors, ['project_required']);
+    assertEquals(outside.errors, [{ id: 'project_required' }]);
 
     const unknown = await assertRejects(
       () => Create.execute({ directory: primary, name: 'fresh', branches: { ghost: 'main' } }),
       Rejection,
     );
 
-    assertEquals(unknown.errors, ['repository_unknown']);
+    assertEquals(unknown.errors, [{ id: 'repository_unknown' }]);
     assertEquals(
       [...Deno.readDirSync(workspaces)].map(({ name }) => name),
       ['feature'],

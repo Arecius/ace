@@ -51,14 +51,14 @@ Deno.test(
 
     const exited = await assertRejects(() => stopped.Exec.execute(input), Rejection);
 
-    assertEquals(exited.errors, ['target_not_running']);
+    assertEquals(exited.errors, [{ id: 'target_not_running' }]);
     assertEquals(stopped.commands, []);
     assertEquals(stopped.events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
 
     const other = executing({ containers: [container('db')] });
     const absent = await assertRejects(() => other.Exec.execute(input), Rejection);
 
-    assertEquals(absent.errors, ['target_not_running']);
+    assertEquals(absent.errors, [{ id: 'target_not_running' }]);
     assertEquals(other.commands, []);
   },
 );
@@ -67,7 +67,7 @@ Deno.test('Tasks.Exec rejects a command that exits with an error, with its exit 
   const { Exec, events } = executing({ exitCode: 3 });
   const rejection = await assertRejects(() => Exec.execute(input), Rejection);
 
-  assertEquals(rejection.errors, ['task_failed']);
+  assertEquals(rejection.errors, [{ id: 'task_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 3 });
   assertEquals(rejection.details, { stderr: '', exitCode: 3, truncated: false });
   assertEquals(events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
@@ -86,7 +86,7 @@ Deno.test(
     for (const error of ['operation_timeout', 'operation_cancelled']) {
       const ended = await assertRejects(() => refusing(error).execute(input), Rejection);
 
-      assertEquals(ended.errors, [error]);
+      assertEquals(ended.errors, [{ id: error }]);
       assertEquals(ended.fields, { limitations: ['exec_descendants_not_terminated'] });
     }
 
@@ -95,7 +95,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(unavailable.errors, ['docker_unavailable']);
+    assertEquals(unavailable.errors, [{ id: 'docker_unavailable' }]);
     assertEquals(unavailable.fields, {});
 
     const { compose, commands } = fakeCompose();
@@ -112,7 +112,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(unlisted.errors, ['docker_inspect_failed']);
+    assertEquals(unlisted.errors, [{ id: 'docker_inspect_failed' }]);
     assertEquals(commands, []);
   },
 );
@@ -140,7 +140,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(unknown.errors, ['service_unknown']);
+    assertEquals(unknown.errors, [{ id: 'service_unknown' }]);
     assertEquals(unknown.fields, {});
     assertEquals(ghost.commands, []);
     assertEquals(ghost.events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
@@ -151,14 +151,15 @@ Deno.test(
     const unprepared = await assertRejects(
       () =>
         createExec({
-          compose: fakeCompose({ refusal: 'definition_missing:compose.yaml' }).compose,
+          compose: fakeCompose({ refusal: { id: 'definition_missing', file: 'compose.yaml' } })
+            .compose,
           inspection: fakeInspection([container('web')]),
           trace,
         }).execute({ ...command, context, service: 'ghost' }),
       Rejection,
     );
 
-    assertEquals(unprepared.errors, ['definition_missing:compose.yaml']);
+    assertEquals(unprepared.errors, [{ id: 'definition_missing', file: 'compose.yaml' }]);
 
     // A declared service that does not run is refused after it.
     const stopped = executing({ containers: [] });
@@ -168,6 +169,6 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(idle.errors, ['target_not_running']);
+    assertEquals(idle.errors, [{ id: 'target_not_running' }]);
   },
 );

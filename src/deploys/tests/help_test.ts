@@ -46,7 +46,7 @@ Deno.test('Deploys.Help gives the help of the deploy and status scripts', () =>
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['ops_environment_unknown']);
+    assertEquals(rejection.errors, [{ id: 'ops_environment_unknown' }]);
     assertEquals(events.slice(2), ['Deploys.Help started', 'Deploys.Help rejected']);
   }),
 );
@@ -89,7 +89,7 @@ Deno.test('Ops.Help rejects an environment or a task ace.yaml does not name', ()
       Rejection,
     );
 
-    assertEquals(environment.errors, ['ops_environment_unknown']);
+    assertEquals(environment.errors, [{ id: 'ops_environment_unknown' }]);
     assertEquals(events, ['Ops.Help started', 'Ops.Help rejected']);
 
     const task = await assertRejects(
@@ -97,6 +97,6 @@ Deno.test('Ops.Help rejects an environment or a task ace.yaml does not name', ()
       Rejection,
     );
 
-    assertEquals(task.errors, ['ops_task_unknown']);
+    assertEquals(task.errors, [{ id: 'ops_task_unknown' }]);
   }),
 );

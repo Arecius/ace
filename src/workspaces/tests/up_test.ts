@@ -229,7 +229,7 @@ Deno.test('Workspaces.Up creates the named workspace that does not exist yet', (
       // A branch for a repository the project does not declare is the creation's to refuse.
       const { refusal } = upping(primary);
 
-      assertEquals((await refusal(given)).errors, ['repository_unknown']);
+      assertEquals((await refusal(given)).errors, [{ id: 'repository_unknown' }]);
 
       assertEquals(await up({ workspace: 'review' }), {
         created: true,
@@ -259,7 +259,7 @@ Deno.test('Workspaces.Up rejects creation-only options on a workspace that exist
       const { refusal, commands, events, located } = upping(primary);
       const rejection = await refusal({ branches: { api: 'feature-1' } });
 
-      assertEquals(rejection.errors, ['arguments_invalid']);
+      assertEquals(rejection.errors, [{ id: 'arguments_invalid' }]);
 
       assertEquals(rejection.fields, {
         arguments: {
@@ -303,7 +303,7 @@ Deno.test('Workspaces.Up stops at the first startup task that fails and names it
       const { refusal, commands, trace } = upping(primary, { failing: 'bin/migrate' });
       const rejection = await refusal();
 
-      assertEquals(rejection.errors, ['task_failed']);
+      assertEquals(rejection.errors, [{ id: 'task_failed' }]);
       assertEquals(rejection.fields, { childExitCode: 2, startupFailed: 'migrate' });
 
       assertEquals(commands, [
@@ -326,7 +326,7 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
       const seeded = upping(primary, { model: seededModel, docker });
       const rejection = await seeded.refusal({ seedStrategy: 'copy' });
 
-      assertEquals(rejection.errors, ['volume_seed_confirmation_required']);
+      assertEquals(rejection.errors, [{ id: 'volume_seed_confirmation_required' }]);
       assertEquals(rejection.fields, { seeded: [] });
       assertEquals(stops, []);
       assertEquals(seeded.commands, []);
@@ -406,7 +406,9 @@ Deno.test('Workspaces.Up resumed still changes the variant of a stack that runs'
 
       const asked = { seedStrategy: 'copy' as const, variant: { name: 'online', set: {} } };
 
-      assertEquals((await stack.refusal(asked)).errors, ['volume_seed_confirmation_required']);
+      assertEquals((await stack.refusal(asked)).errors, [
+        { id: 'volume_seed_confirmation_required' },
+      ]);
 
       // The refused call saved the variant asked for; deriving again would take it for the one
       // that runs and find nothing to do.
@@ -466,13 +468,13 @@ Deno.test('Workspaces.Up passes on what the operations it calls refuse', () =>
     async ({ primary }) => {
       const unprepared = upping(primary, { refusal: 'compose_output_invalid' });
 
-      assertEquals((await unprepared.refusal()).errors, ['compose_output_invalid']);
+      assertEquals((await unprepared.refusal()).errors, [{ id: 'compose_output_invalid' }]);
       assertEquals(unprepared.events.slice(-2), ['Stacks.Up rejected', 'Workspaces.Up rejected']);
 
       const unknown = upping(primary);
       const rejection = await unknown.refusal({ variant: { name: 'ghost', set: {} } });
 
-      assertEquals(rejection.errors, ['variant_unknown']);
+      assertEquals(rejection.errors, [{ id: 'variant_unknown' }]);
       assertEquals(unknown.located(), []);
     },
     { prefix: 'up-' },

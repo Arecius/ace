@@ -1,4 +1,4 @@
-import { Rejection } from '@/core/operation.ts';
+import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { ComposeModel } from '@/infrastructure/compose-model.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
@@ -73,7 +73,7 @@ export function fakeCompose({
   answer = () => undefined,
 }: {
   model?: ComposeModel;
-  refusal?: string | null;
+  refusal?: string | RejectionError | null;
   answer?: (argv: string[]) => Answer | undefined;
 } = {}) {
   const commands: string[][] = [];

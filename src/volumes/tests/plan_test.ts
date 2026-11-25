@@ -117,14 +117,14 @@ Deno.test('Volumes.Plan rejects a bad source or mapping before Docker is asked',
     Rejection,
   );
 
-  assertEquals(both.errors, ['volume_source_invalid', 'volume_key_unknown']);
+  assertEquals(both.errors, [{ id: 'volume_source_invalid' }, { id: 'volume_key_unknown' }]);
 
   const own = await assertRejects(
     () => Plan.execute({ ...input, from: 'ace-shop-feature' }),
     Rejection,
   );
 
-  assertEquals(own.errors, ['volume_source_invalid']);
+  assertEquals(own.errors, [{ id: 'volume_source_invalid' }]);
   assertEquals(fake.calls, []);
   assertEquals(fake.events.slice(0, 2), ['Volumes.Plan started', 'Volumes.Plan rejected']);
 });
@@ -137,7 +137,7 @@ Deno.test('Volumes.Plan passes on a refusal of Docker or of a helper container',
 
   const inspect = await assertRejects(() => createPlan(unlisted).execute(input), Rejection);
 
-  assertEquals(inspect.errors, ['docker_inspect_failed']);
+  assertEquals(inspect.errors, [{ id: 'docker_inspect_failed' }]);
   assertEquals(inspect.details, {
     stderr: 'daemon gone',
     exitCode: 1,
@@ -159,6 +159,6 @@ Deno.test('Volumes.Plan passes on a refusal of Docker or of a helper container',
 
     const rejection = await assertRejects(() => createPlan(failing).execute(input), Rejection);
 
-    assertEquals(rejection.errors, [error]);
+    assertEquals(rejection.errors, [{ id: error }]);
   }
 });

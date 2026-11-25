@@ -90,7 +90,7 @@ Deno.test('Stacks.Up rejects `all` named together with services', async () => {
   const stack = upping();
   const rejection = await rejectionOf(stack, ['all', 'web']);
 
-  assertEquals(rejection.errors, ['arguments_invalid']);
+  assertEquals(rejection.errors, [{ id: 'arguments_invalid' }]);
   assertEquals(stack.commands, []);
   assertEquals(stack.events, ['Stacks.Up started', 'Stacks.Up rejected']);
 });
@@ -101,7 +101,10 @@ Deno.test(
     const running = upping({ before: [container('web')], created: [] });
     const rejection = await rejectionOf(running);
 
-    assertEquals(rejection.errors, ['stack_already_running:feature:web']);
+    assertEquals(rejection.errors, [
+      { id: 'stack_already_running', workspace: 'feature', services: 'web' },
+    ]);
+
     assertEquals(running.commands, []);
 
     const rebuilding = upping({ before: [container('web')], created: [] });
@@ -126,7 +129,10 @@ Deno.test('Stacks.Up rejects an object of its name that another Compose project 
 
   const rejection = await rejectionOf(stack);
 
-  assertEquals(rejection.errors, [`foreign_resource_conflict:container:${composeProject}-web-1`]);
+  assertEquals(rejection.errors, [
+    { id: 'foreign_resource_conflict', kind: `container`, name: `${composeProject}-web-1` },
+  ]);
+
   assertEquals(stack.commands, []);
 });
 
@@ -137,7 +143,7 @@ Deno.test('Stacks.Up rejects with the exit code of Compose when it refuses', asy
 
   const rejection = await rejectionOf(stack);
 
-  assertEquals(rejection.errors, ['compose_failed']);
+  assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 1 });
 
   assertEquals(rejection.details, {
@@ -154,7 +160,7 @@ Deno.test('Stacks.Up tries a name conflict once more, then rejects with it', asy
   const losing = upping({ answer: ([action]) => (action === 'up' ? conflict : undefined) });
   const rejection = await rejectionOf(losing);
 
-  assertEquals(rejection.errors, ['stack_start_conflict']);
+  assertEquals(rejection.errors, [{ id: 'stack_start_conflict' }]);
   assertEquals(rejection.fields, { childExitCode: 1 });
   assertEquals(rejection.details?.stderr, conflict.stderr);
 
@@ -182,5 +188,5 @@ Deno.test('Stacks.Up tries a name conflict once more, then rejects with it', asy
 Deno.test('Stacks.Up rejects when a started service has no container', async () => {
   const rejection = await rejectionOf(upping({ created: [] }));
 
-  assertEquals(rejection.errors, ['container_missing']);
+  assertEquals(rejection.errors, [{ id: 'container_missing' }]);
 });

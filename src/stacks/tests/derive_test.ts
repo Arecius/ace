@@ -104,7 +104,7 @@ Deno.test('Workspaces.Derive rejects a variant ace.yaml does not declare', () =>
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['variant_unknown']);
+    assertEquals(rejection.errors, [{ id: 'variant_unknown' }]);
     assertEquals(events.at(-1), 'Workspaces.Derive rejected');
     assertEquals(events.includes('Stacks.ResolvePorts started'), false);
   }),
@@ -118,7 +118,7 @@ Deno.test('Workspaces.Derive passes on the refusal of the selection', async () =
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['project_required']);
+  assertEquals(rejection.errors, [{ id: 'project_required' }]);
   assertEquals(events.at(-1), 'Workspaces.Derive rejected');
 });
 
@@ -134,7 +134,10 @@ Deno.test(
         Rejection,
       );
 
-      assertEquals(rejection.errors, ['variant_mismatch:none:debug, EXTRA']);
+      assertEquals(rejection.errors, [
+        { id: 'variant_mismatch', running: 'none', asked: 'debug, EXTRA' },
+      ]);
+
       assertEquals(rejection.fields, {});
 
       // The last refusal of all: the ports were resolved first.

@@ -86,11 +86,11 @@ Deno.test('Deploys.Plan rejects with every failed check at once, and the plan', 
     const rejection = await assertRejects(() => dirty.plan('scripted'), Rejection);
 
     assertEquals(rejection.errors, [
-      'deploy_tree_dirty',
-      'deploy_commit_unpublished',
-      'deploy_script_not_executable:deploy.sh',
-      'deploy_environment_file_missing:prod.env',
-      'deploy_environment_file_malformed:bad.env',
+      { id: 'deploy_tree_dirty' },
+      { id: 'deploy_commit_unpublished' },
+      { id: 'deploy_script_not_executable', script: 'deploy.sh' },
+      { id: 'deploy_environment_file_missing', file: 'prod.env' },
+      { id: 'deploy_environment_file_malformed', file: 'bad.env' },
     ]);
 
     const plan = rejection.fields.plan as Record<string, unknown>;
@@ -115,35 +115,38 @@ Deno.test('Deploys.Plan names each thing the environment, the ref or the commit 
           () => planning(context, root, answers).plan(environment, ref),
           Rejection,
         )
-      ).errors.filter((error) => !error.startsWith('deploy_environment_file_'));
+      ).errors.filter(({ id }) => !id.startsWith('deploy_environment_file_'));
 
-    assertEquals(await refusalsOf({}, 'ghost'), ['deploy_environment_unknown']);
-    assertEquals(await refusalsOf({ checkoutTop: succeed(null) }), ['deploy_repository_missing']);
-    assertEquals(await refusalsOf({}, 'production', '-x'), ['deploy_ref_invalid']);
-    assertEquals(await refusalsOf({ commitOf: succeed(null) }), ['deploy_ref_unresolved']);
+    assertEquals(await refusalsOf({}, 'ghost'), [{ id: 'deploy_environment_unknown' }]);
+    assertEquals(await refusalsOf({ checkoutTop: succeed(null) }), [
+      { id: 'deploy_repository_missing' },
+    ]);
+
+    assertEquals(await refusalsOf({}, 'production', '-x'), [{ id: 'deploy_ref_invalid' }]);
+    assertEquals(await refusalsOf({ commitOf: succeed(null) }), [{ id: 'deploy_ref_unresolved' }]);
 
     assertEquals(await refusalsOf({ refExists: succeed(true), branchOnOrigin: succeed(true) }), [
-      'deploy_ref_ambiguous',
+      { id: 'deploy_ref_ambiguous' },
     ]);
 
     const localOnly = (_root: string, ref: string) => succeed(ref === 'refs/heads/main');
 
-    assertEquals(await refusalsOf({ refExists: localOnly }), ['deploy_commit_unpublished']);
+    assertEquals(await refusalsOf({ refExists: localOnly }), [{ id: 'deploy_commit_unpublished' }]);
 
     const differs = (_root: string, ref: string) =>
       succeed(ref === 'refs/heads/main' ? 'def456' : commit);
 
     assertEquals(
       await refusalsOf({ refExists: localOnly, branchOnOrigin: succeed(true), commitOf: differs }),
-      ['deploy_branch_differs'],
+      [{ id: 'deploy_branch_differs' }],
     );
 
     assertEquals(await refusalsOf({ fileMode: succeed(null) }, 'scripted'), [
-      'deploy_script_missing:deploy.sh',
+      { id: 'deploy_script_missing', script: 'deploy.sh' },
     ]);
 
     assertEquals(await refusalsOf({ fileMode: succeed('100644') }, 'scripted'), [
-      'deploy_script_not_executable:deploy.sh',
+      { id: 'deploy_script_not_executable', script: 'deploy.sh' },
     ]);
   }),
 );
@@ -153,7 +156,7 @@ Deno.test('Deploys.Plan passes on what Git refuses, with no plan', () =>
     const { plan } = planning(context, root, { describe: fail('operation_cancelled') });
     const rejection = await assertRejects(() => plan(), Rejection);
 
-    assertEquals(rejection.errors, ['operation_cancelled']);
+    assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(rejection.fields, {});
   }),
 );

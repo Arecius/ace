@@ -125,7 +125,7 @@ Deno.test('Projects.Setup passes on the rejection of its plan and starts nothing
     const project = projectOf(root, { api: { path: 'api', environmentFiles: [] } });
     const rejection = await assertRejects(() => Setup.execute({ project }), Rejection);
 
-    assertEquals(rejection.errors, ['source_missing']);
+    assertEquals(rejection.errors, [{ id: 'source_missing' }]);
     assertEquals(commands, []);
     assertEquals(report, {});
 
@@ -140,7 +140,7 @@ Deno.test('Projects.Setup passes on the rejection of its plan and starts nothing
 
     assertEquals(
       (await assertRejects(() => setting().Setup.execute({ project: outside }), Rejection)).errors,
-      ['repository_path_invalid'],
+      [{ id: 'repository_path_invalid' }],
     );
   }),
 );
@@ -151,7 +151,7 @@ Deno.test('Projects.Setup rejects with what Git said when a clone fails', () =>
     const project = projectOf(root, { api: { path: 'api', remote, environmentFiles } });
     const rejection = await assertRejects(() => Setup.execute({ project }), Rejection);
 
-    assertEquals(rejection.errors, ['source_missing']);
+    assertEquals(rejection.errors, [{ id: 'source_missing' }]);
 
     assertEquals(rejection.details, {
       stderr: 'fatal: no such remote',
@@ -172,7 +172,7 @@ Deno.test('Projects.Setup rejects an environment file whose source is missing or
 
     assertEquals(
       (await assertRejects(() => setting().Setup.execute({ project }), Rejection)).errors,
-      ['source_missing'],
+      [{ id: 'source_missing' }],
     );
 
     await Deno.mkdir(source);
@@ -180,7 +180,7 @@ Deno.test('Projects.Setup rejects an environment file whose source is missing or
     const folder = setting();
 
     assertEquals((await assertRejects(() => folder.Setup.execute({ project }), Rejection)).errors, [
-      'source_path_invalid',
+      { id: 'source_path_invalid' },
     ]);
 
     assertEquals(folder.report, { setup: { cloned: [], environmentFiles: [] } });
@@ -193,7 +193,7 @@ Deno.test('Projects.Setup rejects an environment file it is not allowed to read'
 
     assertEquals(
       (await assertRejects(() => setting().Setup.execute({ project }), Rejection)).errors,
-      ['permission_required'],
+      [{ id: 'permission_required' }],
     );
   }),
 );
@@ -207,7 +207,7 @@ Deno.test('Projects.Setup rejects a cancelled run before it copies anything', ()
     const { Setup, report, events } = setting({ signal: controller.signal });
     const rejection = await assertRejects(() => Setup.execute({ project }), Rejection);
 
-    assertEquals(rejection.errors, ['operation_cancelled']);
+    assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(report, { setup: { cloned: [], environmentFiles: [] } });
     assertEquals(events[events.length - 1], 'Projects.Setup rejected');
 

@@ -1,6 +1,14 @@
 import { resolve } from '@std/path';
 import { z } from 'zod';
-import { operation, reject, Rejection, rejectTool, attempt } from '@/core/operation.ts';
+import {
+  attempt,
+  legacyIdentifier,
+  operation,
+  reject,
+  Rejection,
+  type RejectionError,
+  rejectTool,
+} from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import {
@@ -210,7 +218,7 @@ type StepEnd = Rejection | null;
 const exitOf = (end: StepEnd): number | null => (end ? (end.details?.exitCode ?? null) : 0);
 
 // The same rejection under other identifiers, keeping its fields and the tool's message.
-const renamed = (rejection: Rejection, errors: string[]) =>
+const renamed = (rejection: Rejection, errors: (string | RejectionError)[]) =>
   new Rejection(errors, { fields: rejection.fields, details: rejection.details });
 
 // One shard's result from its steps: a cancel wins, then running out of time, then the first step
@@ -221,10 +229,10 @@ function shardOutcome(
   teardown: StepEnd,
 ): Pick<ShardResult, 'result' | 'exitCode' | 'errors'> {
   const steps = [setup, task, teardown].filter((step) => step instanceof Rejection);
-  const errors = [...new Set(steps.flatMap((step) => step.errors))];
+  const errors = [...new Set(steps.flatMap((step) => step.errors.map(legacyIdentifier)))];
 
   const endedBy = (error: string) => (step: StepEnd | undefined) =>
-    step instanceof Rejection && step.errors.includes(error);
+    step instanceof Rejection && step.errors.some(({ id }) => id === error);
 
   const cancelled = endedBy('operation_cancelled');
   const timedOut = endedBy('operation_timeout');
@@ -1284,7 +1292,10 @@ export function createRun({
           ),
       });
     } catch (error) {
-      if (error instanceof Rejection && error.errors.includes('slot_wait_cancelled')) {
+      if (
+        error instanceof Rejection &&
+        error.errors.some(({ id }) => id === 'slot_wait_cancelled')
+      ) {
         return reject('operation_cancelled');
       }
 
@@ -1365,11 +1376,14 @@ export function createRun({
 
     // A step its deadline ended reads as cancelled; it ran out of time.
     const ranOut = (step: StepEnd, deadline: AbortSignal): StepEnd =>
-      step && deadline.aborted && !cancelled.aborted && step.errors.includes('operation_cancelled')
+      step &&
+      deadline.aborted &&
+      !cancelled.aborted &&
+      step.errors.some(({ id }) => id === 'operation_cancelled')
         ? renamed(
             step,
             step.errors.map((error) =>
-              error === 'operation_cancelled' ? 'operation_timeout' : error,
+              error.id === 'operation_cancelled' ? 'operation_timeout' : error,
             ),
           )
         : step;
@@ -1404,10 +1418,18 @@ export function createRun({
         }
 
         // A shard that never got its slots never started, so it has nothing to tear down.
-        const result = error.errors.includes('slot_wait_cancelled') ? 'cancelled' : 'failed';
+        const waitCancelled = error.errors.some(({ id }) => id === 'slot_wait_cancelled');
+        const result = waitCancelled ? 'cancelled' : 'failed';
         const slotWaitMs = Math.round(performance.now() - waitStarted);
 
-        return { shard, result, exitCode: null, durationMs: 0, slotWaitMs, errors: error.errors };
+        return {
+          shard,
+          result,
+          exitCode: null,
+          durationMs: 0,
+          slotWaitMs,
+          errors: error.errors.map(legacyIdentifier),
+        };
       }
 
       const slotWaitMs = Math.round(performance.now() - waitStarted);
@@ -1688,7 +1710,7 @@ export function createRun({
                 : new Set<string>();
 
             const result =
-              swept.size && !failure.errors.includes('cleanup_incomplete')
+              swept.size && !failure.errors.some(({ id }) => id === 'cleanup_incomplete')
                 ? renamed(failure, [...failure.errors, 'cleanup_incomplete'])
                 : failure;
 

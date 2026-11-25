@@ -1,5 +1,5 @@
 import { isAbsolute, join } from '@std/path';
-import { operation, reject } from '@/core/operation.ts';
+import { operation, reject, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 
 type Agent = 'claude' | 'codex';
@@ -46,12 +46,12 @@ export function createInstall({ trace }: { trace: Trace }) {
 
     async process(_input: InstallInput, { skill, targets }): Promise<SkillInstallOutput> {
       const destinations: SkillDestination[] = [];
-      const refusals: string[] = [];
+      const refusals: RejectionError[] = [];
 
       for (const { agent, path } of targets) {
         const installed = await installInto({ agent, path, skill });
 
-        if (typeof installed === 'string') {
+        if ('id' in installed) {
           refusals.push(installed);
         } else {
           destinations.push(installed);
@@ -145,7 +145,7 @@ async function installInto({
   agent,
   path,
   skill,
-}: Target & { skill: string }): Promise<SkillDestination | string> {
+}: Target & { skill: string }): Promise<SkillDestination | RejectionError> {
   const root = join(path, '..');
   const existing = await inspect(path);
 
@@ -159,13 +159,13 @@ async function installInto({
     ));
 
   if (!rootUsable) {
-    return `skill_install_root_unusable:${agent}:${root}`;
+    return { id: 'skill_install_root_unusable', agent, root };
   }
 
   const ours = existing !== 'absent' && existing !== 'other' && (await isAceSkill(path));
 
   if (existing !== 'absent' && !ours) {
-    return `skill_install_conflict:${agent}:${path}`;
+    return { id: 'skill_install_conflict', agent, path };
   }
 
   const file = join(path, 'SKILL.md');

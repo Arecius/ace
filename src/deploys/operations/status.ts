@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { operation, reject } from '@/core/operation.ts';
+import { legacyIdentifier, operation, reject, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
@@ -60,7 +60,7 @@ export function createStatus({
         return { exitCode: null, warning: `${status} ${problems[problem]}` };
       }
 
-      const refused: string[] = [];
+      const refused: RejectionError[] = [];
 
       const values = await readEnvironment(
         folder,
@@ -75,7 +75,7 @@ export function createStatus({
       if (refused.length) {
         return {
           exitCode: null,
-          warning: `the status script did not run: ${refused.join(', ')}`,
+          warning: `the status script did not run: ${refused.map(legacyIdentifier).join(', ')}`,
         };
       }
 

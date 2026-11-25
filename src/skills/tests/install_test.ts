@@ -77,7 +77,7 @@ Deno.test('Skills.Install rejects a missing home and a root that is not absolute
     Rejection,
   );
 
-  assertEquals(homeless.errors, ['skill_install_home_required']);
+  assertEquals(homeless.errors, [{ id: 'skill_install_home_required' }]);
   assertEquals(homeless.fields, {});
   assertEquals(events, ['Skills.Install started', 'Skills.Install rejected']);
 
@@ -86,14 +86,14 @@ Deno.test('Skills.Install rejects a missing home and a root that is not absolute
     Rejection,
   );
 
-  assertEquals(relativeHome.errors, ['skill_install_root_invalid']);
+  assertEquals(relativeHome.errors, [{ id: 'skill_install_root_invalid' }]);
 
   const relativeCodex = await assertRejects(
     () => Install.execute({ home: join(testRoot, 'never-made'), codexHome: 'relative/codex' }),
     Rejection,
   );
 
-  assertEquals(relativeCodex.errors, ['skill_install_root_invalid']);
+  assertEquals(relativeCodex.errors, [{ id: 'skill_install_root_invalid' }]);
 });
 
 Deno.test(
@@ -113,7 +113,10 @@ Deno.test(
         Rejection,
       );
 
-      assertEquals(conflict.errors, [`skill_install_conflict:claude:${claude}`]);
+      assertEquals(conflict.errors, [
+        { id: 'skill_install_conflict', agent: `claude`, path: claude },
+      ]);
+
       assertEquals(conflict.fields, {});
       assertEquals(events, ['Skills.Install started', 'Skills.Install rejected']);
       assertEquals(await Deno.readTextFile(join(claude, 'SKILL.md')), '---\nname: other\n---\n');
@@ -130,8 +133,8 @@ Deno.test(
       );
 
       assertEquals(both.errors, [
-        `skill_install_conflict:claude:${claude}`,
-        `skill_install_root_unusable:codex:${join(home, '.codex', 'skills')}`,
+        { id: 'skill_install_conflict', agent: `claude`, path: claude },
+        { id: 'skill_install_root_unusable', agent: `codex`, root: join(home, '.codex', 'skills') },
       ]);
     }),
 );

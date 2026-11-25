@@ -56,7 +56,7 @@ Deno.test('Ops.List rejects an environment ace.yaml does not name', () =>
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['ops_environment_unknown']);
+    assertEquals(rejection.errors, [{ id: 'ops_environment_unknown' }]);
     assertEquals(events, ['Ops.List started', 'Ops.List rejected']);
   }),
 );

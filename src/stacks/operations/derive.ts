@@ -108,9 +108,11 @@ export function createDerive({
 
       // Known only once Docker said what runs, and refused after everything else, as before.
       if (!changeVariant && running && !sameVariant(variant, running)) {
-        return reject(
-          `variant_mismatch:${describeVariant(running, { values: false })}:${describeVariant(variant, { values: false })}`,
-        );
+        return reject({
+          id: 'variant_mismatch',
+          running: describeVariant(running, { values: false }),
+          asked: describeVariant(variant, { values: false }),
+        });
       }
 
       return {

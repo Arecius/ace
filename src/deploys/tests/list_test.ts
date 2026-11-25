@@ -97,7 +97,7 @@ Deno.test('Deploys.List rejects an unknown environment and a folder that is no c
     const unknown = listing(context, root);
     const rejection = await assertRejects(() => unknown.list('ghost'), Rejection);
 
-    assertEquals(rejection.errors, ['deploy_environment_unknown']);
+    assertEquals(rejection.errors, [{ id: 'deploy_environment_unknown' }]);
     assertEquals(unknown.calls, []);
     assertEquals(unknown.events, ['Deploys.List started', 'Deploys.List rejected']);
 
@@ -106,14 +106,14 @@ Deno.test('Deploys.List rejects an unknown environment and a folder that is no c
       Rejection,
     );
 
-    assertEquals(missing.errors, ['deploy_repository_missing']);
+    assertEquals(missing.errors, [{ id: 'deploy_repository_missing' }]);
 
     const cancelled = await assertRejects(
       () => listing(context, root, { deployTags: fail('operation_cancelled') }).list(),
       Rejection,
     );
 
-    assertEquals(cancelled.errors, ['operation_cancelled']);
+    assertEquals(cancelled.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(cancelled.fields, {});
   }),
 );
@@ -137,7 +137,7 @@ Deno.test('Deploys.List rejects when origin cannot say, and still gives what is 
       Rejection,
     );
 
-    assertEquals(refused.errors, ['deploy_history_unreachable']);
+    assertEquals(refused.errors, [{ id: 'deploy_history_unreachable' }]);
 
     assertEquals(refused.details, {
       stderr: 'no route',
@@ -158,7 +158,7 @@ Deno.test('Deploys.List rejects when origin cannot say, and still gives what is 
       Rejection,
     );
 
-    assertEquals(late.errors, ['deploy_history_unreachable']);
+    assertEquals(late.errors, [{ id: 'deploy_history_unreachable' }]);
     assertEquals(late.fields, { pendingDeploys: [] });
 
     assertEquals(late.details, {

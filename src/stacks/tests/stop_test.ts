@@ -58,7 +58,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['service_unknown']);
+    assertEquals(rejection.errors, [{ id: 'service_unknown' }]);
     assertEquals(commands, []);
     assertEquals(events, ['started', 'rejected']);
   },
@@ -72,7 +72,7 @@ Deno.test('Stacks.Stop passes on the refusal of the Compose model and of Compose
     Rejection,
   );
 
-  assertEquals(invalid.errors, ['compose_output_invalid']);
+  assertEquals(invalid.errors, [{ id: 'compose_output_invalid' }]);
   assertEquals(unprepared.commands, []);
 
   const refusing = stopping({ exitCode: 1 });
@@ -82,7 +82,7 @@ Deno.test('Stacks.Stop passes on the refusal of the Compose model and of Compose
     Rejection,
   );
 
-  assertEquals(refused.errors, ['compose_failed']);
+  assertEquals(refused.errors, [{ id: 'compose_failed' }]);
   assertEquals(refused.fields, { childExitCode: 1 });
   assertEquals(refused.details, {
     stderr: 'no such container',

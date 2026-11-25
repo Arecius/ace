@@ -55,6 +55,6 @@ Deno.test('Slots.List rejects a pool folder it cannot read', async () => {
   const Slots = createSlots({ docker, slotsDir: () => join(root, 'no-slots', 'a\0b'), trace });
   const rejection = await assertRejects(() => Slots.execute(), Rejection);
 
-  assertEquals(rejection.errors, ['slot_pool_unusable']);
+  assertEquals(rejection.errors, [{ id: 'slot_pool_unusable' }]);
   assertEquals(events, ['started {}', 'rejected {"errors":["slot_pool_unusable"]}']);
 });

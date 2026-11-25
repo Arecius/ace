@@ -70,7 +70,7 @@ Deno.test('Workspaces.List passes on the refusal of a directory outside any proj
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['project_required']);
+    assertEquals(rejection.errors, [{ id: 'project_required' }]);
     assertEquals(calls, []);
     assertEquals(events.at(-1), 'Workspaces.List rejected');
   } finally {

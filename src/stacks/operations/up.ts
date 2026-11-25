@@ -138,11 +138,13 @@ async function refuseRunningStack({
   );
 
   if (settled.length === runtime.length) {
-    reject(`stack_already_running:${context.workspaceName}:${runtime.join(',')}`);
+    reject({
+      id: 'stack_already_running',
+      workspace: context.workspaceName,
+      services: runtime.join(','),
+    });
   }
 }
-
-const stackAlreadyRunning = /^stack_already_running:/;
 
 // Runs a check and passes on only the refusal that says the stack runs. Any other refusal means
 // the question could not be answered, and is left for what comes next to report.
@@ -150,7 +152,7 @@ async function refuseOnlyRunning(check: () => Promise<void>): Promise<void> {
   try {
     await check();
   } catch (error) {
-    if (!(error instanceof Rejection) || stackAlreadyRunning.test(error.errors[0])) {
+    if (!(error instanceof Rejection) || error.errors[0].id === 'stack_already_running') {
       throw error;
     }
   }

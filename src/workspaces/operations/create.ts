@@ -74,7 +74,10 @@ export function createCreate({
     try {
       return await Select.execute({ directory, workspace: name });
     } catch (error) {
-      if (error instanceof Rejection && error.errors.includes('workspace_not_found')) {
+      if (
+        error instanceof Rejection &&
+        error.errors.some(({ id }) => id === 'workspace_not_found')
+      ) {
         return null;
       }
 

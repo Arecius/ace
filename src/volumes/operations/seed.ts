@@ -311,7 +311,7 @@ export function createSeed({
 
       return probed.trim() === 'reflink';
     } catch (error) {
-      if (error instanceof Rejection && error.errors[0] === 'volume_reflink_unavailable') {
+      if (error instanceof Rejection && error.errors[0].id === 'volume_reflink_unavailable') {
         return false;
       }
 

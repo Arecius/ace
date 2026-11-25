@@ -11,6 +11,7 @@ import {
   ensurePoolDir,
   hostCapacity,
   type SlotOwner,
+  socketPathTooLong,
 } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
@@ -385,7 +386,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
     const path = join(dir, `${hash.slice(0, 16)}.sock`);
 
     if (!fitsSocketPath(path)) {
-      return reject('slot_pool_unusable:path_too_long');
+      return reject(socketPathTooLong);
     }
 
     let told = false;
@@ -460,7 +461,10 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
 
       return lease.release;
     } catch (error) {
-      if (error instanceof Rejection && error.errors.includes('slot_wait_cancelled')) {
+      if (
+        error instanceof Rejection &&
+        error.errors.some(({ id }) => id === 'slot_wait_cancelled')
+      ) {
         return reject('operation_cancelled');
       }
 

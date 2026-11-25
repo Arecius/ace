@@ -1,4 +1,4 @@
-import { operation, Rejection } from '@/core/operation.ts';
+import { legacyIdentifier, operation, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { type Check, inspect, type InspectInput } from '@/deploys/checks.ts';
 import { tagPrefix } from '@/deploys/tags.ts';
@@ -20,7 +20,8 @@ type DeployPlan = {
   tags: 'push' | 'local' | 'off';
   fetched: false;
   ready: boolean;
-  checks: Check[];
+  // Each check with its error as the command line reads it.
+  checks: (Omit<Check, 'error'> & { error: string | null })[];
   changes: string[];
 };
 
@@ -78,7 +79,10 @@ export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
         : 'push',
       fetched: false,
       ready: errors.length === 0,
-      checks,
+      checks: checks.map((check) => ({
+        ...check,
+        error: check.error && legacyIdentifier(check.error),
+      })),
       changes,
     };
 

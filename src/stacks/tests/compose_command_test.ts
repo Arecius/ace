@@ -27,7 +27,7 @@ Deno.test('Stacks.Compose rejects with the exit code of a command that failed', 
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['compose_command_failed']);
+  assertEquals(rejection.errors, [{ id: 'compose_command_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 17 });
 
   assertEquals(rejection.details, {

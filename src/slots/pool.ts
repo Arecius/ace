@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { reject } from '@/core/operation.ts';
+import { reject, type RejectionError } from '@/core/operation.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import {
   answerConnections,
@@ -8,6 +8,12 @@ import {
   pause,
   withFileMutex,
 } from '@/infrastructure/local-sockets.ts';
+
+// A socket cannot bind a path this long: the pool, or a lock kept beside it, cannot be used there.
+export const socketPathTooLong: RejectionError = {
+  id: 'slot_pool_unusable',
+  reason: 'path_too_long',
+};
 
 // The machine-wide pool of cpu and memory that parallel task shards hold while they run, shared by
 // every ace process of the user. It keeps no records: what is held is what live holders hold now.
@@ -295,7 +301,7 @@ export async function acquireSlots(dir: string, request: SlotRequest): Promise<S
 
   // A socket cannot bind a longer path, and the bind would fail without saying why.
   if (!fitsSocketPath(binding) || !fitsSocketPath(holder)) {
-    return reject('slot_pool_unusable:path_too_long');
+    return reject(socketPathTooLong);
   }
 
   if (!(await ensurePoolDir(dir))) {

@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { Rejection } from '@/core/operation.ts';
+import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { createResolve } from '@/projects/operations/resolve.ts';
@@ -60,7 +60,9 @@ function marker(project: string, primaryRoot: string): string {
   return JSON.stringify({ schemaVersion: 1, project, workspace: 'feature', primaryRoot });
 }
 
-async function errorsOf(directory: string): Promise<{ errors: string[]; events: string[] }> {
+async function errorsOf(
+  directory: string,
+): Promise<{ errors: RejectionError[]; events: string[] }> {
   const { Resolve, events } = resolving();
   const rejection = await assertRejects(() => Resolve.execute({ directory }), Rejection);
 
@@ -121,7 +123,7 @@ Deno.test('Workspaces.Resolve gives a named workspace the manifest of its primar
 
 Deno.test('Workspaces.Resolve rejects a missing directory before it reads anything', async () => {
   assertEquals(await errorsOf(''), {
-    errors: ['directory_required'],
+    errors: [{ id: 'directory_required' }],
     events: ['started', 'rejected'],
   });
 });
@@ -130,7 +132,9 @@ Deno.test('Workspaces.Resolve rejects a folder with no project at or above it', 
   withFolder(async (root) => {
     await Deno.mkdir(join(root, 'empty', 'inner'), { recursive: true });
 
-    assertEquals((await errorsOf(join(root, 'empty', 'inner'))).errors, ['project_required']);
+    assertEquals((await errorsOf(join(root, 'empty', 'inner'))).errors, [
+      { id: 'project_required' },
+    ]);
   }),
 );
 
@@ -141,7 +145,7 @@ Deno.test('Workspaces.Resolve rejects a workspace whose primary has no ace.yaml'
     await Deno.mkdir(join(root, 'gone'));
     await writeMarker(workspace, marker('shop', join(root, 'gone')));
 
-    assertEquals((await errorsOf(workspace)).errors, ['project_required']);
+    assertEquals((await errorsOf(workspace)).errors, [{ id: 'project_required' }]);
   }),
 );
 
@@ -153,8 +157,8 @@ Deno.test('Workspaces.Resolve rejects a marker it cannot use', () =>
     await writeMarker(broken, '{ not json');
     await writeMarker(foreign, JSON.stringify({ schemaVersion: 2 }));
 
-    assertEquals((await errorsOf(broken)).errors, ['workspace_marker_invalid']);
-    assertEquals((await errorsOf(foreign)).errors, ['workspace_marker_invalid']);
+    assertEquals((await errorsOf(broken)).errors, [{ id: 'workspace_marker_invalid' }]);
+    assertEquals((await errorsOf(foreign)).errors, [{ id: 'workspace_marker_invalid' }]);
   }),
 );
 
@@ -165,7 +169,7 @@ Deno.test('Workspaces.Resolve rejects a marker that names another project', () =
     await writeProject(workspace, 'shop');
     await writeMarker(workspace, marker('blog', root));
 
-    assertEquals((await errorsOf(workspace)).errors, ['workspace_project_mismatch']);
+    assertEquals((await errorsOf(workspace)).errors, [{ id: 'workspace_project_mismatch' }]);
   }),
 );
 
@@ -173,7 +177,7 @@ Deno.test('Workspaces.Resolve passes on the rejection of an ace.yaml that cannot
   withFolder(async (root) => {
     await Deno.writeTextFile(join(root, 'ace.yaml'), 'schemaVersion: 1\n');
 
-    assertEquals((await errorsOf(root)).errors, ['manifest_invalid']);
+    assertEquals((await errorsOf(root)).errors, [{ id: 'manifest_invalid' }]);
   }),
 );
 
@@ -185,9 +189,9 @@ Deno.test('Workspaces.Resolve tells a refused read from any other system refusal
     await Deno.chmod(join(unreadable, '.ace', 'workspace.json'), 0o000);
     await Deno.writeTextFile(join(root, 'file'), '');
 
-    assertEquals((await errorsOf(unreadable)).errors, ['permission_required']);
+    assertEquals((await errorsOf(unreadable)).errors, [{ id: 'permission_required' }]);
     assertEquals((await errorsOf(join(root, 'file', 'inner'))).errors, [
-      'workspace_resolution_failed',
+      { id: 'workspace_resolution_failed' },
     ]);
   }),
 );

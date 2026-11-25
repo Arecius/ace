@@ -266,7 +266,10 @@ export function createUp({
     try {
       return await Derive.execute(asked);
     } catch (error) {
-      if (error instanceof Rejection && error.errors.includes('workspace_not_found')) {
+      if (
+        error instanceof Rejection &&
+        error.errors.some(({ id }) => id === 'workspace_not_found')
+      ) {
         return null;
       }
 
@@ -358,12 +361,14 @@ async function unlessRunning<T>(run: () => Promise<T>): Promise<T | AlreadyRunni
 
     const [refusal] = error.errors;
 
-    if (error.errors.length !== 1 || !refusal.startsWith('stack_already_running:')) {
+    if (error.errors.length !== 1 || refusal.id !== 'stack_already_running') {
       throw error;
     }
 
-    const [, workspace, services] = refusal.split(':');
-
-    return { alreadyRunning: true, workspace, services: services.split(',') };
+    return {
+      alreadyRunning: true,
+      workspace: String(refusal.workspace),
+      services: String(refusal.services).split(','),
+    };
   }
 }

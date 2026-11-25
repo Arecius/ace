@@ -26,7 +26,7 @@ Deno.test('Stacks.Start rejects an unknown service before Compose runs', async (
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['service_unknown']);
+  assertEquals(rejection.errors, [{ id: 'service_unknown' }]);
   assertEquals(commands, []);
   assertEquals(events, ['Stacks.Start started', 'Stacks.Start rejected']);
 });
@@ -39,7 +39,7 @@ Deno.test('Stacks.Start rejects with what Compose said when it ends with an erro
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['compose_failed']);
+  assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
   assertEquals(rejection.fields, {});
 
   assertEquals(rejection.details, {

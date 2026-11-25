@@ -142,10 +142,10 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       return rejection;
     };
 
-    assertEquals((await refusalOf({}, 'ghost')).errors, ['deploy_environment_unknown']);
+    assertEquals((await refusalOf({}, 'ghost')).errors, [{ id: 'deploy_environment_unknown' }]);
 
     assertEquals((await refusalOf({ checkoutTop: succeed(null) })).errors, [
-      'deploy_repository_missing',
+      { id: 'deploy_repository_missing' },
     ]);
 
     const dirty = await refusalOf({
@@ -153,14 +153,14 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       commitOf: succeed(null),
     });
 
-    assertEquals(dirty.errors, ['deploy_tree_dirty']);
+    assertEquals(dirty.errors, [{ id: 'deploy_tree_dirty' }]);
     assertEquals(dirty.details, { stderr: ' M a.txt\n?? b.txt', exitCode: null, truncated: false });
 
     const unfetched = await refusalOf({
       fetchOrigin: failWithDetails('git_failed', { stderr: 'no route', exitCode: 128 }, 'git'),
     });
 
-    assertEquals(unfetched.errors, ['deploy_fetch_failed']);
+    assertEquals(unfetched.errors, [{ id: 'deploy_fetch_failed' }]);
 
     assertEquals(unfetched.details, {
       stderr: 'no route',
@@ -171,21 +171,23 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
 
     const silent = await refusalOf({ originTags: fail('operation_timeout') });
 
-    assertEquals(silent.errors, ['deploy_fetch_failed']);
+    assertEquals(silent.errors, [{ id: 'deploy_fetch_failed' }]);
     assertEquals(silent.details?.stderr, 'Origin did not answer within the deadline.');
-    assertEquals((await refusalOf({}, 'production', '-x')).errors, ['deploy_ref_invalid']);
-    assertEquals((await refusalOf({ commitOf: succeed(null) })).errors, ['deploy_ref_unresolved']);
+    assertEquals((await refusalOf({}, 'production', '-x')).errors, [{ id: 'deploy_ref_invalid' }]);
+    assertEquals((await refusalOf({ commitOf: succeed(null) })).errors, [
+      { id: 'deploy_ref_unresolved' },
+    ]);
 
     const moved = await refusalOf({
       refExists: (_root, ref) => succeed(ref === 'refs/tags/main'),
       originTags: succeed(new Map([['main', 'def456']])),
     });
 
-    assertEquals(moved.errors, ['deploy_tag_differs']);
+    assertEquals(moved.errors, [{ id: 'deploy_tag_differs' }]);
 
     const unpublished = await refusalOf({ onOrigin: succeed(false) });
 
-    assertEquals(unpublished.errors, ['deploy_commit_unpublished']);
+    assertEquals(unpublished.errors, [{ id: 'deploy_commit_unpublished' }]);
 
     // The project sits one folder below the top of its checkout.
     const below = await refusalOf(
@@ -193,14 +195,14 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       'scripted',
     );
 
-    assertEquals(below.errors, [`deploy_folder_missing:${basename(root)}`]);
+    assertEquals(below.errors, [{ id: 'deploy_folder_missing', folder: basename(root) }]);
 
     assertEquals((await refusalOf({ fileMode: succeed(null) }, 'scripted')).errors, [
-      'deploy_script_missing:deploy.sh',
+      { id: 'deploy_script_missing', script: 'deploy.sh' },
     ]);
 
     assertEquals((await refusalOf({ fetchOrigin: fail('operation_cancelled') })).errors, [
-      'operation_cancelled',
+      { id: 'operation_cancelled' },
     ]);
   }),
 );
@@ -210,7 +212,7 @@ Deno.test('Deploys.Run rejects a script that failed, was cancelled or ran out of
     const failed = deploying(context, root, { outcome: { exitCode: 3 } });
     const rejection = await assertRejects(() => failed.run(), Rejection);
 
-    assertEquals(rejection.errors, ['deploy_failed']);
+    assertEquals(rejection.errors, [{ id: 'deploy_failed' }]);
     assertEquals(rejection.details, { stderr: '', exitCode: 3, truncated: false });
     assertEquals(rejection.fields, {});
     assertEquals(await gone(failed.folder()), true);
@@ -233,13 +235,13 @@ Deno.test('Deploys.Run rejects a script that failed, was cancelled or ran out of
     const cancelled = deploying(context, root, { outcome: { exitCode: null, cancelled: true } });
 
     assertEquals((await assertRejects(() => cancelled.run(), Rejection)).errors, [
-      'operation_cancelled',
+      { id: 'operation_cancelled' },
     ]);
 
     const late = deploying(context, root, { outcome: { exitCode: null, timedOut: true } });
     const timedOut = await assertRejects(() => late.run('kept'), Rejection);
 
-    assertEquals(timedOut.errors, ['operation_timeout']);
+    assertEquals(timedOut.errors, [{ id: 'operation_timeout' }]);
     assertEquals(timedOut.details, undefined);
 
     assertEquals(
@@ -259,7 +261,7 @@ Deno.test('Deploys.Run rejects when the worktree cannot be made or the folder ru
 
     const rejection = await assertRejects(() => unmade.run(), Rejection);
 
-    assertEquals(rejection.errors, ['deploy_worktree_failed']);
+    assertEquals(rejection.errors, [{ id: 'deploy_worktree_failed' }]);
 
     assertEquals(rejection.details, {
       stderr: 'locked',
@@ -275,14 +277,17 @@ Deno.test('Deploys.Run rejects when the worktree cannot be made or the folder ru
     });
 
     assertEquals((await assertRejects(() => stopped.run(), Rejection)).errors, [
-      'operation_cancelled',
+      { id: 'operation_cancelled' },
     ]);
 
     // The probe is the only program started: its refusal means the folder runs nothing.
     const mounted = deploying(context, root, { outcome: { exitCode: 126 } });
     const unusable = await assertRejects(() => mounted.run('scripted'), Rejection);
 
-    assertEquals(unusable.errors, [`deploy_temp_not_executable:${await Deno.realPath(testRoot)}`]);
+    assertEquals(unusable.errors, [
+      { id: 'deploy_temp_not_executable', folder: await Deno.realPath(testRoot) },
+    ]);
+
     assertEquals(mounted.requests.length, 1);
     assertEquals(mounted.calls.includes('detachedWorktree'), false);
   }),
@@ -295,7 +300,7 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
     const tag = 'deploy/pushed/20261031T050817Z-succeeded';
 
     assertEquals((await assertRejects(() => unpushed.run('pushed'), Rejection)).errors, [
-      'deploy_tag_push_failed',
+      { id: 'deploy_tag_push_failed' },
     ]);
 
     assertEquals(unpushed.trace.report.tagPush, {
@@ -320,7 +325,7 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
 
     const both = await assertRejects(() => abandoned.run('pushed'), Rejection);
 
-    assertEquals(both.errors, ['deploy_failed', 'deploy_tag_push_failed']);
+    assertEquals(both.errors, [{ id: 'deploy_failed' }, { id: 'deploy_tag_push_failed' }]);
     assertEquals(both.details, { stderr: '', exitCode: 3, truncated: false });
 
     assertEquals(
@@ -334,7 +339,7 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
     const unkept = deploying(context, root, { answers: { createLocalTag: refusal } });
 
     assertEquals((await assertRejects(() => unkept.run('kept'), Rejection)).errors, [
-      'deploy_tag_failed',
+      { id: 'deploy_tag_failed' },
     ]);
 
     assertEquals(unkept.trace.report.tagLocal, {
@@ -350,7 +355,7 @@ Deno.test('Deploys.Run adds a folder it could not remove to the outcome', () =>
     const left = deploying(context, root, { answers });
     const rejection = await assertRejects(() => left.run(), Rejection);
 
-    assertEquals(rejection.errors, ['cleanup_incomplete']);
+    assertEquals(rejection.errors, [{ id: 'cleanup_incomplete' }]);
 
     assertEquals(rejection.fields, {
       cleanupComplete: false,
@@ -363,7 +368,7 @@ Deno.test('Deploys.Run adds a folder it could not remove to the outcome', () =>
     const failed = deploying(context, root, { answers, outcome: { exitCode: 3 } });
     const both = await assertRejects(() => failed.run(), Rejection);
 
-    assertEquals(both.errors, ['deploy_failed', 'cleanup_incomplete']);
+    assertEquals(both.errors, [{ id: 'deploy_failed' }, { id: 'cleanup_incomplete' }]);
     assertEquals(both.details, undefined);
     assertEquals(both.fields.worktree, failed.folder());
   }),

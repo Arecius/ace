@@ -75,7 +75,7 @@ Deno.test('Stacks.Plan rejects `all` named together with services', async () => 
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['arguments_invalid']);
+  assertEquals(rejection.errors, [{ id: 'arguments_invalid' }]);
   assertEquals(events, ['Stacks.Plan started', 'Stacks.Plan rejected']);
 });
 
@@ -91,7 +91,7 @@ Deno.test('Stacks.Plan passes on the refusal of the Compose model and of the pla
     Rejection,
   );
 
-  assertEquals(invalid.errors, ['compose_output_invalid']);
+  assertEquals(invalid.errors, [{ id: 'compose_output_invalid' }]);
 
   const unknown = await assertRejects(
     () =>
@@ -102,5 +102,5 @@ Deno.test('Stacks.Plan passes on the refusal of the Compose model and of the pla
     Rejection,
   );
 
-  assertEquals(unknown.errors, ['service_unknown']);
+  assertEquals(unknown.errors, [{ id: 'service_unknown' }]);
 });

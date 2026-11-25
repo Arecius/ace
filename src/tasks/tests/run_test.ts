@@ -103,7 +103,7 @@ Deno.test('Tasks.Run rejects what its input does not allow before anything runs'
     const { Run, context, commands, calls, events, trace } = running();
     const rejection = await assertRejects(() => Run.execute({ context, ...input }), Rejection);
 
-    assertEquals(rejection.errors, [error]);
+    assertEquals(rejection.errors, [{ id: error }]);
     assertEquals(commands, []);
     assertEquals(calls, []);
     assertEquals(events, ['Tasks.Run started', 'Tasks.Run rejected']);
@@ -117,7 +117,7 @@ Deno.test('Tasks.Run rejects what its input does not allow before anything runs'
     Rejection,
   );
 
-  assertEquals(invalid.errors, ['compose_output_invalid']);
+  assertEquals(invalid.errors, [{ id: 'compose_output_invalid' }]);
   assertEquals(unprepared.calls, []);
   assertEquals(unprepared.trace.report, {});
 });
@@ -130,7 +130,7 @@ Deno.test('Tasks.Run stops at the first task that fails and says what did not ru
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['task_failed']);
+  assertEquals(rejection.errors, [{ id: 'task_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 2 });
   assertEquals(rejection.details, { stderr: '', exitCode: 2, truncated: false });
   assertEquals(commands, [['exec', '-T', 'web', 'bin/migrate']]);
@@ -160,7 +160,7 @@ Deno.test('Tasks.Run fails as a shard run when a dependency of a sharded task fa
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['task_shard_failed', 'task_failed']);
+  assertEquals(rejection.errors, [{ id: 'task_shard_failed' }, { id: 'task_failed' }]);
 
   assertEquals(rejection.fields, {
     childExitCode: 7,
@@ -192,7 +192,7 @@ Deno.test(
 
     const pending = ['com.docker.compose.project=ace-shop-feature-abcd1234,dev.ace.standin=true'];
 
-    assertEquals(rejection.errors, ['cleanup_incomplete']);
+    assertEquals(rejection.errors, [{ id: 'cleanup_incomplete' }]);
     assertEquals(rejection.fields, { cleanupComplete: false, cleanupPending: pending });
     assertEquals(commands, []);
 

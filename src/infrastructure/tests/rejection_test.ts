@@ -13,7 +13,7 @@ Deno.test('rejectWithOutput keeps its identifier whatever the tool printed', () 
     Rejection,
   );
 
-  assertEquals(refused.errors, ['docker_output_invalid']);
+  assertEquals(refused.errors, [{ id: 'docker_output_invalid' }]);
   assertEquals(refused.fields, {});
   assertEquals(refused.details, {
     stderr: 'permission denied while reading',
@@ -29,7 +29,7 @@ Deno.test('rejectWithOutput names no tool unless told, and cuts a long message',
     Rejection,
   );
 
-  assertEquals(mounts.errors, ['permission_denied']);
+  assertEquals(mounts.errors, [{ id: 'permission_denied' }]);
   assertEquals(mounts.details, { stderr: '/work/a\n/work/b', exitCode: null, truncated: false });
 
   const long = assertThrows(

@@ -95,7 +95,7 @@ Deno.test(
       problems: ['volume_in_use'],
     };
 
-    assertEquals(rejection.errors, ['volume_in_use']);
+    assertEquals(rejection.errors, [{ id: 'volume_in_use' }]);
     assertEquals(rejection.fields, { volumes: plan });
     assertEquals(verbs(fake.calls), ['image inspect', 'ps --all']);
     assertEquals(fake.events.at(-1), 'Volumes.Import rejected');
@@ -108,7 +108,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(invalid.errors, ['volume_source_invalid']);
+    assertEquals(invalid.errors, [{ id: 'volume_source_invalid' }]);
     assertEquals(invalid.fields, {});
   },
 );
@@ -125,7 +125,7 @@ Deno.test('Volumes.Import passes on a refused copy with what it had done', async
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['volume_copy_failed']);
+  assertEquals(rejection.errors, [{ id: 'volume_copy_failed' }]);
   assertEquals(rejection.fields, { volumes: { ...planned, ...untouched, applied: true } });
   assertEquals(rejection.details, {
     stderr: 'cp: read error',

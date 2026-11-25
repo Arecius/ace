@@ -147,7 +147,7 @@ export function createDown({
     const live = await liveTaskRuns(docker, context.composeProject);
 
     if (live.length && !force) {
-      reject(...live.map(({ task }) => `stack_task_running:${task}`));
+      reject(...live.map(({ task }) => ({ id: 'stack_task_running', task })));
     }
 
     if (force) {

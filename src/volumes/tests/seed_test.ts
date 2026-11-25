@@ -114,7 +114,7 @@ Deno.test(
   async () => {
     const { rejection, fake } = await refusal({}, { workspaceName: '' });
 
-    assertEquals(rejection.errors, ['volume_seed_invalid']);
+    assertEquals(rejection.errors, [{ id: 'volume_seed_invalid' }]);
     assertEquals(rejection.fields, {});
     assertEquals(fake.calls, []);
     assertEquals(fake.events, ['Volumes.Seed started', 'Volumes.Seed rejected']);
@@ -128,21 +128,21 @@ Deno.test(
       answer: (argv) => (argv[0] === 'image' ? { exitCode: 1 } : undefined),
     });
 
-    assertEquals(noImage.rejection.errors, ['volume_copy_image_missing']);
+    assertEquals(noImage.rejection.errors, [{ id: 'volume_copy_image_missing' }]);
     assertEquals(noImage.rejection.fields, { seeded: [] });
 
     const task = await refusal({
       answer: (argv) => (argv[0] === 'ps' ? { stdout: 'task-1\trunning\tTrue\n' } : undefined),
     });
 
-    assertEquals(task.rejection.errors, ['volume_in_use']);
+    assertEquals(task.rejection.errors, [{ id: 'volume_in_use' }]);
     assertEquals(verbs(task.fake.calls), ['image inspect', 'ps --all']);
 
     const unlisted = await refusal({
       answer: (argv) => (argv[0] === 'ps' ? { exitCode: 1, stderr: 'daemon gone' } : undefined),
     });
 
-    assertEquals(unlisted.rejection.errors, ['docker_inspect_failed']);
+    assertEquals(unlisted.rejection.errors, [{ id: 'docker_inspect_failed' }]);
     assertEquals(unlisted.rejection.details, {
       stderr: 'daemon gone',
       exitCode: 1,
@@ -155,13 +155,13 @@ Deno.test(
 Deno.test('Volumes.Seed refuses a forced strategy that cannot work here', async () => {
   const reflink = await refusal({ answer: runningWithoutReflinks }, { strategy: 'reflink' });
 
-  assertEquals(reflink.rejection.errors, ['volume_reflink_unavailable']);
+  assertEquals(reflink.rejection.errors, [{ id: 'volume_reflink_unavailable' }]);
   assertEquals(verbs(reflink.fake.calls).slice(-2), [`run ${reflinkProbeScript}`, 'volume rm']);
 
   // Docker gives no mountpoint for the probe's volumes, so no overlay can be made.
   const overlay = await refusal({}, { strategy: 'overlay' });
 
-  assertEquals(overlay.rejection.errors, ['volume_overlay_unavailable']);
+  assertEquals(overlay.rejection.errors, [{ id: 'volume_overlay_unavailable' }]);
   assertEquals(verbs(overlay.fake.calls).slice(-3), ['volume rm', 'volume rm', 'volume rm']);
   assertEquals(overlay.fake.existing.size, 1);
 });
@@ -171,7 +171,7 @@ Deno.test(
   async () => {
     const unconfirmed = await refusal({ answer: runningWithoutReflinks }, { strategy: 'copy' });
 
-    assertEquals(unconfirmed.rejection.errors, ['volume_seed_confirmation_required']);
+    assertEquals(unconfirmed.rejection.errors, [{ id: 'volume_seed_confirmation_required' }]);
     assertEquals(unconfirmed.rejection.fields, { seeded: [] });
     assertEquals(verbs(unconfirmed.fake.calls), ['image inspect', 'ps --all']);
 
@@ -180,14 +180,14 @@ Deno.test(
       { strategy: 'copy' },
     );
 
-    assertEquals(full.rejection.errors, ['disk_space_insufficient']);
+    assertEquals(full.rejection.errors, [{ id: 'disk_space_insufficient' }]);
 
     const unsized = await refusal(
       { answer: (argv) => (runs(argv, sizeScript) ? { stdout: 'du: failed\n' } : undefined) },
       { strategy: 'copy' },
     );
 
-    assertEquals(unsized.rejection.errors, ['volume_copy_failed']);
+    assertEquals(unsized.rejection.errors, [{ id: 'volume_copy_failed' }]);
     assertEquals(verbs(unsized.fake.calls).at(-1), `run ${sizeScript}`);
   },
 );
@@ -203,7 +203,7 @@ Deno.test('Volumes.Seed starts the source again when the stop or the copy is ref
     confirmed,
   );
 
-  assertEquals(unstopped.rejection.errors, ['volume_seed_source_stop_failed']);
+  assertEquals(unstopped.rejection.errors, [{ id: 'volume_seed_source_stop_failed' }]);
   assertEquals(unstopped.rejection.details?.stderr, 'cannot stop');
   assertEquals(verbs(unstopped.fake.calls).slice(-2), ['stop db-1', 'start db-1']);
 
@@ -214,7 +214,7 @@ Deno.test('Volumes.Seed starts the source again when the stop or the copy is ref
     confirmed,
   );
 
-  assertEquals(uncopied.rejection.errors, ['volume_copy_failed']);
+  assertEquals(uncopied.rejection.errors, [{ id: 'volume_copy_failed' }]);
   assertEquals(verbs(uncopied.fake.calls).slice(-3), [
     `run ${copyScript}`,
     'volume rm',
@@ -228,7 +228,7 @@ Deno.test('Volumes.Seed starts the source again when the stop or the copy is ref
     confirmed,
   );
 
-  assertEquals(unstarted.rejection.errors, ['volume_seed_source_restart_failed']);
+  assertEquals(unstarted.rejection.errors, [{ id: 'volume_seed_source_restart_failed' }]);
   assertEquals(unstarted.fake.existing.has(target), true);
 });
 
@@ -246,7 +246,7 @@ Deno.test('Volumes.Seed deletes an overlay that does not list what its base list
     { strategy: 'overlay' },
   );
 
-  assertEquals(rejection.errors, ['volume_copy_mismatch']);
+  assertEquals(rejection.errors, [{ id: 'volume_copy_mismatch' }]);
   assertEquals(fake.calls.slice(-2), [
     ['volume', 'rm', target],
     ['volume', 'rm', 'ace-shop-feature_pgdata_seedupper'],

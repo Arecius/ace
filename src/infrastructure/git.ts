@@ -32,7 +32,7 @@ export const tagTimeoutMs = 120000;
 // A refusal by git itself takes the caller's identifier and keeps git's own message; anything else
 // (a permission refusal, a spawn failure) keeps its own identifier.
 function refine(rejection: Rejection, error: string): Rejection {
-  return rejection.errors[0] === 'git_failed'
+  return rejection.errors[0].id === 'git_failed'
     ? new Rejection([error], { fields: rejection.fields, details: rejection.details })
     : rejection;
 }

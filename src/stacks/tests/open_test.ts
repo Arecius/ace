@@ -45,12 +45,12 @@ Deno.test('Stacks.Open rejects an endpoint ace.yaml does not declare, or none at
     Rejection,
   );
 
-  assertEquals(undeclared.errors, ['endpoint_unknown']);
+  assertEquals(undeclared.errors, [{ id: 'endpoint_unknown' }]);
   assertEquals(events, ['Stacks.Open started', 'Stacks.Open rejected']);
 
   const unnamed = await assertRejects(() => Open.execute({ context, endpoint: null }), Rejection);
 
-  assertEquals(unnamed.errors, ['endpoint_unknown']);
+  assertEquals(unnamed.errors, [{ id: 'endpoint_unknown' }]);
 });
 
 Deno.test('Stacks.Open rejects an endpoint that has no URL in the environment', async () => {
@@ -61,5 +61,5 @@ Deno.test('Stacks.Open rejects an endpoint that has no URL in the environment', 
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['endpoint_unavailable']);
+  assertEquals(rejection.errors, [{ id: 'endpoint_unavailable' }]);
 });

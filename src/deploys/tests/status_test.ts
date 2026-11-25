@@ -98,7 +98,7 @@ Deno.test('Deploys.Status rejects only the cancel of the person', () =>
     const { run, events } = checking(context, { exitCode: null, cancelled: true });
     const rejection = await assertRejects(() => run(), Rejection);
 
-    assertEquals(rejection.errors, ['operation_cancelled']);
+    assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(events, ['Deploys.Status started', 'Deploys.Status rejected']);
   }),
 );

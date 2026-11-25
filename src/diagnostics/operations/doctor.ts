@@ -1,5 +1,5 @@
 import { join, relative, SEPARATOR } from '@std/path';
-import { attempt, operation, Rejection, unwrap } from '@/core/operation.ts';
+import { attempt, legacyIdentifier, operation, Rejection, unwrap } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
@@ -115,7 +115,7 @@ export function createDoctor({
     const selected = await refusalOr(() => Select.execute({ directory }));
 
     if (selected instanceof Rejection) {
-      return { tools, project: unusableProject(selected.errors[0]) };
+      return { tools, project: unusableProject(legacyIdentifier(selected.errors[0])) };
     }
 
     const { manifest, projectRoot } = selected;
@@ -140,7 +140,7 @@ export function createDoctor({
       workspaces.push({
         name,
         path,
-        isolation: prepared instanceof Rejection ? prepared.errors : 'ok',
+        isolation: prepared instanceof Rejection ? prepared.errors.map(legacyIdentifier) : 'ok',
       });
     }
 
@@ -156,7 +156,7 @@ export function createDoctor({
           const marker = await refusalOr(() => readWorkspaceMarker(folder));
 
           if (marker instanceof Rejection) {
-            invalidMarkers.push({ folder, error: marker.errors[0] });
+            invalidMarkers.push({ folder, error: legacyIdentifier(marker.errors[0]) });
           } else if (
             marker &&
             (marker.workspace !== entry.name ||
@@ -313,7 +313,7 @@ export function createDoctor({
         throw error;
       }
 
-      return { available: false, version: null, message: error.errors[0] };
+      return { available: false, version: null, message: legacyIdentifier(error.errors[0]) };
     }
 
     return processSucceeded(outcome)

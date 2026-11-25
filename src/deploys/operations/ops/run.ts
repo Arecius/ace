@@ -123,7 +123,7 @@ export function createRun({
     const unusable = foreground ? await unusableRecordFolder() : null;
 
     if (unusable) {
-      return reject(`ops_temp_folder_unusable:${unusable}`);
+      return reject({ id: 'ops_temp_folder_unusable', folder: unusable });
     }
 
     if (!inspection.definition.readOnly && !yes) {

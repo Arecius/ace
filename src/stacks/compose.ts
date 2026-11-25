@@ -34,7 +34,7 @@ export function createCompose({
     const [missing] = project.unresolvedDefinitions ?? [];
 
     if (missing) {
-      return reject(`definition_missing:${missing}`);
+      return reject({ id: 'definition_missing', file: missing });
     }
 
     const prefix = ['compose'];

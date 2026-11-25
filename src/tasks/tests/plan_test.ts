@@ -94,15 +94,15 @@ Deno.test('Tasks.Plan rejects a task it does not know and arguments it does not 
     Rejection,
   );
 
-  assertEquals(unknown.errors, ['task_unknown']);
+  assertEquals(unknown.errors, [{ id: 'task_unknown' }]);
   assertEquals(events, ['Tasks.Plan started', 'Tasks.Plan rejected']);
-  assertEquals(await refusalOf(tasks, 'migrate'), ['task_arguments_not_allowed']);
+  assertEquals(await refusalOf(tasks, 'migrate'), [{ id: 'task_arguments_not_allowed' }]);
 
   const shardStepMissing = {
     test: { service: 'web', argv: ['bin/test'], parallel: { shardSetup: 'ghost' } },
   };
 
-  assertEquals(await refusalOf(shardStepMissing, 'test', []), ['task_unknown']);
+  assertEquals(await refusalOf(shardStepMissing, 'test', []), [{ id: 'task_unknown' }]);
 });
 
 Deno.test('Tasks.Plan rejects dependencies that do not form an order', async () => {
@@ -111,11 +111,11 @@ Deno.test('Tasks.Plan rejects dependencies that do not form an order', async () 
     b: { service: 'web', argv: ['b'], dependsOn: ['a'] },
   };
 
-  assertEquals(await refusalOf(cycle, 'a', []), ['dependency_cycle']);
+  assertEquals(await refusalOf(cycle, 'a', []), [{ id: 'dependency_cycle' }]);
 
   const dangling = { a: { service: 'web', argv: ['a'], dependsOn: ['ghost'] } };
 
-  assertEquals(await refusalOf(dangling, 'a', []), ['reference_unknown']);
+  assertEquals(await refusalOf(dangling, 'a', []), [{ id: 'reference_unknown' }]);
 });
 
 Deno.test('Tasks.Plan passes on the refusal of the Compose model', async () => {
@@ -126,5 +126,5 @@ Deno.test('Tasks.Plan passes on the refusal of the Compose model', async () => {
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['compose_output_invalid']);
+  assertEquals(rejection.errors, [{ id: 'compose_output_invalid' }]);
 });

@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { reject } from '@/core/operation.ts';
+import { reject, type RejectionError } from '@/core/operation.ts';
 import { commandOf, readEnvironment, sourceFolder } from '@/deploys/checks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/lib/header.ts';
@@ -26,7 +26,7 @@ export type Inspection = {
   // Never shown, stored or traced: only a run reads this, to hand it to the task.
   values: Record<string, string>;
   // What stops the task from starting, in the order a run meets it.
-  refusals: string[];
+  refusals: RejectionError[];
 };
 
 // The refusals of a deploy's environment, which say what to do next in terms of an ops task.
@@ -38,10 +38,8 @@ const environmentRefusals: Record<string, string> = {
   deploy_environment_value_refused: 'ops_environment_value_refused',
 };
 
-function renamed(error: string): string {
-  const [id, ...detail] = error.split(':');
-
-  return [environmentRefusals[id], ...detail].join(':');
+function renamed(error: RejectionError): RejectionError {
+  return { ...error, id: environmentRefusals[error.id] };
 }
 
 // Own keys only, so `constructor` is no environment and no task. Rejects with
@@ -61,15 +59,15 @@ export function findTask(context: ResolveOutput, environment: string, task: stri
 
 // Decided as the caller, by the shell that will start it, and a script is read as well as executed.
 // Nothing here opens the path: a FIFO would wait for a writer.
-async function scriptRefusal(folder: string, script: string): Promise<string | null> {
+async function scriptRefusal(folder: string, script: string): Promise<RejectionError | null> {
   const path = resolve(folder, script);
 
   try {
     if (!(await Deno.stat(path)).isFile) {
-      return `ops_script_not_executable:${script}:not_regular`;
+      return { id: 'ops_script_not_executable', script, reason: 'not_regular' };
     }
   } catch {
-    return `ops_script_missing:${script}`;
+    return { id: 'ops_script_missing', script };
   }
 
   const { success } = await new Deno.Command('/bin/sh', {
@@ -80,7 +78,7 @@ async function scriptRefusal(folder: string, script: string): Promise<string | n
     stderr: 'null',
   }).output();
 
-  return success ? null : `ops_script_not_executable:${script}`;
+  return success ? null : { id: 'ops_script_not_executable', script };
 }
 
 export async function summaryOf(folder: string, task: OpsTask): Promise<string | null> {
@@ -103,7 +101,7 @@ export async function inspectTask({
   const definition = findTask(context, environment, task);
   const { environmentFiles } = context.manifest.deploy[environment];
   const folder = sourceFolder(context, context.manifest.deploy[environment]);
-  const refusals: string[] = [];
+  const refusals: RejectionError[] = [];
 
   if (definition.script !== undefined) {
     const refusal = await scriptRefusal(folder, definition.script);

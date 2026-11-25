@@ -1,5 +1,13 @@
 import { join, relative, resolve } from '@std/path';
-import { type Failure, MaxStderrLength, Rejection, unwrap, attempt } from '@/core/operation.ts';
+import {
+  attempt,
+  type Failure,
+  MaxStderrLength,
+  Rejection,
+  type RejectionError,
+  rejectionError,
+  unwrap,
+} from '@/core/operation.ts';
 import { isDeployTag } from '@/deploys/tags.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -19,7 +27,7 @@ export type InspectInput = {
 };
 
 // `note` is what a passing check could not settle.
-export type Check = { name: string; error: string | null; note?: string };
+export type Check = { name: string; error: RejectionError | null; note?: string };
 
 export type Inspection = {
   checks: Check[];
@@ -247,7 +255,7 @@ async function addFile(values: Record<string, string>, path: string): Promise<st
       throw error;
     }
 
-    return fileRefusals[error.errors[0]] ?? 'deploy_environment_file_unreadable';
+    return fileRefusals[error.errors[0].id] ?? 'deploy_environment_file_unreadable';
   }
 }
 
@@ -256,14 +264,14 @@ async function addFile(values: Record<string, string>, path: string): Promise<st
 export async function readEnvironment(
   folder: string,
   files: string[],
-  record: (name: string, error: string | null) => void,
+  record: (name: string, error: RejectionError | null) => void,
 ): Promise<Record<string, string>> {
   const values: Record<string, string> = {};
 
   for (const file of files) {
     const error = await addFile(values, resolve(folder, file));
 
-    record(`environment file ${file}`, error && `${error}:${file}`);
+    record(`environment file ${file}`, error ? { id: error, file } : null);
   }
 
   const variables = Object.entries({ ...Deno.env.toObject(), ...values });
@@ -274,11 +282,14 @@ export async function readEnvironment(
 
   const unusable = variables.find(([, value]) => value.includes('\0'));
 
-  record('variables can be passed on', blocked ? `deploy_environment_refused:${blocked[0]}` : null);
+  record(
+    'variables can be passed on',
+    blocked ? { id: 'deploy_environment_refused', variable: blocked[0] } : null,
+  );
 
   record(
     'values can be passed on',
-    unusable ? `deploy_environment_value_refused:${unusable[0]}` : null,
+    unusable ? { id: 'deploy_environment_value_refused', variable: unusable[0] } : null,
   );
 
   return values;
@@ -305,7 +316,7 @@ export async function checkoutOf(
   return top === (await Deno.realPath(folder)) ? top : null;
 }
 
-type Recorder = (name: string, error: string | null, refusal?: Rejection) => void;
+type Recorder = (name: string, error: string | RejectionError | null, refusal?: Rejection) => void;
 
 type CommitChecks = {
   git: Git;
@@ -330,7 +341,7 @@ async function checkContents({
   if (folder) {
     const present = await git.folderExists(root, commit, folder);
 
-    record('folder exists at the commit', present ? null : `deploy_folder_missing:${folder}`);
+    record('folder exists at the commit', present ? null : { id: 'deploy_folder_missing', folder });
 
     if (!present) {
       return;
@@ -345,11 +356,11 @@ async function checkContents({
   const mode = await git.fileMode(root, commit, join(folder, script));
 
   if (mode === null) {
-    record('script exists at the commit', `deploy_script_missing:${script}`);
+    record('script exists at the commit', { id: 'deploy_script_missing', script });
   } else {
     record(
       'script is executable at the commit',
-      mode === '100644' ? `deploy_script_not_executable:${script}` : null,
+      mode === '100644' ? { id: 'deploy_script_not_executable', script } : null,
     );
   }
 }
@@ -527,7 +538,9 @@ export async function inspect({
     refusal: null,
   };
 
-  const record: Recorder = (name, error, refusal) => {
+  const record: Recorder = (name, given, refusal) => {
+    const error = given === null ? null : rejectionError(given);
+
     inspection.checks.push({ name, error });
 
     if (error) {

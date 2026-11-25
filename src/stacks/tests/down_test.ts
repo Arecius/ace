@@ -128,7 +128,7 @@ Deno.test(
     const stack = downing(live);
     const running = await assertRejects(() => stack.Down.execute({ context }), Rejection);
 
-    assertEquals(running.errors, ['stack_task_running:test']);
+    assertEquals(running.errors, [{ id: 'stack_task_running', task: 'test' }]);
     assertEquals(stack.commands, []);
     assertEquals(stack.events, ['Stacks.Down started', 'Stacks.Down rejected']);
 
@@ -139,7 +139,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(untrusted.errors, ['run_owner_invalid']);
+    assertEquals(untrusted.errors, [{ id: 'run_owner_invalid' }]);
     assertEquals(forced.commands, []);
   },
 );
@@ -151,7 +151,7 @@ Deno.test('Stacks.Down rejects when Docker cannot list the task containers', asy
 
   const rejection = await assertRejects(() => stack.Down.execute({ context }), Rejection);
 
-  assertEquals(rejection.errors, ['docker_inspect_failed']);
+  assertEquals(rejection.errors, [{ id: 'docker_inspect_failed' }]);
 
   assertEquals(rejection.details, {
     stderr: 'daemon gone',
@@ -170,7 +170,7 @@ Deno.test('Stacks.Down rejects with what is pending when leftovers cannot be rem
 
   const rejection = await assertRejects(() => stack.Down.execute({ context }), Rejection);
 
-  assertEquals(rejection.errors, ['cleanup_incomplete']);
+  assertEquals(rejection.errors, [{ id: 'cleanup_incomplete' }]);
 
   assertEquals(rejection.fields, {
     cleanupComplete: false,
@@ -187,7 +187,7 @@ Deno.test('Stacks.Down rejects with the exit code of Compose when it refuses', a
   const stack = downing({ composing: () => ({ exitCode: 2, stderr: 'network in use' }) });
   const rejection = await assertRejects(() => stack.Down.execute({ context }), Rejection);
 
-  assertEquals(rejection.errors, ['compose_failed']);
+  assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 2 });
 
   assertEquals(rejection.details, {
@@ -228,7 +228,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(list.errors, ['image_list_failed']);
+    assertEquals(list.errors, [{ id: 'image_list_failed' }]);
     assertEquals(list.details?.stderr, 'no list');
 
     const kept = downing({
@@ -246,7 +246,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(remove.errors, ['image_remove_failed']);
+    assertEquals(remove.errors, [{ id: 'image_remove_failed' }]);
     assertEquals(remove.details?.stderr, 'image is in use');
   },
 );

@@ -57,7 +57,7 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(both.errors, ['stack_project_invalid', 'ports_required']);
+    assertEquals(both.errors, [{ id: 'stack_project_invalid' }, { id: 'ports_required' }]);
     assertEquals(events, ['Stacks.ResolvePorts started', 'Stacks.ResolvePorts rejected']);
 
     const unnamed = await assertRejects(
@@ -65,14 +65,14 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(unnamed.errors, ['stack_project_invalid']);
+    assertEquals(unnamed.errors, [{ id: 'stack_project_invalid' }]);
 
     const none = await assertRejects(
       () => ResolvePorts.execute({ ports: {}, composeProject }),
       Rejection,
     );
 
-    assertEquals(none.errors, ['ports_required']);
+    assertEquals(none.errors, [{ id: 'ports_required' }]);
   },
 );
 
@@ -93,5 +93,5 @@ Deno.test('Stacks.ResolvePorts rejects when no host port is left for a key', asy
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['port_conflict']);
+  assertEquals(rejection.errors, [{ id: 'port_conflict' }]);
 });

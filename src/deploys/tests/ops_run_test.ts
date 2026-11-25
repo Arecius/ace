@@ -103,14 +103,14 @@ Deno.test('Ops.Run asks before a task that changes things, unless told yes', () 
     const declined = running(context, { answer: succeed(false) });
     const no = await assertRejects(() => declined.run('restart'), Rejection);
 
-    assertEquals(no.errors, ['ops_declined']);
+    assertEquals(no.errors, [{ id: 'ops_declined' }]);
     assertEquals(declined.requests, []);
     assertEquals(declined.events, ['Ops.Run started', 'Ops.Run rejected']);
 
     const nowhere = running(context, { answer: fail('ops_confirmation_required') });
     const unasked = await assertRejects(() => nowhere.run('restart'), Rejection);
 
-    assertEquals(unasked.errors, ['ops_confirmation_required']);
+    assertEquals(unasked.errors, [{ id: 'ops_confirmation_required' }]);
     assertEquals(nowhere.requests, []);
   }),
 );
@@ -122,10 +122,13 @@ Deno.test('Ops.Run rejects what cannot start, before the question', () =>
     const refusalOf = async (task: string, environment = 'production') =>
       (await assertRejects(() => run(task, { environment }), Rejection)).errors;
 
-    assertEquals(await refusalOf('logs', 'ghost'), ['ops_environment_unknown']);
-    assertEquals(await refusalOf('nothing'), ['ops_task_unknown']);
-    assertEquals(await refusalOf('ghost'), ['ops_script_missing:ghost.sh']);
-    assertEquals(await refusalOf('logs', 'bare'), ['ops_environment_file_missing:missing.env']);
+    assertEquals(await refusalOf('logs', 'ghost'), [{ id: 'ops_environment_unknown' }]);
+    assertEquals(await refusalOf('nothing'), [{ id: 'ops_task_unknown' }]);
+    assertEquals(await refusalOf('ghost'), [{ id: 'ops_script_missing', script: 'ghost.sh' }]);
+    assertEquals(await refusalOf('logs', 'bare'), [
+      { id: 'ops_environment_file_missing', file: 'missing.env' },
+    ]);
+
     assertEquals(requests, []);
     assertEquals(questions, []);
   }),
@@ -136,7 +139,7 @@ Deno.test('Ops.Run rejects a task that failed, was cancelled or ran out of time'
     const failed = running(context, { outcome: { exitCode: 2 } });
     const rejection = await assertRejects(() => failed.run('logs'), Rejection);
 
-    assertEquals(rejection.errors, ['ops_failed']);
+    assertEquals(rejection.errors, [{ id: 'ops_failed' }]);
     assertEquals(rejection.fields, { childExitCode: 2 });
     assertEquals(rejection.details, { stderr: '', exitCode: 2, truncated: false });
     assertEquals(failed.trace.report, {});
@@ -145,14 +148,14 @@ Deno.test('Ops.Run rejects a task that failed, was cancelled or ran out of time'
     const cancelled = running(context, { outcome: { exitCode: null, cancelled: true } });
     const stopped = await assertRejects(() => cancelled.run('logs'), Rejection);
 
-    assertEquals(stopped.errors, ['operation_cancelled']);
+    assertEquals(stopped.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(stopped.fields, { childExitCode: null });
     assertEquals(stopped.details, undefined);
 
     const late = running(context, { outcome: { exitCode: 143, timedOut: true } });
     const timedOut = await assertRejects(() => late.run('logs'), Rejection);
 
-    assertEquals(timedOut.errors, ['operation_timeout']);
+    assertEquals(timedOut.errors, [{ id: 'operation_timeout' }]);
     assertEquals(timedOut.fields, { childExitCode: 143 });
   }),
 );

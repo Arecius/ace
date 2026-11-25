@@ -2,6 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import {
   attempt,
   fail,
+  failureOf,
+  legacyIdentifier,
   operation,
   reject,
   Rejection,
@@ -89,7 +91,7 @@ Deno.test('a rejection is logged with its identifiers and the process never runs
 
   const rejection = await assertRejects(() => Double.execute({ label: 'b', value: -1 }), Rejection);
 
-  assertEquals(rejection.errors, ['value_negative', 'value_odd']);
+  assertEquals(rejection.errors, [{ id: 'value_negative' }, { id: 'value_odd' }]);
   assertEquals(processed, false);
   assertEquals(logged(), [
     { event: 'started', level: 'info', name: 'Numbers.Double', context: { label: 'b' } },
@@ -142,7 +144,7 @@ Deno.test("a child's rejection reaches the caller of its parent, logged by both"
 
   const rejection = await assertRejects(() => Parent.execute(undefined), Rejection);
 
-  assertEquals(rejection.errors, ['balance_insufficient']);
+  assertEquals(rejection.errors, [{ id: 'balance_insufficient' }]);
   assertEquals(rejection.fields, { missing: 5 });
   assertEquals(
     logged().map(({ event, name }) => `${name} ${event}`),
@@ -203,8 +205,163 @@ Deno.test(
       Rejection,
     );
 
-    assertEquals(denied.errors, ['permission_denied']);
+    assertEquals(denied.errors, [{ id: 'permission_denied' }]);
     assertEquals(denied.details, { stderr: 'denied', exitCode: 126, truncated: false });
     assertEquals(denied.fields, { path: '/x' });
   },
 );
+
+Deno.test(
+  'reject takes an identifier alone or with its parameters, and stores objects',
+  async () => {
+    const plain = await assertRejects(
+      () => Promise.resolve().then(() => reject('service_unknown', 'ports_required')),
+      Rejection,
+    );
+
+    assertEquals(plain.errors, [{ id: 'service_unknown' }, { id: 'ports_required' }]);
+    assertEquals(plain.message, 'service_unknown, ports_required');
+
+    const mixed = await assertRejects(
+      () =>
+        Promise.resolve().then(() =>
+          reject('cleanup_incomplete', { id: 'stack_task_running', task: 'test' }),
+        ),
+      Rejection,
+    );
+
+    assertEquals(mixed.errors, [
+      { id: 'cleanup_incomplete' },
+      { id: 'stack_task_running', task: 'test' },
+    ]);
+
+    assertEquals(mixed.message, 'cleanup_incomplete, stack_task_running:test');
+
+    const withFields = await assertRejects(
+      () =>
+        Promise.resolve().then(() =>
+          rejectWith({ id: 'definition_missing', file: 'compose.yaml' }, { path: '/x' }),
+        ),
+      Rejection,
+    );
+
+    assertEquals(withFields.errors, [{ id: 'definition_missing', file: 'compose.yaml' }]);
+    assertEquals(withFields.fields, { path: '/x' });
+
+    const output = { stderr: 'no such volume', exitCode: 1 };
+
+    const tool = await assertRejects(
+      () =>
+        Promise.resolve().then(() =>
+          rejectTool('docker', { id: 'volume_copy_failed', volume: 'data' }, output),
+        ),
+      Rejection,
+    );
+
+    assertEquals(tool.errors, [{ id: 'volume_copy_failed', volume: 'data' }]);
+
+    assertEquals(tool.details, {
+      stderr: 'no such volume',
+      exitCode: 1,
+      truncated: false,
+      tool: 'docker',
+    });
+
+    const denied = await assertRejects(
+      () =>
+        Promise.resolve().then(() =>
+          rejectTool(
+            'docker',
+            { id: 'volume_copy_failed', volume: 'data' },
+            { stderr: 'permission denied', exitCode: 1 },
+          ),
+        ),
+      Rejection,
+    );
+
+    assertEquals(denied.errors, [{ id: 'permission_denied' }]);
+  },
+);
+
+Deno.test('legacyIdentifier writes the identifier, then its parameters in their order', () => {
+  assertEquals(legacyIdentifier({ id: 'service_unknown' }), 'service_unknown');
+  assertEquals(
+    legacyIdentifier({ id: 'stack_task_running', task: 'test' }),
+    'stack_task_running:test',
+  );
+
+  assertEquals(
+    legacyIdentifier({ id: 'variant_mismatch', running: 'none', asked: 'debug, EXTRA' }),
+    'variant_mismatch:none:debug, EXTRA',
+  );
+
+  assertEquals(
+    legacyIdentifier({ id: 'variant_mismatch', asked: 'debug', running: 'none' }),
+    'variant_mismatch:debug:none',
+  );
+
+  assertEquals(legacyIdentifier({ shards: 2, id: 'task_shards_invalid' }), 'task_shards_invalid:2');
+});
+
+Deno.test(
+  'failureOf gives the result a caller of results reads, and the log the same strings',
+  async () => {
+    const rejection = new Rejection(
+      [
+        'cleanup_incomplete',
+        { id: 'stack_already_running', workspace: 'feature', services: 'migrate,web' },
+      ],
+      { details: { stderr: 'busy', exitCode: 1, truncated: false } },
+    );
+
+    assertEquals(failureOf(rejection), {
+      success: false,
+      errors: ['cleanup_incomplete', 'stack_already_running:feature:migrate,web'],
+      details: { stderr: 'busy', exitCode: 1, truncated: false },
+    });
+
+    assertEquals(failureOf(new Rejection(['service_unknown'])), {
+      success: false,
+      errors: ['service_unknown'],
+    });
+
+    const { trace, logged } = tracing();
+
+    const Down = operation({
+      name: 'Stacks.Down',
+      trace,
+      process: () => reject({ id: 'stack_task_running', task: 'test' }),
+    });
+
+    assertEquals(await attempt(trace, () => Down.execute(undefined)), {
+      success: false,
+      errors: ['stack_task_running:test'],
+    });
+
+    assertEquals(logged().at(-1), {
+      event: 'rejected',
+      level: 'warn',
+      name: 'Stacks.Down',
+      context: { errors: ['stack_task_running:test'] },
+    });
+  },
+);
+
+Deno.test('unwrap of a result gives a rejection that renders as the same strings', () => {
+  const result = fail('definition_missing:compose.yaml', 'service_unknown');
+
+  let rejection: Rejection | undefined;
+
+  try {
+    unwrap(result);
+  } catch (error) {
+    rejection = error as Rejection;
+  }
+
+  assertEquals(rejection?.errors, [
+    { id: 'definition_missing:compose.yaml' },
+    { id: 'service_unknown' },
+  ]);
+
+  assertEquals(failureOf(rejection as Rejection), result);
+});

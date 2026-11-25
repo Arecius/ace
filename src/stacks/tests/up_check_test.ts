@@ -48,7 +48,10 @@ Deno.test('Stacks.UpCheck rejects when every service up would start already runs
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['stack_already_running:feature:migrate,web']);
+  assertEquals(rejection.errors, [
+    { id: 'stack_already_running', workspace: 'feature', services: 'migrate,web' },
+  ]);
+
   assertEquals(events, ['Stacks.UpCheck started', 'Stacks.UpCheck rejected']);
 });
 

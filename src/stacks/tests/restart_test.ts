@@ -39,7 +39,7 @@ Deno.test('Stacks.Restart rejects an unknown service before Compose runs', async
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['service_unknown']);
+  assertEquals(rejection.errors, [{ id: 'service_unknown' }]);
   assertEquals(commands, []);
 });
 
@@ -51,7 +51,7 @@ Deno.test('Stacks.Restart rejects with what Compose said when it refuses', async
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['compose_failed']);
+  assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
 
   assertEquals(rejection.details, {
     stderr: 'no container',

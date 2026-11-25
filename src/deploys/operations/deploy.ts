@@ -313,7 +313,7 @@ export function createDeploy({
     }
 
     if (!processSucceeded(outcome)) {
-      reject(`deploy_temp_not_executable:${dirname(folder)}`);
+      reject({ id: 'deploy_temp_not_executable', folder: dirname(folder) });
     }
   }
 

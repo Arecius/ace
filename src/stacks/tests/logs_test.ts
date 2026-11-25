@@ -40,7 +40,7 @@ Deno.test('Stacks.Logs rejects a tail that is not a whole number from zero up', 
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['arguments_invalid']);
+    assertEquals(rejection.errors, [{ id: 'arguments_invalid' }]);
   }
 
   assertEquals(commands, []);
@@ -60,7 +60,7 @@ Deno.test('Stacks.Logs rejects a service the model does not declare', async () =
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['service_unknown']);
+  assertEquals(rejection.errors, [{ id: 'service_unknown' }]);
   assertEquals(commands, []);
 });
 
@@ -78,7 +78,7 @@ Deno.test('Stacks.Logs rejects with the exit code of Compose when it refuses', a
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['compose_failed']);
+  assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 1 });
 
   assertEquals(rejection.details, {

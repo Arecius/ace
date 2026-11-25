@@ -297,7 +297,7 @@ export async function cancelTaskRuns(runs: LiveRun[], timeoutMs = 30000): Promis
     if (Date.now() >= deadline) {
       reject(
         'cleanup_incomplete',
-        ...pending.map(({ task }) => `stack_task_cancel_timeout:${task}`),
+        ...pending.map(({ task }) => ({ id: 'stack_task_cancel_timeout', task })),
       );
     }
 

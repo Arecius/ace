@@ -87,7 +87,7 @@ Deno.test('Images.Prune rejects when Docker cannot list the images', async () =>
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['image_list_failed']);
+  assertEquals(rejection.errors, [{ id: 'image_list_failed' }]);
   assertEquals(calls.length, 1);
   assertEquals(events, ['Images.Prune started', 'Images.Prune rejected']);
 });
@@ -100,5 +100,5 @@ Deno.test('Images.Prune rejects when Docker refuses to remove an image', async (
     Rejection,
   );
 
-  assertEquals(rejection.errors, ['image_remove_failed']);
+  assertEquals(rejection.errors, [{ id: 'image_remove_failed' }]);
 });

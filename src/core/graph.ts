@@ -6,7 +6,7 @@ export function closure(
 ): OperationResult<string[]> {
   const visited = new Set<string>();
   const stack: string[] = [];
-  let error: string | undefined;
+  let error: 'dependency_cycle' | 'reference_unknown' | undefined;
 
   function visit(key: string): void {
     if (error || visited.has(key)) {
@@ -14,7 +14,7 @@ export function closure(
     }
 
     if (stack.includes(key)) {
-      error = `cycle:${[...stack.slice(stack.indexOf(key)), key].join(' → ')}`;
+      error = 'dependency_cycle';
 
       return;
     }
@@ -39,9 +39,7 @@ export function closure(
     visit(root);
   }
 
-  return error
-    ? fail(error.startsWith('cycle:') ? 'dependency_cycle' : error)
-    : succeed([...visited]);
+  return error ? fail(error) : succeed([...visited]);
 }
 
 export function cyclePath(roots: string[], graph: Record<string, string[]>): string[] | null {

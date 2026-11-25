@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { Rejection } from '@/core/operation.ts';
+import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
 import type { Project } from '@/projects/schemas.ts';
@@ -46,7 +46,7 @@ async function withFolder(run: (root: string) => Promise<void>): Promise<void> {
   }
 }
 
-async function errorsOf(project: Project): Promise<{ errors: string[]; events: string[] }> {
+async function errorsOf(project: Project): Promise<{ errors: RejectionError[]; events: string[] }> {
   const { PlanSetup, events } = planning();
   const rejection = await assertRejects(() => PlanSetup.execute({ project }), Rejection);
 
@@ -82,7 +82,7 @@ Deno.test('Projects.Setup.Plan lists the repositories and environment files that
 Deno.test('Projects.Setup.Plan rejects an absent repository that has no remote', () =>
   withFolder(async (root) => {
     assertEquals(await errorsOf(projectOf(root, { api: { path: 'api', environmentFiles } })), {
-      errors: ['source_missing'],
+      errors: [{ id: 'source_missing' }],
       events: ['started', 'rejected'],
     });
   }),
@@ -94,7 +94,7 @@ Deno.test('Projects.Setup.Plan rejects a repository whose path leaves the projec
       api: { path: '../outside', remote: 'git@example.com:shop/api.git', environmentFiles: [] },
     });
 
-    assertEquals((await errorsOf(outside)).errors, ['repository_path_invalid']);
+    assertEquals((await errorsOf(outside)).errors, [{ id: 'repository_path_invalid' }]);
   }),
 );
 
@@ -107,6 +107,6 @@ Deno.test('Projects.Setup.Plan rejects a path it is not allowed to look at', () 
       api: { path: 'locked/api', remote: 'git@example.com:shop/api.git', environmentFiles: [] },
     });
 
-    assertEquals((await errorsOf(locked)).errors, ['permission_required']);
+    assertEquals((await errorsOf(locked)).errors, [{ id: 'permission_required' }]);
   }),
 );

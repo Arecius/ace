@@ -107,14 +107,17 @@ Deno.test('Workspaces.Remove rejects the default workspace and one that does not
     const protectedOne = removing(primary);
 
     assertEquals((await protectedOne.refusal({ name: 'default' })).errors, [
-      'workspace_default_protected',
+      { id: 'workspace_default_protected' },
     ]);
 
     assertEquals(protectedOne.events, ['Workspaces.Remove started', 'Workspaces.Remove rejected']);
 
     const missing = removing(primary);
 
-    assertEquals((await missing.refusal({ name: 'ghost' })).errors, ['workspace_not_found']);
+    assertEquals((await missing.refusal({ name: 'ghost' })).errors, [
+      { id: 'workspace_not_found' },
+    ]);
+
     assertEquals([...protectedOne.calls, ...missing.calls], []);
     assertEquals(await present(feature), true);
   }),
@@ -128,7 +131,7 @@ Deno.test('Workspaces.Remove rejects a workspace whose folder is the project its
 
       const { refusal, calls } = removing(primary);
 
-      assertEquals((await refusal({ name: 'shop' })).errors, ['workspace_root_invalid']);
+      assertEquals((await refusal({ name: 'shop' })).errors, [{ id: 'workspace_root_invalid' }]);
       assertEquals(calls, []);
       assertEquals(await present(join(primary, 'ace.yaml')), true);
     },
@@ -141,7 +144,7 @@ Deno.test('Workspaces.Remove keeps data and unsaved files unless told to delete 
     const data = { ...holding, volume: [named('shop_db', { 'com.docker.compose.volume': 'db' })] };
     const kept = removing(primary, { objects: data });
 
-    assertEquals((await kept.refusal()).errors, ['data_deletion_not_authorized']);
+    assertEquals((await kept.refusal()).errors, [{ id: 'data_deletion_not_authorized' }]);
     assertEquals(kept.calls.length, 1);
 
     await Deno.writeTextFile(join(feature, 'notes.txt'), 'mine');
@@ -149,7 +152,7 @@ Deno.test('Workspaces.Remove keeps data and unsaved files unless told to delete 
     const dirty = removing(primary, { objects: data });
     const unsaved = await dirty.refusal({ deleteData: true });
 
-    assertEquals(unsaved.errors, ['workspace_dirty']);
+    assertEquals(unsaved.errors, [{ id: 'workspace_dirty' }]);
     assertEquals(unsaved.details, { stderr: 'notes.txt', exitCode: null, truncated: false });
     assertEquals(dirty.calls.length, 1);
     assertEquals(await Deno.readTextFile(join(feature, 'notes.txt')), 'mine');
@@ -176,7 +179,7 @@ Deno.test('Workspaces.Remove stops at the object Docker refuses to remove', () =
 
       const rejection = await refusal();
 
-      assertEquals(rejection.errors, ['docker_remove_failed']);
+      assertEquals(rejection.errors, [{ id: 'docker_remove_failed' }]);
 
       assertEquals(rejection.details, {
         stderr: 'network in use',
@@ -198,7 +201,7 @@ Deno.test('Workspaces.Remove says what is left when the folder cannot be removed
     async ({ primary, feature }) => {
       const rejection = await removing(primary, { objects: {} }).refusal();
 
-      assertEquals(rejection.errors, ['permission_denied']);
+      assertEquals(rejection.errors, [{ id: 'permission_denied' }]);
       assertEquals(rejection.fields, { cleanupComplete: false, cleanupRemaining: [feature] });
       assertEquals(rejection.details, { stderr: feature, exitCode: null, truncated: false });
       assertEquals(await present(feature), true);
@@ -212,7 +215,7 @@ Deno.test('Workspaces.Remove rejects a removal nobody said yes to, before it rea
     const { refusal, calls, events } = removing(primary);
     const rejection = await refusal({ confirmed: false });
 
-    assertEquals(rejection.errors, ['confirmation_required']);
+    assertEquals(rejection.errors, [{ id: 'confirmation_required' }]);
     assertEquals(rejection.fields, {});
     assertEquals(events, ['Workspaces.Remove started', 'Workspaces.Remove rejected']);
     assertEquals(calls, []);
@@ -220,11 +223,11 @@ Deno.test('Workspaces.Remove rejects a removal nobody said yes to, before it rea
 
     // A workspace that does not exist is only found out after the yes, and `default` before it.
     assertEquals((await refusal({ name: 'ghost', confirmed: false })).errors, [
-      'confirmation_required',
+      { id: 'confirmation_required' },
     ]);
 
     assertEquals((await refusal({ name: 'default', confirmed: false })).errors, [
-      'workspace_default_protected',
+      { id: 'workspace_default_protected' },
     ]);
   }),
 );

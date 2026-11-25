@@ -128,7 +128,7 @@ Deno.test('Workspaces.Prune stops at the object Docker refuses to remove', () =>
 
     const rejection = await assertRejects(() => prune({ apply: true }), Rejection);
 
-    assertEquals(rejection.errors, ['docker_remove_failed']);
+    assertEquals(rejection.errors, [{ id: 'docker_remove_failed' }]);
 
     assertEquals(rejection.details, {
       stderr: 'network in use',
@@ -151,7 +151,7 @@ Deno.test('Workspaces.Prune removes nothing without a yes, and says what it woul
       Rejection,
     );
 
-    assertEquals(rejection.errors, ['confirmation_required']);
+    assertEquals(rejection.errors, [{ id: 'confirmation_required' }]);
 
     assertEquals(rejection.fields, {
       prune: [

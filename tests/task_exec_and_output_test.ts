@@ -249,6 +249,9 @@ Deno.test('exec takes -w and runs in the stack of that workspace', async () => {
 
 // Identifiers the code returns: every literal handed to fail(), failWithDetails(), toolFailure(),
 // reject(), rejectWith() or rejectTool(), or pushed onto an error list, in src/ (its tests apart).
+// What `id:` also names in src/ that is no error: a diagnostic in the report of `ace down`.
+const notErrors = new Set(['volume_missing']);
+
 async function returnedIdentifiers(): Promise<Set<string>> {
   const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'src');
   const found = new Set<string>();
@@ -278,9 +281,13 @@ async function returnedIdentifiers(): Promise<Set<string>> {
           /\brejectWith\(\s*'([a-z]+(?:_[a-z]+)+)'/g,
           /\brejectTool\(\s*'[^']+',\s*'([a-z]+(?:_[a-z]+)+)'/g,
           /errors\.push\(\s*'([a-z]+(?:_[a-z]+)+)'/g,
+          // An identifier with its parameters: reject({ id: 'x', ... }).
+          /\bid:\s*'([a-z]+(?:_[a-z]+)+)'/g,
         ]) {
           for (const match of text.matchAll(pattern)) {
-            found.add(match[1]);
+            if (!notErrors.has(match[1])) {
+              found.add(match[1]);
+            }
           }
         }
       }

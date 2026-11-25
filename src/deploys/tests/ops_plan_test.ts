@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { Rejection } from '@/core/operation.ts';
+import { Rejection, type RejectionError } from '@/core/operation.ts';
 import { createPlan } from '@/deploys/operations/ops/plan.ts';
 import { withProject } from '@/deploys/tests/fakes.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
@@ -86,7 +86,7 @@ Deno.test('Ops.Plan rejects an environment or a task ace.yaml does not name', ()
       Rejection,
     );
 
-    assertEquals(environment.errors, ['ops_environment_unknown']);
+    assertEquals(environment.errors, [{ id: 'ops_environment_unknown' }]);
     assertEquals(environment.fields, {});
     assertEquals(events, ['Ops.Plan started', 'Ops.Plan rejected']);
 
@@ -95,7 +95,7 @@ Deno.test('Ops.Plan rejects an environment or a task ace.yaml does not name', ()
       Rejection,
     );
 
-    assertEquals(task.errors, ['ops_task_unknown']);
+    assertEquals(task.errors, [{ id: 'ops_task_unknown' }]);
   }),
 );
 
@@ -104,10 +104,10 @@ Deno.test('Ops.Plan rejects with every refusal of a run at once, and the plan', 
     const { trace } = tracing();
     const Plan = createPlan({ trace });
 
-    const environmentRefusals = [
-      'ops_environment_file_missing:prod.env',
-      'ops_environment_file_malformed:bad.env',
-      'ops_environment_refused:LD_PRELOAD',
+    const environmentRefusals: RejectionError[] = [
+      { id: 'ops_environment_file_missing', file: 'prod.env' },
+      { id: 'ops_environment_file_malformed', file: 'bad.env' },
+      { id: 'ops_environment_refused', variable: 'LD_PRELOAD' },
     ];
 
     const refusalsOf = async (task: string) => {
@@ -130,17 +130,17 @@ Deno.test('Ops.Plan rejects with every refusal of a run at once, and the plan', 
     };
 
     assertEquals(await refusalsOf('ghost'), [
-      'ops_script_missing:ghost.sh',
+      { id: 'ops_script_missing', script: 'ghost.sh' },
       ...environmentRefusals,
     ]);
 
     assertEquals(await refusalsOf('plain'), [
-      'ops_script_not_executable:plain.sh',
+      { id: 'ops_script_not_executable', script: 'plain.sh' },
       ...environmentRefusals,
     ]);
 
     assertEquals(await refusalsOf('folder'), [
-      'ops_script_not_executable:scripts:not_regular',
+      { id: 'ops_script_not_executable', script: 'scripts', reason: 'not_regular' },
       ...environmentRefusals,
     ]);
   }),

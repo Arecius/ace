@@ -1,4 +1,4 @@
-import { reject } from '@/core/operation.ts';
+import { reject, type RejectionError } from '@/core/operation.ts';
 
 // The only label Ace puts on anything: the operation that created a task container, so an
 // interrupted task can remove exactly its own container. Ownership of everything else is
@@ -39,7 +39,7 @@ export function checkNameConflicts(
   existing: ExistingResource[],
   labels: OwnershipLabels,
 ): void {
-  const errors: string[] = [];
+  const errors: RejectionError[] = [];
 
   for (const plannedResource of planned) {
     // Find existing objects with the same kind and name.
@@ -53,7 +53,11 @@ export function checkNameConflicts(
 
       if (!isOurs) {
         // No matching labels or partial match: foreign resource conflict.
-        errors.push(`foreign_resource_conflict:${plannedResource.kind}:${plannedResource.name}`);
+        errors.push({
+          id: 'foreign_resource_conflict',
+          kind: plannedResource.kind,
+          name: plannedResource.name,
+        });
       }
     }
   }
