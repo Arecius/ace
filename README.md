@@ -157,19 +157,25 @@ scripts/                   install.sh, install-smoke.sh, test.sh
 skills/ace/SKILL.md        the skill `ace skill install` installs
 guide/                     the documentation this README links to
 src/cli.ts                 entry point
-src/cli/                   argument parsing, command dispatch, output and error messages
-src/core/                  shared result and error types
-src/projects/              ace.yaml schema, validation, loading
-src/workspaces/            find the workspace, create and remove it, markers, Compose project name
-src/stacks/                ports, endpoint URLs, image builds, up/stop/down/status/logs/open/restart/start
-src/slots/                 the machine's pool of CPUs and memory that heavy tasks hold
-src/tasks/                 run and exec tasks, shards, environment files and variable precedence
+src/cli/                   parse arguments, call one operation per command, ask, render output and messages
+src/core/                  the operation base, rejections, the log line, pure helpers
+src/infrastructure/        process, Docker, Compose, Git, file locks and local sockets
+src/skills/                install the skill for coding agents
+src/projects/              ace.yaml: find it, load it, validate it; which workspace the current folder is
+src/slots/                 the machine's pool of CPUs and memory that heavy tasks, shards and builds hold
 src/volumes/               seed a workspace's volumes, import the volumes of an older stack
+src/stacks/                the Compose stack of one workspace: context, ports, image builds, up/stop/down/status/logs
+src/tasks/                 run and exec tasks, shards, environment files and variable precedence
 src/deploys/               deploy checks, the deploy script, tags and history, and ops tasks
-src/diagnostics/           isolation checks and `ace doctor`
-src/infrastructure/        Docker, Compose, Git and process wrappers
+src/workspaces/            the life of a workspace: create, up, list, remove, prune
+src/diagnostics/           `ace doctor`
 fixtures/                  example projects used by tests and by hand
 checks/                    checks of the fixtures' files, run by `deno task lint`
 ```
+
+Each folder of `src` imports only from the ones listed above it; `deno task lint` fails on an import
+the other way. Business logic lives in `src/<domain>/operations/`, one operation per file, each with
+its tests in `src/<domain>/tests/`. An operation refuses by raising a rejection that carries error
+identifiers; only `src/cli` turns those into messages and exit codes.
 
 </details>
