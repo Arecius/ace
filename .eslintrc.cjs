@@ -15,9 +15,7 @@ const layers = [
 
 // Today's imports against that order: `<folder> > <folder it imports>` and the files it takes.
 // Nothing is added here; each move of the plan deletes the lines it makes unnecessary.
-const wrongWay = {
-  'stacks > tasks': ['operations/run.ts'],
-};
+const wrongWay = {};
 
 const layerZones = layers.flatMap((target, index) =>
   layers.slice(index + 1).map((from) => ({

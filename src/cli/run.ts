@@ -244,20 +244,6 @@ function usageOf([command, action]: string[]): string | null {
   return usage ? `ace ${usage}` : null;
 }
 
-// As `docker compose up` on a running stack: nothing to do is a success. The operation still
-// refuses, so nothing is set up or started; only the command's answer changes.
-function alreadyUpIsSuccess(result: OperationResult<unknown>): OperationResult<unknown> {
-  const [error] = result.errors;
-
-  if (result.success || result.errors.length !== 1 || !error.startsWith('stack_already_running:')) {
-    return result;
-  }
-
-  const [, workspace, services] = error.split(':');
-
-  return succeed({ alreadyRunning: true, workspace, services: services.split(',') });
-}
-
 // What a command needs first, when it was given nothing after its name.
 const missingFirst: Record<string, string> = {
   deploy: 'The environment to deploy to is missing.',
@@ -1022,7 +1008,7 @@ async function dispatch({
         question,
       });
 
-      return complete(alreadyUpIsSuccess(started));
+      return complete(started);
     }
 
     const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });

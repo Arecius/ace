@@ -1,0 +1,480 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { join } from '@std/path';
+import { Rejection } from '@/core/operation.ts';
+import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Compose } from '@/stacks/compose.ts';
+import {
+  container,
+  fakeCompose,
+  fakeDocker,
+  fakeInspection,
+  modelOf,
+  tracing,
+} from '@/stacks/tests/fakes.ts';
+import { sizeScript } from '@/volumes/helper.ts';
+import { writeVariant } from '@/stacks/variants.ts';
+import { createUp, type Reached } from '@/workspaces/operations/up.ts';
+import { fakeRunner, testRoot, withProject } from '@/workspaces/tests/fakes.ts';
+
+Deno.env.set('ACE_SLOTS_DIR', join(testRoot, 'slots'));
+
+// Startup tasks that run inside the running `web` service, so no step container is created.
+const startup = [
+  'tasks:',
+  '  migrate: { service: web, mode: exec, argv: [bin/migrate] }',
+  '  warm: { service: web, mode: exec, argv: [bin/warm] }',
+  'startup: { tasks: [migrate, warm] }',
+];
+
+const seeding = ['resources: { volumes: { pgdata: { seed: default } } }'];
+
+const seededModel = modelOf(
+  { web: {}, db: { image: 'postgres:18', volumes: [{ type: 'volume', source: 'pgdata' }] } },
+  { pgdata: { name: 'feature_pgdata' } },
+);
+
+type Answer = { stdout?: string; stderr?: string; exitCode?: number };
+
+// `up` in the folder of the project `shop`. The stack has the containers of `before`; a
+// `compose up` that succeeds creates the container of `web`.
+function upping(
+  directory: string,
+  {
+    before = [],
+    model = modelOf({ web: {} }),
+    refusal = null,
+    failing = null,
+    savesVariant = false,
+    docker: dockerAnswers = {},
+  }: {
+    before?: Inspection[];
+    model?: ReturnType<typeof modelOf>;
+    refusal?: string | null;
+    // The word of a Compose command that exits with 2.
+    failing?: string | null;
+    // As the real Compose does: preparing saves the variant the stack is rendered with.
+    savesVariant?: boolean;
+    docker?: Parameters<typeof fakeDocker>[0];
+  } = {},
+) {
+  const containers = [...before];
+  const located: Reached[] = [];
+  const { trace, events } = tracing();
+
+  const { compose, commands } = fakeCompose({
+    model,
+    refusal,
+    answer: (argv): Answer | undefined => {
+      if (failing && argv.includes(failing)) {
+        return { exitCode: 2 };
+      }
+
+      if (argv[0] === 'up') {
+        containers.push(container('web'));
+      }
+
+      return undefined;
+    },
+  });
+
+  const { docker, calls } = fakeDocker(dockerAnswers);
+
+  const Up = createUp({
+    runner: fakeRunner().runner,
+    signal: new AbortController().signal,
+    located: (reached) => located.push(reached),
+    trace,
+    docker,
+    lastingDocker: docker,
+    compose: savesVariant ? savingVariant(compose) : compose,
+    inspection: fakeInspection(containers),
+  });
+
+  const input = {
+    directory,
+    workspace: 'feature',
+    branches: {},
+    services: [],
+    build: false,
+    confirmSeedCopy: false,
+  };
+
+  type Given = Partial<Parameters<typeof Up.execute>[0]>;
+
+  return {
+    up: (given: Given = {}) => Up.execute({ ...input, ...given }),
+    refusal: (given: Given = {}) =>
+      assertRejects(() => Up.execute({ ...input, ...given }), Rejection),
+    commands,
+    calls,
+    events,
+    located: () => located.map(({ context, created }) => [context.workspaceName, created]),
+    // What a later call resumes from.
+    reached: () => located[0],
+    trace,
+  };
+}
+
+function savingVariant(compose: Compose): Compose {
+  return {
+    ...compose,
+    prepare: async ({ context }) => {
+      await writeVariant(context);
+
+      return compose.prepare({ context });
+    },
+  };
+}
+
+// A Docker where the workspace `default` has the volume `pgdata`, held by its running service.
+function runningSource() {
+  const stops: string[][] = [];
+  const sources = new Set<string>();
+
+  const docker: Parameters<typeof fakeDocker>[0] = {
+    inspect: (kind, name) => {
+      if (kind !== 'volume' || name === 'feature_pgdata' || !name.endsWith('_pgdata')) {
+        return null;
+      }
+
+      sources.add(name);
+
+      return { Name: name } as Inspection;
+    },
+    answer: (argv) => {
+      if (argv[0] === 'ps') {
+        return { stdout: 'db-1\trunning\t\n' };
+      }
+
+      if (argv[0] === 'stop' || argv[0] === 'start') {
+        stops.push(argv);
+      }
+
+      if (argv[0] !== 'run') {
+        return undefined;
+      }
+
+      // The size of the source and the room on Docker's disk, in kilobytes; then a listing.
+      return { stdout: argv.at(-1) === sizeScript ? '10\n1000\n' : 'dump\n' };
+    },
+  };
+
+  return { docker, stops, sources };
+}
+
+// The log without the steps of finding the project and the plan of its setup.
+function steps(events: string[]): string[] {
+  const inner = /^(Workspaces\.(Select|Resolve)|Projects\.Setup\.Plan) |^Projects\.Setup planned$/;
+
+  return events.filter((event) => !inner.test(event));
+}
+
+const started = {
+  workspaceName: 'feature',
+  projectId: 'shop',
+  services: [{ service: 'web', containerId: 'id-web', state: 'ready' as const }],
+  seeded: [],
+};
+
+Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks in order', () =>
+  withProject(
+    async ({ primary }) => {
+      const { up, commands, events, located, trace } = upping(primary);
+
+      assertEquals(await up(), { created: false, ...started });
+
+      assertEquals(commands, [
+        ['up', '-d', 'web'],
+        ['exec', '-T', 'web', 'bin/migrate'],
+        ['exec', '-T', 'web', 'bin/warm'],
+      ]);
+
+      assertEquals(located(), [['feature', false]]);
+      assertEquals(trace.report.readinessUnverified, false);
+      assertEquals(trace.report.startupTasks, ['migrate', 'warm']);
+      assertEquals('completed' in trace.report, false);
+      assertEquals('halted' in trace.report, false);
+
+      assertEquals(steps(events), [
+        'Workspaces.Up started',
+        'Workspaces.Derive started',
+        'Workspaces.Derive completed',
+        'Stacks.UpCheck started',
+        'Stacks.UpCheck completed',
+        'Projects.Setup started',
+        'Projects.Setup completed',
+        'Stacks.Up started',
+        'Stacks.Up completed',
+        'Tasks.Run started',
+        'Tasks.Exec started',
+        'Tasks.Exec completed',
+        'Tasks.Run completed',
+        'Tasks.Run started',
+        'Tasks.Exec started',
+        'Tasks.Exec completed',
+        'Tasks.Run completed',
+        'Workspaces.Up completed',
+      ]);
+    },
+    { manifest: startup, prefix: 'up-' },
+  ),
+);
+
+Deno.test('Workspaces.Up creates the named workspace that does not exist yet', () =>
+  withProject(
+    async ({ primary, workspaces }) => {
+      const { up, events, located } = upping(primary);
+      const given = { workspace: 'review', branches: { api: 'review-1' } };
+
+      // A branch for a repository the project does not declare is the creation's to refuse.
+      const { refusal } = upping(primary);
+
+      assertEquals((await refusal(given)).errors, ['repository_unknown']);
+
+      assertEquals(await up({ workspace: 'review' }), {
+        created: true,
+        ...started,
+        workspaceName: 'review',
+      });
+
+      assertEquals(located(), [['review', true]]);
+
+      assertEquals(
+        JSON.parse(await Deno.readTextFile(join(workspaces, 'review', '.ace', 'workspace.json')))
+          .workspace,
+        'review',
+      );
+
+      assertEquals(events.includes('Workspaces.Ensure completed'), true);
+      // A workspace made now has no stack to find running.
+      assertEquals(events.includes('Stacks.UpCheck started'), false);
+    },
+    { prefix: 'up-' },
+  ),
+);
+
+Deno.test('Workspaces.Up rejects creation-only options on a workspace that exists', () =>
+  withProject(
+    async ({ primary }) => {
+      const { refusal, commands, events, located } = upping(primary);
+      const rejection = await refusal({ branches: { api: 'feature-1' } });
+
+      assertEquals(rejection.errors, ['arguments_invalid']);
+
+      assertEquals(rejection.fields, {
+        arguments: {
+          problem: '--branch only goes with up -w <name> when it creates that workspace.',
+          usage: null,
+        },
+      });
+
+      assertEquals(commands, []);
+      assertEquals(located(), [['feature', false]]);
+      assertEquals(events.slice(-1), ['Workspaces.Up rejected']);
+    },
+    { prefix: 'up-' },
+  ),
+);
+
+Deno.test('Workspaces.Up answers with the running stack when there is nothing to start', () =>
+  withProject(
+    async ({ primary }) => {
+      const { up, commands, events } = upping(primary, { before: [container('web')] });
+
+      assertEquals(await up(), { alreadyRunning: true, workspace: 'feature', services: ['web'] });
+      assertEquals(commands, []);
+
+      assertEquals(steps(events), [
+        'Workspaces.Up started',
+        'Workspaces.Derive started',
+        'Workspaces.Derive completed',
+        'Stacks.UpCheck started',
+        'Stacks.UpCheck rejected',
+        'Workspaces.Up completed',
+      ]);
+    },
+    { prefix: 'up-' },
+  ),
+);
+
+Deno.test('Workspaces.Up stops at the first startup task that fails and names it', () =>
+  withProject(
+    async ({ primary }) => {
+      const { refusal, commands, trace } = upping(primary, { failing: 'bin/migrate' });
+      const rejection = await refusal();
+
+      assertEquals(rejection.errors, ['task_failed']);
+      assertEquals(rejection.fields, { childExitCode: 2, startupFailed: 'migrate' });
+
+      assertEquals(commands, [
+        ['up', '-d', 'web'],
+        ['exec', '-T', 'web', 'bin/migrate'],
+      ]);
+
+      assertEquals(trace.report.startupTasks, []);
+      assertEquals('completed' in trace.report, false);
+      assertEquals('halted' in trace.report, false);
+    },
+    { manifest: startup, prefix: 'up-' },
+  ),
+);
+
+Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once it has it', () =>
+  withProject(
+    async ({ primary }) => {
+      const { docker, stops, sources } = runningSource();
+      const seeded = upping(primary, { model: seededModel, docker });
+      const rejection = await seeded.refusal({ seedStrategy: 'copy' });
+
+      assertEquals(rejection.errors, ['volume_seed_confirmation_required']);
+      assertEquals(rejection.fields, { seeded: [] });
+      assertEquals(stops, []);
+      assertEquals(seeded.commands, []);
+      assertEquals(seeded.trace.report, { setup: { cloned: [], environmentFiles: [] } });
+
+      const before = seeded.events.length;
+
+      // A branch is refused on a workspace that exists; a call that resumes does not ask again.
+      const confirmed = await seeded.up({
+        seedStrategy: 'copy',
+        branches: { api: 'feature-1' },
+        confirmSeedCopy: true,
+        resume: { context: seeded.reached().context, created: true },
+      });
+
+      const [source] = sources;
+
+      assertEquals(sources.size, 1);
+      assertEquals(/^ace-shop-default-[0-9a-f]+_pgdata$/.test(source), true);
+
+      assertEquals(confirmed, {
+        created: true,
+        workspaceName: 'feature',
+        projectId: 'shop',
+        services: [{ service: 'web', containerId: 'id-web', state: 'ready' }],
+        seeded: [
+          {
+            key: 'pgdata',
+            target: 'feature_pgdata',
+            from: 'default',
+            source,
+            strategy: 'copy',
+            paused: ['db-1'],
+          },
+        ],
+      });
+
+      assertEquals(stops, [
+        ['stop', 'db-1'],
+        ['start', 'db-1'],
+      ]);
+
+      assertEquals(seeded.commands, [['up', '-d', 'web']]);
+      // Found once: the call that resumes does not report the workspace again.
+      assertEquals(seeded.located(), [['feature', false]]);
+
+      // Nothing before the seed runs again: no check of the stack, no setup.
+      assertEquals(
+        steps(seeded.events.slice(before)).filter((event) => !event.startsWith('Volumes.Copy ')),
+        [
+          'Workspaces.Up started',
+          'Workspaces.Derive started',
+          'Workspaces.Derive completed',
+          'Volumes.Seed started',
+          'Volumes.Seed completed',
+          'Stacks.Up started',
+          'Stacks.Up completed',
+          'Workspaces.Up completed',
+        ],
+      );
+    },
+    { manifest: seeding, prefix: 'up-' },
+  ),
+);
+
+Deno.test('Workspaces.Up resumed still changes the variant of a stack that runs', () =>
+  withProject(
+    async ({ primary }) => {
+      const { docker } = runningSource();
+
+      const stack = upping(primary, {
+        model: seededModel,
+        before: [container('web')],
+        savesVariant: true,
+        docker,
+      });
+
+      const asked = { seedStrategy: 'copy' as const, variant: { name: 'online', set: {} } };
+
+      assertEquals((await stack.refusal(asked)).errors, ['volume_seed_confirmation_required']);
+
+      // The refused call saved the variant asked for; deriving again would take it for the one
+      // that runs and find nothing to do.
+      const resumed = await stack.up({
+        ...asked,
+        confirmSeedCopy: true,
+        resume: stack.reached(),
+      });
+
+      assertEquals('alreadyRunning' in resumed, false);
+      assertEquals('seeded' in resumed && resumed.seeded.length, 1);
+      assertEquals(stack.commands, [['up', '-d', 'web']]);
+    },
+    {
+      manifest: [...seeding, 'variants: { online: { variables: { SHOP_OFFLINE: "false" } } }'],
+      prefix: 'up-',
+    },
+  ),
+);
+
+Deno.test('Workspaces.Up resumed keeps what the first call set up in the report', () =>
+  withProject(
+    async ({ primary, feature }) => {
+      await Deno.mkdir(join(feature, 'api', '.git'), { recursive: true });
+      await Deno.writeTextFile(join(feature, 'api', '.env.example'), 'KEY=value\n');
+
+      const { docker } = runningSource();
+      const stack = upping(primary, { model: seededModel, docker });
+      const copied = { cloned: [], environmentFiles: [join(feature, 'api', '.env')] };
+
+      await stack.refusal({ seedStrategy: 'copy' });
+
+      assertEquals(stack.trace.report.setup, copied);
+
+      await stack.up({ seedStrategy: 'copy', confirmSeedCopy: true, resume: stack.reached() });
+
+      assertEquals(stack.trace.report.setup, copied);
+      assertEquals(Object.keys(stack.trace.report), [
+        'setup',
+        'readinessUnverified',
+        'startupTasks',
+      ]);
+    },
+    {
+      manifest: [
+        ...seeding,
+        'repositories:',
+        '  api: { path: api, environmentFiles: [{ source: .env.example, destination: .env }] }',
+      ],
+      prefix: 'up-',
+    },
+  ),
+);
+
+Deno.test('Workspaces.Up passes on what the operations it calls refuse', () =>
+  withProject(
+    async ({ primary }) => {
+      const unprepared = upping(primary, { refusal: 'compose_output_invalid' });
+
+      assertEquals((await unprepared.refusal()).errors, ['compose_output_invalid']);
+      assertEquals(unprepared.events.slice(-2), ['Stacks.Up rejected', 'Workspaces.Up rejected']);
+
+      const unknown = upping(primary);
+      const rejection = await unknown.refusal({ variant: { name: 'ghost', set: {} } });
+
+      assertEquals(rejection.errors, ['variant_unknown']);
+      assertEquals(unknown.located(), []);
+    },
+    { prefix: 'up-' },
+  ),
+);

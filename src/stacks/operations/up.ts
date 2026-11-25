@@ -10,7 +10,6 @@ import {
 } from '@/stacks/ownership.ts';
 import { type Plan, plan } from '@/stacks/plan.ts';
 import { type BuildResult, type SharedBuilds } from '@/stacks/shared-builds.ts';
-import { createRun } from '@/tasks/operations/run.ts';
 import { sameVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
@@ -203,8 +202,8 @@ export function createUpCheck({
 }
 
 /**
- * Stacks.Up: builds what the selected services need, starts them detached, waits until they are
- * ready and runs the startup tasks in order.
+ * Stacks.Up: builds what the selected services need, starts them detached and waits until they
+ * are ready.
  *
  * @returns The roots, the services started with their readiness, the builds and their outcomes.
  * @error `arguments_invalid`: `all` was named together with services.
@@ -216,38 +215,22 @@ export function createUpCheck({
  * @error `stack_start_conflict`: Compose found the stack's names taken twice and no other `up`
  *   brought it up; its exit code goes in the field `childExitCode`.
  * @error `container_missing`: a started service has no container.
- *
- * A startup task's own rejection passes through with the task in the field `startupFailed`.
  */
 export function createUp({
   compose,
   docker,
   inspection,
-  cleanupDocker = docker,
   sharedBuilds,
-  cancel,
   trace,
 }: {
   compose: Compose;
   docker: Docker;
   inspection: DockerInspection;
-  // Removes startup task containers; built on a signal the caller never aborts.
-  cleanupDocker?: Docker;
   // Reuses images built by other copies of the project; without it every up builds.
   sharedBuilds?: SharedBuilds;
-  cancel?: () => void;
   trace: Trace;
 }) {
   const { report } = trace;
-
-  const Run = createRun({
-    compose,
-    inspection,
-    cleanupDocker,
-    builds: sharedBuilds,
-    cancel,
-    trace,
-  });
 
   return operation({
     name: 'Stacks.Up',
@@ -290,38 +273,6 @@ export function createUp({
 
       const readinessUnverified = services.some((entry) => entry.state === 'unverified');
       report.readinessUnverified = readinessUnverified;
-
-      // Startup tasks run in order on every up, once the stack is up; the first failure stops the
-      // rest and is the error of `up`.
-      const completed: string[] = [];
-      report.startupTasks = completed;
-
-      for (const task of context.manifest.startup.tasks) {
-        let refusal: Rejection | null = null;
-
-        try {
-          await Run.execute({ context, task, forwarded: [] });
-        } catch (error) {
-          if (!(error instanceof Rejection)) {
-            throw error;
-          }
-
-          refusal = error;
-        }
-
-        // The task's own report fields are about that task, not about this `up`.
-        delete report.completed;
-        delete report.halted;
-
-        if (refusal) {
-          throw new Rejection(refusal.errors, {
-            fields: { ...refusal.fields, startupFailed: task },
-            details: refusal.details,
-          });
-        }
-
-        completed.push(task);
-      }
 
       return {
         roots,

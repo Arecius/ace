@@ -5,9 +5,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createImport } from '@/volumes/operations/import.ts';
 import type { VolumePlan } from '@/volumes/operations/plan.ts';
-import { createSeed, type SeededVolume } from '@/volumes/operations/seed.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
 import { refuseArguments } from './refusal.ts';
@@ -29,7 +27,7 @@ function moveListing(volumes: VolumePlan[]): string {
 }
 
 // -f answers yes; a script without -f (or with --json) gets no.
-async function askedToContinue(
+export async function askedToContinue(
   input: Arguments,
   question: Question,
   message: string,
@@ -108,99 +106,4 @@ export async function importVolumes({
   }
 
   return attempt(trace, () => Import.execute({ ...request, apply: true }));
-}
-
-type SeedCommand = VolumeCommand & {
-  // The workspace's Compose model, rendered only when ace.yaml seeds a volume.
-  modelOf: () => Promise<OperationResult<ComposeModel>>;
-  // The Compose project of another workspace of the project, or null when it does not exist.
-  composeProjectOf: (workspace: string) => Promise<OperationResult<string | null>>;
-  notice: (line: string) => void;
-};
-
-// Before `ace up` starts a workspace, gives it a copy of each volume ace.yaml seeds from another
-// workspace and it does not have yet. A full copy that stops the source's running service asks
-// first.
-export async function seedVolumes({
-  input,
-  context,
-  modelOf,
-  trace,
-  runner,
-  signal,
-  question,
-  composeProjectOf,
-  notice,
-}: SeedCommand): Promise<OperationResult<SeededVolume[]>> {
-  const names = new Set(
-    Object.values(context.manifest.resources.volumes).flatMap((volume) =>
-      volume.seed && volume.seed !== context.workspaceName ? [volume.seed] : [],
-    ),
-  );
-
-  if (!names.size) {
-    return succeed([]);
-  }
-
-  const model = await modelOf();
-
-  if (!model.success) {
-    return model;
-  }
-
-  const sources: Record<string, string> = {};
-
-  for (const name of names) {
-    const project = await composeProjectOf(name);
-
-    if (!project.success) {
-      return project;
-    }
-
-    if (project.data) {
-      sources[name] = project.data;
-    }
-  }
-
-  const docker = createDocker({ runner, signal });
-
-  const Seed = createSeed({
-    docker,
-    restartDocker: createDocker({ runner, signal: new AbortController().signal }),
-    notice,
-    trace,
-  });
-
-  const request = {
-    composeProject: context.composeProject,
-    workspaceName: context.workspaceName,
-    manifest: context.manifest,
-    model: model.data,
-    sources,
-    strategy: input.seedStrategy,
-    confirmCopy: input.force === true,
-  };
-
-  const seeded = await attempt(trace, () => Seed.execute(request));
-
-  if (seeded.success || seeded.errors[0] !== 'volume_seed_confirmation_required') {
-    return seeded;
-  }
-
-  const confirmed = await askedToContinue(
-    input,
-    question,
-    'Seeding needs a full copy, and Ace stops the service of the workspace it copies from ' +
-      'until the copy is done (minutes for a large volume).\n',
-  );
-
-  if (!confirmed.success) {
-    return confirmed;
-  }
-
-  if (!confirmed.data) {
-    return seeded;
-  }
-
-  return attempt(trace, () => Seed.execute({ ...request, confirmCopy: true }));
 }

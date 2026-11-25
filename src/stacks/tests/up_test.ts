@@ -81,7 +81,7 @@ Deno.test(
       ['up', '-d', 'web'],
     ]);
 
-    assertEquals(stack.trace.report, { readinessUnverified: false, startupTasks: [] });
+    assertEquals(stack.trace.report, { readinessUnverified: false });
     assertEquals(stack.events, ['Stacks.Up started', 'Stacks.Up completed']);
   },
 );
