@@ -28,6 +28,7 @@ import {
   runAce,
   testRoot,
 } from './helpers/derived-project.ts';
+import { resultOf } from './helpers/result.ts';
 
 // ── Harness ───────────────────────────────────────────────────────────────
 
@@ -403,7 +404,7 @@ Deno.test('ace run: auto counts the cpus another run holds now', async () => {
       shardTasks('{ shards: auto, max: 4, cpus: 2 }'),
     );
 
-    const other = await acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } });
+    const other = await resultOf(() => acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } }));
     assert(other.success);
 
     try {
@@ -440,7 +441,7 @@ Deno.test('ace run: the plain-text header says how the count was chosen', async 
       shardTasks('{ shards: auto, max: 6, cpus: 1 }'),
     );
 
-    const other = await acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } });
+    const other = await resultOf(() => acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } }));
     assert(other.success);
 
     try {
@@ -1224,11 +1225,13 @@ Deno.test('ace run: a shard that waits for slots says so on its own line', async
     const { project } = await createProject('shards-wait', shardTasks('{ shards: 1, cpus: 2 }'));
 
     // Another project's run holds all six cpus of the pool until the waiting line appears.
-    const other = await acquireSlots(pool, {
-      cpus: 6,
-      capacity: { cpus: 64 },
-      owner: { stack: 'other-project', task: 'e2e' },
-    });
+    const other = await resultOf(() =>
+      acquireSlots(pool, {
+        cpus: 6,
+        capacity: { cpus: 64 },
+        owner: { stack: 'other-project', task: 'e2e' },
+      }),
+    );
 
     assert(other.success);
 
@@ -1601,11 +1604,13 @@ type RunData = { slotWaits?: { task: string; waitedMs: number }[] };
 
 // Holds the whole pool of the fake engine's eight cpus (six) as another project's run.
 async function holdWholePool(pool: string) {
-  const other = await acquireSlots(pool, {
-    cpus: 6,
-    capacity: { cpus: 64 },
-    owner: { stack: 'other-project', task: 'build' },
-  });
+  const other = await resultOf(() =>
+    acquireSlots(pool, {
+      cpus: 6,
+      capacity: { cpus: 64 },
+      owner: { stack: 'other-project', task: 'build' },
+    }),
+  );
 
   assert(other.success);
 

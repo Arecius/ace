@@ -1,6 +1,7 @@
 import { resolve } from '@std/path';
 import { z } from 'zod';
 import {
+  attempt,
   fail,
   type Failure,
   failWithDetails,
@@ -1215,7 +1216,7 @@ export function createRun({
       return engine;
     }
 
-    const pool = hostCapacity(engine.data);
+    const pool = await attempt(trace, async () => hostCapacity(engine.data));
 
     if (!pool.success) {
       return pool;
@@ -1224,21 +1225,23 @@ export function createRun({
     const capacity = pool.data;
     const started = performance.now();
 
-    const lease = await acquireSlots(host.slotsDir, {
-      cpus,
-      ...(memoryBytes === null ? {} : { memoryBytes }),
-      capacity: {
-        cpus: capacity.cpus,
-        ...(memoryBytes === null ? {} : { memoryBytes: capacity.memoryBytes }),
-      },
-      signal: host.signal,
-      owner: { stack: context.composeProject, task: task.id },
-      wait: waits,
-      onWait: (others, holders) =>
-        host.notice(
-          `[${task.id}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`,
-        ),
-    });
+    const lease = await attempt(trace, () =>
+      acquireSlots(host.slotsDir, {
+        cpus,
+        ...(memoryBytes === null ? {} : { memoryBytes }),
+        capacity: {
+          cpus: capacity.cpus,
+          ...(memoryBytes === null ? {} : { memoryBytes: capacity.memoryBytes }),
+        },
+        signal: host.signal,
+        owner: { stack: context.composeProject, task: task.id },
+        wait: waits,
+        onWait: (others, holders) =>
+          host.notice(
+            `[${task.id}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`,
+          ),
+      }),
+    );
 
     if (!lease.success) {
       return lease.errors.includes('slot_wait_cancelled') ? fail('operation_cancelled') : lease;
@@ -1277,7 +1280,7 @@ export function createRun({
       return engine;
     }
 
-    const pool = hostCapacity(engine.data);
+    const pool = await attempt(trace, async () => hostCapacity(engine.data));
 
     if (!pool.success) {
       return pool;
@@ -1351,16 +1354,20 @@ export function createRun({
       const tag = `${shard}/${count}`;
       const waitStarted = performance.now();
 
-      const lease = await acquireSlots(slotsDir, {
-        cpus,
-        ...(memoryBytes === null ? {} : { memoryBytes }),
-        capacity: slotCapacity,
-        signal: cancelled,
-        owner: { stack: context.composeProject, task: task.id, shard, shards: count },
-        wait: waits,
-        onWait: (others, holders) =>
-          host.notice(`[${tag}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`),
-      });
+      const lease = await attempt(trace, () =>
+        acquireSlots(slotsDir, {
+          cpus,
+          ...(memoryBytes === null ? {} : { memoryBytes }),
+          capacity: slotCapacity,
+          signal: cancelled,
+          owner: { stack: context.composeProject, task: task.id, shard, shards: count },
+          wait: waits,
+          onWait: (others, holders) =>
+            host.notice(
+              `[${tag}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`,
+            ),
+        }),
+      );
 
       const slotWaitMs = Math.round(performance.now() - waitStarted);
 

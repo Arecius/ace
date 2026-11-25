@@ -177,8 +177,12 @@ export function failureOf({ errors, details }: Rejection): Failure {
 
 // Bridge, for a caller not yet moved: the outcome of an operation of the base above as the result
 // an older caller reads. The rejection's fields land in the trace's report, where such a caller
-// looks for them. Removed with the last operation that returns results.
-export async function attempt<T>(trace: Trace, run: () => Promise<T>): Promise<OperationResult<T>> {
+// looks for them; a caller that has no trace passes null. Removed with the last operation that
+// returns results.
+export async function attempt<T>(
+  trace: Trace | null,
+  run: () => Promise<T>,
+): Promise<OperationResult<T>> {
   try {
     return succeed(await run());
   } catch (error) {
@@ -186,7 +190,9 @@ export async function attempt<T>(trace: Trace, run: () => Promise<T>): Promise<O
       throw error;
     }
 
-    Object.assign(trace.report, error.fields);
+    if (trace) {
+      Object.assign(trace.report, error.fields);
+    }
 
     return failureOf(error);
   }

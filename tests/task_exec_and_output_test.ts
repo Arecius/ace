@@ -247,8 +247,8 @@ Deno.test('exec takes -w and runs in the stack of that workspace', async () => {
 
 // ── every identifier has prose ────────────────────────────────────────────
 
-// Identifiers the code returns: every literal handed to fail(), failWithDetails(), toolFailure()
-// or pushed onto an error list in src/.
+// Identifiers the code returns: every literal handed to fail(), failWithDetails(), toolFailure(),
+// reject(), rejectWith() or rejectTool(), or pushed onto an error list, in src/ (its tests apart).
 async function returnedIdentifiers(): Promise<Set<string>> {
   const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'src');
   const found = new Set<string>();
@@ -258,14 +258,25 @@ async function returnedIdentifiers(): Promise<Set<string>> {
       const path = join(folder, entry.name);
 
       if (entry.isDirectory) {
-        await walk(path);
+        if (entry.name !== 'tests') {
+          await walk(path);
+        }
       } else if (entry.name.endsWith('.ts')) {
         const text = await Deno.readTextFile(path);
+
+        // reject() takes several identifiers at once.
+        for (const call of text.matchAll(/\breject\(([^()]*)\)/g)) {
+          for (const literal of call[1].matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)) {
+            found.add(literal[1]);
+          }
+        }
 
         for (const pattern of [
           /\bfail\(\s*'([a-z]+(?:_[a-z]+)+)'/g,
           /\bfailWithDetails\(\s*'([a-z]+(?:_[a-z]+)+)'/g,
           /\btoolFailure\(\s*'[^']+',\s*'([a-z]+(?:_[a-z]+)+)'/g,
+          /\brejectWith\(\s*'([a-z]+(?:_[a-z]+)+)'/g,
+          /\brejectTool\(\s*'[^']+',\s*'([a-z]+(?:_[a-z]+)+)'/g,
           /errors\.push\(\s*'([a-z]+(?:_[a-z]+)+)'/g,
         ]) {
           for (const match of text.matchAll(pattern)) {

@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import {
   answerConnections,
@@ -271,16 +271,13 @@ const sameAmount = (a: SlotAmount, b: SlotAmount) =>
   a.cpus === b.cpus && a.memoryBytes === b.memoryBytes;
 
 // Takes cpus (and memory) from the pool, waiting while the others hold too much of the capacity.
-export async function acquireSlots(
-  dir: string,
-  request: SlotRequest,
-): Promise<OperationResult<SlotLease>> {
+export async function acquireSlots(dir: string, request: SlotRequest): Promise<SlotLease> {
   const { capacity, signal, onWait, owner } = request;
   const waits = request.wait ?? true;
   const memoryBytes = request.memoryBytes ?? 0;
 
   if (!(request.cpus > 0) || !(memoryBytes >= 0) || !(capacity.cpus > 0)) {
-    return fail('slot_request_invalid');
+    return reject('slot_request_invalid');
   }
 
   const wanted = toUnits({ cpus: request.cpus, memoryBytes });
@@ -291,18 +288,18 @@ export async function acquireSlots(
     waits &&
     (wanted.cpus > limit.cpus || (budgetsMemory && wanted.memoryBytes > limit.memoryBytes))
   ) {
-    return fail('slot_request_exceeds_capacity');
+    return reject('slot_request_exceeds_capacity');
   }
 
   const { binding, holder } = holderPaths(dir, wanted);
 
   // A socket cannot bind a longer path, and the bind would fail without saying why.
   if (!fitsSocketPath(binding) || !fitsSocketPath(holder)) {
-    return fail('slot_pool_unusable:path_too_long');
+    return reject('slot_pool_unusable:path_too_long');
   }
 
   if (!(await ensurePoolDir(dir))) {
-    return fail('slot_pool_unusable');
+    return reject('slot_pool_unusable');
   }
 
   const fits = (held: SlotAmount) =>
@@ -329,13 +326,13 @@ export async function acquireSlots(
 
     // The pool folder could not be read or a holder could not listen in it.
     if (!attempt) {
-      return fail('slot_pool_unusable');
+      return reject('slot_pool_unusable');
     }
 
     if (attempt.granted) {
       const waitedMs = reported ? Math.round(performance.now() - started) : 0;
 
-      return succeed({ waitedMs, release: attempt.release });
+      return { waitedMs, release: attempt.release };
     }
 
     if ('cancelled' in attempt) {
@@ -353,7 +350,7 @@ export async function acquireSlots(
     await pause(request.pollMs ?? defaultPollMs, signal);
   }
 
-  return fail('slot_wait_cancelled');
+  return reject('slot_wait_cancelled');
 }
 
 // The share of the engine's cpus Ace's runs may hold at once, so the services beside them (their
@@ -361,21 +358,18 @@ export async function acquireSlots(
 const defaultHostShare = 0.75;
 
 // ACE_HOST_CPUS, else three quarters of the engine's cpus, whole and at least one.
-export function hostCapacity(
-  engine: SlotAmount,
-  env: SlotPoolEnv = Deno.env,
-): OperationResult<SlotAmount> {
+export function hostCapacity(engine: SlotAmount, env: SlotPoolEnv = Deno.env): SlotAmount {
   const given = env.get('ACE_HOST_CPUS');
 
   if (given === undefined || given.trim() === '') {
     const cpus = Math.max(1, Math.floor(engine.cpus * defaultHostShare));
 
-    return succeed({ cpus, memoryBytes: engine.memoryBytes });
+    return { cpus, memoryBytes: engine.memoryBytes };
   }
 
   const cpus = Number(given);
 
   return Number.isFinite(cpus) && cpus > 0
-    ? succeed({ cpus, memoryBytes: engine.memoryBytes })
-    : fail('host_cpus_invalid');
+    ? { cpus, memoryBytes: engine.memoryBytes }
+    : reject('host_cpus_invalid');
 }

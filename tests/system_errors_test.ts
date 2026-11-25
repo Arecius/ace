@@ -7,6 +7,7 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { loadProject } from '@/projects/load.ts';
 import { createSlots } from '@/slots/operations/list.ts';
 import { createResolve } from '@/projects/operations/resolve.ts';
+import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 const manifest = [
@@ -129,7 +130,7 @@ Deno.test('listing the slots lets a defect in finding their folder through', asy
     trace: trace(),
   });
 
-  assertEquals(await unreadable.execute(), {
+  assertEquals(await resultOf(() => unreadable.execute()), {
     success: false,
     errors: ['slot_pool_unusable'],
   });

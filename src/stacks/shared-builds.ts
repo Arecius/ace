@@ -1,5 +1,5 @@
 import { join, normalize, relative, resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt as attemptResult, fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -429,7 +429,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       return succeed(async () => {});
     }
 
-    const pool = hostCapacity(engine.data);
+    const pool = await attemptResult(null, async () => hostCapacity(engine.data));
 
     if (!pool.success) {
       return pool;
@@ -440,17 +440,19 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       0,
     );
 
-    const lease = await acquireSlots(slotsDir(), {
-      cpus: Math.min(wanted, pool.data.cpus),
-      capacity: { cpus: pool.data.cpus },
-      ...(signal ? { signal } : {}),
-      owner,
-      wait,
-      onWait: (held) =>
-        notice(
-          `[build] waiting for a machine slot: ${held.cpus} of ${pool.data.cpus} CPUs held by other runs`,
-        ),
-    });
+    const lease = await attemptResult(null, () =>
+      acquireSlots(slotsDir(), {
+        cpus: Math.min(wanted, pool.data.cpus),
+        capacity: { cpus: pool.data.cpus },
+        ...(signal ? { signal } : {}),
+        owner,
+        wait,
+        onWait: (held) =>
+          notice(
+            `[build] waiting for a machine slot: ${held.cpus} of ${pool.data.cpus} CPUs held by other runs`,
+          ),
+      }),
+    );
 
     if (!lease.success) {
       return lease.errors.includes('slot_wait_cancelled') ? fail('operation_cancelled') : lease;

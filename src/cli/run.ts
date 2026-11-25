@@ -1,4 +1,11 @@
-import { fail, failureOf, type OperationResult, Rejection, succeed } from '@/core/operation.ts';
+import {
+  attempt,
+  fail,
+  failureOf,
+  type OperationResult,
+  Rejection,
+  succeed,
+} from '@/core/operation.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -1144,11 +1151,13 @@ async function dispatch({
     }
 
     return complete(
-      await createSlots({
-        docker: createDocker({ runner, signal }),
-        slotsDir: () => slotPoolDir(),
-        trace,
-      }).execute(undefined),
+      await attempt(trace, () =>
+        createSlots({
+          docker: createDocker({ runner, signal }),
+          slotsDir: () => slotPoolDir(),
+          trace,
+        }).execute(undefined),
+      ),
     );
   }
 

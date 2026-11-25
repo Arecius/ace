@@ -210,7 +210,8 @@ async function readTree(directory: URL): Promise<string> {
     const child = new URL(entry.name + (entry.isDirectory ? '/' : ''), directory);
 
     if (entry.isDirectory) {
-      text += await readTree(child);
+      // The tests kept beside the code name identifiers too; they do not return them.
+      text += entry.name === 'tests' ? '' : await readTree(child);
     } else if (entry.name.endsWith('.ts') && entry.name !== 'output.ts') {
       text += await Deno.readTextFile(child);
     }
