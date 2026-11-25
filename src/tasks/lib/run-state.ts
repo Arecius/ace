@@ -22,6 +22,8 @@ export type ShardHost = {
 
 export type PlannedTask = TaskPlan['tasks'][number];
 
+export type RunNotes = Record<string, unknown>;
+
 export type Invocation = ComposeInvocation;
 
 export type Steps = { compose: Compose; Exec: ReturnType<typeof createExec> };
@@ -45,8 +47,8 @@ export type RunState = {
   // Kept as it was given: the host is resolved where it is used.
   shardHost?: ShardHost;
   operationId: string;
-  // The trace's own object, never a copy.
-  report: Trace['report'];
+  // What the run did on the way, in the order it happened: the caller puts it in the report.
+  notes: RunNotes;
   live: Steps;
   lasting: Steps;
   // The task the run was asked for, which every step's container carries as a label.
@@ -117,7 +119,7 @@ export function createRunState(
     builds,
     shardHost,
     operationId: trace.invocationId,
-    report: trace.report,
+    notes: {},
     task,
     owner: undefined,
     ...shared,
@@ -131,16 +133,56 @@ export function cleanupDeadline(state: RunState, label: string): number {
   return deadline;
 }
 
-// What a rejection says beside its identifiers goes to the report at once, not when the caller
-// reads the rejection: closing the run's owner reads `cleanupComplete` from the report, and the
+// What a rejection says beside its identifiers goes to the notes at once, not when the caller
+// reads the rejection: closing the run's owner reads `cleanupComplete` from the notes, and the
 // run goes on after a shard's step is refused.
 export async function reporting<T>(state: RunState, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
     if (error instanceof Rejection) {
-      Object.assign(state.report, error.fields);
+      Object.assign(state.notes, error.fields);
     }
+
+    throw error;
+  }
+}
+
+// The lists a run adds to, where an earlier run of the same report already added to them.
+const growing = ['cleanupPending', 'removedContainers'];
+
+// Adds a run's notes to what the report (or notes of earlier runs) holds: each key where it already
+// is, and the lists a run adds to after what earlier runs put in them.
+export function addNotes(target: Record<string, unknown>, notes: RunNotes): void {
+  const added = Object.entries(notes).map(([key, value]) => {
+    const earlier = target[key];
+
+    return growing.includes(key) && Array.isArray(earlier) && Array.isArray(value)
+      ? [key, [...earlier, ...value]]
+      : [key, value];
+  });
+
+  Object.assign(target, Object.fromEntries(added));
+}
+
+// The run's notes go with what it gives: beside its data, as the first fields of its refusal and,
+// on a defect, which has no fields to carry them, into the report.
+export async function withNotes<T extends object>(
+  state: RunState,
+  report: Trace['report'],
+  run: () => Promise<T>,
+): Promise<T & { notes: RunNotes }> {
+  try {
+    return { ...(await run()), notes: state.notes };
+  } catch (error) {
+    if (error instanceof Rejection) {
+      throw new Rejection(error.errors, {
+        fields: { ...state.notes, ...error.fields },
+        details: error.details,
+      });
+    }
+
+    addNotes(report, state.notes);
 
     throw error;
   }

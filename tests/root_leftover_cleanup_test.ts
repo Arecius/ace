@@ -518,7 +518,7 @@ Deno.test('existing dead-owner recovery removes a labelled cleanup helper', asyn
     assertEquals(labels['dev.ace.root-cleanup'], 'true');
     recovering = true;
     const docker = createDocker({ runner, signal: new AbortController().signal });
-    assertEquals((await resultOf(() => recoverTaskRuns(docker, project, {}))).success, true);
+    assertEquals((await resultOf(() => recoverTaskRuns(docker, project, []))).success, true);
     assertEquals(recovered, 1);
     assertEquals(await Deno.lstat(labels['dev.ace.owner']).catch(() => null), null);
   } finally {

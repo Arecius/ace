@@ -195,11 +195,16 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
       assertEquals(trace.report.startupTasks, ['migrate', 'warm']);
 
       // The notes of the `up` stay ahead of what the tasks write to the report.
-      assertEquals(Object.keys(trace.report).slice(0, 3), [
+      assertEquals(Object.keys(trace.report), [
         'setup',
         'readinessUnverified',
         'startupTasks',
+        'task',
+        'order',
+        'cleanupComplete',
       ]);
+
+      assertEquals([trace.report.task, trace.report.order], ['warm', ['warm']]);
 
       assertEquals('completed' in trace.report, false);
       assertEquals('halted' in trace.report, false);
@@ -325,7 +330,24 @@ Deno.test('Workspaces.Up stops at the first startup task that fails and names it
       const rejection = await refusal();
 
       assertEquals(rejection.errors, [{ id: 'task_failed' }]);
-      assertEquals(rejection.fields, { childExitCode: 2, startupFailed: 'migrate' });
+      // The task's notes as the report holds them come first, without what is about the task alone.
+      assertEquals(rejection.fields, {
+        task: 'migrate',
+        order: ['migrate'],
+        cleanupComplete: true,
+        childExitCode: 2,
+        startupFailed: 'migrate',
+      });
+
+      assertEquals(Object.keys(trace.report), [
+        'setup',
+        'readinessUnverified',
+        'startupTasks',
+        'task',
+        'order',
+        'cleanupComplete',
+        'childExitCode',
+      ]);
 
       assertEquals(commands, [
         ['up', '-d', 'web'],

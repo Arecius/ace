@@ -7,7 +7,7 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { createResolvePorts, probeFreeOnAllInterfaces } from '@/stacks/operations/resolve-ports.ts';
 import { outcome } from './helpers/fake-docker.ts';
-import { portFreeEverywhere } from './helpers/ports.ts';
+import { bindsEverywhere } from './helpers/ports.ts';
 import { resultOf } from './helpers/result.ts';
 
 type FakeContainer = {
@@ -437,10 +437,24 @@ Deno.test('the default probe sees a port held on 0.0.0.0 as taken', async () => 
 });
 
 Deno.test('the default probe reports a released port as free', async () => {
-  const port = portFreeEverywhere(['tcp']);
-  const holder = Deno.listen({ hostname: '0.0.0.0', port });
-
-  holder.close();
+  // The port is one this test held and released itself, so nobody takes it between the choice
+  // and the hold; a port another program holds on another address is skipped, not the probe's doing.
+  const port = releasedPort();
 
   assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), true);
 });
+
+function releasedPort(): number {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const holder = Deno.listen({ hostname: '0.0.0.0', port: 0 });
+    const { port } = holder.addr as Deno.NetAddr;
+
+    holder.close();
+
+    if (bindsEverywhere(port, ['tcp'])) {
+      return port;
+    }
+  }
+
+  throw new Error('no released port is free on every interface after 20 tries');
+}

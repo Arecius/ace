@@ -5,11 +5,11 @@ import { processSucceeded } from '@/infrastructure/process.ts';
 // A process can die after creating a name holder. Only these never-started, labelled containers
 // of the selected Compose project are recovered; ordinary task containers belong to their runs.
 // What could not be removed rejects with `cleanup_incomplete`; its fields add to the pending
-// cleanup the report already holds.
+// cleanup the caller already holds (`earlier`).
 export async function removeStandins(
   docker: Docker,
   project: string,
-  report: Record<string, unknown>,
+  earlier: string[],
   deadline = Date.now() + 20000,
 ): Promise<void> {
   const pending: string[] = [];
@@ -84,7 +84,7 @@ export async function removeStandins(
   if (pending.length) {
     rejectWith('cleanup_incomplete', {
       cleanupComplete: false,
-      cleanupPending: [...((report.cleanupPending as string[] | undefined) ?? []), ...pending],
+      cleanupPending: [...earlier, ...pending],
     });
   }
 }

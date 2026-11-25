@@ -145,9 +145,11 @@ export function createDown({
       await cancelTaskRuns(live);
     }
 
-    // Both read the pending cleanup the report already holds, as Tasks.Run needs of them.
-    await removeStandins(docker, context.composeProject, trace.report);
-    await recoverTaskRuns(docker, context.composeProject, trace.report);
+    // Both add to the pending cleanup the report already holds, as Tasks.Run's do to its notes.
+    const earlier = (trace.report.cleanupPending as string[] | undefined) ?? [];
+
+    await removeStandins(docker, context.composeProject, earlier);
+    await recoverTaskRuns(docker, context.composeProject, earlier);
   }
 
   // Which of these volumes exist now, and which do not.

@@ -31,7 +31,7 @@ async function tryClaim(
   image: string,
   deadline: number,
 ): Promise<'held' | 'again' | 'refused'> {
-  const { report } = state;
+  const { notes } = state;
   let createdId: string | undefined;
   let held = false;
   let freed = true;
@@ -190,8 +190,8 @@ async function tryClaim(
   }
 
   // The same list as removeOwnedContainers', which shards that end at once add to.
-  const removed = (report.removedContainers as string[] | undefined) ?? [];
-  report.removedContainers = removed;
+  const removed = (notes.removedContainers as string[] | undefined) ?? [];
+  notes.removedContainers = removed;
   removed.push(inspected.data.Id ?? name);
 
   return 'again';

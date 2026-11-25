@@ -35,7 +35,7 @@ export async function runShards(
     waits: boolean;
   },
 ): Promise<ShardRun> {
-  const { report } = state;
+  const { notes } = state;
   const parallel = task.parallel!;
   const host = hostOf(state);
   const timeoutMs = context.manifest.tasks[task.id].timeoutSeconds * 1000;
@@ -70,7 +70,7 @@ export async function runShards(
     results,
   };
 
-  report.shards = run;
+  notes.shards = run;
   host.notice(shardHeader(task.id, count, choice, memoryBytes));
 
   const folder = await Deno.makeTempDir({
@@ -151,7 +151,7 @@ export async function runShards(
   const childExitCode = failed.find(({ exitCode }) => exitCode !== null)?.exitCode ?? null;
 
   if (errors.includes('cleanup_incomplete')) {
-    report.cleanupComplete = false;
+    notes.cleanupComplete = false;
   }
 
   const said: Record<string, ShardResult['result']> = {

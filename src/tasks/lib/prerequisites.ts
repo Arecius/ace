@@ -190,7 +190,7 @@ export async function startPrerequisites(
     waits,
   }: { context: DerivedContext; invocation: Invocation; planned: TaskPlan; waits: boolean },
 ): Promise<BuildResult[]> {
-  const { report } = state;
+  const { notes } = state;
   const steps = [...planned.tasks, planned.shardSetup, planned.shardTeardown];
 
   const prerequisites = [...new Set(steps.flatMap((task) => (task ? task.prerequisites : [])))];
@@ -205,7 +205,7 @@ export async function startPrerequisites(
       wait: waits,
     });
 
-    report.builds = results;
+    notes.builds = results;
   } else if (planned.builds.length) {
     await runCompose(state, invocation, ['build', ...planned.builds]);
   }

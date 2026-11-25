@@ -60,10 +60,21 @@ function running({
 Deno.test('Tasks.Run runs the tasks a task depends on, then the task', async () => {
   const { Run, context, commands, events, trace } = running();
 
-  assertEquals(await Run.execute({ context, task: 'test', forwarded: ['spec/a'] }), {
+  const ran = await Run.execute({ context, task: 'test', forwarded: ['spec/a'] });
+
+  assertEquals(ran, {
     task: 'test',
     completed: ['migrate', 'test'],
+    notes: {
+      task: 'test',
+      order: ['migrate', 'test'],
+      completed: ['migrate', 'test'],
+      halted: [],
+      cleanupComplete: true,
+    },
   });
+
+  assertEquals(Object.keys(ran.notes), ['task', 'order', 'completed', 'halted', 'cleanupComplete']);
 
   assertEquals(commands, [
     ['exec', '-T', 'web', 'bin/migrate'],
@@ -79,13 +90,8 @@ Deno.test('Tasks.Run runs the tasks a task depends on, then the task', async () 
     'Tasks.Run completed',
   ]);
 
-  assertEquals(trace.report, {
-    task: 'test',
-    order: ['migrate', 'test'],
-    completed: ['migrate', 'test'],
-    halted: [],
-    cleanupComplete: true,
-  });
+  // The caller puts the notes in the report.
+  assertEquals(trace.report, {});
 });
 
 Deno.test('Tasks.Run rejects what its input does not allow before anything runs', async () => {
@@ -131,7 +137,26 @@ Deno.test('Tasks.Run stops at the first task that fails and says what did not ru
   );
 
   assertEquals(rejection.errors, [{ id: 'task_failed' }]);
-  assertEquals(rejection.fields, { childExitCode: 2 });
+
+  // The run's notes come first, then the step's own field.
+  assertEquals(rejection.fields, {
+    task: 'test',
+    order: ['migrate', 'test'],
+    completed: [],
+    halted: ['test'],
+    cleanupComplete: true,
+    childExitCode: 2,
+  });
+
+  assertEquals(Object.keys(rejection.fields), [
+    'task',
+    'order',
+    'completed',
+    'halted',
+    'cleanupComplete',
+    'childExitCode',
+  ]);
+
   assertEquals(rejection.details, { stderr: '', exitCode: 2, truncated: false });
   assertEquals(commands, [['exec', '-T', 'web', 'bin/migrate']]);
 
@@ -142,14 +167,7 @@ Deno.test('Tasks.Run stops at the first task that fails and says what did not ru
     'Tasks.Run rejected',
   ]);
 
-  assertEquals(trace.report, {
-    task: 'test',
-    order: ['migrate', 'test'],
-    completed: [],
-    halted: ['test'],
-    cleanupComplete: true,
-    childExitCode: 2,
-  });
+  assertEquals(trace.report, {});
 });
 
 Deno.test('Tasks.Run fails as a shard run when a dependency of a sharded task fails', async () => {
@@ -163,6 +181,11 @@ Deno.test('Tasks.Run fails as a shard run when a dependency of a sharded task fa
   assertEquals(rejection.errors, [{ id: 'task_shard_failed' }, { id: 'task_failed' }]);
 
   assertEquals(rejection.fields, {
+    task: 'suite',
+    order: ['migrate', 'suite'],
+    completed: [],
+    halted: ['suite'],
+    cleanupComplete: true,
     childExitCode: 7,
     shards: {
       task: 'suite',
@@ -175,6 +198,16 @@ Deno.test('Tasks.Run fails as a shard run when a dependency of a sharded task fa
       notStarted: { reason: 'dependency_failed', task: 'migrate' },
     },
   });
+
+  assertEquals(Object.keys(rejection.fields), [
+    'task',
+    'order',
+    'completed',
+    'halted',
+    'cleanupComplete',
+    'childExitCode',
+    'shards',
+  ]);
 
   assertEquals(rejection.details, { stderr: '', exitCode: 7, truncated: false });
   assertEquals(commands, [['exec', '-T', 'web', 'bin/migrate']]);
@@ -193,10 +226,8 @@ Deno.test(
     const pending = ['com.docker.compose.project=ace-shop-feature-abcd1234,dev.ace.standin=true'];
 
     assertEquals(rejection.errors, [{ id: 'cleanup_incomplete' }]);
-    assertEquals(rejection.fields, { cleanupComplete: false, cleanupPending: pending });
-    assertEquals(commands, []);
 
-    assertEquals(trace.report, {
+    assertEquals(rejection.fields, {
       task: 'test',
       order: ['migrate', 'test'],
       completed: [],
@@ -204,5 +235,17 @@ Deno.test(
       cleanupComplete: false,
       cleanupPending: pending,
     });
+
+    assertEquals(Object.keys(rejection.fields), [
+      'task',
+      'order',
+      'completed',
+      'halted',
+      'cleanupComplete',
+      'cleanupPending',
+    ]);
+
+    assertEquals(commands, []);
+    assertEquals(trace.report, {});
   },
 );

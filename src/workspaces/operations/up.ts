@@ -18,7 +18,7 @@ import {
 } from '@/stacks/operations/up.ts';
 import { type BuildResult, createSharedBuilds } from '@/stacks/shared-builds.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
-import { createRun } from '@/tasks/operations/run.ts';
+import { addNotes, createRun } from '@/tasks/operations/run.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
 
 type UpInput = {
@@ -85,7 +85,7 @@ export const branchProblem = '--branch only goes with up -w <name> when it creat
  * @returns What was started, with the volumes seeded and whether the workspace was created; or
  *   `alreadyRunning` with the workspace and its services when there was nothing to do. Either
  *   one with the notes of what was done on the way (`UpNotes`); with startup tasks the notes are
- *   in the report instead, where `Tasks.Run` still writes.
+ *   in the report instead, with those of each task.
  * @error `arguments_invalid`: a branch was given for a workspace that already exists; the field
  *   `arguments` says so.
  * @error `volume_seed_confirmation_required`: that of `Volumes.Seed`; the caller can ask and call
@@ -197,10 +197,9 @@ export function createUp({
         return { ...up, ...notes };
       }
 
-      // Tasks.Run still writes its own keys to the report while it runs. The notes go there before
-      // the first task, to stay ahead of those keys and not to overwrite them afterwards, and so
-      // do not travel with the result. Leaves, with the deletes in `runStartupTasks`, when
-      // Tasks.Run returns its data.
+      // The notes go to the report before the first task, to stay ahead of the keys each task's
+      // notes add there, and so do not travel with the result. They stay there because a task
+      // that fails with a defect puts its notes in the report itself, after these.
       Object.assign(report, notes);
 
       await runStartupTasks(context, notes.startupTasks as string[]);
@@ -360,13 +359,17 @@ export function createUp({
       let refusal: Rejection | null = null;
 
       try {
-        await Run.execute({ context, task, forwarded: [] });
+        const { notes } = await Run.execute({ context, task, forwarded: [] });
+
+        addNotes(report, notes);
       } catch (error) {
         if (!(error instanceof Rejection)) {
           throw error;
         }
 
         refusal = error;
+        // The task's notes come first among its fields.
+        addNotes(report, error.fields);
       }
 
       // The task's own report fields are about that task, not about this `up`.
@@ -375,7 +378,7 @@ export function createUp({
 
       if (refusal) {
         throw new Rejection(refusal.errors, {
-          fields: { ...refusal.fields, startupFailed: task },
+          fields: { ...heldFields(report, refusal.fields), startupFailed: task },
           details: refusal.details,
         });
       }
@@ -383,6 +386,19 @@ export function createUp({
       completed.push(task);
     }
   }
+}
+
+// The fields of a refusal as the report now holds them: the lists a task adds to keep what the
+// earlier tasks put in them, and the keys deleted from the report stay out.
+function heldFields(
+  report: Record<string, unknown>,
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.keys(fields)
+      .filter((key) => key in report)
+      .map((key) => [key, report[key]]),
+  );
 }
 
 function isRunning(reached: UpNotes | AlreadyRunning): reached is AlreadyRunning & UpNotes {

@@ -310,7 +310,8 @@ export async function cancelTaskRuns(runs: LiveRun[], timeoutMs = 30000): Promis
 export async function recoverTaskRuns(
   docker: Docker,
   project: string,
-  report: Record<string, unknown>,
+  // The pending cleanup the caller already holds, which a `cleanup_incomplete` adds to.
+  earlier: string[],
 ): Promise<void> {
   const deadline = Date.now() + 20000;
 
@@ -411,7 +412,7 @@ export async function recoverTaskRuns(
   if (pending.length) {
     rejectWith('cleanup_incomplete', {
       cleanupComplete: false,
-      cleanupPending: [...((report.cleanupPending as string[] | undefined) ?? []), ...pending],
+      cleanupPending: [...earlier, ...pending],
     });
   }
 

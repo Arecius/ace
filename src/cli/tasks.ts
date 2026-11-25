@@ -6,7 +6,7 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
-import { createRun } from '@/tasks/operations/run.ts';
+import { addNotes, createRun } from '@/tasks/operations/run.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
@@ -29,7 +29,7 @@ function noWaitFromEnvironment(): boolean {
 // An ad-hoc exec is user-driven, so it gets the longest timeout a declared task may have.
 const execTimeoutMs = 86400 * 1000;
 
-export function runTask({
+export async function runTask({
   input,
   task,
   context,
@@ -93,7 +93,7 @@ export function runTask({
     trace,
   });
 
-  return attempt(trace, () =>
+  const ran = await attempt(trace, () =>
     Run.execute({
       context,
       task,
@@ -103,6 +103,17 @@ export function runTask({
       wait: !input['no-wait'] && !noWaitFromEnvironment(),
     }),
   );
+
+  if (!ran.success) {
+    return ran;
+  }
+
+  // The run's notes go to the report; what is left is the command's result.
+  const { notes, ...data } = ran.data;
+
+  addNotes(trace.report, notes);
+
+  return succeed(data);
 }
 
 export async function runExec(

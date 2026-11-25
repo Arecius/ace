@@ -19,7 +19,7 @@ export async function removeOwnedContainers(
   composeProject: string,
   operationLabel: string,
 ): Promise<boolean> {
-  const { report } = state;
+  const { notes } = state;
   const deadline = cleanupDeadline(state, operationLabel);
   const filter = `label=dev.ace.operation=${operationLabel}`;
 
@@ -37,8 +37,8 @@ export async function removeOwnedContainers(
     .filter(Boolean);
 
   // Shards that end at once add to the same list.
-  const removed = (report.removedContainers as string[] | undefined) ?? [];
-  report.removedContainers = removed;
+  const removed = (notes.removedContainers as string[] | undefined) ?? [];
+  notes.removedContainers = removed;
 
   for (const id of ids) {
     const inspected = await attempt(null, () =>
@@ -93,7 +93,7 @@ export async function sweep(
   composeProject: string,
   labels: string[],
 ): Promise<Set<string>> {
-  const { report } = state;
+  const { notes } = state;
   const incomplete = new Set<string>();
 
   for (const label of labels) {
@@ -107,10 +107,10 @@ export async function sweep(
 
     if (!complete) {
       incomplete.add(label);
-      const pending = (report.cleanupPending as string[] | undefined) ?? [];
+      const pending = (notes.cleanupPending as string[] | undefined) ?? [];
 
       if (!pending.some((name) => name.includes(label))) {
-        report.cleanupPending = [...pending, label];
+        notes.cleanupPending = [...pending, label];
       }
     }
   }

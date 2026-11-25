@@ -30,7 +30,7 @@ export async function runContainer(
     until,
   }: StepOptions = {},
 ): Promise<void> {
-  const { report, names } = state;
+  const { notes, names } = state;
   const runOwner = (await state.owner)!;
 
   const labelArguments = Object.entries({
@@ -100,8 +100,8 @@ export async function runContainer(
 
     if (!subscribed) {
       state.cleanupDeadlines.set(operationLabel, startupDeadline);
-      report.cleanupComplete = false;
-      report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
+      notes.cleanupComplete = false;
+      notes.cleanupPending = [...((notes.cleanupPending as string[] | undefined) ?? []), name];
 
       reject('cleanup_incomplete');
     }
@@ -143,7 +143,7 @@ export async function runContainer(
       }
 
       if (result.success && !processSucceeded(result.data)) {
-        report.childExitCode = result.data.exitCode;
+        notes.childExitCode = result.data.exitCode;
       }
 
       const image =
@@ -161,8 +161,8 @@ export async function runContainer(
       });
 
       if (!complete) {
-        report.cleanupComplete = false;
-        report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
+        notes.cleanupComplete = false;
+        notes.cleanupPending = [...((notes.cleanupPending as string[] | undefined) ?? []), name];
 
         if (!failure) {
           reject('cleanup_incomplete');
