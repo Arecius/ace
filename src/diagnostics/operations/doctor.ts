@@ -162,6 +162,8 @@ export function createDoctor({
     const invalidMarkers: { folder: string; error: string }[] = [];
 
     try {
+      const primaryRoot = await canonical(projectRoot);
+
       for await (const entry of Deno.readDir(root)) {
         if (entry.isDirectory) {
           const folder = join(root, entry.name);
@@ -173,7 +175,7 @@ export function createDoctor({
             marker.data &&
             (marker.data.workspace !== entry.name ||
               marker.data.project !== manifest.project.id ||
-              (await canonical(marker.data.primaryRoot)) !== projectRoot)
+              (await canonical(marker.data.primaryRoot)) !== primaryRoot)
           ) {
             invalidMarkers.push({ folder, error: 'workspace_marker_mismatch' });
           }

@@ -12,6 +12,7 @@ import {
   listTree,
   manifestText,
   runAce,
+  symlink,
   withRealGit,
 } from './helpers/derived-project.ts';
 
@@ -218,4 +219,32 @@ Deno.test('doctor with Docker down reports it and still reads the project', asyn
   assert(data.project.workspaces.length === 1);
   assertEquals(data.project.workspaces[0].name, 'default');
   assertEquals(data.project.workspaces[0].isolation !== 'ok', true);
+});
+
+Deno.test('doctor accepts a marker whose main checkout is reached through a symlink', async () => {
+  const { base, project } = await createProject('symlinked-doctor');
+
+  await runAce({
+    args: ['workspace', 'create', 'alpha'],
+    cwd: project,
+    runner: fakeStack().runner,
+  });
+
+  // The project moved and its old path is now a link to it: the marker still names the old path.
+  const moved = join(base, 'moved');
+  await Deno.rename(project, moved);
+  await symlink(moved, project);
+
+  const { code, stdout } = await runAce({
+    args: ['doctor', '--json'],
+    cwd: join(base, 'shop-workspaces', 'alpha'),
+    runner: fakeStack().runner,
+  });
+
+  const data = envelope(stdout).result.data as {
+    project: { invalidMarkers: { folder: string; error: string }[] };
+  };
+
+  assertEquals(code, 0);
+  assertEquals(data.project.invalidMarkers, []);
 });
