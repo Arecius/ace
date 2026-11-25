@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve } from '@std/path';
 import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { slotPoolDir } from './slot-pool.ts';
+import { slotPoolDir } from '@/slots/pool.ts';
 
 // Serialize owner admission with down's live-owner check and teardown. Runs release the mutex
 // once their owner is registered, so pulls, tasks and shard teardowns never hold it.

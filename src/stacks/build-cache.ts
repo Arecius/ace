@@ -1,7 +1,8 @@
 import { join } from '@std/path';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { ensurePoolDir, withFileMutex } from '@/tasks/slot-pool.ts';
+import { ensurePoolDir } from '@/slots/pool.ts';
+import { withFileMutex } from '@/infrastructure/local-sockets.ts';
 
 type Notice = (line: string) => void;
 

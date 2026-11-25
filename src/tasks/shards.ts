@@ -1,5 +1,5 @@
 import type { Parallel } from '@/projects/schemas.ts';
-import type { SlotAmount } from '@/tasks/slot-pool.ts';
+import type { SlotAmount } from '@/slots/pool.ts';
 
 // How the shard count of a run was chosen: the --shards flag, arguments after `--` (one shard runs
 // exactly what was asked), the count in ace.yaml, or `auto` from what the engine has and what other

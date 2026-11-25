@@ -1,4 +1,4 @@
-import { acquireSlots, readHeld } from '../../src/tasks/slot-pool.ts';
+import { acquireSlots, readHeld } from '../../src/slots/pool.ts';
 
 // A child process for the slot pool tests. It ends by itself at its deadline whatever happens.
 //   hold <dir> <cpus> [ownerJson] <deadlineMs>: takes a lease, as that owner when given, prints its pid

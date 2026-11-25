@@ -6,7 +6,7 @@ import { shellQuote } from '@/infrastructure/process.ts';
 import type { HelpWarning } from '@/ops/checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
-import type { SlotsOutput } from '@/tasks/operations/slots.ts';
+import type { SlotsOutput } from '@/slots/operations/list.ts';
 import type { ImagesPruneOutput } from '@/stacks/operations/images-prune.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.

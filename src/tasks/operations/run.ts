@@ -31,7 +31,7 @@ import {
   type SlotAmount,
   type SlotHolder,
   slotPoolDir,
-} from '@/tasks/slot-pool.ts';
+} from '@/slots/pool.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/tasks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';

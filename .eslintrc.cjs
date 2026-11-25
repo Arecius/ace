@@ -1,10 +1,11 @@
-// Each folder of src imports only from the folders listed before it. `slots` joins after
-// `projects` when it exists; `environment` and `ops` leave in the moves of the plan.
+// Each folder of src imports only from the folders listed before it. `environment` and `ops`
+// leave in the moves of the plan.
 const layers = [
   'core',
   'infrastructure',
   'environment',
   'projects',
+  'slots',
   'volumes',
   'stacks',
   'tasks',
@@ -23,7 +24,7 @@ const wrongWay = {
   'infrastructure > workspaces': ['git-mounts.ts', 'operations/derive.ts'],
   'infrastructure > diagnostics': ['isolation.ts'],
   'volumes > workspaces': ['compose-name.ts'],
-  'stacks > tasks': ['operations/run.ts', 'run-owner.ts', 'slot-pool.ts'],
+  'stacks > tasks': ['operations/run.ts', 'run-owner.ts'],
   'stacks > workspaces': ['compose-name.ts', 'marker.ts', 'operations/derive.ts'],
   'tasks > workspaces': ['operations/derive.ts'],
   'deploys > workspaces': ['operations/resolve.ts'],

@@ -2,7 +2,7 @@ import { fail, succeed } from '@/core/operation.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { hostCapacity, readHolders, type SlotAmount, type SlotHolder } from '@/tasks/slot-pool.ts';
+import { hostCapacity, readHolders, type SlotAmount, type SlotHolder } from '@/slots/pool.ts';
 
 export type SlotsOutput = {
   // The pool every Ace run of the user shares; null when Docker could not say its cpus.

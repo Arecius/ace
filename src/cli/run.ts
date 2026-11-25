@@ -11,9 +11,9 @@ import { createDeployHelp, createOpsHelp } from '@/ops/operations/help.ts';
 import { createList as createOpsList } from '@/ops/operations/list.ts';
 import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
-import { createSlots } from '@/tasks/operations/slots.ts';
+import { createSlots } from '@/slots/operations/list.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
-import { slotPoolDir } from '@/tasks/slot-pool.ts';
+import { slotPoolDir } from '@/slots/pool.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import {
   createWorkspace,

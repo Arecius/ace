@@ -7,7 +7,7 @@ import { createGit } from '@/infrastructure/git.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
 import { createRun } from '@/tasks/operations/run.ts';
-import { slotPoolDir } from '@/tasks/slot-pool.ts';
+import { slotPoolDir } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 

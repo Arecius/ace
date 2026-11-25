@@ -1,6 +1,13 @@
 import { join } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { onSystemError } from '@/core/system-error.ts';
+import {
+  answerConnections,
+  fitsSocketPath,
+  isListening,
+  pause,
+  withFileMutex,
+} from '@/infrastructure/local-sockets.ts';
 
 // The machine-wide pool of cpu and memory that parallel task shards hold while they run, shared by
 // every ace process of the user. It keeps no records: what is held is what live holders hold now.
@@ -52,8 +59,6 @@ const cpuUnit = 1000;
 const defaultPollMs = 250;
 const holderName = /^h-[0-9a-f]{8}-([0-9a-z]+)-([0-9a-z]+)\.sock$/;
 const bindingName = /^b-[0-9a-f]{8}\.sock$/;
-// macOS allows socket paths of 104 bytes with the closing zero byte, Linux 108.
-const maxSocketPathBytes = 103;
 
 // The user id without the sys permission ace is not granted: the owner of a file it just made.
 function ownUid(folder: string): number | null {
@@ -96,32 +101,6 @@ const toUnits = ({ cpus, memoryBytes }: SlotAmount) => ({
 });
 
 const fromUnits = ({ cpus, memoryBytes }: SlotAmount) => ({ cpus: cpus / cpuUnit, memoryBytes });
-
-// On macOS a live holder whose accept queue is momentarily full refuses like a dead one, so a refusal
-// counts as stale only once it persists after a few short pauses.
-export async function isListening(path: string): Promise<boolean> {
-  for (const wait of [0, 5, 20, 50]) {
-    await pause(wait);
-
-    try {
-      const connection = await Deno.connect({ transport: 'unix', path });
-      connection.close();
-
-      return true;
-    } catch (error) {
-      if (error instanceof Deno.errors.NotFound) {
-        return false;
-      }
-
-      // Anything but a refusal or a missing file may be a live holder, so it counts as held.
-      if (!(error instanceof Deno.errors.ConnectionRefused)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-}
 
 async function removeStale(path: string): Promise<void> {
   await Deno.remove(path).catch(() => {});
@@ -245,24 +224,6 @@ export async function ensurePoolDir(dir: string): Promise<boolean> {
   }
 }
 
-// Holds a lock file for the moment `work` takes; the system drops it when the process ends.
-export async function withFileMutex<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const mutex = await Deno.open(path, {
-    read: true,
-    write: true,
-    create: true,
-    mode: 0o600,
-  });
-
-  try {
-    await mutex.lock(true);
-
-    return await work();
-  } finally {
-    mutex.close();
-  }
-}
-
 // Every id has the same length, so the paths of one holder are as long as those of any other.
 function holderPaths(dir: string, units: SlotAmount, id = '00000000') {
   return {
@@ -270,9 +231,6 @@ function holderPaths(dir: string, units: SlotAmount, id = '00000000') {
     holder: join(dir, `h-${id}-${units.cpus.toString(36)}-${units.memoryBytes.toString(36)}.sock`),
   };
 }
-
-export const fitsSocketPath = (path: string) =>
-  new TextEncoder().encode(path).length <= maxSocketPathBytes;
 
 // A holder binds under a name readers ignore and takes its counted name only once it listens, so no
 // reader can find it refused between the two and remove it as stale.
@@ -298,57 +256,6 @@ async function addHolder(
   return answerConnections(listener, answer, () => removeStale(holder));
 }
 
-// Answers every connection to a listening socket with one line and closes it, until released. The
-// listener never keeps the process alive by itself.
-export function answerConnections(
-  listener: Deno.Listener,
-  line: string,
-  afterClose: () => Promise<void>,
-): () => Promise<void> {
-  let released = false;
-  const answer = new TextEncoder().encode(line);
-
-  // A prober that only checks the holder lives has hung up already; its write fails, harmlessly.
-  const tell = async (connection: Deno.Conn) => {
-    try {
-      await connection.write(answer);
-    } catch {
-      // Nobody is reading.
-    } finally {
-      try {
-        connection.close();
-      } catch {
-        // Already closed.
-      }
-    }
-  };
-
-  listener.unref();
-  // A failed accept (macOS fails one for a prober that already hung up) must not end the loop:
-  // leaving it would close the listener, and readers would remove the live holder as stale.
-  (async () => {
-    while (!released) {
-      try {
-        tell(await listener.accept());
-      } catch (error) {
-        if (released || error instanceof Deno.errors.BadResource) {
-          return;
-        }
-      }
-    }
-  })();
-
-  return async () => {
-    if (released) {
-      return;
-    }
-
-    released = true;
-    listener.close();
-    await afterClose();
-  };
-}
-
 // Under the pool mutex nobody is binding, so a binding left behind is one whose holder crashed.
 async function removeStaleBindings(dir: string): Promise<void> {
   for await (const { name } of Deno.readDir(dir)) {
@@ -358,27 +265,6 @@ async function removeStaleBindings(dir: string): Promise<void> {
       await removeStale(path);
     }
   }
-}
-
-export function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve();
-
-      return;
-    }
-
-    let timer = 0;
-
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
-
-    timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done);
-  });
 }
 
 const sameAmount = (a: SlotAmount, b: SlotAmount) =>

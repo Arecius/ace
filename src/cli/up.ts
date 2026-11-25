@@ -6,7 +6,7 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
-import { slotPoolDir } from '@/tasks/slot-pool.ts';
+import { slotPoolDir } from '@/slots/pool.ts';
 import {
   createUp as createStackUp,
   createUpCheck,

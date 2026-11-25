@@ -5,7 +5,7 @@ import type { Docker } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { loadProject } from '@/projects/load.ts';
-import { createSlots } from '@/tasks/operations/slots.ts';
+import { createSlots } from '@/slots/operations/list.ts';
 import { createResolve } from '@/workspaces/operations/resolve.ts';
 import { testRoot } from './helpers/test-root.ts';
 

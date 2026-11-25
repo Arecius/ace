@@ -1,13 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { succeed } from '@/core/operation.ts';
-import {
-  acquireSlots,
-  hostCapacity,
-  readHeld,
-  readHolders,
-  slotPoolDir,
-} from '@/tasks/slot-pool.ts';
+import { acquireSlots, hostCapacity, readHeld, readHolders, slotPoolDir } from '@/slots/pool.ts';
 import { cleanTest, watchChild } from './helpers/fixture-processes.ts';
 import { testRoot } from './helpers/test-root.ts';
 

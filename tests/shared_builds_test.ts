@@ -12,7 +12,7 @@ import {
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
-import { readHolders } from '@/tasks/slot-pool.ts';
+import { readHolders } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
