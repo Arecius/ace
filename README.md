@@ -142,7 +142,7 @@ deno task test          # the whole suite; it needs no Docker
 deno task check         # type-check src and tests
 deno task compile       # build the single executable into dist/ace (what install.sh installs)
 bin/ace --help          # run straight from the checkout, without compiling
-npm install && npm run lint && npm run format:check
+npm install && deno task lint && npm run format:check   # lint also checks the layer order and the fixtures
 ```
 
 The tests write only under `ace-tests` in `/tmp` (`ACE_TEST_ROOT` moves it) and use a fake Docker
@@ -170,6 +170,7 @@ src/ops/                   ops tasks and the help in a script's header
 src/diagnostics/           isolation checks and `ace doctor`
 src/infrastructure/        Docker, Compose, Git and process wrappers
 fixtures/                  example projects used by tests and by hand
+checks/                    checks of the fixtures' files, run by `deno task lint`
 ```
 
 </details>
