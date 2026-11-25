@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
+import { attempt, fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -161,10 +161,12 @@ export function createDown({
 
         // An overlay seed's upper volume, and a snapshot nothing uses any more, go with the volumes.
         const released = volumes
-          ? await releaseSeeds(docker, {
-              projectId: context.manifest.project.id,
-              composeProject: context.composeProject,
-            })
+          ? await attempt(trace, () =>
+              releaseSeeds(docker, {
+                projectId: context.manifest.project.id,
+                composeProject: context.composeProject,
+              }),
+            )
           : succeed([]);
 
         if (!released.success) {

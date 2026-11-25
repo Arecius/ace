@@ -1,0 +1,139 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { Rejection } from '@/core/operation.ts';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
+import { copyScript } from '@/volumes/helper.ts';
+import { createImport } from '@/volumes/operations/import.ts';
+import { fakeDocker, runs, verbs } from './fake-docker.ts';
+
+const model = ComposeSchema.parse({
+  services: {
+    db: {
+      image: 'postgres:16',
+      volumes: [{ type: 'volume', source: 'pgdata', target: '/var/lib/postgresql/data' }],
+    },
+  },
+  volumes: { pgdata: {} },
+  networks: {},
+});
+
+const input = { composeProject: 'ace-shop-feature', from: 'shop', model, map: {}, move: false };
+
+const planned = {
+  volumes: [
+    {
+      key: 'pgdata',
+      target: 'ace-shop-feature_pgdata',
+      source: 'shop_pgdata',
+      image: 'postgres:16',
+      usedKb: 100,
+      imported: false,
+      problem: null,
+    },
+  ],
+  unmatched: [],
+  freeKb: 1000,
+  neededKb: 111,
+  problems: [],
+};
+
+const untouched = { applied: false, copied: [], skipped: [], removed: [], notRemoved: [] };
+
+Deno.test(
+  'Volumes.Import plans only, or copies each volume and deletes a moved source',
+  async () => {
+    const planning = fakeDocker({ volumes: ['shop_pgdata'] });
+
+    assertEquals(await createImport(planning).execute({ ...input, apply: false }), {
+      ...planned,
+      ...untouched,
+    });
+
+    assertEquals(verbs(planning.calls).includes('volume create'), false);
+
+    const fake = fakeDocker({ volumes: ['shop_pgdata'] });
+
+    assertEquals(await createImport(fake).execute({ ...input, move: true, apply: true }), {
+      ...planned,
+      ...untouched,
+      applied: true,
+      copied: ['ace-shop-feature_pgdata'],
+      removed: ['shop_pgdata'],
+    });
+
+    assertEquals(fake.calls.at(-1), ['volume', 'rm', 'shop_pgdata']);
+    assertEquals(fake.events, [
+      'Volumes.Import started',
+      'Volumes.Plan started',
+      'Volumes.Plan completed',
+      'Volumes.Copy started',
+      'Volumes.Copy completed',
+      'Volumes.Import completed',
+    ]);
+  },
+);
+
+Deno.test(
+  'Volumes.Import refuses to apply a plan with problems, and hands the plan over',
+  async () => {
+    const fake = fakeDocker({
+      volumes: ['shop_pgdata'],
+      answer: (argv) => (argv[0] === 'ps' ? { stdout: 'db-1\n' } : undefined),
+    });
+
+    const Import = createImport(fake);
+
+    const rejection = await assertRejects(
+      () => Import.execute({ ...input, apply: true }),
+      Rejection,
+    );
+
+    const plan = {
+      ...planned,
+      volumes: [{ ...planned.volumes[0], usedKb: null, problem: 'volume_in_use' }],
+      freeKb: null,
+      neededKb: 0,
+      problems: ['volume_in_use'],
+    };
+
+    assertEquals(rejection.errors, ['volume_in_use']);
+    assertEquals(rejection.fields, { volumes: plan });
+    assertEquals(verbs(fake.calls), ['image inspect', 'ps --all']);
+    assertEquals(fake.events.at(-1), 'Volumes.Import rejected');
+
+    // The same plan is an answer, not a refusal, when nothing is applied.
+    assertEquals(await Import.execute({ ...input, apply: false }), { ...plan, ...untouched });
+
+    const invalid = await assertRejects(
+      () => Import.execute({ ...input, from: 'ace-shop-feature', apply: true }),
+      Rejection,
+    );
+
+    assertEquals(invalid.errors, ['volume_source_invalid']);
+    assertEquals(invalid.fields, {});
+  },
+);
+
+Deno.test('Volumes.Import passes on a refused copy with what it had done', async () => {
+  const fake = fakeDocker({
+    volumes: ['shop_pgdata'],
+    answer: (argv) =>
+      runs(argv, copyScript) ? { exitCode: 1, stderr: 'cp: read error' } : undefined,
+  });
+
+  const rejection = await assertRejects(
+    () => createImport(fake).execute({ ...input, move: true, apply: true }),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, ['volume_copy_failed']);
+  assertEquals(rejection.fields, { volumes: { ...planned, ...untouched, applied: true } });
+  assertEquals(rejection.details, {
+    stderr: 'cp: read error',
+    exitCode: 1,
+    truncated: false,
+    tool: 'docker',
+  });
+
+  assertEquals(fake.existing.has('shop_pgdata'), true);
+  assertEquals(fake.events.slice(-2), ['Volumes.Copy rejected', 'Volumes.Import rejected']);
+});

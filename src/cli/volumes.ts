@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -79,7 +79,7 @@ export async function importVolumes({
     move: input.move === true,
   };
 
-  const planned = await Import.execute({ ...request, apply: false });
+  const planned = await attempt(trace, () => Import.execute({ ...request, apply: false }));
 
   if (!planned.success || input['dry-run']) {
     return planned;
@@ -107,7 +107,7 @@ export async function importVolumes({
     }
   }
 
-  return Import.execute({ ...request, apply: true });
+  return attempt(trace, () => Import.execute({ ...request, apply: true }));
 }
 
 type SeedCommand = VolumeCommand & {
@@ -181,7 +181,7 @@ export async function seedVolumes({
     confirmCopy: input.force === true,
   };
 
-  const seeded = await Seed.execute(request);
+  const seeded = await attempt(trace, () => Seed.execute(request));
 
   if (seeded.success || seeded.errors[0] !== 'volume_seed_confirmation_required') {
     return seeded;
@@ -202,5 +202,5 @@ export async function seedVolumes({
     return seeded;
   }
 
-  return Seed.execute({ ...request, confirmCopy: true });
+  return attempt(trace, () => Seed.execute({ ...request, confirmCopy: true }));
 }

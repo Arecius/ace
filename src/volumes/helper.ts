@@ -1,4 +1,4 @@
-import { type OperationResult, succeed, toolFailure, fail } from '@/core/operation.ts';
+import { attempt, reject, rejectTool, unwrap } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 
@@ -12,6 +12,7 @@ const unavailableExit = 75;
 // with no network: the image is one the stack already uses, so nothing is pulled. Exit 127 means
 // the image lacks a tool the script needs; a script's own `unavailable` exit code gives
 // `volume_reflink_unavailable`, for a probe whose failure only means another strategy is needed.
+// Returns what the script printed.
 export async function runHelper(
   docker: Docker,
   {
@@ -20,42 +21,52 @@ export async function runHelper(
     script,
     deadlineMs = 60000,
   }: { image: string; mounts: string[]; script: string; deadlineMs?: number },
-): Promise<OperationResult<string>> {
-  const result = await docker.command(
-    [
-      'run',
-      '--rm',
-      '--network',
-      'none',
-      '--user',
-      '0',
-      '--entrypoint',
-      'sh',
-      ...mounts.flatMap((mount) => ['-v', mount]),
-      image,
-      '-c',
-      script,
-    ],
-    Date.now() + deadlineMs,
+): Promise<string> {
+  const result = unwrap(
+    await docker.command(
+      [
+        'run',
+        '--rm',
+        '--network',
+        'none',
+        '--user',
+        '0',
+        '--entrypoint',
+        'sh',
+        ...mounts.flatMap((mount) => ['-v', mount]),
+        image,
+        '-c',
+        script,
+      ],
+      Date.now() + deadlineMs,
+    ),
   );
 
-  if (!result.success) {
-    return result;
+  if (result.exitCode === 127) {
+    return reject('volume_copy_tool_missing');
   }
 
-  if (result.data.exitCode === 127) {
-    return fail('volume_copy_tool_missing');
+  if (result.exitCode === unavailableExit) {
+    return reject('volume_reflink_unavailable');
   }
 
-  if (result.data.exitCode === unavailableExit) {
-    return fail('volume_reflink_unavailable');
+  if (!processSucceeded(result)) {
+    return rejectTool('docker', 'volume_copy_failed', result);
   }
 
-  if (!processSucceeded(result.data)) {
-    return toolFailure('docker', 'volume_copy_failed', result.data);
-  }
+  return result.stdout;
+}
 
-  return succeed(result.data.stdout);
+// Both values, read one after the other; the second is read even when the first is refused, and
+// the first refusal is the one raised.
+export async function readBoth<T>(
+  first: () => Promise<T>,
+  second: () => Promise<T>,
+): Promise<[T, T]> {
+  const one = await attempt(null, first);
+  const other = await attempt(null, second);
+
+  return [unwrap(one), unwrap(other)];
 }
 
 // Kilobytes the volume at /v holds, then kilobytes free on the filesystem it lives on.

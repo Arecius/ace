@@ -1,7 +1,7 @@
-import { fail, succeed } from '@/core/operation.ts';
+import { operation, Rejection } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { createCopy } from '@/volumes/operations/copy.ts';
 import { createPlan, type ImportPlan, type PlanInput } from '@/volumes/operations/plan.ts';
 
@@ -21,9 +21,19 @@ export type ImportOutput = ImportPlan & {
   notRemoved: string[];
 };
 
-// Copies the volumes of a Compose project that ran before Ace into the workspace's own, one at a
-// time; with `move`, each source is deleted once its copy checks out. Refuses before copying
-// anything when a volume is in use, a target holds data, an image is missing or disk is short.
+/**
+ * Volumes.Import: copies the volumes of a Compose project that ran before Ace into the workspace's
+ * own, one at a time; with `move`, each source is deleted once its copy checks out. Without
+ * `apply` it only plans. Refuses before copying anything when a volume is in use, a target holds
+ * data, an image is missing or disk is short.
+ *
+ * @returns The plan, and what was copied, skipped and removed.
+ * @error `volume_in_use`, `volume_not_empty`, `volume_copy_image_missing`,
+ * `disk_space_insufficient`, `volume_source_missing`: the plan's problems, when asked to apply;
+ * the plan goes in the field `volumes`.
+ * @error Those of `Volumes.Plan`, and those of `Volumes.Copy` with what was done so far in the
+ * field `volumes`.
+ */
 export function createImport({
   docker,
   inspection,
@@ -36,65 +46,77 @@ export function createImport({
   const Plan = createPlan({ docker, inspection, trace });
   const Copy = createCopy({ docker, trace });
 
-  const { report } = trace;
+  return operation({
+    name: 'Volumes.Import',
+    trace,
+    validate,
 
-  return operation<ImportInput, ImportOutput>('Volumes.Import', trace, async (input) => {
-    const planned = await Plan.execute(input);
+    async process({ apply, composeProject, move }: ImportInput, plan): Promise<ImportOutput> {
+      const result: ImportOutput = {
+        ...plan,
+        applied: false,
+        copied: [],
+        skipped: [],
+        removed: [],
+        notRemoved: [],
+      };
 
-    if (!planned.success) {
-      return planned;
-    }
+      if (!apply) {
+        return result;
+      }
 
-    const plan = planned.data;
+      for (const volume of plan.volumes) {
+        if (volume.source && volume.image && volume.imported) {
+          result.skipped.push(volume.target);
+        } else if (volume.source && volume.image) {
+          await copy(
+            composeProject,
+            { ...volume, source: volume.source, image: volume.image },
+            result,
+          );
 
-    const result = {
-      ...plan,
-      applied: false,
-      copied: [] as string[],
-      skipped: [] as string[],
-      removed: [] as string[],
-      notRemoved: [] as string[],
-    };
-
-    if (!input.apply) {
-      return succeed(result);
-    }
-
-    if (plan.problems.length) {
-      report.volumes = plan;
-
-      return fail(...plan.problems);
-    }
-
-    for (const volume of plan.volumes) {
-      if (volume.source && volume.image && volume.imported) {
-        result.skipped.push(volume.target);
-      } else if (volume.source && volume.image) {
-        const copied = await Copy.execute({
-          composeProject: input.composeProject,
-          key: volume.key,
-          source: volume.source,
-          target: volume.target,
-          image: volume.image,
-        });
-
-        if (!copied.success) {
-          report.volumes = { ...result, applied: true };
-
-          return copied;
+          result.copied.push(volume.target);
         }
 
-        result.copied.push(volume.target);
+        if (move && volume.source && volume.image) {
+          const removed = await docker.command(['volume', 'rm', volume.source]);
+          const gone = removed.success && processSucceeded(removed.data);
+
+          (gone ? result.removed : result.notRemoved).push(volume.source);
+        }
       }
 
-      if (input.move && volume.source && volume.image) {
-        const removed = await docker.command(['volume', 'rm', volume.source]);
-        const gone = removed.success && processSucceeded(removed.data);
+      return { ...result, applied: true };
+    },
+  });
 
-        (gone ? result.removed : result.notRemoved).push(volume.source);
-      }
+  async function validate(input: ImportInput): Promise<ImportPlan> {
+    const plan = await Plan.execute(input);
+
+    if (input.apply && plan.problems.length) {
+      throw new Rejection(plan.problems, { fields: { volumes: plan } });
     }
 
-    return succeed({ ...result, applied: true });
-  });
+    return plan;
+  }
+
+  // A refused copy carries what the import had done until then.
+  async function copy(
+    composeProject: string,
+    { key, source, target, image }: { key: string; source: string; target: string; image: string },
+    done: ImportOutput,
+  ) {
+    try {
+      await Copy.execute({ composeProject, key, source, target, image });
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+
+      throw new Rejection(error.errors, {
+        fields: { volumes: { ...done, applied: true } },
+        details: error.details,
+      });
+    }
+  }
 }

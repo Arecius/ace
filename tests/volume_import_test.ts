@@ -1,11 +1,12 @@
 import { assertEquals } from '@std/assert';
-import { fail, succeed } from '@/core/operation.ts';
+import { attempt, fail, succeed } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { copyScript, firstEntryScript, listingScript, sizeScript } from '@/volumes/helper.ts';
 import { createImport } from '@/volumes/operations/import.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 import { createProject, runAce } from './helpers/derived-project.ts';
 
 const target = 'ace-cru-default-1234abcd';
@@ -197,7 +198,7 @@ Deno.test('volume import copies each volume into a Compose-labelled workspace vo
   const fake = fakeDocker({ volumes: oldStack });
   const Import = createImport({ docker: fake.docker, inspection: fake.inspection, trace: trace() });
 
-  const result = await Import.execute({ ...request, apply: true });
+  const result = await resultOf(() => Import.execute({ ...request, apply: true }));
 
   assertEquals(result.success, true);
 
@@ -225,7 +226,7 @@ Deno.test('volume import --move deletes each source right after its copy checks 
   const fake = fakeDocker({ volumes: oldStack });
   const Import = createImport({ docker: fake.docker, inspection: fake.inspection, trace: trace() });
 
-  const result = await Import.execute({ ...request, move: true, apply: true });
+  const result = await resultOf(() => Import.execute({ ...request, move: true, apply: true }));
 
   assertEquals(result.success && result.data.removed, ['cru_pgdata', 'cru_redisdata']);
   assertEquals(result.success && result.data.neededKb, 4400);
@@ -270,7 +271,7 @@ Deno.test('volume import refuses before copying anything', async () => {
       trace: traced,
     });
 
-    const result = await Import.execute({ ...request, apply: true });
+    const result = await attempt(traced, () => Import.execute({ ...request, apply: true }));
 
     assertEquals(result, fail(...errors));
     assertEquals(
@@ -285,7 +286,10 @@ Deno.test('volume import refuses before copying anything', async () => {
   const fake = fakeDocker({ volumes: oldStack, freeKb: 5000 });
   const Import = createImport({ docker: fake.docker, inspection: fake.inspection, trace: trace() });
 
-  assertEquals((await Import.execute({ ...request, move: true, apply: true })).success, true);
+  assertEquals(
+    (await resultOf(() => Import.execute({ ...request, move: true, apply: true }))).success,
+    true,
+  );
 });
 
 Deno.test('an import that stopped halfway is finished by running it again', async () => {
@@ -303,7 +307,7 @@ Deno.test('an import that stopped halfway is finished by running it again', asyn
     trace: trace(),
   });
 
-  const result = await Import.execute({ ...request, apply: true });
+  const result = await resultOf(() => Import.execute({ ...request, apply: true }));
 
   assertEquals(result.success && result.data.problems, []);
   assertEquals(result.success && result.data.skipped, [`${target}_pgdata`]);
@@ -325,7 +329,7 @@ Deno.test('an import that stopped halfway is finished by running it again', asyn
     trace: trace(),
   });
 
-  const moved = await Move.execute({ ...request, move: true, apply: true });
+  const moved = await resultOf(() => Move.execute({ ...request, move: true, apply: true }));
 
   assertEquals(moved.success && moved.data.removed, ['cru_pgdata', 'cru_redisdata']);
   assertEquals(moving.volumes.has('cru_pgdata'), false);
@@ -335,7 +339,7 @@ Deno.test('an import that stopped halfway is finished by running it again', asyn
 Deno.test('volume import --move says which sources it could not delete', async () => {
   const fake = fakeDocker({ volumes: oldStack, undeletable: ['cru_pgdata'] });
   const Import = createImport({ docker: fake.docker, inspection: fake.inspection, trace: trace() });
-  const result = await Import.execute({ ...request, move: true, apply: true });
+  const result = await resultOf(() => Import.execute({ ...request, move: true, apply: true }));
 
   assertEquals(result.success && result.data.copied, [`${target}_pgdata`, `${target}_redisdata`]);
   assertEquals(result.success && result.data.removed, ['cru_redisdata']);
@@ -352,7 +356,7 @@ Deno.test('an empty workspace volume is replaced; a copy that differs is deleted
     trace: trace(),
   });
 
-  assertEquals((await Import.execute({ ...request, apply: true })).success, true);
+  assertEquals((await resultOf(() => Import.execute({ ...request, apply: true }))).success, true);
   assertEquals(empty.volumes.get(`${target}_pgdata`)?.labels['com.docker.compose.project'], target);
 
   const corrupt = fakeDocker({ volumes: oldStack, corrupt: true });
@@ -364,7 +368,7 @@ Deno.test('an empty workspace volume is replaced; a copy that differs is deleted
   });
 
   assertEquals(
-    await Failing.execute({ ...request, move: true, apply: true }),
+    await resultOf(() => Failing.execute({ ...request, move: true, apply: true })),
     fail('volume_copy_mismatch'),
   );
 
@@ -380,7 +384,7 @@ Deno.test('an empty workspace volume is replaced; a copy that differs is deleted
   });
 
   assertEquals(
-    await NoTools.execute({ ...request, apply: true }),
+    await resultOf(() => NoTools.execute({ ...request, apply: true })),
     fail('volume_copy_tool_missing'),
   );
 });
@@ -407,11 +411,13 @@ Deno.test(
       trace: trace(),
     });
 
-    const planned = await Import.execute({
-      ...request,
-      map: { postgres_data: 'pgdata' },
-      apply: false,
-    });
+    const planned = await resultOf(() =>
+      Import.execute({
+        ...request,
+        map: { postgres_data: 'pgdata' },
+        apply: false,
+      }),
+    );
 
     assertEquals(
       planned.success &&
@@ -428,21 +434,25 @@ Deno.test(
       [],
     );
 
-    const copied = await Import.execute({
-      ...request,
-      map: { postgres_data: 'pgdata' },
-      apply: true,
-    });
+    const copied = await resultOf(() =>
+      Import.execute({
+        ...request,
+        map: { postgres_data: 'pgdata' },
+        apply: true,
+      }),
+    );
 
     assertEquals(copied.success && copied.data.copied, [`${target}_pgdata`]);
 
     assertEquals(
-      await Import.execute({ ...request, from: target, apply: false }),
+      await resultOf(() => Import.execute({ ...request, from: target, apply: false })),
       fail('volume_source_invalid'),
     );
 
     assertEquals(
-      await Import.execute({ ...request, map: { postgres_data: 'ghost' }, apply: false }),
+      await resultOf(() =>
+        Import.execute({ ...request, map: { postgres_data: 'ghost' }, apply: false }),
+      ),
       fail('volume_key_unknown'),
     );
   },

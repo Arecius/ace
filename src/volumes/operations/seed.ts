@@ -1,9 +1,15 @@
-import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { listingScript, reflinkProbeScript, runHelper, sizeScript } from '@/volumes/helper.ts';
+import {
+  listingScript,
+  readBoth,
+  reflinkProbeScript,
+  runHelper,
+  sizeScript,
+} from '@/volumes/helper.ts';
 import { createCopy } from '@/volumes/operations/copy.ts';
 import { imageFor } from '@/volumes/operations/plan.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
@@ -52,26 +58,34 @@ export type SeededVolume = {
 
 type Holder = { id: string; running: boolean; task: boolean };
 
-function validate({ composeProject, workspaceName }: SeedInput): string[] {
-  return composeProject && workspaceName ? [] : ['volume_seed_invalid'];
-}
+// The upper volume's two folders, its top one owned and moded like the base's top: overlay
+// shows the upper's top folder, and Postgres refuses a data folder with the wrong owner.
+const upperScript =
+  'mkdir -p /u/upper /u/work && chown "$(stat -c %u:%g /b)" /u/upper && ' +
+  'chmod "$(stat -c %a /b)" /u/upper';
 
-// The volumes `ace up` must seed: those with a `seed` naming another workspace, which this
-// workspace does not have yet.
-function seededKeys({ manifest, model, workspaceName }: SeedInput): [string, string][] {
-  return Object.entries(manifest.resources.volumes).flatMap(([key, volume]) =>
-    volume.seed &&
-    volume.seed !== workspaceName &&
-    model.volumes[key] &&
-    !model.volumes[key].external
-      ? [[key, volume.seed] as [string, string]]
-      : [],
-  );
-}
-
-// Gives a workspace its own copy of another workspace's volumes, before its stack first starts:
-// a reflink clone where the filesystem and the image allow it, else a full copy. The source's
-// service is stopped while its volume is read, and started again.
+/**
+ * Volumes.Seed: gives a workspace its own copy of another workspace's volumes, before its stack
+ * first starts: a reflink clone where the filesystem and the image allow it, else an overlay, else
+ * a full copy. The source's service is stopped while its volume is read, and started again.
+ *
+ * @returns The volumes seeded, each with its source and strategy. A refusal while seeding one
+ * carries those seeded before it in the field `seeded`.
+ * @error `volume_seed_invalid`: the Compose project or the workspace name is missing.
+ * @error `volume_copy_image_missing`: no service image mounts the volume, or it is not pulled.
+ * @error `volume_in_use`: a running task of the source holds the volume.
+ * @error `volume_reflink_unavailable`: a reflink was forced where it cannot work.
+ * @error `volume_overlay_unavailable`: an overlay was forced where Docker cannot mount one.
+ * @error `volume_seed_confirmation_required`: a full copy would stop a running service and the
+ * user has not said yes.
+ * @error `disk_space_insufficient`: a full copy does not fit on Docker's disk.
+ * @error `volume_seed_source_stop_failed`: Docker refused to stop the source's containers.
+ * @error `volume_seed_source_restart_failed`: the copy is made and the source did not start again.
+ * @error `volume_copy_mismatch`: the overlay does not list what its base lists.
+ * @error `volume_copy_failed`: Docker refused to create a volume, or a helper container failed.
+ * @error `docker_inspect_failed`: Docker refused to list a volume's containers or its mountpoint.
+ * @error Those of `Volumes.Copy`.
+ */
 export function createSeed({
   docker,
   restartDocker = docker,
@@ -85,48 +99,198 @@ export function createSeed({
   trace: Trace;
 }) {
   const Copy = createCopy({ docker, trace });
-  const { report } = trace;
 
-  async function exists(volume: string): Promise<OperationResult<boolean>> {
-    const inspected = await docker.inspect('volume', volume);
+  return operation({
+    name: 'Volumes.Seed',
+    trace,
+    validate,
 
-    return inspected.success ? succeed(inspected.data !== null) : inspected;
+    async process(input: SeedInput) {
+      const seeded: SeededVolume[] = [];
+
+      for (const [key, from] of seededKeys(input)) {
+        const target = input.model.volumes[key].name ?? `${input.composeProject}_${key}`;
+
+        if (!(await exists(target))) {
+          seeded.push(await seedAfter(seeded, input, key, from));
+        }
+      }
+
+      return seeded;
+    },
+  });
+
+  // A refusal carries the volumes seeded before it.
+  async function seedAfter(seeded: SeededVolume[], input: SeedInput, key: string, from: string) {
+    try {
+      return await seedVolume(input, key, from);
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+
+      throw new Rejection(error.errors, { fields: { seeded }, details: error.details });
+    }
   }
 
-  async function holders(volume: string): Promise<OperationResult<Holder[]>> {
-    const listed = await docker.command([
-      'ps',
-      '--all',
-      '--filter',
-      `volume=${volume}`,
-      '--format',
-      '{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.oneoff"}}',
-    ]);
+  async function seedVolume(input: SeedInput, key: string, from: string): Promise<SeededVolume> {
+    const { composeProject, model, sources, confirmCopy } = input;
+    const target = model.volumes[key].name ?? `${composeProject}_${key}`;
+    const entry: SeededVolume = { key, target, from, source: null, strategy: null, paused: [] };
+    const sourceProject = sources[from];
 
-    if (!listed.success) {
-      return listed;
+    if (!sourceProject) {
+      notice(`Volume ${key} starts empty: there is no workspace ${from} to seed it from`);
+
+      return entry;
     }
 
-    if (!processSucceeded(listed.data)) {
-      return toolFailure('docker', 'docker_inspect_failed', listed.data);
+    const source = `${sourceProject}_${key}`;
+
+    if (!(await exists(source))) {
+      notice(`Volume ${key} starts empty: workspace ${from} has no such volume yet`);
+
+      return entry;
     }
 
-    return succeed(
-      listed.data.stdout
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => {
-          const [id, state, oneoff] = line.split('\t');
+    entry.source = source;
 
-          return { id, running: state === 'running', task: oneoff === 'True' };
+    const image = imageFor(model, key);
+
+    if (!image || !(await imageExists(image))) {
+      return reject('volume_copy_image_missing');
+    }
+
+    const holding = await holders(source);
+
+    // A task of the source writing to the volume cannot be paused the way a service can.
+    if (holding.some((holder) => holder.task && holder.running)) {
+      return reject('volume_in_use');
+    }
+
+    const running = holding.filter((holder) => holder.running).map((holder) => holder.id);
+    const strategy = await pickStrategy(input, source, image);
+
+    entry.strategy = strategy;
+
+    if (strategy === 'overlay') {
+      const base = `${sourceProject}_${key}_seedbase`;
+
+      // A base made for an earlier workspace is reused: the source is not read again.
+      if (!(await exists(base))) {
+        notice(`Snapshotting volume ${key} of workspace ${from} for overlays (full copy, once)`);
+
+        entry.paused = await copyPaused({
+          running,
+          confirmCopy,
+          copy: () =>
+            Copy.execute({
+              composeProject: sourceProject,
+              key,
+              source,
+              target: base,
+              image,
+              labels: { [roleLabel]: 'base', [baseKeyLabel]: key, [stackLabel]: sourceProject },
+            }),
+          source,
+          image,
+        });
+      } else {
+        notice(
+          `Reusing the snapshot of volume ${key} of workspace ${from} made for an earlier workspace`,
+        );
+      }
+
+      notice(`Seeding volume ${key} from workspace ${from} (overlay)`);
+
+      await layerOverlay({ composeProject, key, target, base, image });
+
+      return entry;
+    }
+
+    notice(`Seeding volume ${key} from workspace ${from} (${strategy})`);
+
+    const paused = await copyPaused({
+      running,
+      confirmCopy,
+      copy: () =>
+        Copy.execute({
+          composeProject,
+          key,
+          source,
+          target,
+          image,
+          reflink: strategy === 'reflink',
         }),
+      source,
+      image,
+      full: strategy === 'copy',
+    });
+
+    return { ...entry, paused };
+  }
+
+  async function exists(volume: string): Promise<boolean> {
+    return unwrap(await docker.inspect('volume', volume)) !== null;
+  }
+
+  async function holders(volume: string): Promise<Holder[]> {
+    const listed = unwrap(
+      await docker.command([
+        'ps',
+        '--all',
+        '--filter',
+        `volume=${volume}`,
+        '--format',
+        '{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.oneoff"}}',
+      ]),
+    );
+
+    if (!processSucceeded(listed)) {
+      return rejectTool('docker', 'docker_inspect_failed', listed);
+    }
+
+    return listed.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [id, state, oneoff] = line.split('\t');
+
+        return { id, running: state === 'running', task: oneoff === 'True' };
+      });
+  }
+
+  async function imageExists(image: string): Promise<boolean> {
+    return processSucceeded(
+      unwrap(await docker.command(['image', 'inspect', '--format', '{{.Id}}', image])),
     );
   }
 
-  async function imageExists(image: string): Promise<OperationResult<boolean>> {
-    const inspected = await docker.command(['image', 'inspect', '--format', '{{.Id}}', image]);
+  // The cheapest strategy that works here, or the one --seed-strategy forces.
+  async function pickStrategy(
+    { composeProject, strategy: forced }: SeedInput,
+    source: string,
+    image: string,
+  ): Promise<SeedStrategy> {
+    if (forced === 'copy') {
+      return 'copy';
+    }
 
-    return inspected.success ? succeed(processSucceeded(inspected.data)) : inspected;
+    if (forced !== 'overlay') {
+      if (await probeReflink(composeProject, source, image)) {
+        return 'reflink';
+      }
+
+      if (forced === 'reflink') {
+        return reject('volume_reflink_unavailable');
+      }
+    }
+
+    if (await probeOverlay(composeProject, image)) {
+      return 'overlay';
+    }
+
+    return forced === 'overlay' ? reject('volume_overlay_unavailable') : 'copy';
   }
 
   // Whether a file of the source clones with a reflink, tried in a scratch volume of the workspace
@@ -135,155 +299,68 @@ export function createSeed({
     composeProject: string,
     source: string,
     image: string,
-  ): Promise<OperationResult<boolean>> {
+  ): Promise<boolean> {
     const scratch = `${composeProject}_seedprobe`;
 
-    const created = await docker.command([
-      'volume',
-      'create',
-      '--label',
-      `com.docker.compose.project=${composeProject}`,
-      scratch,
-    ]);
+    await createVolume(scratch, ['--label', `com.docker.compose.project=${composeProject}`]);
 
-    if (!created.success) {
-      return created;
+    try {
+      const probed = await runHelper(docker, {
+        image,
+        mounts: [`${source}:/from:ro`, `${scratch}:/to`],
+        script: reflinkProbeScript,
+      });
+
+      return probed.trim() === 'reflink';
+    } catch (error) {
+      if (error instanceof Rejection && error.errors[0] === 'volume_reflink_unavailable') {
+        return false;
+      }
+
+      throw error;
+    } finally {
+      await docker.command(['volume', 'rm', scratch]);
     }
-
-    if (!processSucceeded(created.data)) {
-      return toolFailure('docker', 'volume_copy_failed', created.data);
-    }
-
-    const probed = await runHelper(docker, {
-      image,
-      mounts: [`${source}:/from:ro`, `${scratch}:/to`],
-      script: reflinkProbeScript,
-    });
-
-    await docker.command(['volume', 'rm', scratch]);
-
-    if (!probed.success) {
-      return probed.errors[0] === 'volume_reflink_unavailable' ? succeed(false) : probed;
-    }
-
-    return succeed(probed.data.trim() === 'reflink');
-  }
-
-  async function mountpoint(volume: string): Promise<OperationResult<string>> {
-    const inspected = await docker.command([
-      'volume',
-      'inspect',
-      '--format',
-      '{{.Mountpoint}}',
-      volume,
-    ]);
-
-    if (!inspected.success) {
-      return inspected;
-    }
-
-    const path = inspected.data.stdout.trim();
-
-    return processSucceeded(inspected.data) && path.startsWith('/')
-      ? succeed(path)
-      : toolFailure('docker', 'docker_inspect_failed', inspected.data);
-  }
-
-  async function createVolume(name: string, options: string[]): Promise<OperationResult<void>> {
-    const created = await docker.command(['volume', 'create', ...options, name]);
-
-    if (!created.success) {
-      return created;
-    }
-
-    return processSucceeded(created.data)
-      ? succeed(undefined)
-      : toolFailure('docker', 'volume_copy_failed', created.data);
-  }
-
-  async function removeVolumes(names: string[]) {
-    for (const name of names) {
-      await docker.command(['volume', 'rm', name]);
-    }
-  }
-
-  // The upper volume's two folders, its top one owned and moded like the base's top: overlay
-  // shows the upper's top folder, and Postgres refuses a data folder with the wrong owner.
-  const upperScript =
-    'mkdir -p /u/upper /u/work && chown "$(stat -c %u:%g /b)" /u/upper && ' +
-    'chmod "$(stat -c %a /b)" /u/upper';
-
-  // An overlay volume over `base`, writing into `upper`: Docker's local driver mounts it each time
-  // a container uses the volume.
-  async function createOverlay(
-    target: string,
-    base: string,
-    upper: string,
-    labels: Record<string, string>,
-  ): Promise<OperationResult<void>> {
-    const lower = await mountpoint(base);
-
-    if (!lower.success) {
-      return lower;
-    }
-
-    const changes = await mountpoint(upper);
-
-    if (!changes.success) {
-      return changes;
-    }
-
-    return createVolume(target, [
-      '--driver',
-      'local',
-      '--opt',
-      'type=overlay',
-      '--opt',
-      'device=overlay',
-      '--opt',
-      `o=lowerdir=${lower.data},upperdir=${changes.data}/upper,workdir=${changes.data}/work`,
-      ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
-    ]);
   }
 
   // Whether Docker here can mount an overlay volume (rootless or remote Docker may not): tried on
   // three scratch volumes of the workspace, removed again.
-  async function probeOverlay(
-    composeProject: string,
-    image: string,
-  ): Promise<OperationResult<boolean>> {
+  async function probeOverlay(composeProject: string, image: string): Promise<boolean> {
     const lower = `${composeProject}_seedprobe_lower`;
     const upper = `${composeProject}_seedprobe_upper`;
     const merged = `${composeProject}_seedprobe`;
     const owned = ['--label', `com.docker.compose.project=${composeProject}`];
 
-    for (const name of [lower, upper]) {
-      const created = await createVolume(name, owned);
-
-      if (!created.success) {
-        await removeVolumes([upper, lower]);
-
-        return created;
+    try {
+      for (const name of [lower, upper]) {
+        await createVolume(name, owned);
       }
+    } catch (error) {
+      await removeVolumes([upper, lower]);
+
+      throw error;
     }
 
-    const prepared = await runHelper(docker, {
-      image,
-      mounts: [`${lower}:/b:ro`, `${upper}:/u`],
-      script: upperScript,
-    });
+    try {
+      await runHelper(docker, {
+        image,
+        mounts: [`${lower}:/b:ro`, `${upper}:/u`],
+        script: upperScript,
+      });
 
-    const layered = prepared.success
-      ? await createOverlay(merged, lower, upper, Object.fromEntries([owned[1].split('=')]))
-      : prepared;
+      await createOverlay(merged, lower, upper, Object.fromEntries([owned[1].split('=')]));
+      await runHelper(docker, { image, mounts: [`${merged}:/v`], script: 'true' });
 
-    const mounted = layered.success
-      ? await runHelper(docker, { image, mounts: [`${merged}:/v`], script: 'true' })
-      : layered;
+      return true;
+    } catch (error) {
+      if (error instanceof Rejection) {
+        return false;
+      }
 
-    await removeVolumes([merged, upper, lower]);
-
-    return succeed(mounted.success);
+      throw error;
+    } finally {
+      await removeVolumes([merged, upper, lower]);
+    }
   }
 
   // The workspace's volume as an overlay over the base, and checks it lists what the base does.
@@ -299,10 +376,10 @@ export function createSeed({
     target: string;
     base: string;
     image: string;
-  }): Promise<OperationResult<void>> {
+  }): Promise<void> {
     const upper = `${composeProject}_${key}_seedupper`;
 
-    const created = await createVolume(upper, [
+    await createVolume(upper, [
       '--label',
       `com.docker.compose.project=${composeProject}`,
       '--label',
@@ -311,84 +388,154 @@ export function createSeed({
       `${baseLabel}=${base}`,
     ]);
 
-    if (!created.success) {
-      return created;
-    }
-
-    const prepared = await runHelper(docker, {
-      image,
-      mounts: [`${base}:/b:ro`, `${upper}:/u`],
-      script: upperScript,
-    });
-
-    const layered = prepared.success
-      ? await createOverlay(target, base, upper, {
-          'com.docker.compose.project': composeProject,
-          'com.docker.compose.volume': key,
-          [upperLabel]: upper,
-        })
-      : prepared;
-
-    if (!layered.success) {
-      await removeVolumes([target, upper]);
-
-      return layered;
-    }
-
     const listing = (volume: string) =>
       runHelper(docker, { image, mounts: [`${volume}:/v:ro`], script: listingScript });
 
-    const before = await listing(base);
-    const after = await listing(target);
+    try {
+      await runHelper(docker, {
+        image,
+        mounts: [`${base}:/b:ro`, `${upper}:/u`],
+        script: upperScript,
+      });
 
-    if (before.success && after.success && before.data.trim() === after.data.trim()) {
-      return succeed(undefined);
+      await createOverlay(target, base, upper, {
+        'com.docker.compose.project': composeProject,
+        'com.docker.compose.volume': key,
+        [upperLabel]: upper,
+      });
+
+      const [before, after] = await readBoth(
+        () => listing(base),
+        () => listing(target),
+      );
+
+      if (before.trim() !== after.trim()) {
+        reject('volume_copy_mismatch');
+      }
+    } catch (error) {
+      await removeVolumes([target, upper]);
+
+      throw error;
+    }
+  }
+
+  // An overlay volume over `base`, writing into `upper`: Docker's local driver mounts it each time
+  // a container uses the volume.
+  async function createOverlay(
+    target: string,
+    base: string,
+    upper: string,
+    labels: Record<string, string>,
+  ): Promise<void> {
+    const lower = await mountpoint(base);
+    const changes = await mountpoint(upper);
+
+    await createVolume(target, [
+      '--driver',
+      'local',
+      '--opt',
+      'type=overlay',
+      '--opt',
+      'device=overlay',
+      '--opt',
+      `o=lowerdir=${lower},upperdir=${changes}/upper,workdir=${changes}/work`,
+      ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
+    ]);
+  }
+
+  async function mountpoint(volume: string): Promise<string> {
+    const inspected = unwrap(
+      await docker.command(['volume', 'inspect', '--format', '{{.Mountpoint}}', volume]),
+    );
+
+    const path = inspected.stdout.trim();
+
+    return processSucceeded(inspected) && path.startsWith('/')
+      ? path
+      : rejectTool('docker', 'docker_inspect_failed', inspected);
+  }
+
+  async function createVolume(name: string, options: string[]): Promise<void> {
+    const created = unwrap(await docker.command(['volume', 'create', ...options, name]));
+
+    if (!processSucceeded(created)) {
+      rejectTool('docker', 'volume_copy_failed', created);
+    }
+  }
+
+  async function removeVolumes(names: string[]) {
+    for (const name of names) {
+      await docker.command(['volume', 'rm', name]);
+    }
+  }
+
+  // Copies with the source's running service stopped, and starts it again whatever happens. A
+  // full copy of a running source takes minutes, so it needs the user's yes first. Returns the
+  // containers it stopped and started.
+  async function copyPaused({
+    running,
+    confirmCopy,
+    copy,
+    source,
+    image,
+    full = true,
+  }: {
+    running: string[];
+    confirmCopy: boolean;
+    copy: () => Promise<unknown>;
+    source: string;
+    image: string;
+    full?: boolean;
+  }): Promise<string[]> {
+    if (full) {
+      if (running.length && !confirmCopy) {
+        return reject('volume_seed_confirmation_required');
+      }
+
+      await roomForCopy(source, image);
     }
 
-    await removeVolumes([target, upper]);
+    let resumed = false;
 
-    if (!before.success) {
-      return before;
+    try {
+      await pause(running);
+      await copy();
+    } finally {
+      resumed = await resume(running);
     }
 
-    return after.success ? fail('volume_copy_mismatch') : after;
+    return resumed ? running : reject('volume_seed_source_restart_failed');
   }
 
   // A full copy needs the source's size, with a tenth spare, free on Docker's disk.
-  async function roomForCopy(source: string, image: string): Promise<OperationResult<void>> {
+  async function roomForCopy(source: string, image: string): Promise<void> {
     const sizes = await runHelper(docker, {
       image,
       mounts: [`${source}:/v:ro`],
       script: sizeScript,
     });
 
-    if (!sizes.success) {
-      return sizes;
-    }
-
-    const [usedKb, freeKb] = sizes.data.trim().split('\n').map(Number);
+    const [usedKb, freeKb] = sizes.trim().split('\n').map(Number);
 
     if (!Number.isFinite(usedKb) || !Number.isFinite(freeKb)) {
-      return fail('volume_copy_failed');
+      reject('volume_copy_failed');
     }
 
-    return usedKb * 1.1 > freeKb ? fail('disk_space_insufficient') : succeed(undefined);
+    if (usedKb * 1.1 > freeKb) {
+      reject('disk_space_insufficient');
+    }
   }
 
-  async function pause(ids: string[]): Promise<OperationResult<void>> {
+  async function pause(ids: string[]): Promise<void> {
     if (!ids.length) {
-      return succeed(undefined);
+      return;
     }
 
-    const stopped = await docker.command(['stop', ...ids]);
+    const stopped = unwrap(await docker.command(['stop', ...ids]));
 
-    if (!stopped.success) {
-      return stopped;
+    if (!processSucceeded(stopped)) {
+      rejectTool('docker', 'volume_seed_source_stop_failed', stopped);
     }
-
-    return processSucceeded(stopped.data)
-      ? succeed(undefined)
-      : toolFailure('docker', 'volume_seed_source_stop_failed', stopped.data);
   }
 
   async function resume(ids: string[]): Promise<boolean> {
@@ -400,253 +547,23 @@ export function createSeed({
 
     return started.success && processSucceeded(started.data);
   }
+}
 
-  // The cheapest strategy that works here, or the one --seed-strategy forces.
-  async function pickStrategy(
-    { composeProject, strategy: forced }: SeedInput,
-    source: string,
-    image: string,
-  ): Promise<OperationResult<SeedStrategy>> {
-    if (forced === 'copy') {
-      return succeed('copy');
-    }
-
-    if (forced !== 'overlay') {
-      const reflink = await probeReflink(composeProject, source, image);
-
-      if (!reflink.success) {
-        return reflink;
-      }
-
-      if (reflink.data) {
-        return succeed('reflink');
-      }
-
-      if (forced === 'reflink') {
-        return fail('volume_reflink_unavailable');
-      }
-    }
-
-    const overlay = await probeOverlay(composeProject, image);
-
-    if (!overlay.success) {
-      return overlay;
-    }
-
-    if (overlay.data) {
-      return succeed('overlay');
-    }
-
-    return forced === 'overlay' ? fail('volume_overlay_unavailable') : succeed('copy');
+function validate({ composeProject, workspaceName }: SeedInput) {
+  if (!composeProject || !workspaceName) {
+    reject('volume_seed_invalid');
   }
+}
 
-  // Copies with the source's running service stopped, and starts it again whatever happens. A
-  // full copy of a running source takes minutes, so it needs the user's yes first.
-  async function copyPaused({
-    running,
-    confirmCopy,
-    copy,
-    source,
-    image,
-    full = true,
-  }: {
-    running: string[];
-    confirmCopy: boolean;
-    copy: () => Promise<OperationResult<unknown>>;
-    source: string;
-    image: string;
-    full?: boolean;
-  }): Promise<OperationResult<string[]>> {
-    if (full) {
-      if (running.length && !confirmCopy) {
-        return fail('volume_seed_confirmation_required');
-      }
-
-      const room = await roomForCopy(source, image);
-
-      if (!room.success) {
-        return room;
-      }
-    }
-
-    const paused = await pause(running);
-
-    if (!paused.success) {
-      await resume(running);
-
-      return paused;
-    }
-
-    const copied = await copy();
-    const resumed = await resume(running);
-
-    if (!copied.success) {
-      return copied;
-    }
-
-    return resumed ? succeed(running) : fail('volume_seed_source_restart_failed');
-  }
-
-  async function seedVolume(
-    input: SeedInput,
-    key: string,
-    from: string,
-  ): Promise<OperationResult<SeededVolume>> {
-    const { composeProject, model, sources, confirmCopy } = input;
-    const target = model.volumes[key].name ?? `${composeProject}_${key}`;
-    const entry: SeededVolume = { key, target, from, source: null, strategy: null, paused: [] };
-    const sourceProject = sources[from];
-
-    if (!sourceProject) {
-      notice(`Volume ${key} starts empty: there is no workspace ${from} to seed it from`);
-
-      return succeed(entry);
-    }
-
-    const source = `${sourceProject}_${key}`;
-    const present = await exists(source);
-
-    if (!present.success) {
-      return present;
-    }
-
-    if (!present.data) {
-      notice(`Volume ${key} starts empty: workspace ${from} has no such volume yet`);
-
-      return succeed(entry);
-    }
-
-    entry.source = source;
-
-    const image = imageFor(model, key);
-    const available = image ? await imageExists(image) : succeed(false);
-
-    if (!available.success) {
-      return available;
-    }
-
-    if (!image || !available.data) {
-      return fail('volume_copy_image_missing');
-    }
-
-    const holding = await holders(source);
-
-    if (!holding.success) {
-      return holding;
-    }
-
-    // A task of the source writing to the volume cannot be paused the way a service can.
-    if (holding.data.some((holder) => holder.task && holder.running)) {
-      return fail('volume_in_use');
-    }
-
-    const running = holding.data.filter((holder) => holder.running).map((holder) => holder.id);
-    const strategy = await pickStrategy(input, source, image);
-
-    if (!strategy.success) {
-      return strategy;
-    }
-
-    entry.strategy = strategy.data;
-
-    if (strategy.data === 'overlay') {
-      const base = `${sourceProject}_${key}_seedbase`;
-      const made = await exists(base);
-
-      if (!made.success) {
-        return made;
-      }
-
-      // A base made for an earlier workspace is reused: the source is not read again.
-      if (!made.data) {
-        notice(`Snapshotting volume ${key} of workspace ${from} for overlays (full copy, once)`);
-
-        const snapshot = await copyPaused({
-          running,
-          confirmCopy,
-          copy: () =>
-            Copy.execute({
-              composeProject: sourceProject,
-              key,
-              source,
-              target: base,
-              image,
-              labels: { [roleLabel]: 'base', [baseKeyLabel]: key, [stackLabel]: sourceProject },
-            }),
-          source,
-          image,
-        });
-
-        if (!snapshot.success) {
-          return snapshot;
-        }
-
-        entry.paused = snapshot.data;
-      } else {
-        notice(
-          `Reusing the snapshot of volume ${key} of workspace ${from} made for an earlier workspace`,
-        );
-      }
-
-      notice(`Seeding volume ${key} from workspace ${from} (overlay)`);
-
-      const layered = await layerOverlay({ composeProject, key, target, base, image });
-
-      return layered.success ? succeed(entry) : layered;
-    }
-
-    notice(`Seeding volume ${key} from workspace ${from} (${strategy.data})`);
-
-    const copied = await copyPaused({
-      running,
-      confirmCopy,
-      copy: () =>
-        Copy.execute({
-          composeProject,
-          key,
-          source,
-          target,
-          image,
-          reflink: strategy.data === 'reflink',
-        }),
-      source,
-      image,
-      full: strategy.data === 'copy',
-    });
-
-    return copied.success ? succeed({ ...entry, paused: copied.data }) : copied;
-  }
-
-  return operation<SeedInput, SeededVolume[]>('Volumes.Seed', trace, async (input) => {
-    const errors = validate(input);
-
-    if (errors.length) {
-      return fail(...errors);
-    }
-
-    const seeded: SeededVolume[] = [];
-
-    for (const [key, from] of seededKeys(input)) {
-      const target = input.model.volumes[key].name ?? `${input.composeProject}_${key}`;
-      const present = await exists(target);
-
-      if (!present.success) {
-        return present;
-      }
-
-      if (!present.data) {
-        const volume = await seedVolume(input, key, from);
-
-        if (!volume.success) {
-          report.seeded = seeded;
-
-          return volume;
-        }
-
-        seeded.push(volume.data);
-      }
-    }
-
-    return succeed(seeded);
-  });
+// The volumes `ace up` must seed: those with a `seed` naming another workspace, which this
+// workspace does not have yet.
+function seededKeys({ manifest, model, workspaceName }: SeedInput): [string, string][] {
+  return Object.entries(manifest.resources.volumes).flatMap(([key, volume]) =>
+    volume.seed &&
+    volume.seed !== workspaceName &&
+    model.volumes[key] &&
+    !model.volumes[key].external
+      ? [[key, volume.seed] as [string, string]]
+      : [],
+  );
 }

@@ -277,7 +277,9 @@ export function createRemove({
     }
 
     // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-    const released = await releaseSeeds(docker, { projectId: manifest.project.id });
+    const released = await attempt(trace, () =>
+      releaseSeeds(docker, { projectId: manifest.project.id }),
+    );
 
     if (!released.success) {
       return released;

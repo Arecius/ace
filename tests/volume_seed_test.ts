@@ -15,6 +15,7 @@ import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
 import { join } from '@std/path';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, manifestText, runAce } from './helpers/derived-project.ts';
 
 const workspace = 'ace-cru-feature-2222bbbb';
@@ -300,7 +301,7 @@ Deno.test('a reflink seed pauses the running source service only for the clone',
     trace: trace(),
   });
 
-  const result = await Seed.execute(request());
+  const result = await resultOf(() => Seed.execute(request()));
 
   assertEquals(result.success, true);
 
@@ -355,7 +356,7 @@ Deno.test('without reflinks a full copy asks before stopping a running source', 
   const fake = fakeDocker({ volumes: defaultStack, holders: runningDb });
   const Seed = createSeed({ docker: fake.docker, trace: trace() });
 
-  const refused = await Seed.execute(request());
+  const refused = await resultOf(() => Seed.execute(request()));
 
   assertEquals(refused.success, false);
   assertEquals(refused.success ? [] : refused.errors, ['volume_seed_confirmation_required']);
@@ -365,7 +366,7 @@ Deno.test('without reflinks a full copy asks before stopping a running source', 
     [],
   );
 
-  const confirmed = await Seed.execute(request({ confirmCopy: true }));
+  const confirmed = await resultOf(() => Seed.execute(request({ confirmCopy: true })));
 
   assertEquals(confirmed.success && confirmed.data[0].strategy, 'copy');
   assertEquals(fake.volumes.get(`${workspace}_pgdata`)?.files, 'restored-dump');
@@ -393,7 +394,7 @@ Deno.test('a stopped source needs no question, and a forced copy skips the probe
   });
 
   const Seed = createSeed({ docker: fake.docker, trace: trace() });
-  const result = await Seed.execute(request({ strategy: 'copy' }));
+  const result = await resultOf(() => Seed.execute(request({ strategy: 'copy' })));
 
   assertEquals(result.success && result.data[0], {
     key: 'pgdata',
@@ -417,7 +418,9 @@ Deno.test('seeding leaves a volume the workspace has and copies nothing it canno
     reflink: true,
   });
 
-  const kept = await createSeed({ docker: present.docker, trace: trace() }).execute(request());
+  const kept = await resultOf(() =>
+    createSeed({ docker: present.docker, trace: trace() }).execute(request()),
+  );
 
   assertEquals(kept.success && kept.data, []);
   assertEquals(present.calls, []);
@@ -435,11 +438,13 @@ Deno.test('seeding leaves a volume the workspace has and copies nothing it canno
     const fake = fakeDocker({ volumes });
     const notices: string[] = [];
 
-    const result = await createSeed({
-      docker: fake.docker,
-      notice: (entry) => notices.push(entry),
-      trace: trace(),
-    }).execute(request({ sources }));
+    const result = await resultOf(() =>
+      createSeed({
+        docker: fake.docker,
+        notice: (entry) => notices.push(entry),
+        trace: trace(),
+      }).execute(request({ sources })),
+    );
 
     assertEquals(result.success && result.data.map((v) => [v.source, v.strategy]), [[null, null]]);
     assertEquals(notices, [line]);
@@ -449,8 +454,10 @@ Deno.test('seeding leaves a volume the workspace has and copies nothing it canno
   // The source workspace never seeds from itself.
   const own = fakeDocker({ volumes: defaultStack, reflink: true });
 
-  const itself = await createSeed({ docker: own.docker, trace: trace() }).execute(
-    request({ composeProject: source, workspaceName: 'default' }),
+  const itself = await resultOf(() =>
+    createSeed({ docker: own.docker, trace: trace() }).execute(
+      request({ composeProject: source, workspaceName: 'default' }),
+    ),
   );
 
   assertEquals(itself.success && itself.data, []);
@@ -473,8 +480,8 @@ Deno.test(
     for (const [options, overrides, error] of cases) {
       const fake = fakeDocker({ volumes: defaultStack, ...options });
 
-      const result = await createSeed({ docker: fake.docker, trace: trace() }).execute(
-        request(overrides),
+      const result = await resultOf(() =>
+        createSeed({ docker: fake.docker, trace: trace() }).execute(request(overrides)),
       );
 
       assertEquals(result.success ? [] : result.errors, [error]);
@@ -493,7 +500,9 @@ Deno.test(
       failStart: true,
     });
 
-    const result = await createSeed({ docker: stuck.docker, trace: trace() }).execute(request());
+    const result = await resultOf(() =>
+      createSeed({ docker: stuck.docker, trace: trace() }).execute(request()),
+    );
 
     assertEquals(result.success ? [] : result.errors, ['volume_seed_source_restart_failed']);
     assertEquals(stuck.volumes.get(`${workspace}_pgdata`)?.files, 'restored-dump');
@@ -545,7 +554,7 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
     trace: trace(),
   });
 
-  const first = await Seed.execute(request());
+  const first = await resultOf(() => Seed.execute(request()));
 
   assertEquals(first.success && first.data[0].strategy, 'overlay');
 
@@ -595,12 +604,14 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   fake.calls.length = 0;
   fake.holders[`${source}_pgdata`] = [{ id: 'db-1', state: 'running' }];
 
-  const second = await Seed.execute(
-    request({
-      composeProject: other,
-      workspaceName: 'other',
-      model: { ...model, volumes: { pgdata: { name: `${other}_pgdata` }, cachedata: {} } },
-    }),
+  const second = await resultOf(() =>
+    Seed.execute(
+      request({
+        composeProject: other,
+        workspaceName: 'other',
+        model: { ...model, volumes: { pgdata: { name: `${other}_pgdata` }, cachedata: {} } },
+      }),
+    ),
   );
 
   assertEquals(second.success && second.data[0].paused, []);
@@ -625,7 +636,9 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   // Down -v of the first workspace takes its upper; the snapshot stays for the second.
   fake.volumes.delete(`${workspace}_pgdata`);
 
-  const released = await releaseSeeds(fake.docker, { projectId: 'cru', composeProject: workspace });
+  const released = await resultOf(() =>
+    releaseSeeds(fake.docker, { projectId: 'cru', composeProject: workspace }),
+  );
 
   assertEquals(released.success && released.data, [upper]);
   assertEquals(fake.volumes.has(base), true);
@@ -634,7 +647,7 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   fake.volumes.delete(`${other}_pgdata`);
   fake.volumes.delete(`${other}_pgdata_seedupper`);
 
-  const last = await releaseSeeds(fake.docker, { projectId: 'cru' });
+  const last = await resultOf(() => releaseSeeds(fake.docker, { projectId: 'cru' }));
 
   assertEquals(last.success && last.data, [base]);
   assertEquals(fake.volumes.get(`${source}_pgdata`)?.files, 'restored-dump');
@@ -642,7 +655,10 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
 
 Deno.test('where overlays cannot mount the seed falls back to a full copy', async () => {
   const fake = fakeDocker({ volumes: defaultStack, overlay: false });
-  const result = await createSeed({ docker: fake.docker, trace: trace() }).execute(request());
+
+  const result = await resultOf(() =>
+    createSeed({ docker: fake.docker, trace: trace() }).execute(request()),
+  );
 
   assertEquals(result.success && result.data[0].strategy, 'copy');
   assertEquals(fake.volumes.get(`${workspace}_pgdata`)?.files, 'restored-dump');
@@ -653,8 +669,8 @@ Deno.test('where overlays cannot mount the seed falls back to a full copy', asyn
 
   const forced = fakeDocker({ volumes: defaultStack, overlay: false });
 
-  const refused = await createSeed({ docker: forced.docker, trace: trace() }).execute(
-    request({ strategy: 'overlay' }),
+  const refused = await resultOf(() =>
+    createSeed({ docker: forced.docker, trace: trace() }).execute(request({ strategy: 'overlay' })),
   );
 
   assertEquals(refused.success ? [] : refused.errors, ['volume_overlay_unavailable']);
@@ -672,7 +688,7 @@ Deno.test('seed cleanup keeps to its own project', async () => {
     },
   });
 
-  const released = await releaseSeeds(fake.docker, { projectId: 'cru' });
+  const released = await resultOf(() => releaseSeeds(fake.docker, { projectId: 'cru' }));
 
   assertEquals(released.success && released.data, ['ace-cru-default-1111aaaa_pgdata_seedbase']);
   assertEquals([...fake.volumes.keys()], ['ace-shop-default-9999ffff_pgdata_seedbase']);

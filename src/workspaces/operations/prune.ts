@@ -257,7 +257,7 @@ export function createPrune({
 
       // A seed snapshot that no remaining workspace uses goes with the volumes.
       if (input.volumes) {
-        const released = await releaseSeeds(docker, { projectId: project });
+        const released = await attempt(trace, () => releaseSeeds(docker, { projectId: project }));
 
         if (!released.success) {
           return released;
