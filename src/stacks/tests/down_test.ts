@@ -87,9 +87,8 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
     deletedVolumes: [],
   });
 
-  assertEquals(without.trace.report, {
-    diagnostics: [{ id: 'volume_missing', volume: `${composeProject}_data` }],
-  });
+  // The command line makes the report's diagnostics from `missingVolumes`.
+  assertEquals(without.trace.report, {});
 });
 
 Deno.test('Stacks.Down deletes the stack own volumes on request and says which went', async () => {

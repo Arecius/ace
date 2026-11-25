@@ -26,8 +26,6 @@ export function createComposeCommands({
   signal: AbortSignal;
   trace: Trace;
 }) {
-  const { report } = trace;
-
   function stepEvents(): (bytes: Uint8Array, source: 'stdout' | 'stderr') => void {
     const decoder = new TextDecoder();
     let pending = '';
@@ -130,11 +128,9 @@ export function createComposeCommands({
     }
 
     if (!processSucceeded(outcome)) {
-      // Written here, not as a field of the rejection: callers that carry on after this refusal
-      // (the doctor, a plan) never hand it to the command line, which still reads the key.
-      report.childExitCode = outcome.exitCode;
-
-      rejectTool('docker compose', 'compose_failed', outcome);
+      rejectTool('docker compose', 'compose_failed', outcome, {
+        childExitCode: outcome.exitCode,
+      });
     }
 
     let parsed;

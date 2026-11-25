@@ -209,3 +209,28 @@ Deno.test('two leftover stacks are listed in name order with all their volumes',
     ],
   );
 });
+
+Deno.test(
+  'doctor gives the exit code of a Compose that refused in the report, not the result',
+  async () => {
+    const { project } = await createProject('leftover');
+
+    const { code, stdout } = await runAce({
+      args: ['doctor', '--json'],
+      cwd: project,
+      runner: fakeStack({
+        failCompose: { verb: 'config', exitCode: 9, stderr: 'yaml: bad indent' },
+      }).runner,
+    });
+
+    assertEquals(code, 0, stdout);
+
+    const { report } = JSON.parse(stdout) as { report: Record<string, unknown> };
+    const data = envelope(stdout).result.data as Record<string, unknown>;
+
+    assertEquals(report.childExitCode, 9);
+    assertEquals(Object.keys(report), ['childExitCode']);
+    assertEquals('composeExitCode' in data, false);
+    assertEquals(Object.keys(data), ['tools', 'project']);
+  },
+);

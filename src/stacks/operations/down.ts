@@ -74,8 +74,6 @@ export function createDown({
   docker: Docker;
   trace: Trace;
 }) {
-  const { report } = trace;
-
   return operation({
     name: 'Stacks.Down',
     trace,
@@ -127,13 +125,6 @@ export function createDown({
         // Read-only diagnosis: a missing persistent volume is reported, never recreated.
         const found = await presence(persistentVolumes(context, model));
 
-        if (found.absent.length) {
-          report.diagnostics = found.absent.map((volume) => ({
-            id: 'volume_missing',
-            volume,
-          }));
-        }
-
         return {
           preservedVolumes: found.present,
           missingVolumes: found.absent,
@@ -154,8 +145,9 @@ export function createDown({
       await cancelTaskRuns(live);
     }
 
-    await removeStandins(docker, context.composeProject, report);
-    await recoverTaskRuns(docker, context.composeProject, report);
+    // Both read the pending cleanup the report already holds, as Tasks.Run needs of them.
+    await removeStandins(docker, context.composeProject, trace.report);
+    await recoverTaskRuns(docker, context.composeProject, trace.report);
   }
 
   // Which of these volumes exist now, and which do not.

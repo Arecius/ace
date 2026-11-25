@@ -61,7 +61,8 @@ Deno.test('Ops.Run runs a read-only task from the checkout without asking', () =
       ['mx', 'logs', 'production', root],
     );
 
-    assertEquals(trace.report, { childExitCode: 0 });
+    // The exit code is in what it returns; the command line puts it in the report.
+    assertEquals(trace.report, {});
     assertEquals(events, ['Ops.Run started', 'Ops.Run completed']);
   }),
 );

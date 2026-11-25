@@ -64,8 +64,8 @@ export async function runOps({
   return untilHangup(signal, async (cancelled) => {
     const Run = createRun({ runner, signal: cancelled, trace });
 
-    const run = (confirmed: boolean) =>
-      attempt(trace, () =>
+    const run = async (confirmed: boolean) => {
+      const ran = await attempt(trace, () =>
         Run.execute({
           context,
           environment,
@@ -75,6 +75,16 @@ export async function runOps({
           foreground,
         }),
       );
+
+      // The exit code of a task that succeeded is in the report too, as that of one that failed.
+      if (ran.success) {
+        const { report } = trace;
+
+        report.childExitCode = ran.data.exitCode;
+      }
+
+      return ran;
+    };
 
     // The operation never asks: it refuses a task that changes things until the run is confirmed,
     // after every other refusal. Only then is the person asked, and the task run.

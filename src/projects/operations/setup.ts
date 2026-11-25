@@ -1,5 +1,5 @@
 import { basename, dirname, join } from '@std/path';
-import { operation, reject } from '@/core/operation.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
@@ -11,11 +11,13 @@ type SetupInput = {
   project: Project;
 };
 
-type SetupResult = {
-  plan: SetupPlan;
+// The repositories cloned and the environment files copied.
+export type SetupInventory = {
   cloned: string[];
   environmentFiles: string[];
 };
+
+type SetupResult = SetupInventory & { plan: SetupPlan };
 
 type Dependencies = {
   trace: Trace;
@@ -25,8 +27,8 @@ type Dependencies = {
 
 /**
  * Projects.Setup: clones the repositories that are missing and copies the environment files that
- * do not exist yet. What it cloned and copied so far is in the report under `setup`, also when it
- * is refused halfway.
+ * do not exist yet. A refusal halfway carries what it cloned and copied so far in the field
+ * `setup`.
  *
  * @returns The plan it followed, the repositories cloned and the environment files copied.
  * @error `repository_path_invalid`: a repository's path leaves the project.
@@ -40,7 +42,6 @@ type Dependencies = {
 export function createSetup({ trace, runner, signal }: Dependencies) {
   const git = createGit({ runner, signal });
   const planSetup = createPlanSetup({ trace });
-  const { report } = trace;
 
   return operation({
     name: 'Projects.Setup',
@@ -64,9 +65,6 @@ export function createSetup({ trace, runner, signal }: Dependencies) {
       const cloned: string[] = [];
       const environmentFiles: string[] = [];
       const plannedEnvironmentFiles = new Set(plan.environmentFiles);
-
-      // The command line reads this inventory from the report, on success and on refusal.
-      report.setup = { cloned, environmentFiles };
 
       try {
         for (const [key, repository] of Object.entries(project.manifest.repositories).sort(
@@ -112,16 +110,12 @@ export function createSetup({ trace, runner, signal }: Dependencies) {
           }
         }
 
-        // A copy that finished as cancellation arrived stays in the report inventory.
+        // A copy that finished as cancellation arrived stays in the inventory.
         rejectWhenCancelled();
 
         return { plan, cloned, environmentFiles };
       } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          return reject('operation_cancelled');
-        }
-
-        throw error;
+        return rejectWithInventory(error, { cloned, environmentFiles });
       }
     },
   });
@@ -135,6 +129,22 @@ export function createSetup({ trace, runner, signal }: Dependencies) {
       reject('operation_cancelled');
     }
   }
+}
+
+// The refusal that stopped the setup, with what was done before it; a defect goes on as it is.
+function rejectWithInventory(error: unknown, setup: SetupInventory): never {
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    throw new Rejection(['operation_cancelled'], { fields: { setup } });
+  }
+
+  if (!(error instanceof Rejection)) {
+    throw error;
+  }
+
+  throw new Rejection(error.errors, {
+    fields: { setup, ...error.fields },
+    details: error.details,
+  });
 }
 
 // Whether the file was copied; false when the destination already exists.

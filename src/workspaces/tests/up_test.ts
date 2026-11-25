@@ -190,8 +190,17 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
       ]);
 
       assertEquals(located(), [['feature', false]]);
+      assertEquals(trace.report.setup, { cloned: [], environmentFiles: [] });
       assertEquals(trace.report.readinessUnverified, false);
       assertEquals(trace.report.startupTasks, ['migrate', 'warm']);
+
+      // The notes of the `up` stay ahead of what the tasks write to the report.
+      assertEquals(Object.keys(trace.report).slice(0, 3), [
+        'setup',
+        'readinessUnverified',
+        'startupTasks',
+      ]);
+
       assertEquals('completed' in trace.report, false);
       assertEquals('halted' in trace.report, false);
 
@@ -231,11 +240,23 @@ Deno.test('Workspaces.Up creates the named workspace that does not exist yet', (
 
       assertEquals((await refusal(given)).errors, [{ id: 'repository_unknown' }]);
 
-      assertEquals(await up({ workspace: 'review' }), {
+      const created = await up({ workspace: 'review' });
+
+      // With no startup task, the notes of the `up` come beside what it returns, in their order.
+      assertEquals(created, {
         created: true,
         ...started,
         workspaceName: 'review',
+        setup: { cloned: [], environmentFiles: [] },
+        readinessUnverified: false,
+        startupTasks: [],
       });
+
+      assertEquals(Object.keys(created).slice(-3), [
+        'setup',
+        'readinessUnverified',
+        'startupTasks',
+      ]);
 
       assertEquals(located(), [['review', true]]);
 
@@ -327,10 +348,11 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
       const rejection = await seeded.refusal({ seedStrategy: 'copy' });
 
       assertEquals(rejection.errors, [{ id: 'volume_seed_confirmation_required' }]);
-      assertEquals(rejection.fields, { seeded: [] });
+      assertEquals(rejection.fields, { setup: { cloned: [], environmentFiles: [] }, seeded: [] });
+      assertEquals(Object.keys(rejection.fields), ['setup', 'seeded']);
       assertEquals(stops, []);
       assertEquals(seeded.commands, []);
-      assertEquals(seeded.trace.report, { setup: { cloned: [], environmentFiles: [] } });
+      assertEquals(seeded.trace.report, {});
 
       const before = seeded.events.length;
 
@@ -362,6 +384,8 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
             paused: ['db-1'],
           },
         ],
+        readinessUnverified: false,
+        startupTasks: [],
       });
 
       assertEquals(stops, [
@@ -439,18 +463,24 @@ Deno.test('Workspaces.Up resumed keeps what the first call set up in the report'
       const stack = upping(primary, { model: seededModel, docker });
       const copied = { cloned: [], environmentFiles: [join(feature, 'api', '.env')] };
 
-      await stack.refusal({ seedStrategy: 'copy' });
+      const refused = await stack.refusal({ seedStrategy: 'copy' });
 
-      assertEquals(stack.trace.report.setup, copied);
+      assertEquals(refused.fields.setup, copied);
+      assertEquals(Object.keys(refused.fields), ['setup', 'seeded']);
 
-      await stack.up({ seedStrategy: 'copy', confirmSeedCopy: true, resume: stack.reached() });
+      const resumed = await stack.up({
+        seedStrategy: 'copy',
+        confirmSeedCopy: true,
+        resume: stack.reached(),
+      });
 
-      assertEquals(stack.trace.report.setup, copied);
-      assertEquals(Object.keys(stack.trace.report), [
-        'setup',
-        'readinessUnverified',
-        'startupTasks',
-      ]);
+      // The call that resumes sets nothing up again: its notes go on from where the first stopped.
+      assertEquals('setup' in resumed, false);
+      assertEquals(Object.keys(resumed).slice(-2), ['readinessUnverified', 'startupTasks']);
+
+      assertEquals([resumed.readinessUnverified, resumed.startupTasks], [false, []]);
+
+      assertEquals(stack.trace.report, {});
     },
     {
       manifest: [

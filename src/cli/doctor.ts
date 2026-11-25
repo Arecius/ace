@@ -1,4 +1,4 @@
-import { attempt, type OperationResult } from '@/core/operation.ts';
+import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -7,7 +7,7 @@ import { createDoctor, type DoctorOutput } from '@/diagnostics/operations/doctor
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 
 // `ace doctor [--json]`: reads the current directory's project, when there is one.
-export function runDoctor({
+export async function runDoctor({
   cwd,
   trace,
   runner,
@@ -22,7 +22,7 @@ export function runDoctor({
 }): Promise<OperationResult<DoctorOutput>> {
   const docker = createDocker({ runner, signal });
 
-  return attempt(trace, () =>
+  const checked = await attempt(trace, () =>
     createDoctor({
       docker,
       inspection: createDockerInspection({ docker, signal }),
@@ -33,4 +33,16 @@ export function runDoctor({
       trace,
     }).execute({ directory: cwd }),
   );
+
+  if (!checked.success || !('composeExitCode' in checked.data)) {
+    return checked;
+  }
+
+  // The exit code of a Compose that refused goes in the report, as that of any child does.
+  const { composeExitCode, ...found } = checked.data;
+  const { report } = trace;
+
+  report.childExitCode = composeExitCode;
+
+  return succeed(found);
 }

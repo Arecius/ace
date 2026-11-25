@@ -728,3 +728,88 @@ Deno.test('a stopped workspace gives up a port another workspace has taken since
   assertEquals(again.code, 0);
   assertEquals(portOf(), '38081');
 });
+
+const reportOf = (stdout: string) =>
+  (JSON.parse(stdout) as { report: Record<string, unknown> }).report;
+
+const notes = ['childExitCode', 'setup', 'builds', 'readinessUnverified', 'startupTasks'];
+
+Deno.test(
+  'ace up --json without startup tasks keeps its notes in the report, in order',
+  async () => {
+    const { project } = await createProject('up');
+
+    const { code, stdout } = await runAce({
+      args: ['up', '--json'],
+      cwd: project,
+      runner: fakeStack().runner,
+    });
+
+    assertEquals(code, 0, stdout);
+
+    const report = reportOf(stdout);
+    const data = envelope(stdout).result.data as Record<string, unknown>;
+
+    assertEquals(Object.keys(report), ['setup', 'readinessUnverified', 'startupTasks']);
+    assertEquals(report.setup, { cloned: [], environmentFiles: [] });
+    assertEquals(report.readinessUnverified, true);
+    assertEquals(report.startupTasks, []);
+
+    for (const key of notes) {
+      assertEquals(key in data, false, key);
+    }
+
+    assertEquals(Object.keys(data), [
+      'created',
+      'workspaceName',
+      'projectId',
+      'services',
+      'seeded',
+    ]);
+  },
+);
+
+Deno.test(
+  'ace up --json swallows a Compose refusal of the up-check, with its exit code first',
+  async () => {
+    const { project } = await createProject('up');
+
+    const stack = fakeStack({
+      containers: [
+        {
+          name: `${defaultProject}-web-1`,
+          project: defaultProject,
+          service: 'web',
+          status: 'exited',
+          hostPorts: {},
+        },
+      ],
+      failCompose: { verb: 'config', exitCode: 9, stderr: 'yaml: bad indent', times: 1 },
+    });
+
+    const { code, stdout } = await runAce({
+      args: ['up', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(code, 0, stdout);
+
+    const report = reportOf(stdout);
+
+    assertEquals(Object.keys(report), [
+      'childExitCode',
+      'setup',
+      'readinessUnverified',
+      'startupTasks',
+    ]);
+
+    assertEquals(report.childExitCode, 9);
+    assertEquals(
+      Object.keys(envelope(stdout).result.data as Record<string, unknown>).some((key) =>
+        notes.includes(key),
+      ),
+      false,
+    );
+  },
+);

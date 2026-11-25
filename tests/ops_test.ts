@@ -672,6 +672,20 @@ cleanTest('--json keeps the script off stdout', async () => {
   assertEquals(output.stdout, 'logs for homelab\n');
 });
 
+cleanTest('--json puts the exit code of a task that succeeded in the report', async () => {
+  const { project } = await opsProject('ops-json-report');
+
+  const { code, stdout } = await ace(project, ['ops', 'homelab', 'logs', '--json']);
+
+  const { report } = JSON.parse(stdout) as { report: Record<string, unknown> };
+
+  assertEquals(code, 0);
+  assertEquals(report.childExitCode, 0);
+  assertEquals(Object.keys(report), ['childExitCode']);
+  assertEquals(Object.keys(dataOf(stdout)), ['environment', 'task', 'exitCode']);
+  assertEquals(dataOf(stdout), { environment: 'homelab', task: 'logs', exitCode: 0 });
+});
+
 cleanTest('a failing task exits non-zero with its own identifier', async () => {
   const { project } = await opsProject('ops-fails');
   const json = await ace(project, ['ops', 'homelab', 'fails', '--json']);

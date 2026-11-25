@@ -9,6 +9,7 @@ import {
   createUp,
   type Reached,
   type Started,
+  type UpNotes,
 } from '@/workspaces/operations/up.ts';
 import type { Arguments } from './arguments.ts';
 import { requestedVariant } from './stacks.ts';
@@ -85,7 +86,7 @@ export async function runUp({
     confirmSeedCopy: input.force === true,
   };
 
-  const refused = await attempt(trace, () => Up.execute(request));
+  const refused = noted(trace, await attempt(trace, () => Up.execute(request)));
 
   if (refused.success || refused.errors[0].id !== 'volume_seed_confirmation_required') {
     return refused;
@@ -106,5 +107,39 @@ export async function runUp({
     return refused;
   }
 
-  return attempt(trace, () => Up.execute({ ...request, confirmSeedCopy: true, resume: reached }));
+  return noted(
+    trace,
+    await attempt(trace, () => Up.execute({ ...request, confirmSeedCopy: true, resume: reached })),
+  );
+}
+
+// The keys of the report an `up` fills, in the order they are written.
+const noteKeys: (keyof UpNotes)[] = [
+  'childExitCode',
+  'setup',
+  'builds',
+  'readinessUnverified',
+  'startupTasks',
+];
+
+// The notes of an `up` that went through go to the report; what is left is the command's result.
+function noted(
+  trace: Trace,
+  result: OperationResult<(Started | AlreadyRunning) & UpNotes>,
+): OperationResult<Started | AlreadyRunning> {
+  if (!result.success) {
+    return result;
+  }
+
+  const data = { ...result.data };
+  const { report } = trace;
+
+  for (const key of noteKeys) {
+    if (key in data) {
+      report[key] = data[key];
+      delete data[key];
+    }
+  }
+
+  return succeed(data);
 }

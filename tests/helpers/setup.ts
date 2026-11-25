@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import type { OperationResult } from '@/core/operation.ts';
+import { attempt, type OperationResult } from '@/core/operation.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { loadProject } from '@/projects/load.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
@@ -60,11 +60,19 @@ export async function setup(
     return { result: loaded, report, events };
   }
 
-  const result = await resultOf(() =>
+  // As the command line does: a refusal's fields go to the report, and so does the inventory of
+  // a setup that went through.
+  const result = await attempt(setupTrace, () =>
     createSetup({ trace: setupTrace, runner, signal }).execute({
       project: loaded.data,
     }),
   );
+
+  if (result.success) {
+    const { cloned, environmentFiles } = result.data;
+
+    report.setup = { cloned, environmentFiles };
+  }
 
   return { result, report, events };
 }

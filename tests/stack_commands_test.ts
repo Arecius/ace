@@ -667,3 +667,29 @@ Deno.test('ace up reports a missing container when compose created none', async 
   assertEquals(code, 3);
   assertEquals(envelope(stdout).result.errors, [{ id: 'container_missing' }]);
 });
+
+const reportOf = (stdout: string) =>
+  (JSON.parse(stdout) as { report: Record<string, unknown> }).report;
+
+Deno.test('down names a missing persistent volume in the report diagnostics', async () => {
+  const { project } = await fixture();
+
+  const { code, stdout } = await runAce({
+    args: ['down', '--json'],
+    cwd: project,
+    runner: fakeStack().runner,
+  });
+
+  assertEquals(code, 0, stdout);
+
+  assertEquals(envelope(stdout).result.data, {
+    preservedVolumes: [],
+    missingVolumes: [`${composeProject}_records`],
+    deletedVolumes: [],
+  });
+
+  const report = reportOf(stdout);
+
+  assertEquals(report.diagnostics, [{ id: 'volume_missing', volume: `${composeProject}_records` }]);
+  assertEquals(Object.keys(report), ['diagnostics']);
+});

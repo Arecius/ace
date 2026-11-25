@@ -1,5 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
+import { Rejection } from '@/core/operation.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { createDoctor } from '@/diagnostics/operations/doctor.ts';
 import { fakeCompose, tracing } from '@/stacks/tests/fakes.ts';
@@ -11,7 +13,8 @@ const directoryLabel = 'com.docker.compose.project.working_dir';
 function diagnosing({
   refusal = null,
   objects = {},
-}: { refusal?: string | null; objects?: Record<string, Inspection[]> } = {}) {
+  compose = fakeCompose({ refusal }).compose,
+}: { compose?: Compose; refusal?: string | null; objects?: Record<string, Inspection[]> } = {}) {
   const { trace, events } = tracing();
 
   const { docker, inspection } = fakeDocker({
@@ -23,7 +26,7 @@ function diagnosing({
   const Doctor = createDoctor({
     docker,
     inspection,
-    compose: fakeCompose({ refusal }).compose,
+    compose,
     runner: fakeRunner('git version 2.47.0\n').runner,
     signal: new AbortController().signal,
     trace,
@@ -135,5 +138,24 @@ Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data'
       sound.project?.workspaces.map(({ isolation }) => isolation),
       ['ok', 'ok'],
     );
+  }),
+);
+
+Deno.test('Diagnostics.Doctor gives the exit code of a Compose that refused, and only then', () =>
+  withProject(async ({ primary }) => {
+    const compose = {
+      prepare: () =>
+        Promise.reject(new Rejection(['compose_failed'], { fields: { childExitCode: 14 } })),
+    } as unknown as Compose;
+
+    const refused = await diagnosing({ compose }).Doctor.execute({ directory: primary });
+
+    assertEquals(refused.composeExitCode, 14);
+    assertEquals(Object.keys(refused), ['composeExitCode', 'tools', 'project']);
+
+    const sound = await diagnosing().Doctor.execute({ directory: primary });
+
+    assertEquals('composeExitCode' in sound, false);
+    assertEquals(Object.keys(sound), ['tools', 'project']);
   }),
 );

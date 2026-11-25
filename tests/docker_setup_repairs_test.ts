@@ -1,7 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
-import { fail, succeed } from '@/core/operation.ts';
+import { attempt, fail, succeed } from '@/core/operation.ts';
 import {} from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { loadProject } from '@/projects/load.ts';
@@ -127,19 +127,22 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
     const report: Record<string, unknown> = {};
     const controller = new AbortController();
 
-    const result = await resultOf(() =>
+    const trace = {
+      invocationId: crypto.randomUUID(),
+      projectId: 'docker-setup-repairs',
+      workspaceId: null,
+      report,
+      emit: (entry: Record<string, unknown>) => {
+        if (entry.event === 'planned') {
+          controller.abort();
+        }
+      },
+    };
+
+    // The fields of the refusal go to the report, as the command line puts them there.
+    const result = await attempt(trace, () =>
       createSetup({
-        trace: {
-          invocationId: crypto.randomUUID(),
-          projectId: 'docker-setup-repairs',
-          workspaceId: null,
-          report,
-          emit: (entry) => {
-            if (entry.event === 'planned') {
-              controller.abort();
-            }
-          },
-        },
+        trace,
         runner: {
           run: async (request) => {
             requests.push(request);
@@ -178,15 +181,18 @@ function runSetup({
 }: Awaited<ReturnType<typeof setupFixture>> & { signal: AbortSignal }) {
   const report: Record<string, unknown> = {};
 
-  const result = resultOf(() =>
+  const trace = {
+    invocationId: crypto.randomUUID(),
+    projectId: 'docker-setup-repairs',
+    workspaceId: null,
+    report,
+    emit: () => {},
+  };
+
+  // The fields of the refusal go to the report, as the command line puts them there.
+  const result = attempt(trace, () =>
     createSetup({
-      trace: {
-        invocationId: crypto.randomUUID(),
-        projectId: 'docker-setup-repairs',
-        workspaceId: null,
-        report,
-        emit: () => {},
-      },
+      trace,
       runner: {
         run: async () => fail('process_unavailable'),
       },

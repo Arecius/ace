@@ -84,7 +84,7 @@ export function stackArgumentsValid(action: string, operands: string[]): boolean
   return action !== 'logs' || operands.length <= 1;
 }
 
-export function runStack({
+export async function runStack({
   input,
   context,
   trace,
@@ -103,7 +103,7 @@ export function runStack({
   }
 
   if (action === 'down') {
-    return attempt(trace, () =>
+    const removed = await attempt(trace, () =>
       createDown({ compose, docker, trace }).execute({
         context,
         force: input.force,
@@ -111,6 +111,18 @@ export function runStack({
         rmi: input.rmi,
       }),
     );
+
+    // A missing persistent volume is a diagnostic of the report, beside the result that lists it.
+    if (removed.success && removed.data.missingVolumes.length) {
+      const { report } = trace;
+
+      report.diagnostics = removed.data.missingVolumes.map((volume) => ({
+        id: 'volume_missing',
+        volume,
+      }));
+    }
+
+    return removed;
   }
 
   if (action === 'status') {
@@ -128,7 +140,7 @@ export function runStack({
     );
   }
 
-  return Promise.resolve(refuseArguments(trace, `Unknown command ${action}.`));
+  return refuseArguments(trace, `Unknown command ${action}.`);
 }
 
 export async function runOpen({

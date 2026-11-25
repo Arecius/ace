@@ -1,6 +1,6 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
+import { attempt, fail, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import {
@@ -202,7 +202,8 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
     trace: t,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  // The exit code is a field of the refusal, which the bridge puts in the report.
+  const result = await attempt(t, () => compose.prepare({ context }));
 
   assertEquals(result, {
     success: false,
@@ -210,7 +211,7 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
     details: { stderr: 'boom', exitCode: 3, truncated: false, tool: 'docker compose' },
   });
 
-  assertEquals(report.childExitCode, 3);
+  assertEquals(report, { childExitCode: 3 });
 });
 
 Deno.test('compose normalize rejects unparseable output with compose_output_invalid', async () => {

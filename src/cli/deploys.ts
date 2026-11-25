@@ -54,14 +54,14 @@ export function runDeploy({
   now: () => Date;
   notice: (line: string) => void;
 }): Promise<OperationResult<unknown>> {
-  return untilHangup(signal, (cancelled) => {
+  return untilHangup(signal, async (cancelled) => {
     const git = createGit({ runner, signal: cancelled });
     // Cleanup must still run after the caller's signal aborts the deploy.
     const cleanupGit = createGit({ runner, signal: new AbortController().signal });
     // So must the tag push, until the caller gives that up too.
     const tagGit = createGit({ runner, signal: abandon });
 
-    return attempt(trace, () =>
+    const deployed = await attempt(trace, () =>
       createDeploy({
         git,
         cleanupGit,
@@ -73,6 +73,23 @@ export function runDeploy({
         notice,
       }).execute({ context, environment, ref, forwarded }),
     );
+
+    if (!deployed.success) {
+      return deployed;
+    }
+
+    // The report of a deploy that went through holds what that of a refused one does: the exit
+    // code, the deploy and what the cleanup left. The result is the deploy alone.
+    const { cleanup, ...deploy } = deployed.data;
+
+    Object.assign(trace.report, {
+      childExitCode: deploy.exitCode,
+      deploy,
+      cleanupRemaining: cleanup.remaining,
+      cleanupHelperComplete: cleanup.helperComplete,
+    });
+
+    return succeed(deploy);
   });
 }
 

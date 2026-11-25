@@ -521,6 +521,41 @@ cleanTest('--json keeps the envelope alone on stdout', async () => {
   assertStringIncludes(output.stdout, 'own-script:one');
 });
 
+cleanTest('--json reports a deploy that went through, in the order it happened', async () => {
+  const { project, state } = await deployProject('deploy-success-report');
+
+  const done = await withState(state, () =>
+    ace({ args: ['deploy', 'homelab', 'main', '--json'], cwd: project, runner }),
+  );
+
+  assertEquals(done.code, 0, done.stdout);
+
+  const { report } = JSON.parse(done.stdout) as { report: Record<string, unknown> };
+  const data = envelope(done.stdout).result.data as Record<string, unknown>;
+
+  assertEquals(Object.keys(report), [
+    'childExitCode',
+    'deploy',
+    'cleanupRemaining',
+    'cleanupHelperComplete',
+  ]);
+
+  assertEquals(report.childExitCode, 0);
+  assertEquals(report.deploy, data);
+  assertEquals(report.cleanupRemaining, []);
+  assertEquals(report.cleanupHelperComplete, true);
+
+  assertEquals(Object.keys(data), [
+    'environment',
+    'ref',
+    'commit',
+    'version',
+    'result',
+    'exitCode',
+    'tag',
+  ]);
+});
+
 cleanTest('a failing script exits non-zero, tags its result and leaves no worktree', async () => {
   const { project, state } = await deployProject('deploy-fails');
 

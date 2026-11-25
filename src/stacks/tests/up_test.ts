@@ -2,6 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { createUp } from '@/stacks/operations/up.ts';
+import type { BuildResult, SharedBuilds } from '@/stacks/shared-builds.ts';
 import {
   composeProject,
   container,
@@ -24,7 +25,9 @@ function upping({
   created = [container('web')],
   answer = () => undefined,
   inspect = () => null,
+  built,
 }: {
+  built?: BuildResult[];
   before?: Inspection[];
   created?: Inspection[];
   answer?: (argv: string[]) => Answer | undefined;
@@ -50,6 +53,9 @@ function upping({
     compose,
     docker: fakeDocker({ inspect }).docker,
     inspection: fakeInspection(containers),
+    sharedBuilds: built
+      ? ({ prepare: () => Promise.resolve(built) } as unknown as SharedBuilds)
+      : undefined,
     trace,
   });
 
@@ -81,7 +87,7 @@ Deno.test(
       ['up', '-d', 'web'],
     ]);
 
-    assertEquals(stack.trace.report, { readinessUnverified: false });
+    assertEquals(stack.trace.report, {});
     assertEquals(stack.events, ['Stacks.Up started', 'Stacks.Up completed']);
   },
 );
@@ -190,3 +196,60 @@ Deno.test('Stacks.Up rejects when a started service has no container', async () 
 
   assertEquals(rejection.errors, [{ id: 'container_missing' }]);
 });
+
+Deno.test(
+  'Stacks.Up returns the outcomes of the shared builds, also when there are none',
+  async () => {
+    const built: BuildResult[] = [
+      { service: 'web', outcome: 'reused', seconds: 0, savedSeconds: 12 },
+    ];
+
+    const sharing = upping({ built });
+    const started = await sharing.Up.execute({ context, services: [] });
+
+    assertEquals(started.buildResults, built);
+    assertEquals(Object.keys(started), [
+      'roots',
+      'runtime',
+      'builds',
+      'services',
+      'readinessUnverified',
+      'buildResults',
+    ]);
+
+    const empty = await upping({ built: [] }).Up.execute({ context, services: [] });
+
+    assertEquals(empty.buildResults, []);
+
+    const alone = await upping().Up.execute({ context, services: [] });
+
+    assertEquals('buildResults' in alone, false);
+  },
+);
+
+Deno.test(
+  'Stacks.Up puts the shared builds first in the fields of a refusal after them',
+  async () => {
+    const built: BuildResult[] = [{ service: 'web', outcome: 'built', seconds: 3 }];
+
+    const stack = upping({
+      built,
+      answer: ([action]) =>
+        action === 'up' ? { exitCode: 1, stderr: 'no such image' } : undefined,
+    });
+
+    const rejection = await rejectionOf(stack);
+
+    assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
+    assertEquals(rejection.fields, { builds: built, childExitCode: 1 });
+    assertEquals(Object.keys(rejection.fields), ['builds', 'childExitCode']);
+
+    const without = await rejectionOf(
+      upping({
+        answer: ([action]) => (action === 'up' ? { exitCode: 1, stderr: 'x' } : undefined),
+      }),
+    );
+
+    assertEquals(Object.keys(without.fields), ['childExitCode']);
+  },
+);

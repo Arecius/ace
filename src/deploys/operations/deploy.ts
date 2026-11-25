@@ -30,6 +30,12 @@ type DeployOutput = {
   tag: string | null;
 };
 
+// What the removal of the temporary folder left, and whether the helper that empties it finished.
+type Cleanup = { remaining: string[]; helperComplete: boolean };
+
+// What a deploy did beside its result, in the order it happened: the fields of a refusal.
+type Notes = Record<string, unknown>;
+
 type Prepared = Inspection & { commit: string; version: string; command: string[] };
 
 const interruptions = { cancelled: 'operation_cancelled', timed_out: 'operation_timeout' };
@@ -57,7 +63,8 @@ function resultOf(outcome: ProcessOutcome): DeployResult {
  * means, then records the outcome as a tag and removes the worktree.
  *
  * @returns The environment, the ref, its commit and version, the script's result and exit code,
- *   and the tag that records it (null with `tags: off`).
+ *   the tag that records it (null with `tags: off`), and under `cleanup` what removing the
+ *   temporary folder left.
  * @error `deploy_environment_unknown`: the environment is not in ace.yaml.
  * @error `deploy_repository_missing`: the folder to deploy from is no Git checkout.
  * @error `deploy_tree_dirty`: the working tree has changes; they go in the details.
@@ -82,6 +89,9 @@ function resultOf(outcome: ProcessOutcome): DeployResult {
  *   added to the script's own failure when there is one.
  * @error `cleanup_incomplete`: the temporary folder could not be removed; added to whatever else
  *   was refused, with the fields `cleanupComplete`, `worktree` and `cleanupRemaining`.
+ * @error A refusal once the script ran carries the fields `childExitCode` and `deploy` (what a
+ *   success returns), then `tagPush` or `tagLocal` when the tag could not be recorded, then
+ *   `cleanupRemaining` and `cleanupHelperComplete` as the removal of the folder left them.
  * @error What Git or the process runner refuses passes through.
  */
 export function createDeploy({
@@ -108,16 +118,20 @@ export function createDeploy({
 }) {
   const { report } = trace;
   let cleanupProject = trace.invocationId;
+  // Of the deploy that is running; one deploy runs at a time.
+  let notes: Notes = {};
 
   return operation({
     name: 'Deploys.Run',
     trace,
     validate,
 
-    async process(input: InspectInput, prepared) {
+    async process(input: InspectInput, prepared): Promise<DeployOutput & { cleanup: Cleanup }> {
       const { repository, commit, command } = prepared;
       const folder = await makeFolder();
       const worktree = join(folder, trace.invocationId);
+
+      notes = {};
 
       try {
         await checkFolderRuns(command, folder);
@@ -131,9 +145,12 @@ export function createDeploy({
       try {
         output = await runThenTag(input, prepared, worktree);
       } catch (error) {
-        // A defect still leaves no folder behind, and says so in the report when it could not.
+        // A defect still leaves no folder behind. It has no fields to carry what was done, so
+        // that goes to the report here, with what could not be removed.
         if (!(error instanceof Rejection)) {
-          Object.assign(report, await removeFolder(repository, folder));
+          const left = await removeFolder(repository, folder);
+
+          Object.assign(report, notes, left);
 
           throw error;
         }
@@ -144,10 +161,16 @@ export function createDeploy({
       const left = await removeFolder(repository, folder);
 
       if (left) {
-        throw new Rejection(['cleanup_incomplete'], { fields: left });
+        throw new Rejection(['cleanup_incomplete'], { fields: { ...notes, ...left } });
       }
 
-      return output;
+      return {
+        ...output,
+        cleanup: {
+          remaining: notes.cleanupRemaining as string[],
+          helperComplete: notes.cleanupHelperComplete as boolean,
+        },
+      };
     },
   });
 
@@ -181,7 +204,7 @@ export function createDeploy({
       const mounts = await cleanupMounts(folder);
 
       if (mounts.length) {
-        report.cleanupRemaining = mounts;
+        notes.cleanupRemaining = mounts;
       }
 
       return mounts.length > 0;
@@ -217,8 +240,8 @@ export function createDeploy({
     }
 
     const remaining = await removeDisposableFolder({ folder, project: cleanupProject, runner });
-    report.cleanupRemaining = remaining.remaining;
-    report.cleanupHelperComplete = remaining.complete;
+    notes.cleanupRemaining = remaining.remaining;
+    notes.cleanupHelperComplete = remaining.complete;
     // Removing an absent path also removes its own stale Git registration, without pruning
     // registrations belonging to other invocations.
     await remove();
@@ -230,8 +253,8 @@ export function createDeploy({
     );
   }
 
-  // Removes the temporary folder. Null when it is gone; otherwise what was left, as the fields of
-  // the rejection that reports it.
+  // Removes the temporary folder, noting what the removal found. Null when it is gone; otherwise
+  // what was left, as the fields of the rejection that reports it.
   async function removeFolder(
     repository: string,
     folder: string,
@@ -245,7 +268,7 @@ export function createDeploy({
       worktree: folder,
       cleanupRemaining: [
         ...new Set([
-          ...((report.cleanupRemaining as string[]) ?? []),
+          ...((notes.cleanupRemaining as string[]) ?? []),
           ...(await remainingPaths(folder)),
         ]),
       ],
@@ -253,6 +276,7 @@ export function createDeploy({
   }
 
   // Removes the temporary folder before a rejection goes on, and adds a removal that failed to it.
+  // The notes go first in its fields, as they came first.
   async function removeThenReject(
     repository: string,
     folder: string,
@@ -261,11 +285,14 @@ export function createDeploy({
     const left = await removeFolder(repository, folder);
 
     if (!left) {
-      throw rejection;
+      throw new Rejection(rejection.errors, {
+        fields: { ...notes, ...rejection.fields },
+        details: rejection.details,
+      });
     }
 
     throw new Rejection([...rejection.errors, 'cleanup_incomplete'], {
-      fields: { ...rejection.fields, ...left },
+      fields: { ...notes, ...rejection.fields, ...left },
     });
   }
 
@@ -369,7 +396,7 @@ export function createDeploy({
       cleanupGit.recordPendingTag(repository, tag, commit),
     );
 
-    report.tagPush = {
+    notes.tagPush = {
       tag,
       command: pushTagCommand(repository, commit, tag),
       stderr: pushed.details?.stderr ?? '',
@@ -400,7 +427,7 @@ export function createDeploy({
       return null;
     }
 
-    report.tagLocal = { tag, stderr: created.details?.stderr ?? '' };
+    notes.tagLocal = { tag, stderr: created.details?.stderr ?? '' };
 
     return 'deploy_tag_failed';
   }
@@ -426,8 +453,8 @@ export function createDeploy({
     const tag = tagged ? deployTagName(environment, started, result) : null;
     const output = { environment, ref, commit, version, result, exitCode, tag };
 
-    report.childExitCode = exitCode;
-    report.deploy = output;
+    notes.childExitCode = exitCode;
+    notes.deploy = output;
 
     const tagFailure = tag ? await recordTag(input, prepared, tag) : null;
     const tagErrors = tagFailure ? [tagFailure] : [];

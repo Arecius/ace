@@ -35,9 +35,14 @@ export type ServiceReadiness = {
 export type UpOutput = Omit<Plan, 'repositories'> & {
   services: ServiceReadiness[];
   readinessUnverified: boolean;
-  // Each image up needed: reused from an identical build or built now.
+  // Each image up needed, reused from an identical build or built now: there when the builds went
+  // through the shared builds, also when they had nothing to say.
   buildResults?: BuildResult[];
 };
+
+type UpCheckInput = { context: DerivedContext; services: string[] };
+
+type UpCheckOutput = { childExitCode?: number | null };
 
 type Preflight = {
   prepared: ComposeInvocation;
@@ -147,14 +152,19 @@ async function refuseRunningStack({
 }
 
 // Runs a check and passes on only the refusal that says the stack runs. Any other refusal means
-// the question could not be answered, and is left for what comes next to report.
-async function refuseOnlyRunning(check: () => Promise<void>): Promise<void> {
+// the question could not be answered, and is left for what comes next to report: its fields are
+// what this gives.
+async function refuseOnlyRunning(check: () => Promise<void>): Promise<Record<string, unknown>> {
   try {
     await check();
+
+    return {};
   } catch (error) {
     if (!(error instanceof Rejection) || error.errors[0].id === 'stack_already_running') {
       throw error;
     }
+
+    return error.fields;
   }
 }
 
@@ -163,7 +173,8 @@ async function refuseOnlyRunning(check: () => Promise<void>): Promise<void> {
  * Anything that keeps the question from being answered (a Compose file that needs a missing env
  * file, Docker not answering) is left for `ace up` itself to report.
  *
- * @returns Nothing.
+ * @returns The exit code of a Compose that refused to render the stack, as `childExitCode`, when
+ *   that kept the question from being answered; nothing otherwise.
  * @error `stack_already_running` (`workspace`, `services`): every service `up` would start is
  *   already running, or finished successfully when it is a one-shot.
  */
@@ -180,10 +191,10 @@ export function createUpCheck({
     name: 'Stacks.UpCheck',
     trace,
     validate,
-    process: () => {},
+    process: (_input: UpCheckInput, unanswered) => unanswered,
   });
 
-  async function validate({ context, services }: { context: DerivedContext; services: string[] }) {
+  async function validate({ context, services }: UpCheckInput): Promise<UpCheckOutput> {
     // Nothing of this workspace exists yet: there is nothing to find running, and Compose must
     // not read the project's files before `ace up` has set them up.
     const owned = await attempt(null, () =>
@@ -191,15 +202,19 @@ export function createUpCheck({
     );
 
     if (!owned.success || owned.data.length === 0) {
-      return;
+      return {};
     }
 
-    await refuseOnlyRunning(async () => {
+    const fields = await refuseOnlyRunning(async () => {
       const { model } = await compose.prepare({ context });
       const { runtime } = plan(context.manifest, model, selectRoots(context, services));
 
       await refuseRunningStack({ context, inspection, model, runtime });
     });
+
+    return 'childExitCode' in fields
+      ? { childExitCode: fields.childExitCode as number | null }
+      : {};
   }
 }
 
@@ -214,6 +229,7 @@ export function createUpCheck({
  *   under another Compose project; one per object.
  * @error `compose_failed`: Compose refused to build or start; its exit code goes in the field
  *   `childExitCode`.
+ * @error Every refusal after the shared builds carries their outcomes in the field `builds`.
  * @error `stack_start_conflict`: Compose found the stack's names taken twice and no other `up`
  *   brought it up; its exit code goes in the field `childExitCode`.
  * @error `container_missing`: a started service has no container.
@@ -232,8 +248,6 @@ export function createUp({
   sharedBuilds?: SharedBuilds;
   trace: Trace;
 }) {
-  const { report } = trace;
-
   return operation({
     name: 'Stacks.Up',
     trace,
@@ -243,7 +257,7 @@ export function createUp({
       const { context, timeoutMs = 120000, pollIntervalMs = 500, conflictRetryMs = 1000 } = input;
       const { roots, runtime, builds } = planned;
 
-      let buildResults: BuildResult[] = [];
+      let buildResults: BuildResult[] | undefined;
 
       if (builds.length && sharedBuilds) {
         buildResults = await sharedBuilds.prepare({
@@ -253,36 +267,33 @@ export function createUp({
           build: (services) => runCompose(prepared, ['build', ...services]),
           force: input.build ?? false,
         });
-
-        report.builds = buildResults;
       } else if (builds.length) {
         await runCompose(prepared, ['build', ...builds]);
       }
 
-      await runCompose(prepared, ['up', '-d', ...roots], {
-        retryAfterMs: conflictRetryMs,
-        findRunning: () =>
-          refuseRunningStack({ context, inspection, model: prepared.model, runtime }),
-      });
+      const services = await withBuilds(buildResults, async () => {
+        await runCompose(prepared, ['up', '-d', ...roots], {
+          retryAfterMs: conflictRetryMs,
+          findRunning: () =>
+            refuseRunningStack({ context, inspection, model: prepared.model, runtime }),
+        });
 
-      const services = await awaitReadiness({
-        composeProject: context.composeProject,
-        model: prepared.model,
-        runtime,
-        timeoutMs,
-        pollIntervalMs,
+        return awaitReadiness({
+          composeProject: context.composeProject,
+          model: prepared.model,
+          runtime,
+          timeoutMs,
+          pollIntervalMs,
+        });
       });
-
-      const readinessUnverified = services.some((entry) => entry.state === 'unverified');
-      report.readinessUnverified = readinessUnverified;
 
       return {
         roots,
         runtime,
         builds,
         services,
-        readinessUnverified,
-        ...(buildResults.length ? { buildResults } : {}),
+        readinessUnverified: services.some((entry) => entry.state === 'unverified'),
+        ...(buildResults ? { buildResults } : {}),
       };
     },
   });
@@ -429,5 +440,22 @@ export function createUp({
     }
 
     return services;
+  }
+}
+
+// What `run` gives; a refusal of it goes on with the outcomes of the shared builds before its own
+// fields.
+async function withBuilds<T>(builds: BuildResult[] | undefined, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof Rejection) || !builds) {
+      throw error;
+    }
+
+    throw new Rejection(error.errors, {
+      fields: { builds, ...error.fields },
+      details: error.details,
+    });
   }
 }

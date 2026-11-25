@@ -77,7 +77,10 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
       tag: null,
     };
 
-    assertEquals(await run(), output);
+    const deployed = await run();
+
+    assertEquals(deployed, { ...output, cleanup: { remaining: [], helperComplete: true } });
+    assertEquals(Object.keys(deployed).at(-1), 'cleanup');
     assertEquals(requests.length, 1);
 
     const [{ argv, cwd, env, stdin, timeoutMs }] = requests;
@@ -99,12 +102,8 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
     assertEquals(calls.includes('fetchOrigin'), true);
     assertEquals(calls.includes('pushTag') || calls.includes('createLocalTag'), false);
 
-    assertEquals(trace.report, {
-      childExitCode: 0,
-      deploy: output,
-      cleanupRemaining: [],
-      cleanupHelperComplete: true,
-    });
+    // What it did beside the result is in what it returns, not in the report.
+    assertEquals(trace.report, {});
 
     assertEquals(events, ['Deploys.Run started', 'Deploys.Run completed']);
   }),
@@ -214,10 +213,10 @@ Deno.test('Deploys.Run rejects a script that failed, was cancelled or ran out of
 
     assertEquals(rejection.errors, [{ id: 'deploy_failed' }]);
     assertEquals(rejection.details, { stderr: '', exitCode: 3, truncated: false });
-    assertEquals(rejection.fields, {});
     assertEquals(await gone(failed.folder()), true);
+    assertEquals(failed.trace.report, {});
 
-    assertEquals(failed.trace.report, {
+    assertEquals(rejection.fields, {
       childExitCode: 3,
       deploy: {
         environment: 'production',
@@ -232,6 +231,13 @@ Deno.test('Deploys.Run rejects a script that failed, was cancelled or ran out of
       cleanupHelperComplete: true,
     });
 
+    assertEquals(Object.keys(rejection.fields), [
+      'childExitCode',
+      'deploy',
+      'cleanupRemaining',
+      'cleanupHelperComplete',
+    ]);
+
     const cancelled = deploying(context, root, { outcome: { exitCode: null, cancelled: true } });
 
     assertEquals((await assertRejects(() => cancelled.run(), Rejection)).errors, [
@@ -245,7 +251,7 @@ Deno.test('Deploys.Run rejects a script that failed, was cancelled or ran out of
     assertEquals(timedOut.details, undefined);
 
     assertEquals(
-      (late.trace.report.deploy as { tag: string }).tag,
+      (timedOut.fields.deploy as { tag: string }).tag,
       'deploy/kept/20261031T050817Z-timed_out',
     );
   }),
@@ -299,18 +305,18 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
     const unpushed = deploying(context, root, { answers: { pushTag: refusal } });
     const tag = 'deploy/pushed/20261031T050817Z-succeeded';
 
-    assertEquals((await assertRejects(() => unpushed.run('pushed'), Rejection)).errors, [
-      { id: 'deploy_tag_push_failed' },
-    ]);
+    const pushRefused = await assertRejects(() => unpushed.run('pushed'), Rejection);
 
-    assertEquals(unpushed.trace.report.tagPush, {
+    assertEquals(pushRefused.errors, [{ id: 'deploy_tag_push_failed' }]);
+
+    assertEquals(pushRefused.fields.tagPush, {
       tag,
       command: pushTagCommand(root, commit, tag),
       stderr: 'remote hung up',
       recorded: true,
     });
 
-    assertEquals(Object.keys(unpushed.trace.report), [
+    assertEquals(Object.keys(pushRefused.fields), [
       'childExitCode',
       'deploy',
       'tagPush',
@@ -330,19 +336,19 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
 
     assertEquals(
       [
-        (abandoned.trace.report.tagPush as Record<string, unknown>).recorded,
-        (abandoned.trace.report.tagPush as Record<string, unknown>).reason,
+        (both.fields.tagPush as Record<string, unknown>).recorded,
+        (both.fields.tagPush as Record<string, unknown>).reason,
       ],
       [false, 'The push hit its deadline of 120 seconds.'],
     );
 
     const unkept = deploying(context, root, { answers: { createLocalTag: refusal } });
 
-    assertEquals((await assertRejects(() => unkept.run('kept'), Rejection)).errors, [
-      { id: 'deploy_tag_failed' },
-    ]);
+    const tagRefused = await assertRejects(() => unkept.run('kept'), Rejection);
 
-    assertEquals(unkept.trace.report.tagLocal, {
+    assertEquals(tagRefused.errors, [{ id: 'deploy_tag_failed' }]);
+
+    assertEquals(tagRefused.fields.tagLocal, {
       tag: 'deploy/kept/20261031T050817Z-succeeded',
       stderr: 'remote hung up',
     });
@@ -358,12 +364,30 @@ Deno.test('Deploys.Run adds a folder it could not remove to the outcome', () =>
     assertEquals(rejection.errors, [{ id: 'cleanup_incomplete' }]);
 
     assertEquals(rejection.fields, {
+      childExitCode: 0,
+      deploy: {
+        environment: 'production',
+        ref: 'main',
+        commit,
+        version: 'v1',
+        result: 'succeeded',
+        exitCode: 0,
+        tag: null,
+      },
+      cleanupRemaining: [],
+      cleanupHelperComplete: true,
       cleanupComplete: false,
       worktree: left.folder(),
-      cleanupRemaining: [],
     });
 
-    assertEquals(left.trace.report.childExitCode, 0);
+    assertEquals(Object.keys(rejection.fields), [
+      'childExitCode',
+      'deploy',
+      'cleanupRemaining',
+      'cleanupHelperComplete',
+      'cleanupComplete',
+      'worktree',
+    ]);
 
     const failed = deploying(context, root, { answers, outcome: { exitCode: 3 } });
     const both = await assertRejects(() => failed.run(), Rejection);

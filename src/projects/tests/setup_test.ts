@@ -93,7 +93,8 @@ Deno.test('Projects.Setup clones what is missing and copies the environment file
       environmentFiles: copied,
     });
 
-    assertEquals(report, { setup: { cloned: ['api'], environmentFiles: copied } });
+    // The inventory is in what it returns; nothing is written beside it.
+    assertEquals(report, {});
     assertEquals(commands, [['clone', '--', remote, join(root, 'api')]]);
     assertEquals(await Deno.readTextFile(copied[0]), 'CLONED=1\n');
     assertEquals(await Deno.readTextFile(copied[1]), 'WEB=1\n');
@@ -127,6 +128,7 @@ Deno.test('Projects.Setup passes on the rejection of its plan and starts nothing
 
     assertEquals(rejection.errors, [{ id: 'source_missing' }]);
     assertEquals(commands, []);
+    assertEquals(rejection.fields, {});
     assertEquals(report, {});
 
     assertEquals(events, [
@@ -160,7 +162,8 @@ Deno.test('Projects.Setup rejects with what Git said when a clone fails', () =>
       tool: 'git',
     });
 
-    assertEquals(report, { setup: { cloned: [], environmentFiles: [] } });
+    assertEquals(rejection.fields, { setup: { cloned: [], environmentFiles: [] } });
+    assertEquals(report, {});
   }),
 );
 
@@ -179,11 +182,11 @@ Deno.test('Projects.Setup rejects an environment file whose source is missing or
 
     const folder = setting();
 
-    assertEquals((await assertRejects(() => folder.Setup.execute({ project }), Rejection)).errors, [
-      { id: 'source_path_invalid' },
-    ]);
+    const invalid = await assertRejects(() => folder.Setup.execute({ project }), Rejection);
 
-    assertEquals(folder.report, { setup: { cloned: [], environmentFiles: [] } });
+    assertEquals(invalid.errors, [{ id: 'source_path_invalid' }]);
+    assertEquals(invalid.fields, { setup: { cloned: [], environmentFiles: [] } });
+    assertEquals(folder.report, {});
   }),
 );
 
@@ -208,7 +211,8 @@ Deno.test('Projects.Setup rejects a cancelled run before it copies anything', ()
     const rejection = await assertRejects(() => Setup.execute({ project }), Rejection);
 
     assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
-    assertEquals(report, { setup: { cloned: [], environmentFiles: [] } });
+    assertEquals(rejection.fields, { setup: { cloned: [], environmentFiles: [] } });
+    assertEquals(report, {});
     assertEquals(events[events.length - 1], 'Projects.Setup rejected');
 
     assertEquals(

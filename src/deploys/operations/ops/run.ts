@@ -47,8 +47,6 @@ export function createRun({
   signal: AbortSignal;
   trace: Trace;
 }) {
-  const { report } = trace;
-
   return operation({
     name: 'Ops.Run',
     trace,
@@ -96,9 +94,6 @@ export function createRun({
           details: { stderr: '', exitCode, truncated: false },
         });
       }
-
-      // The command line reads the exit code of a task that succeeded from the report.
-      report.childExitCode = exitCode;
 
       const ran: OpsRun = { environment, task, exitCode };
 

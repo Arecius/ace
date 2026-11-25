@@ -27,6 +27,9 @@ type Project = NonNullable<DoctorOutput['project']>;
 type Tool = { available: boolean; version: string | null; message: string | RejectionError | null };
 
 export type DoctorOutput = {
+  // The exit code of the last Compose that refused to render a workspace's stack; absent when
+  // none refused.
+  composeExitCode?: number | null;
   tools: { docker: Tool; compose: Tool; git: Tool };
   // `null` outside a project: only the tools are checked there.
   project: null | {
@@ -130,6 +133,7 @@ export function createDoctor({
     ];
 
     const workspaces: Project['workspaces'] = [];
+    const refused: { composeExitCode?: number | null } = {};
 
     for (const { name, path } of folders) {
       const prepared = await refusalOr(async () =>
@@ -137,6 +141,10 @@ export function createDoctor({
           context: await Derive.execute({ directory: projectRoot, workspace: name }),
         }),
       );
+
+      if (prepared instanceof Rejection && 'childExitCode' in prepared.fields) {
+        refused.composeExitCode = prepared.fields.childExitCode as number | null;
+      }
 
       workspaces.push({
         name,
@@ -288,6 +296,7 @@ export function createDoctor({
       }));
 
     return {
+      ...refused,
       tools,
       project: {
         id: manifest.project.id,
