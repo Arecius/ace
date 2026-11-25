@@ -8,6 +8,7 @@ import {
   succeed,
   toolFailure,
 } from '@/core/operation.ts';
+import { onSystemError } from '@/core/system-error.ts';
 import {
   environmentArguments,
   loadEnvironmentFiles,
@@ -1165,7 +1166,7 @@ export function createRun({
     const folder = await Deno.makeTempDir({
       dir: (shardHost ?? defaultShardHost()).temporaryFolder,
       prefix: 'ace-task-limits-',
-    }).catch(() => null);
+    }).catch(onSystemError(null));
 
     if (!folder) {
       return fail('task_limits_unwritable');
@@ -1177,7 +1178,7 @@ export function createRun({
         service: task.service,
         cpus,
         memoryBytes: definition.memoryBytes ?? null,
-      }).catch(() => null);
+      }).catch(onSystemError(null));
 
       if (!limits) {
         return fail('task_limits_unwritable');

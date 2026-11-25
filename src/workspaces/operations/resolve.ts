@@ -1,5 +1,6 @@
 import { dirname, join } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { isSystemError } from '@/core/system-error.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { loadProject } from '@/projects/load.ts';
@@ -170,11 +171,15 @@ export function createResolve({ trace }: { trace: Trace }) {
         composeProject: composeProject.data,
       });
     } catch (error) {
-      return fail(
-        error instanceof Deno.errors.PermissionDenied
-          ? 'permission_required'
-          : 'workspace_resolution_failed',
-      );
+      if (error instanceof Deno.errors.PermissionDenied) {
+        return fail('permission_required');
+      }
+
+      if (isSystemError(error)) {
+        return fail('workspace_resolution_failed');
+      }
+
+      throw error;
     }
   });
 }

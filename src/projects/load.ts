@@ -1,6 +1,7 @@
 import { parse } from '@std/yaml';
 import { dirname, resolve, isAbsolute } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { isSystemError } from '@/core/system-error.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import { ManifestSchema, type Manifest, type Project } from './schemas.ts';
 import { validateReferences } from './validation.ts';
@@ -101,9 +102,16 @@ export async function loadProject(
       unresolvedDefinitions,
     });
   } catch (error) {
-    return fail(
-      error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'manifest_invalid',
-    );
+    if (error instanceof Deno.errors.PermissionDenied) {
+      return fail('permission_required');
+    }
+
+    // A file that cannot be read, or YAML that cannot be parsed. Anything else is a defect.
+    if (isSystemError(error) || error instanceof SyntaxError) {
+      return fail('manifest_invalid');
+    }
+
+    throw error;
   }
 }
 

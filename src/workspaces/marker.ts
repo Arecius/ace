@@ -2,6 +2,7 @@ import { isAbsolute, join, resolve } from '@std/path';
 import { z } from 'zod';
 import { canonical } from '@/infrastructure/paths.ts';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { isSystemError } from '@/core/system-error.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The marker of a named workspace: it names the project and workspace itself, so nothing else is
@@ -19,9 +20,15 @@ export const WorkspaceMarkerSchema = z.strictObject({
 export type WorkspaceMarker = z.infer<typeof WorkspaceMarkerSchema>;
 
 function boundaryFailure(error: unknown): string {
-  return error instanceof Deno.errors.PermissionDenied
-    ? 'permission_required'
-    : 'workspace_marker_invalid';
+  if (error instanceof Deno.errors.PermissionDenied) {
+    return 'permission_required';
+  }
+
+  if (isSystemError(error)) {
+    return 'workspace_marker_invalid';
+  }
+
+  throw error;
 }
 
 // `null` when the folder has no marker file; a failure when the file exists but cannot be used.

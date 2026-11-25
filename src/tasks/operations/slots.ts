@@ -1,4 +1,5 @@
 import { fail, succeed } from '@/core/operation.ts';
+import { onSystemError } from '@/core/system-error.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { hostCapacity, readHolders, type SlotAmount, type SlotHolder } from '@/tasks/slot-pool.ts';
@@ -32,11 +33,11 @@ export function createSlots({
 
     try {
       dir = slotsDir();
-    } catch {
-      return fail('slot_pool_unusable');
+    } catch (error) {
+      return onSystemError(fail('slot_pool_unusable'))(error);
     }
 
-    const holders = await readHolders(dir).catch(() => null);
+    const holders = await readHolders(dir).catch(onSystemError(null));
 
     if (!holders) {
       return fail('slot_pool_unusable');

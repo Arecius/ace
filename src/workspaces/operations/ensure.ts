@@ -1,5 +1,6 @@
 import { dirname, join, resolve } from '@std/path';
 import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
+import { isSystemError } from '@/core/system-error.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
@@ -274,10 +275,14 @@ export function createEnsure({
         return fail('permission_required');
       }
 
-      return failWithDetails('workspace_creation_failed', {
-        stderr: error instanceof Error ? error.message : String(error),
-        exitCode: null,
-      });
+      if (isSystemError(error)) {
+        return failWithDetails('workspace_creation_failed', {
+          stderr: error.message,
+          exitCode: null,
+        });
+      }
+
+      throw error;
     }
   });
 }

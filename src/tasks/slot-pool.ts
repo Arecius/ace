@@ -1,5 +1,6 @@
 import { join } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { onSystemError } from '@/core/system-error.ts';
 
 // The machine-wide pool of cpu and memory that parallel task shards hold while they run, shared by
 // every ace process of the user. It keeps no records: what is held is what live holders hold now.
@@ -438,7 +439,7 @@ export async function acquireSlots(
       return !waits || fits(held)
         ? { granted: true as const, release: await addHolder(dir, wanted, owner) }
         : { granted: false as const, held };
-    }).catch(() => undefined);
+    }).catch(onSystemError(undefined));
 
     // The pool folder could not be read or a holder could not listen in it.
     if (!attempt) {
