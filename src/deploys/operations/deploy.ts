@@ -22,12 +22,9 @@ import {
   processSucceeded,
   repairWorktreePermissions,
 } from '@/infrastructure/process.ts';
-import {
-  cleanupMounts,
-  removeDisposableFolder,
-  remainingPaths,
-} from '@/infrastructure/root-cleanup.ts';
+import { cleanupMounts, remainingPaths } from '@/infrastructure/root-cleanup.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { removeDisposableFolder } from '@/stacks/lib/root-cleanup.ts';
 
 type DeployOutput = {
   environment: string;

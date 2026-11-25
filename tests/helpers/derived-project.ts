@@ -7,7 +7,7 @@ import {
   type ProcessRequest,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
-import type { Probe } from '@/cli/stacks.ts';
+import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import { watchFolder } from './fixture-processes.ts';
 import { testRoot } from './test-root.ts';
 

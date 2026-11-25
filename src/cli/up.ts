@@ -16,8 +16,9 @@ import {
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { SeededVolume } from '@/volumes/operations/seed.ts';
+import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import type { Arguments } from './arguments.ts';
-import { deriveContext, type Probe } from './stacks.ts';
+import { deriveContext } from './stacks.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Question } from './question.ts';
 import { seedVolumes } from './volumes.ts';

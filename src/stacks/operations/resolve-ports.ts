@@ -78,13 +78,16 @@ function validate({ ports, composeProject }: ResolvePortsInput): string[] {
   return errors;
 }
 
+// Whether a host port is free; tests inject one so port choice does not depend on the machine.
+export type Probe = (port: number, protocol: Protocol) => Promise<boolean>;
+
 export function createResolvePorts({
   inspection,
   probe = probeFreeOnAllInterfaces,
   trace,
 }: {
   inspection: DockerInspection;
-  probe?: (port: number, protocol: Protocol) => Promise<boolean>;
+  probe?: Probe;
   trace: Trace;
 }) {
   return operation<ResolvePortsInput, ResolvePortsOutput>(

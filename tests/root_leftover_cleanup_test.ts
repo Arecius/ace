@@ -272,7 +272,7 @@ Deno.test('workspace helper failure lists the exact remaining paths', async () =
 });
 
 Deno.test('cleanup rejects a symlink root and a symlink ancestor before deletion', async () => {
-  const { removeDisposableFolder } = await import('@/infrastructure/root-cleanup.ts');
+  const { removeDisposableFolder } = await import('@/stacks/lib/root-cleanup.ts');
   const { base } = await createRepositoryProject('root-cleanup-alias');
   const outside = join(base, 'outside');
   await Deno.mkdir(outside);
@@ -300,7 +300,7 @@ Deno.test('cleanup rejects a symlink root and a symlink ancestor before deletion
 });
 
 Deno.test('a running writer prevents the helper from starting', async () => {
-  const { removeDisposableFolder } = await import('@/infrastructure/root-cleanup.ts');
+  const { removeDisposableFolder } = await import('@/stacks/lib/root-cleanup.ts');
   const { base } = await createRepositoryProject('root-cleanup-writer');
   const folder = join(base, 'disposable');
   await Deno.mkdir(folder);
@@ -421,7 +421,7 @@ Deno.test('one helper cleans a workspace with multiple blocked worktrees', async
 });
 
 Deno.test('a timed-out helper remains incomplete even if it emptied the folder', async () => {
-  const { removeDisposableFolder } = await import('@/infrastructure/root-cleanup.ts');
+  const { removeDisposableFolder } = await import('@/stacks/lib/root-cleanup.ts');
   const { base } = await createRepositoryProject('root-cleanup-timeout-empty');
   const folder = join(base, 'disposable');
   await Deno.mkdir(folder);
@@ -453,7 +453,7 @@ Deno.test('a timed-out helper remains incomplete even if it emptied the folder',
 });
 
 Deno.test('existing dead-owner recovery removes a labelled cleanup helper', async () => {
-  const { removeDisposableFolder } = await import('@/infrastructure/root-cleanup.ts');
+  const { removeDisposableFolder } = await import('@/stacks/lib/root-cleanup.ts');
   const { createDocker } = await import('@/infrastructure/docker.ts');
   const { recoverTaskRuns } = await import('@/stacks/run-owner.ts');
   const { base } = await createRepositoryProject('root-cleanup-recovery');
@@ -602,9 +602,8 @@ async function nestedMount(source: string, target: string): Promise<() => Promis
 }
 
 Deno.test('nested bind mount blocks host deletion and Git worktree removal', async () => {
-  const { removeDisposableFolder, remainingPaths } = await import(
-    '@/infrastructure/root-cleanup.ts'
-  );
+  const { remainingPaths } = await import('@/infrastructure/root-cleanup.ts');
+  const { removeDisposableFolder } = await import('@/stacks/lib/root-cleanup.ts');
 
   const { createGit } = await import('@/infrastructure/git.ts');
   const { base, project } = await createRepositoryProject('root-nested-mount');

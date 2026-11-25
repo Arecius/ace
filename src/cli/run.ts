@@ -15,6 +15,7 @@ import { createSlots } from '@/slots/operations/list.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import { createSelect } from '@/projects/operations/select.ts';
+import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import {
   createWorkspace,
@@ -25,7 +26,6 @@ import {
 } from './workspaces.ts';
 import {
   deriveContext,
-  type Probe,
   runOpen,
   runRestart,
   runStack,

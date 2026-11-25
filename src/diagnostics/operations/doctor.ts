@@ -14,7 +14,7 @@ import { type HelpWarning, helpWarnings } from '@/deploys/lib/ops-checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
 import { createDerive } from '@/stacks/operations/derive.ts';
-import type { Probe } from '@/cli/stacks.ts';
+import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import { createSelect } from '@/projects/operations/select.ts';
 
 type DoctorInput = { directory: string };

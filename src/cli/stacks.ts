@@ -6,7 +6,7 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createLogs } from '@/stacks/operations/logs.ts';
 import { createOpen, resolveOpener } from '@/stacks/operations/open.ts';
-import type { createResolvePorts } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import { createRestart } from '@/stacks/operations/restart.ts';
 import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
@@ -15,8 +15,6 @@ import { describeVariant, sameVariant, type StackVariant } from '@/stacks/varian
 import { createDerive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
-
-export type Probe = Parameters<typeof createResolvePorts>[0]['probe'];
 
 type StackCommand = {
   input: Arguments;
