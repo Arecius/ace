@@ -304,59 +304,127 @@ export function outputTo(stream: { writeSync(bytes: Uint8Array): number }) {
   };
 }
 
+// The exit code of each error identifier; one that is not listed ends with 3, a refusal of the
+// state things are in. With several errors, the first code of `exitPrecedence` that any of them has
+// wins. `compose_command_failed` is apart: `ace compose` ends as Compose did.
+const exitCodes: Record<number, string[]> = {
+  // What Ace started could not all be cleaned up.
+  6: ['cleanup_incomplete'],
+  // Cancelled, as a shell reports Ctrl-C.
+  130: ['operation_cancelled'],
+  // Out of time, as `timeout` reports it.
+  124: ['operation_timeout', 'readiness_timeout'],
+  // The project's own task or script failed.
+  5: ['deploy_failed', 'ops_failed', 'task_failed', 'task_shard_failed'],
+  // The deploy ran and its tag could not be written or published.
+  7: ['deploy_tag_failed', 'deploy_tag_push_failed'],
+  // A defect in Ace.
+  1: ['internal_error'],
+  // Docker or Compose refused or could not be run.
+  4: [
+    'compose_failed',
+    'compose_feature_unsupported',
+    'compose_output_invalid',
+    'compose_project_in_use',
+    'docker_info_failed',
+    'docker_inspect_failed',
+    'docker_output_invalid',
+    'docker_remove_failed',
+    'process_unavailable',
+  ],
+  // The command line, ace.yaml or what they name is wrong: fix it and run again.
+  2: [
+    'arguments_invalid',
+    'branch_invalid',
+    'build_owner_invalid',
+    'confirmation_required',
+    'data_deletion_not_authorized',
+    'definition_path_invalid',
+    'dependency_cycle',
+    'deploy_command_invalid',
+    'deploy_environment_path_invalid',
+    'deploy_environment_unknown',
+    'deploy_ref_invalid',
+    'deploy_status_invalid',
+    'directory_required',
+    'endpoint_invalid',
+    'endpoint_unknown',
+    'host_cpus_invalid',
+    'interactive_json_not_allowed',
+    'legacy_opt_in_required',
+    'manifest_invalid',
+    'ops_command_invalid',
+    'ops_confirmation_required',
+    'ops_environment_unknown',
+    'ops_summary_invalid',
+    'ops_task_unknown',
+    'port_binding_invalid',
+    'port_invalid',
+    'ports_required',
+    'project_name_invalid',
+    'project_required',
+    'reference_unknown',
+    'repository_path_invalid',
+    'repository_unknown',
+    'resource_ownership_unknown',
+    'resource_scope_invalid',
+    'run_owner_invalid',
+    'service_unknown',
+    'skill_install_home_required',
+    'skill_install_root_invalid',
+    'slot_request_invalid',
+    'source_path_invalid',
+    'stack_project_invalid',
+    'startup_service_invalid',
+    'task_arguments_not_allowed',
+    'task_command_invalid',
+    'task_cost_invalid',
+    'task_environment_path_invalid',
+    'task_parallel_invalid',
+    'task_repository_invalid',
+    'task_shards_invalid',
+    'task_unknown',
+    'variable_invalid',
+    'variable_placeholder_unknown',
+    'variant_unknown',
+    'volume_copy_invalid',
+    'volume_key_unknown',
+    'volume_move_confirmation_required',
+    'volume_seed_confirmation_required',
+    'volume_seed_invalid',
+    'volume_source_invalid',
+    'volume_unknown',
+    'workspace_marker_invalid',
+    'workspace_name_invalid',
+    'workspace_root_invalid',
+  ],
+};
+
+const exitPrecedence = [6, 130, 124, 5, 7, 1, 4, 2];
+
+const exitCodeOf = new Map(
+  Object.entries(exitCodes).flatMap(([code, identifiers]) =>
+    identifiers.map((identifier): [string, number] => [identifier, Number(code)]),
+  ),
+);
+
 export function exitCode(result: OperationResult<unknown>): number {
   if (result.success) {
     return 0;
   }
 
-  const { errors } = result;
+  // An identifier may still carry what it is about after a colon.
+  const codes = new Set(result.errors.map((error) => exitCodeOf.get(error.split(':')[0]) ?? 3));
 
-  if (errors.includes('cleanup_incomplete')) {
-    return 6;
-  }
+  for (const code of exitPrecedence) {
+    // `ace compose` ends as Compose did, unless something above already decided.
+    if (code === 4 && result.errors.includes('compose_command_failed')) {
+      return result.details?.exitCode ?? 1;
+    }
 
-  if (errors.includes('operation_cancelled')) {
-    return 130;
-  }
-
-  if (errors.includes('operation_timeout') || errors.includes('readiness_timeout')) {
-    return 124;
-  }
-
-  if (
-    ['task_failed', 'task_shard_failed', 'deploy_failed', 'ops_failed'].some((error) =>
-      errors.includes(error),
-    )
-  ) {
-    return 5;
-  }
-
-  if (errors.includes('deploy_tag_push_failed') || errors.includes('deploy_tag_failed')) {
-    return 7;
-  }
-
-  if (errors.includes('internal_error')) {
-    return 1;
-  }
-
-  // `ace compose` ends as Compose did.
-  if (errors.includes('compose_command_failed') && !result.success) {
-    return result.details?.exitCode ?? 1;
-  }
-
-  if (errors.some((error) => /^(compose|docker|process)_/.test(error))) {
-    return 4;
-  }
-
-  if (
-    errors.some(
-      (error) =>
-        /invalid|unknown|cycle|arguments|required$/.test(error) && error !== 'permission_required',
-    ) ||
-    errors.includes('data_deletion_not_authorized') ||
-    errors.includes('interactive_json_not_allowed')
-  ) {
-    return 2;
+    if (codes.has(code)) {
+      return code;
+    }
   }
 
   return 3;
