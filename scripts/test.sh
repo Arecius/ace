@@ -21,7 +21,7 @@ DENO_TEST_BIN_DIR="$(cd "$DENO_TEST_BIN_DIR" && pwd -P)"
 ln -sf "$_deno" "$DENO_TEST_BIN_DIR/deno"
 export ACE_TEST_ROOT DENO_TEST_BIN_DIR
 
-[ "$#" -gt 0 ] || set -- tests/
+[ "$#" -gt 0 ] || set -- tests/ src/
 
 cd "$_here"
 exec "$_deno" test \

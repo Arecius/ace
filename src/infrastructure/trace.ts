@@ -1,13 +1,11 @@
 import type { Operation, OperationResult } from '@/core/operation.ts';
+import { logOperation, type Trace } from '@/core/trace.ts';
 
-export type Trace = {
-  invocationId: string;
-  projectId: string | null;
-  workspaceId: string | null;
-  report: Record<string, unknown>;
-  emit: (entry: Record<string, unknown>) => void;
-};
+// Until the last operation is on the base of `core/operation.ts`, its callers find the type here.
+export type { Trace };
 
+// The base of an operation that returns a result. New operations use `operation` of
+// `core/operation.ts`; this one goes with the last operation that returns results.
 export function operation<I, O>(
   name: string,
   trace: Trace,
@@ -15,34 +13,20 @@ export function operation<I, O>(
 ): Operation<I, O> {
   return {
     async execute(input) {
-      const log = (event: string, level: string, context: Record<string, unknown> = {}): void => {
-        trace.emit({
-          timestamp: new Date().toISOString(),
-          level,
-          event,
-          invocationId: trace.invocationId,
-          correlationId: trace.invocationId,
-          transactionId: null,
-          operation: name,
-          projectId: trace.projectId,
-          workspaceId: trace.workspaceId,
-          context,
-        });
-      };
-
-      log('started', 'info');
+      logOperation(trace, name, 'started');
 
       try {
         const result = await execute(input);
-        log(
-          result.success ? 'completed' : 'rejected',
-          result.success ? 'info' : 'warn',
-          result.success ? {} : { errors: result.errors },
-        );
+
+        if (result.success) {
+          logOperation(trace, name, 'completed');
+        } else {
+          logOperation(trace, name, 'rejected', { errors: result.errors });
+        }
 
         return result;
       } catch (error) {
-        log('failed', 'error', { errors: ['internal_error'] });
+        logOperation(trace, name, 'failed', { errors: ['internal_error'] });
         throw error;
       }
     },
