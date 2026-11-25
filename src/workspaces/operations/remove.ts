@@ -1,5 +1,6 @@
 import { join, relative, resolve } from '@std/path';
 import {
+  attempt,
   fail,
   failWithDetails,
   type OperationResult,
@@ -134,13 +135,13 @@ export function createRemove({
       return fail('workspace_default_protected');
     }
 
-    const project = await Select.execute({ directory: input.directory });
+    const project = await attempt(trace, () => Select.execute({ directory: input.directory }));
 
     if (!project.success) {
       return project;
     }
 
-    const named = await listNamedWorkspaces(project.data);
+    const named = await attempt(trace, () => listNamedWorkspaces(project.data));
 
     if (!named.success) {
       return named;
@@ -150,7 +151,9 @@ export function createRemove({
       return fail('workspace_not_found');
     }
 
-    const selected = await Select.execute({ directory: input.directory, workspace: input.name });
+    const selected = await attempt(trace, () =>
+      Select.execute({ directory: input.directory, workspace: input.name }),
+    );
 
     if (!selected.success) {
       return selected;

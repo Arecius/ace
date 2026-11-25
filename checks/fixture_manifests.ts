@@ -1,5 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
+import { attempt } from '@/core/operation.ts';
 import { loadProject } from '@/projects/load.ts';
 
 Deno.test('all design fixture manifests load with their exact application roots', async () => {
@@ -29,7 +30,7 @@ Deno.test('all design fixture manifests load with their exact application roots'
 
   for (const fixture of cases) {
     const root = join(fixtures, fixture.directory);
-    const loaded = await loadProject(join(root, fixture.manifest));
+    const loaded = await attempt(null, () => loadProject(join(root, fixture.manifest)));
     assertEquals(loaded.success, true);
 
     if (loaded.success) {

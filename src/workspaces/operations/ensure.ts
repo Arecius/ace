@@ -1,5 +1,5 @@
 import { dirname, join, resolve } from '@std/path';
-import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
 import { isSystemError } from '@/core/system-error.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -100,7 +100,7 @@ export function createEnsure({
       return fail('workspace_path_exists');
     }
 
-    const marker = await readWorkspaceMarker(workspaceRoot);
+    const marker = await attempt(trace, () => readWorkspaceMarker(workspaceRoot));
 
     if (!marker.success) {
       return marker;

@@ -6,6 +6,7 @@ import { validateReferences } from '@/projects/validation.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce } from './helpers/derived-project.ts';
+import { resultOf } from './helpers/result.ts';
 
 const tasks = [
   'tasks: {',
@@ -275,7 +276,7 @@ Deno.test(
   'the deno-monorepo fixture declares a script task and its script is committed',
   async () => {
     const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures', 'deno-monorepo');
-    const loaded = await loadProject(join(root, 'ace.yaml'));
+    const loaded = await resultOf(() => loadProject(join(root, 'ace.yaml')));
 
     assertEquals(loaded.success && loaded.data.manifest.tasks['script-marker'], {
       service: 'test',
@@ -305,7 +306,7 @@ Deno.test(
 
 Deno.test('the image-only fixture has no script task and no bind mount', async () => {
   const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures', 'image-only');
-  const loaded = await loadProject(join(root, 'ace.yaml'));
+  const loaded = await resultOf(() => loadProject(join(root, 'ace.yaml')));
 
   assertEquals(
     loaded.success && Object.values(loaded.data.manifest.tasks).some((task) => task.script),

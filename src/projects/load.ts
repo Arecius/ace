@@ -1,17 +1,31 @@
 import { parse } from '@std/yaml';
 import { dirname, resolve, isAbsolute } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/system-error.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import { ManifestSchema, type Manifest, type Project } from './schemas.ts';
 import { validateReferences } from './validation.ts';
 
-// `directory` is where every relative path of the manifest resolves from; it is the manifest's
-// own folder unless a workspace reads the primary's manifest for a folder of its own.
+/**
+ * Reads an ace.yaml and checks everything it names. `definitionDirectory` is where every relative
+ * path of the manifest resolves from; it is the manifest's own folder unless a workspace reads the
+ * primary's manifest for a folder of its own.
+ *
+ * @returns The project: its manifest, where it lives and the hash of its definition files.
+ * @error `manifest_invalid`: the file cannot be read or parsed, or does not match the schema.
+ * @error `permission_required`: a file or folder of the project cannot be read.
+ * @error `repository_path_invalid`: a repository, or one of its environment files, leaves the
+ *   project, or two repositories overlap.
+ * @error `workspace_mode_unsupported`: `directory` workspaces with repositories declared.
+ * @error `task_environment_path_invalid`: a task's environment file leaves its owner's folder.
+ * @error `deploy_environment_path_invalid`: a deploy's environment file leaves its owner's folder.
+ * @error `definition_path_invalid`: a Compose file or environment file leaves the project.
+ * @error The identifiers of `validateReferences`, when the manifest names what it does not declare.
+ */
 export async function loadProject(
   manifestFile: string,
   definitionDirectory?: string,
-): Promise<OperationResult<Project>> {
+): Promise<Project> {
   try {
     const manifestPath = await canonical(manifestFile);
     const directory = definitionDirectory ?? dirname(manifestPath);
@@ -19,14 +33,14 @@ export async function loadProject(
     const parsed = ManifestSchema.safeParse(parse(raw));
 
     if (!parsed.success) {
-      return fail('manifest_invalid');
+      return reject('manifest_invalid');
     }
 
     const manifest = parsed.data;
     const errors = validateReferences(manifest);
 
     if (errors.length) {
-      return fail(...errors);
+      return reject(...errors);
     }
 
     const root = await canonical(resolve(directory, manifest.compose.projectDirectory));
@@ -36,7 +50,7 @@ export async function loadProject(
       const path = await containedPath(root, repository.path);
 
       if (!path || paths.some((other) => contains(path, other) || contains(other, path))) {
-        return fail('repository_path_invalid');
+        return reject('repository_path_invalid');
       }
 
       paths.push(path);
@@ -46,25 +60,25 @@ export async function loadProject(
           !(await containedPath(path, file.source)) ||
           !(await containedPath(path, file.destination))
         ) {
-          return fail('repository_path_invalid');
+          return reject('repository_path_invalid');
         }
       }
     }
 
     if (manifest.workspaces.mode === 'directory' && paths.length) {
-      return fail('workspace_mode_unsupported');
+      return reject('workspace_mode_unsupported');
     }
 
     const taskFileErrors = await validateTaskFiles({ manifest, directory, root });
 
     if (taskFileErrors.length) {
-      return fail(...taskFileErrors);
+      return reject(...taskFileErrors);
     }
 
     const deployFileErrors = await validateDeployFiles({ manifest, directory, root });
 
     if (deployFileErrors.length) {
-      return fail(...deployFileErrors);
+      return reject(...deployFileErrors);
     }
 
     const contents = [raw];
@@ -74,7 +88,7 @@ export async function loadProject(
       const path = await containedPath(root, resolve(directory, file));
 
       if (!path) {
-        return fail('definition_path_invalid');
+        return reject('definition_path_invalid');
       }
 
       try {
@@ -93,22 +107,22 @@ export async function loadProject(
     const hashBytes = new Uint8Array(digest);
     const hash = Array.from(hashBytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-    return succeed({
+    return {
       manifest,
       manifestPath,
       directory,
       root,
       hash,
       unresolvedDefinitions,
-    });
+    };
   } catch (error) {
     if (error instanceof Deno.errors.PermissionDenied) {
-      return fail('permission_required');
+      return reject('permission_required');
     }
 
     // A file that cannot be read, or YAML that cannot be parsed. Anything else is a defect.
     if (isSystemError(error) || error instanceof SyntaxError) {
-      return fail('manifest_invalid');
+      return reject('manifest_invalid');
     }
 
     throw error;

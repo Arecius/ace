@@ -6,13 +6,14 @@ import { composeProjectName } from '@/projects/compose-name.ts';
 import { listNamedWorkspaces } from '@/projects/marker.ts';
 import { createResolve } from '@/projects/operations/resolve.ts';
 import { testRoot } from './helpers/test-root.ts';
+import { resultOf } from './helpers/result.ts';
 
 async function composeNameOf(input: {
   project: string;
   workspace: string;
   folder: string;
 }): Promise<string> {
-  const result = await composeProjectName(input);
+  const result = await resultOf(() => composeProjectName(input));
 
   assert(result.success);
 
@@ -75,7 +76,10 @@ Deno.test('a directory under ace.yaml without a marker is the default workspace'
     await Deno.mkdir(join(project, 'src', 'deep'), { recursive: true });
 
     const { operation, events } = resolver();
-    const result = await operation.execute({ directory: join(project, 'src', 'deep') });
+
+    const result = await resultOf(() =>
+      operation.execute({ directory: join(project, 'src', 'deep') }),
+    );
 
     assertEquals(result.success, true);
 
@@ -117,7 +121,9 @@ Deno.test('a marker makes its tree the named workspace of the project', async ()
 
     await Deno.mkdir(join(checkout, 'app'), { recursive: true });
 
-    const result = await resolver().operation.execute({ directory: join(checkout, 'app') });
+    const result = await resultOf(() =>
+      resolver().operation.execute({ directory: join(checkout, 'app') }),
+    );
 
     assertEquals(result.success, true);
 
@@ -150,7 +156,9 @@ Deno.test(
         primaryRoot: primary,
       });
 
-      const result = await resolver().operation.execute({ directory: join(checkout, 'api') });
+      const result = await resultOf(() =>
+        resolver().operation.execute({ directory: join(checkout, 'api') }),
+      );
 
       assertEquals(result.success && result.data.manifest.project.id, 'shop');
       assertEquals(result.success && result.data.workspaceRoot, checkout);
@@ -173,7 +181,7 @@ Deno.test('a marker for a different project is rejected', async () => {
     });
 
     const { operation, events } = resolver();
-    const result = await operation.execute({ directory: checkout });
+    const result = await resultOf(() => operation.execute({ directory: checkout }));
 
     assertEquals(result, { success: false, errors: ['workspace_project_mismatch'] });
     assertEquals(events.at(-1)?.event, 'rejected');
@@ -187,7 +195,7 @@ Deno.test('a marker that is not valid JSON or has the wrong shape is rejected', 
     await Deno.mkdir(join(project, '.ace'));
     await Deno.writeTextFile(join(project, '.ace', 'workspace.json'), '{ not json');
 
-    assertEquals(await resolver().operation.execute({ directory: project }), {
+    assertEquals(await resultOf(() => resolver().operation.execute({ directory: project })), {
       success: false,
       errors: ['workspace_marker_invalid'],
     });
@@ -199,7 +207,7 @@ Deno.test('a marker that is not valid JSON or has the wrong shape is rejected', 
       workspaceId: crypto.randomUUID(),
     });
 
-    assertEquals(await resolver().operation.execute({ directory: project }), {
+    assertEquals(await resultOf(() => resolver().operation.execute({ directory: project })), {
       success: false,
       errors: ['workspace_marker_invalid'],
     });
@@ -210,10 +218,15 @@ Deno.test('a directory with no ace.yaml above it needs a project', async () => {
   await withFixture(async (root) => {
     await Deno.mkdir(join(root, 'empty', 'inner'), { recursive: true });
 
-    assertEquals(await resolver().operation.execute({ directory: join(root, 'empty', 'inner') }), {
-      success: false,
-      errors: ['project_required'],
-    });
+    assertEquals(
+      await resultOf(() =>
+        resolver().operation.execute({ directory: join(root, 'empty', 'inner') }),
+      ),
+      {
+        success: false,
+        errors: ['project_required'],
+      },
+    );
   });
 });
 
@@ -250,7 +263,7 @@ Deno.test(
       await Deno.writeTextFile(join(workspaces, 'broken', '.ace', 'workspace.json'), 'nope');
       await Deno.writeTextFile(join(workspaces, 'notes.txt'), 'x');
 
-      const resolved = await resolver().operation.execute({ directory: primary });
+      const resolved = await resultOf(() => resolver().operation.execute({ directory: primary }));
 
       assertEquals(resolved.success, true);
 
@@ -258,7 +271,7 @@ Deno.test(
         return;
       }
 
-      assertEquals(await listNamedWorkspaces(resolved.data), {
+      assertEquals(await resultOf(() => listNamedWorkspaces(resolved.data)), {
         success: true,
         data: ['alpha', 'mid', 'zeta'],
         errors: [],
@@ -272,7 +285,7 @@ Deno.test('listing honours workspaces.root and an absent root lists nothing', as
     const primary = join(root, 'shop');
     await writeProject(primary, 'shop', ['workspaces: { root: ../elsewhere }']);
 
-    const resolved = await resolver().operation.execute({ directory: primary });
+    const resolved = await resultOf(() => resolver().operation.execute({ directory: primary }));
 
     assertEquals(resolved.success, true);
 
@@ -280,7 +293,11 @@ Deno.test('listing honours workspaces.root and an absent root lists nothing', as
       return;
     }
 
-    assertEquals(await listNamedWorkspaces(resolved.data), { success: true, data: [], errors: [] });
+    assertEquals(await resultOf(() => listNamedWorkspaces(resolved.data)), {
+      success: true,
+      data: [],
+      errors: [],
+    });
 
     await Deno.mkdir(join(root, 'elsewhere', 'one'), { recursive: true });
     await writeMarker(join(root, 'elsewhere', 'one'), {
@@ -290,7 +307,7 @@ Deno.test('listing honours workspaces.root and an absent root lists nothing', as
       primaryRoot: primary,
     });
 
-    assertEquals(await listNamedWorkspaces(resolved.data), {
+    assertEquals(await resultOf(() => listNamedWorkspaces(resolved.data)), {
       success: true,
       data: ['one'],
       errors: [],
@@ -312,7 +329,9 @@ Deno.test('a project nested inside a named workspace resolves to the nested proj
       primaryRoot: primary,
     });
 
-    const result = await resolver().operation.execute({ directory: join(nested, 'src') });
+    const result = await resultOf(() =>
+      resolver().operation.execute({ directory: join(nested, 'src') }),
+    );
 
     assertEquals(result.success, true);
 
@@ -334,7 +353,7 @@ Deno.test('a malformed marker above a nearer ace.yaml is ignored', async () => {
     await Deno.mkdir(join(root, 'stray', '.ace'), { recursive: true });
     await Deno.writeTextFile(join(root, 'stray', '.ace', 'workspace.json'), '{ not json');
 
-    const result = await resolver().operation.execute({ directory: project });
+    const result = await resultOf(() => resolver().operation.execute({ directory: project }));
 
     assertEquals(result.success && result.data.workspaceName, 'default');
     assertEquals(result.success && result.data.projectRoot, project);
@@ -354,7 +373,7 @@ Deno.test('a marker and an ace.yaml in the same folder make a named workspace', 
       primaryRoot: primary,
     });
 
-    const result = await resolver().operation.execute({ directory: checkout });
+    const result = await resultOf(() => resolver().operation.execute({ directory: checkout }));
 
     assertEquals(result.success && result.data.workspaceName, 'feature-x');
     assertEquals(result.success && result.data.workspaceRoot, checkout);
@@ -376,7 +395,7 @@ Deno.test('a marker name must be a valid workspace name and not default', async 
         primaryRoot: primary,
       });
 
-      assertEquals(await resolver().operation.execute({ directory: checkout }), {
+      assertEquals(await resultOf(() => resolver().operation.execute({ directory: checkout })), {
         success: false,
         errors: ['workspace_marker_invalid'],
       });
@@ -404,10 +423,10 @@ Deno.test(
         primaryRoot: primary,
       });
 
-      const resolved = await resolver().operation.execute({ directory: primary });
+      const resolved = await resultOf(() => resolver().operation.execute({ directory: primary }));
 
       assert(resolved.success);
-      assertEquals(await listNamedWorkspaces(resolved.data), {
+      assertEquals(await resultOf(() => listNamedWorkspaces(resolved.data)), {
         success: true,
         data: ['good'],
         errors: [],
@@ -435,10 +454,10 @@ Deno.test('listing ignores a marker whose primary root is another checkout', asy
       });
     }
 
-    const resolved = await resolver().operation.execute({ directory: primary });
+    const resolved = await resultOf(() => resolver().operation.execute({ directory: primary }));
 
     assert(resolved.success);
-    assertEquals(await listNamedWorkspaces(resolved.data), {
+    assertEquals(await resultOf(() => listNamedWorkspaces(resolved.data)), {
       success: true,
       data: ['mine'],
       errors: [],

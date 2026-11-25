@@ -1,4 +1,4 @@
-import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -143,9 +143,11 @@ export async function runUp({
   }
 
   // Clone what is missing and copy the env files that do not exist yet, before Compose reads them.
-  const setup = await createSetup({ trace, runner, signal }).execute({
-    project: context.project,
-  });
+  const setup = await attempt(trace, () =>
+    createSetup({ trace, runner, signal }).execute({
+      project: context.project,
+    }),
+  );
 
   if (!setup.success) {
     return setup;

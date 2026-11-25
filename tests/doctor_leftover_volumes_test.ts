@@ -3,6 +3,7 @@ import { join } from '@std/path';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce } from './helpers/derived-project.ts';
+import { resultOf } from './helpers/result.ts';
 
 const note =
   "Volumes named like this project's workspaces, with no stack and no workspace folder. A project whose id starts with this one's can have volumes named the same way: check them before deleting. The command deletes their data.";
@@ -43,7 +44,7 @@ const doctor = async (
 };
 
 const nameOf = async (project: string, workspace: string, folder: string) => {
-  const named = await composeProjectName({ project, workspace, folder });
+  const named = await resultOf(() => composeProjectName({ project, workspace, folder }));
 
   return named.success ? named.data : '';
 };

@@ -10,6 +10,7 @@ import {
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import { watchFolder } from './fixture-processes.ts';
 import { testRoot } from './test-root.ts';
+import { resultOf } from './result.ts';
 
 export { testRoot };
 
@@ -53,7 +54,7 @@ export async function fixtureProjectName(name: string, workspace = 'default'): P
   const folder =
     workspace === 'default' ? join(base, 'shop') : join(base, 'shop-workspaces', workspace);
 
-  const result = await composeProjectName({ project: 'shop', workspace, folder });
+  const result = await resultOf(() => composeProjectName({ project: 'shop', workspace, folder }));
 
   if (!result.success) {
     throw new Error(result.errors.join(', '));

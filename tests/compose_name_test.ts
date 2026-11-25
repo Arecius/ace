@@ -1,10 +1,11 @@
 import { assert, assertEquals, assertNotEquals } from '@std/assert';
 import { composeProjectName } from '@/projects/compose-name.ts';
+import { resultOf } from './helpers/result.ts';
 
 type NameInput = { project: string; workspace: string; folder: string };
 
 async function nameOf(input: NameInput): Promise<string> {
-  const result = await composeProjectName(input);
+  const result = await resultOf(() => composeProjectName(input));
 
   assert(result.success);
 
@@ -79,12 +80,16 @@ Deno.test('the project part is sanitised like the workspace part', async () => {
 
 Deno.test('an empty project or workspace is rejected as invalid input', async () => {
   assertEquals(
-    await composeProjectName({ project: '', workspace: 'default', folder: '/tmp/work/shop' }),
+    await resultOf(() =>
+      composeProjectName({ project: '', workspace: 'default', folder: '/tmp/work/shop' }),
+    ),
     { success: false, errors: ['project_name_invalid'] },
   );
 
   assertEquals(
-    await composeProjectName({ project: 'shop', workspace: '', folder: '/tmp/work/shop' }),
+    await resultOf(() =>
+      composeProjectName({ project: 'shop', workspace: '', folder: '/tmp/work/shop' }),
+    ),
     { success: false, errors: ['workspace_name_invalid'] },
   );
 });

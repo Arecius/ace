@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
@@ -68,7 +68,7 @@ export async function createWorkspace({
   }
 
   const Select = createSelect({ trace });
-  const existing = await Select.execute({ directory: cwd, workspace: name });
+  const existing = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
 
   if (existing.success) {
     return succeed({ name, workspaceRoot: existing.data.workspaceRoot, created: false });
@@ -78,7 +78,7 @@ export async function createWorkspace({
     return existing;
   }
 
-  const project = await Select.execute({ directory: cwd });
+  const project = await attempt(trace, () => Select.execute({ directory: cwd }));
 
   if (!project.success) {
     return project;
@@ -115,7 +115,9 @@ export async function workspacePath({
     return refuseArguments(trace, nameProblem(name, extra));
   }
 
-  const selected = await createSelect({ trace }).execute({ directory: cwd, workspace: name });
+  const selected = await attempt(trace, () =>
+    createSelect({ trace }).execute({ directory: cwd, workspace: name }),
+  );
 
   return selected.success ? succeed(selected.data.workspaceRoot) : selected;
 }

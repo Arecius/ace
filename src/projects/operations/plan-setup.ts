@@ -1,7 +1,7 @@
 import { resolve } from '@std/path';
-import { fail, type Operation, type OperationResult, succeed } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Project } from '@/projects/schemas.ts';
 
 type PlanSetupInput = {
@@ -17,59 +17,27 @@ type PlanSetupDependencies = {
   trace: Trace;
 };
 
-function fileFailure(error: unknown): string {
-  return error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'source_missing';
-}
+/**
+ * Projects.Setup.Plan: what a setup of the project would do, without doing it.
+ *
+ * @returns The repositories to clone and the environment files to copy.
+ * @error `repository_path_invalid`: a repository's path leaves the project.
+ * @error `source_missing`: a repository is absent and has no remote, or a path cannot be looked at.
+ * @error `permission_required`: a path cannot be read.
+ */
+export function createPlanSetup({ trace }: PlanSetupDependencies) {
+  return operation({
+    name: 'Projects.Setup.Plan',
+    trace,
+    validate,
 
-export async function validateRepositoryPath({
-  projectRoot,
-  repositoryPath,
-}: {
-  projectRoot: string;
-  repositoryPath: string;
-}): Promise<OperationResult<string>> {
-  try {
-    const root = await canonical(projectRoot);
-    const path = await containedPath(root, repositoryPath);
+    process(_input: PlanSetupInput, plan): SetupPlan {
+      return plan;
+    },
+  });
 
-    return path && contains(root, path) ? succeed(path) : fail('repository_path_invalid');
-  } catch (error) {
-    return fail(fileFailure(error));
-  }
-}
-
-async function missing(path: string): Promise<OperationResult<boolean>> {
-  try {
-    await Deno.lstat(path);
-
-    return succeed(false);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return succeed(true);
-    }
-
-    return fail(fileFailure(error));
-  }
-}
-
-function validateRepository({
-  absent,
-  remote,
-}: {
-  absent: boolean;
-  remote?: string;
-}): OperationResult<void> {
-  if (absent && !remote) {
-    return fail('source_missing');
-  }
-
-  return succeed(undefined);
-}
-
-export function createPlanSetup({
-  trace,
-}: PlanSetupDependencies): Operation<PlanSetupInput, SetupPlan> {
-  return operation('Projects.Setup.Plan', trace, async ({ project }) => {
+  // Planning only looks, so every refusal is known here, in the order the folders are walked.
+  async function validate({ project }: PlanSetupInput): Promise<SetupPlan> {
     const repositories: string[] = [];
     const environmentFiles = new Set<string>();
 
@@ -78,49 +46,68 @@ export function createPlanSetup({
     );
 
     for (const [key, repository] of declaredRepositories) {
-      const repositoryPath = await validateRepositoryPath({
+      const destination = await validateRepositoryPath({
         projectRoot: project.root,
         repositoryPath: repository.path,
       });
 
-      if (!repositoryPath.success) {
-        return repositoryPath;
-      }
-
-      const destination = repositoryPath.data;
       const absent = await missing(destination);
 
-      if (!absent.success) {
-        return absent;
+      if (absent && !repository.remote) {
+        return reject('source_missing');
       }
 
-      const validation = validateRepository({
-        absent: absent.data,
-        remote: repository.remote,
-      });
-
-      if (!validation.success) {
-        return validation;
-      }
-
-      if (absent.data) {
+      if (absent) {
         repositories.push(key);
       }
 
       for (const file of repository.environmentFiles) {
         const target = resolve(destination, file.destination);
-        const targetMissing = await missing(target);
 
-        if (!targetMissing.success) {
-          return targetMissing;
-        }
-
-        if (targetMissing.data) {
+        if (await missing(target)) {
           environmentFiles.add(target);
         }
       }
     }
 
-    return succeed({ repositories, environmentFiles: [...environmentFiles] });
-  });
+    return { repositories, environmentFiles: [...environmentFiles] };
+  }
+}
+
+export async function validateRepositoryPath({
+  projectRoot,
+  repositoryPath,
+}: {
+  projectRoot: string;
+  repositoryPath: string;
+}): Promise<string> {
+  let root: string;
+  let path: string | null;
+
+  try {
+    root = await canonical(projectRoot);
+    path = await containedPath(root, repositoryPath);
+  } catch (error) {
+    return reject(fileFailure(error));
+  }
+
+  return path && contains(root, path) ? path : reject('repository_path_invalid');
+}
+
+async function missing(path: string): Promise<boolean> {
+  try {
+    await Deno.lstat(path);
+
+    return false;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return true;
+    }
+
+    return reject(fileFailure(error));
+  }
+}
+
+function fileFailure(error: unknown): string {
+  return error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'source_missing';
 }

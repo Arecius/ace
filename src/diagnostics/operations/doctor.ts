@@ -1,5 +1,5 @@
 import { join, relative, SEPARATOR } from '@std/path';
-import { succeed } from '@/core/operation.ts';
+import { attempt, succeed } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
@@ -109,7 +109,7 @@ export function createDoctor({
       ),
     };
 
-    const selected = await Select.execute({ directory: input.directory });
+    const selected = await attempt(trace, () => Select.execute({ directory: input.directory }));
 
     if (!selected.success && selected.errors[0] === 'project_required') {
       return succeed({ tools, project: null });
@@ -132,7 +132,7 @@ export function createDoctor({
     }
 
     const { manifest, projectRoot } = selected.data;
-    const named = await listNamedWorkspaces({ manifest, projectRoot });
+    const named = await attempt(trace, () => listNamedWorkspaces({ manifest, projectRoot }));
     const root = workspacesRoot(manifest, projectRoot);
 
     const folders = [
@@ -168,7 +168,7 @@ export function createDoctor({
       for await (const entry of Deno.readDir(root)) {
         if (entry.isDirectory) {
           const folder = join(root, entry.name);
-          const marker = await readWorkspaceMarker(folder);
+          const marker = await attempt(trace, () => readWorkspaceMarker(folder));
 
           if (!marker.success) {
             invalidMarkers.push({ folder, error: marker.errors[0] });
@@ -238,11 +238,13 @@ export function createDoctor({
     const existing = new Set<string>();
 
     for (const { name, path } of folders) {
-      const stackName = await composeProjectName({
-        project: manifest.project.id,
-        workspace: name,
-        folder: await canonical(path),
-      });
+      const stackName = await attempt(trace, async () =>
+        composeProjectName({
+          project: manifest.project.id,
+          workspace: name,
+          folder: await canonical(path),
+        }),
+      );
 
       if (stackName.success) {
         existing.add(stackName.data);

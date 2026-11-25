@@ -1,4 +1,4 @@
-import { fail, succeed } from '@/core/operation.ts';
+import { attempt, fail, succeed } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
@@ -51,7 +51,7 @@ export function createDerive({
   const ResolvePorts = createResolvePorts({ inspection, probe, trace });
 
   return operation<DeriveInput, DerivedContext>('Workspaces.Derive', trace, async (input) => {
-    const resolved = await Select.execute(input);
+    const resolved = await attempt(trace, () => Select.execute(input));
 
     if (!resolved.success) {
       return resolved;

@@ -4,6 +4,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { loadProject } from '@/projects/load.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
+import { resultOf } from './result.ts';
 
 // The setup that `ace up` runs before Compose, run on its own for the project in `project`:
 // the result, the report it leaves (the completed inventory) and the events it emits.
@@ -34,13 +35,15 @@ function trace() {
 
 export async function planSetup(project: string): Promise<Outcome> {
   const { report, events, trace: setupTrace } = trace();
-  const loaded = await loadProject(join(project, 'ace.yaml'));
+  const loaded = await resultOf(() => loadProject(join(project, 'ace.yaml')));
 
   if (!loaded.success) {
     return { result: loaded, report, events };
   }
 
-  const result = await createPlanSetup({ trace: setupTrace }).execute({ project: loaded.data });
+  const result = await resultOf(() =>
+    createPlanSetup({ trace: setupTrace }).execute({ project: loaded.data }),
+  );
 
   return { result, report, events };
 }
@@ -51,15 +54,17 @@ export async function setup(
   signal = new AbortController().signal,
 ): Promise<Outcome> {
   const { report, events, trace: setupTrace } = trace();
-  const loaded = await loadProject(join(project, 'ace.yaml'));
+  const loaded = await resultOf(() => loadProject(join(project, 'ace.yaml')));
 
   if (!loaded.success) {
     return { result: loaded, report, events };
   }
 
-  const result = await createSetup({ trace: setupTrace, runner, signal }).execute({
-    project: loaded.data,
-  });
+  const result = await resultOf(() =>
+    createSetup({ trace: setupTrace, runner, signal }).execute({
+      project: loaded.data,
+    }),
+  );
 
   return { result, report, events };
 }

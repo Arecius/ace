@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 
 const maxSegmentLength = 20;
 
@@ -51,11 +51,11 @@ export async function composeProjectName({
   project: string;
   workspace: string;
   folder: string;
-}): Promise<OperationResult<string>> {
+}): Promise<string> {
   const errors = validate({ project, workspace });
 
   if (errors.length) {
-    return fail(...errors);
+    return reject(...errors);
   }
 
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(resolve(folder)));
@@ -64,5 +64,5 @@ export async function composeProjectName({
     .join('')
     .slice(0, 8);
 
-  return succeed(`${composeNamePrefix(project)}${slug(workspace)}-${hash}`);
+  return `${composeNamePrefix(project)}${slug(workspace)}-${hash}`;
 }

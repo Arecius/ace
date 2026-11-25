@@ -838,10 +838,12 @@ async function dispatch({
       deploys: 'Deploys.List',
     }[command] as string;
 
-    const selected = await createSelect({ trace }).execute({
-      directory: cwd,
-      workspace: 'default',
-    });
+    const selected = await attempt(trace, () =>
+      createSelect({ trace }).execute({
+        directory: cwd,
+        workspace: 'default',
+      }),
+    );
 
     if (!selected.success) {
       return complete(selected);
@@ -893,10 +895,12 @@ async function dispatch({
       operationName = task ? 'Ops.Run' : 'Ops.List';
     }
 
-    const selected = await createSelect({ trace }).execute({
-      directory: cwd,
-      workspace: 'default',
-    });
+    const selected = await attempt(trace, () =>
+      createSelect({ trace }).execute({
+        directory: cwd,
+        workspace: 'default',
+      }),
+    );
 
     if (!selected.success) {
       return complete(selected);
@@ -927,10 +931,12 @@ async function dispatch({
 
     operationName = task ? 'Ops.Help' : 'Deploys.Help';
 
-    const selected = await createSelect({ trace }).execute({
-      directory: cwd,
-      workspace: input.workspace,
-    });
+    const selected = await attempt(trace, () =>
+      createSelect({ trace }).execute({
+        directory: cwd,
+        workspace: input.workspace,
+      }),
+    );
 
     if (!selected.success) {
       return complete(selected);
@@ -1065,10 +1071,12 @@ async function dispatch({
     if (listingActions) {
       operationName = 'Tasks.List';
 
-      const selected = await createSelect({ trace }).execute({
-        directory: cwd,
-        workspace: input.workspace,
-      });
+      const selected = await attempt(trace, () =>
+        createSelect({ trace }).execute({
+          directory: cwd,
+          workspace: input.workspace,
+        }),
+      );
 
       if (!selected.success) {
         return complete(selected);
@@ -1271,9 +1279,11 @@ async function dispatch({
     }
 
     // What `ace up` would clone and copy before Compose reads the files.
-    const setup = await createPlanSetup({ trace }).execute({
-      project: derived.data.project,
-    });
+    const setup = await attempt(trace, () =>
+      createPlanSetup({ trace }).execute({
+        project: derived.data.project,
+      }),
+    );
 
     return complete(setup.success ? succeed({ ...planned.data, setup: setup.data }) : setup);
   }

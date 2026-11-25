@@ -1,7 +1,7 @@
 import { isAbsolute, join, resolve } from '@std/path';
 import { z } from 'zod';
 import { canonical } from '@/infrastructure/paths.ts';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject, Rejection } from '@/core/operation.ts';
 import { isSystemError } from '@/core/system-error.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
@@ -31,24 +31,26 @@ function boundaryFailure(error: unknown): string {
   throw error;
 }
 
-// `null` when the folder has no marker file; a failure when the file exists but cannot be used.
-export async function readWorkspaceMarker(
-  folder: string,
-): Promise<OperationResult<WorkspaceMarker | null>> {
+// `null` when the folder has no marker file; a rejection when the file exists but cannot be used.
+export async function readWorkspaceMarker(folder: string): Promise<WorkspaceMarker | null> {
   let contents: string;
 
   try {
     contents = await Deno.readTextFile(join(folder, '.ace', 'workspace.json'));
   } catch (error) {
-    return error instanceof Deno.errors.NotFound ? succeed(null) : fail(boundaryFailure(error));
+    return error instanceof Deno.errors.NotFound ? null : reject(boundaryFailure(error));
   }
 
-  try {
-    const marker = WorkspaceMarkerSchema.safeParse(JSON.parse(contents));
+  const marker = WorkspaceMarkerSchema.safeParse(parsedJson(contents));
 
-    return marker.success ? succeed(marker.data) : fail('workspace_marker_invalid');
+  return marker.success ? marker.data : reject('workspace_marker_invalid');
+}
+
+function parsedJson(contents: string): unknown {
+  try {
+    return JSON.parse(contents);
   } catch {
-    return fail('workspace_marker_invalid');
+    return reject('workspace_marker_invalid');
   }
 }
 
@@ -63,7 +65,7 @@ export async function listNamedWorkspaces({
 }: {
   manifest: Manifest;
   projectRoot: string;
-}): Promise<OperationResult<string[]>> {
+}): Promise<string[]> {
   const root = workspacesRoot(manifest, projectRoot);
 
   const names: string[] = [];
@@ -72,24 +74,34 @@ export async function listNamedWorkspaces({
     const primaryRoot = await canonical(projectRoot);
 
     for await (const entry of Deno.readDir(root)) {
-      const marker = entry.isDirectory
-        ? await readWorkspaceMarker(join(root, entry.name))
-        : fail('workspace_marker_invalid');
+      const marker = entry.isDirectory ? await usableMarker(join(root, entry.name)) : null;
 
       // A folder without a usable marker, or one that belongs to another project or checkout, or
       // claims another name, is not a workspace of this project.
       if (
-        marker.success &&
-        marker.data?.project === manifest.project.id &&
-        marker.data.workspace === entry.name &&
-        (await canonical(marker.data.primaryRoot)) === primaryRoot
+        marker?.project === manifest.project.id &&
+        marker.workspace === entry.name &&
+        (await canonical(marker.primaryRoot)) === primaryRoot
       ) {
         names.push(entry.name);
       }
     }
   } catch (error) {
-    return error instanceof Deno.errors.NotFound ? succeed([]) : fail(boundaryFailure(error));
+    return error instanceof Deno.errors.NotFound ? [] : reject(boundaryFailure(error));
   }
 
-  return succeed(names.sort());
+  return names.sort();
+}
+
+// The marker of a folder, or `null` when it has none or the one it has cannot be used.
+async function usableMarker(folder: string): Promise<WorkspaceMarker | null> {
+  try {
+    return await readWorkspaceMarker(folder);
+  } catch (error) {
+    if (error instanceof Rejection) {
+      return null;
+    }
+
+    throw error;
+  }
 }

@@ -2,6 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { checkIsolation } from '@/stacks/lib/isolation.ts';
+import { attempt } from '@/core/operation.ts';
 import { loadProject } from '@/projects/load.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 
@@ -95,7 +96,7 @@ Deno.test('every fixture with a manifest passes the isolation check', async () =
   assert(folders.length >= 4, folders.join('\n'));
 
   for (const folder of folders) {
-    const loaded = await loadProject(join(folder, 'ace.yaml'));
+    const loaded = await attempt(null, () => loadProject(join(folder, 'ace.yaml')));
 
     assert(loaded.success, folder);
 
@@ -136,7 +137,7 @@ Deno.test('every fixture with a manifest passes the isolation check', async () =
 
 Deno.test('a fixture without a repository declares no bind mount', async () => {
   for (const folder of await manifestFolders()) {
-    const loaded = await loadProject(join(folder, 'ace.yaml'));
+    const loaded = await attempt(null, () => loadProject(join(folder, 'ace.yaml')));
 
     assert(loaded.success, folder);
 

@@ -2,6 +2,7 @@ import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { loadProject } from '@/projects/load.ts';
 import { testRoot } from './helpers/test-root.ts';
+import { resultOf } from './helpers/result.ts';
 
 Deno.test(
   'manifest loader rejects duplicate keys and task files escaping their repository',
@@ -21,7 +22,7 @@ Deno.test(
       ].join('\n');
 
       await Deno.writeTextFile(manifestPath, `${definition}\nschemaVersion: 1\n`);
-      assertEquals(await loadProject(manifestPath), {
+      assertEquals(await resultOf(() => loadProject(manifestPath)), {
         success: false,
         errors: ['manifest_invalid'],
       });
@@ -31,7 +32,7 @@ Deno.test(
         `${definition}\ntasks:\n  check:\n    service: web\n    argv: ["true"]\n    environmentFiles: [../outside.env]\n`,
       );
 
-      assertEquals(await loadProject(manifestPath), {
+      assertEquals(await resultOf(() => loadProject(manifestPath)), {
         success: false,
         errors: ['task_environment_path_invalid'],
       });

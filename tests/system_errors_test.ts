@@ -70,14 +70,14 @@ Deno.test('loading a project reports a file it cannot use and lets a defect thro
   await withProject(async (root) => {
     const manifestPath = join(root, 'ace.yaml');
 
-    assertEquals(await loadProject(join(root, 'missing.yaml')), {
+    assertEquals(await resultOf(() => loadProject(join(root, 'missing.yaml'))), {
       success: false,
       errors: ['manifest_invalid'],
     });
 
     await Deno.writeTextFile(manifestPath, 'project: [unclosed');
 
-    assertEquals(await loadProject(manifestPath), {
+    assertEquals(await resultOf(() => loadProject(manifestPath)), {
       success: false,
       errors: ['manifest_invalid'],
     });
@@ -98,7 +98,7 @@ Deno.test('resolving a workspace lets a defect through', async () => {
     await Deno.mkdir(empty);
     await Deno.remove(join(root, 'ace.yaml'));
 
-    assertEquals(await resolve.execute({ directory: empty }), {
+    assertEquals(await resultOf(() => resolve.execute({ directory: empty })), {
       success: false,
       errors: ['project_required'],
     });

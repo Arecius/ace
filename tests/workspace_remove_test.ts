@@ -13,6 +13,7 @@ import {
   runAce,
   withRealGit,
 } from './helpers/derived-project.ts';
+import { resultOf } from './helpers/result.ts';
 
 type Refusal = { success: boolean; errors: string[]; details?: Record<string, unknown> };
 
@@ -198,11 +199,13 @@ Deno.test('a failed Docker removal keeps the folder and a retry finishes it', as
 
   assertEquals((await create('feature', project)).code, 0);
 
-  const named = await composeProjectName({
-    project: 'shop',
-    workspace: 'feature',
-    folder: workspace,
-  });
+  const named = await resultOf(() =>
+    composeProjectName({
+      project: 'shop',
+      workspace: 'feature',
+      folder: workspace,
+    }),
+  );
 
   const name = named.success ? named.data : '';
   const objects = { [`network:${name}_default`]: { 'com.docker.compose.project': name } };

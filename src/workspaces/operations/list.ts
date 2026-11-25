@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
+import { attempt, succeed } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
@@ -21,14 +21,14 @@ export function createList({ inspection, trace }: { inspection: DockerInspection
   const Select = createSelect({ trace });
 
   return operation<ListInput, WorkspaceEntry[]>('Workspaces.List', trace, async (input) => {
-    const selected = await Select.execute({ directory: input.directory });
+    const selected = await attempt(trace, () => Select.execute({ directory: input.directory }));
 
     if (!selected.success) {
       return selected;
     }
 
     const { manifest, projectRoot } = selected.data;
-    const named = await listNamedWorkspaces({ manifest, projectRoot });
+    const named = await attempt(trace, () => listNamedWorkspaces({ manifest, projectRoot }));
 
     if (!named.success) {
       return named;
@@ -45,11 +45,13 @@ export function createList({ inspection, trace }: { inspection: DockerInspection
     const entries: WorkspaceEntry[] = [];
 
     for (const { name, path } of folders) {
-      const composeProject = await composeProjectName({
-        project: manifest.project.id,
-        workspace: name,
-        folder: await canonical(path),
-      });
+      const composeProject = await attempt(trace, async () =>
+        composeProjectName({
+          project: manifest.project.id,
+          workspace: name,
+          folder: await canonical(path),
+        }),
+      );
 
       if (!composeProject.success) {
         return composeProject;

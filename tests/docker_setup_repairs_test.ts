@@ -7,6 +7,7 @@ import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastruc
 import { loadProject } from '@/projects/load.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
 import { testRoot } from './helpers/test-root.ts';
+import { resultOf } from './helpers/result.ts';
 
 const composeDiagnostic =
   'validating compose.yaml: services.web.healthcheck.interval: invalid duration "bogus"\n';
@@ -119,34 +120,36 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
     await Deno.writeTextFile(join(project, 'first.example'), 'FIRST=example\n');
     await Deno.writeTextFile(join(project, 'second.example'), 'SECOND=example\n');
 
-    const loaded = await loadProject(join(project, 'ace.yaml'));
+    const loaded = await resultOf(() => loadProject(join(project, 'ace.yaml')));
     assert(loaded.success);
 
     const requests: ProcessRequest[] = [];
     const report: Record<string, unknown> = {};
     const controller = new AbortController();
 
-    const result = await createSetup({
-      trace: {
-        invocationId: crypto.randomUUID(),
-        projectId: 'docker-setup-repairs',
-        workspaceId: null,
-        report,
-        emit: (entry) => {
-          if (entry.event === 'planned') {
-            controller.abort();
-          }
+    const result = await resultOf(() =>
+      createSetup({
+        trace: {
+          invocationId: crypto.randomUUID(),
+          projectId: 'docker-setup-repairs',
+          workspaceId: null,
+          report,
+          emit: (entry) => {
+            if (entry.event === 'planned') {
+              controller.abort();
+            }
+          },
         },
-      },
-      runner: {
-        run: async (request) => {
-          requests.push(request);
+        runner: {
+          run: async (request) => {
+            requests.push(request);
 
-          return succeed(outcome());
+            return succeed(outcome());
+          },
         },
-      },
-      signal: controller.signal,
-    }).execute({ project: loaded.data });
+        signal: controller.signal,
+      }).execute({ project: loaded.data }),
+    );
 
     assertEquals(result, { success: false, errors: ['operation_cancelled'] });
     assertEquals(report.setup, { cloned: [], environmentFiles: [] });
@@ -163,7 +166,7 @@ async function setupFixture(root: string, first = 'FIRST=example\n') {
   await Deno.writeTextFile(join(project, 'first.example'), first);
   await Deno.writeTextFile(join(project, 'second.example'), 'SECOND=example\n');
 
-  const loaded = await loadProject(join(project, 'ace.yaml'));
+  const loaded = await resultOf(() => loadProject(join(project, 'ace.yaml')));
   assert(loaded.success);
 
   return { project, loaded: loaded.data };
@@ -175,19 +178,21 @@ function runSetup({
 }: Awaited<ReturnType<typeof setupFixture>> & { signal: AbortSignal }) {
   const report: Record<string, unknown> = {};
 
-  const result = createSetup({
-    trace: {
-      invocationId: crypto.randomUUID(),
-      projectId: 'docker-setup-repairs',
-      workspaceId: null,
-      report,
-      emit: () => {},
-    },
-    runner: {
-      run: async () => fail('process_unavailable'),
-    },
-    signal,
-  }).execute({ project: loaded });
+  const result = resultOf(() =>
+    createSetup({
+      trace: {
+        invocationId: crypto.randomUUID(),
+        projectId: 'docker-setup-repairs',
+        workspaceId: null,
+        report,
+        emit: () => {},
+      },
+      runner: {
+        run: async () => fail('process_unavailable'),
+      },
+      signal,
+    }).execute({ project: loaded }),
+  );
 
   return { result, report };
 }

@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
+import { attempt, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -76,14 +76,14 @@ export function createPrune({
 
   // This checkout's default workspace and its named ones: never pruned.
   async function ownStacks(
-    selected: Awaited<ReturnType<typeof Select.execute>>,
+    selected: OperationResult<Awaited<ReturnType<typeof Select.execute>>>,
   ): Promise<OperationResult<Set<string>>> {
     if (!selected.success) {
       return selected;
     }
 
     const { manifest, projectRoot } = selected.data;
-    const named = await listNamedWorkspaces({ manifest, projectRoot });
+    const named = await attempt(trace, () => listNamedWorkspaces({ manifest, projectRoot }));
 
     if (!named.success) {
       return named;
@@ -100,11 +100,13 @@ export function createPrune({
     const own = new Set<string>();
 
     for (const [workspace, folder] of folders) {
-      const name = await composeProjectName({
-        project: manifest.project.id,
-        workspace,
-        folder: await canonical(folder),
-      });
+      const name = await attempt(trace, async () =>
+        composeProjectName({
+          project: manifest.project.id,
+          workspace,
+          folder: await canonical(folder),
+        }),
+      );
 
       if (name.success) {
         own.add(name.data);
@@ -177,7 +179,7 @@ export function createPrune({
   }
 
   return operation<PruneInput, PruneOutput>('Workspaces.Prune', trace, async (input) => {
-    const selected = await Select.execute({ directory: input.directory });
+    const selected = await attempt(trace, () => Select.execute({ directory: input.directory }));
 
     if (!selected.success) {
       return selected;
