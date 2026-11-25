@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { createUp } from '@/stacks/operations/up.ts';
-import type { BuildResult, SharedBuilds } from '@/stacks/shared-builds.ts';
+import type { Build, BuildResult } from '@/stacks/operations/build.ts';
 import {
   composeProject,
   container,
@@ -54,7 +54,7 @@ function upping({
     docker: fakeDocker({ inspect }).docker,
     inspection: fakeInspection(containers),
     sharedBuilds: built
-      ? ({ prepare: () => Promise.resolve(built) } as unknown as SharedBuilds)
+      ? ({ execute: () => Promise.resolve(built) } as unknown as Build)
       : undefined,
     trace,
   });

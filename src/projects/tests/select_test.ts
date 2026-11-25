@@ -83,6 +83,8 @@ Deno.test('Projects.Select gives the workspace the directory is in when none is 
     assertEquals(unnamed.events, [
       'Projects.Select started',
       'Projects.Resolve started',
+      'Projects.Load started',
+      'Projects.Load completed',
       'Projects.Resolve completed',
       'Projects.Select completed',
     ]);
@@ -106,8 +108,14 @@ Deno.test('Projects.Select gives the named workspace of the same project, or its
     assertEquals(named.events, [
       'Projects.Select started',
       'Projects.Resolve started',
+      'Projects.Load started',
+      'Projects.Load completed',
       'Projects.Resolve completed',
       'Projects.Resolve started',
+      'Projects.Load started',
+      'Projects.Load completed',
+      'Projects.Load started',
+      'Projects.Load completed',
       'Projects.Resolve completed',
       'Projects.Select completed',
     ]);
@@ -134,6 +142,8 @@ Deno.test('Projects.Select rejects a missing directory and a workspace the proje
       events: [
         'Projects.Select started',
         'Projects.Resolve started',
+        'Projects.Load started',
+        'Projects.Load completed',
         'Projects.Resolve completed',
         'Projects.Select rejected',
       ],

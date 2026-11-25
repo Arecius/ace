@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { loadProject } from '@/projects/load.ts';
+import { loadProject } from './helpers/load-project.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
 

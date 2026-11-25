@@ -2,7 +2,7 @@ import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { parse } from '@std/yaml';
 import { attempt } from '@/core/operation.ts';
-import { loadProject } from '@/projects/load.ts';
+import { loadProject } from '../tests/helpers/load-project.ts';
 
 const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures', 'deno-drizzle');
 

@@ -5,9 +5,9 @@ import { isSystemError } from '@/core/system-error.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import type { Trace } from '@/core/trace.ts';
-import { loadProject } from '@/projects/load.ts';
 import { createSlots } from '@/slots/operations/list.ts';
 import { createResolve } from '@/projects/operations/resolve.ts';
+import { loadProject } from './helpers/load-project.ts';
 import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/test-root.ts';
 

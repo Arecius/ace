@@ -3,10 +3,9 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { pruneBuildImages } from '@/stacks/build-images.ts';
-import type { Git } from '@/infrastructure/git.ts';
-import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { createSharedBuilds } from './helpers/shared-builds.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
@@ -261,7 +260,6 @@ async function rebuild(name: string, contents: [string, string], force = false) 
 
   const shared = createSharedBuilds({
     docker,
-    git: {} as Git,
     slotsDir: () => dir,
     notice: (line) => notices.push(line),
   });

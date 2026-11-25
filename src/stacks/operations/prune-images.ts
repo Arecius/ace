@@ -3,7 +3,7 @@ import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { buildCacheRepository } from '@/stacks/shared-builds.ts';
+import { buildCacheRepository } from '@/stacks/lib/build-names.ts';
 import { hasComposeNameShape } from '@/projects/compose-name.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 

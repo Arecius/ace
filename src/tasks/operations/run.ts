@@ -15,7 +15,7 @@ import { shardHeader } from '@/tasks/lib/slot-notices.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import type { BuildResult, SharedBuilds } from '@/stacks/shared-builds.ts';
+import type { Build, BuildResult } from '@/stacks/operations/build.ts';
 import {
   addNotes,
   createRunShared,
@@ -135,7 +135,7 @@ export function createRun({
   teardownInspection?: DockerInspection;
   shardHost?: ShardHost;
   // Reuses images built by other copies of the project; without it every run builds.
-  builds?: SharedBuilds;
+  builds?: Build;
   cancel?: () => void;
   trace: Trace;
 }) {

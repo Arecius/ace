@@ -1,0 +1,212 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { join } from '@std/path';
+import { Rejection } from '@/core/operation.ts';
+import type { Docker } from '@/infrastructure/docker.ts';
+import type { ComposeModel } from '@/infrastructure/compose-model.ts';
+import { inputHash } from '@/stacks/lib/build-inputs.ts';
+import { createBuild } from '@/stacks/operations/build.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import { tracing } from '@/stacks/tests/fakes.ts';
+
+const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
+
+const context = (root: string) =>
+  ({
+    composeProject: 'ace-shop-default-11111111',
+    manifest: { project: { id: 'shop' }, services: { app: {} } },
+    project: { root },
+  }) as unknown as DerivedContext;
+
+const model = (build: unknown) =>
+  ({ services: { app: { build } }, volumes: {}, networks: {} }) as ComposeModel;
+
+async function withFolder(run: (folder: string) => Promise<void>): Promise<void> {
+  await Deno.mkdir(testRoot, { recursive: true });
+
+  const folder = await Deno.realPath(await Deno.makeTempDir({ dir: testRoot, prefix: 'build-' }));
+
+  try {
+    await Deno.writeTextFile(join(folder, 'Dockerfile'), 'FROM scratch\n');
+    await run(folder);
+  } finally {
+    await Deno.remove(folder, { recursive: true });
+  }
+}
+
+// A Docker whose build listing is `listing` and whose commands exit with `exits`, by their first two
+// words; `info` always fails, so no machine slot is held.
+function building(folder: string, { listing = '', exits = {} as Record<string, number> } = {}) {
+  const calls: string[] = [];
+  const notices: string[] = [];
+  const { trace, events } = tracing();
+
+  const docker = {
+    command: (argv: string[]) => {
+      const line = argv.slice(0, 2).join(' ');
+
+      calls.push(argv.join(' '));
+
+      return Promise.resolve({
+        exitCode: argv[0] === 'info' ? 1 : (exits[line] ?? 0),
+        signal: null,
+        timedOut: false,
+        cancelled: false,
+        stdout: line === 'image ls' ? listing : '',
+        stderr: '',
+        truncated: false,
+      });
+    },
+  } as unknown as Docker;
+
+  const Build = createBuild({
+    docker,
+    slotsDir: () => join(folder, 'slots'),
+    notice: (line) => notices.push(line),
+    trace,
+  });
+
+  return { Build, calls, notices, events };
+}
+
+Deno.test('Stacks.Build builds what no earlier build holds, and says so', () =>
+  withFolder(async (folder) => {
+    const { Build, calls, notices, events } = building(folder);
+    const built: string[][] = [];
+
+    const results = await Build.execute({
+      context: context(folder),
+      model: model('https://example.test/build.git'),
+      services: ['app'],
+      build: (services) => {
+        built.push(services);
+
+        return Promise.resolve();
+      },
+    });
+
+    assertEquals(
+      results.map(({ service, outcome }) => [service, outcome]),
+      [['app', 'unshared']],
+    );
+
+    assertEquals(built, [['app']]);
+    assertEquals(calls.slice(0, 1), ['image ls --format {{.Tag}} ace-build-shop']);
+    assertEquals(
+      notices.filter((line) => line.startsWith('[build] built')),
+      ['[build] built app in 0s'],
+    );
+
+    assertEquals(events, ['Stacks.Build started', 'Stacks.Build completed']);
+  }),
+);
+
+Deno.test(
+  'Stacks.Build tags an identical build instead of building, and gives the time it saved',
+  () =>
+    withFolder(async (folder) => {
+      const hash = await inputHash(context(folder), model('.'), 'app');
+      const { Build, calls, notices } = building(folder, { listing: `${hash}-7s\nother-3s\n` });
+      let built = 0;
+
+      const results = await Build.execute({
+        context: context(folder),
+        model: model('.'),
+        services: ['app'],
+        build: () => {
+          built += 1;
+
+          return Promise.resolve();
+        },
+      });
+
+      assertEquals(
+        results.map(({ service, outcome, savedSeconds }) => [service, outcome, savedSeconds]),
+        [['app', 'reused', 7]],
+      );
+
+      assertEquals(built, 0);
+
+      assertEquals(
+        calls.at(-1),
+        `image tag ace-build-shop:${hash}-7s ace-shop-default-11111111-app`,
+      );
+
+      assertEquals(notices, [
+        '[build] reused the app image from an identical build (saved about 7s)',
+      ]);
+    }),
+);
+
+Deno.test('Stacks.Build answers nothing for no services, before it asks Docker anything', () =>
+  withFolder(async (folder) => {
+    const { Build, calls } = building(folder);
+
+    const results = await Build.execute({
+      context: context(folder),
+      model: model('.'),
+      services: [],
+      build: () => Promise.reject(new Error('nothing to build')),
+    });
+
+    assertEquals(results, []);
+    assertEquals(calls, []);
+  }),
+);
+
+Deno.test(
+  'Stacks.Build rejects with image_list_failed before it builds, and image_tag_failed on a reuse',
+  () =>
+    withFolder(async (folder) => {
+      const refused = building(folder, { exits: { 'image ls': 1 } });
+
+      const listing = await assertRejects(
+        () =>
+          refused.Build.execute({
+            context: context(folder),
+            model: model('.'),
+            services: ['app'],
+            build: () => Promise.reject(new Error('must not build')),
+          }),
+        Rejection,
+      );
+
+      assertEquals(listing.errors, [{ id: 'image_list_failed' }]);
+      assertEquals(refused.events, ['Stacks.Build started', 'Stacks.Build rejected']);
+
+      const hash = await inputHash(context(folder), model('.'), 'app');
+      const untaggable = building(folder, { listing: `${hash}-7s\n`, exits: { 'image tag': 1 } });
+
+      const tagging = await assertRejects(
+        () =>
+          untaggable.Build.execute({
+            context: context(folder),
+            model: model('.'),
+            services: ['app'],
+            build: () => Promise.reject(new Error('must not build')),
+          }),
+        Rejection,
+      );
+
+      assertEquals(tagging.errors, [{ id: 'image_tag_failed' }]);
+    }),
+);
+
+Deno.test('Stacks.Build passes on what the build rejects with', () =>
+  withFolder(async (folder) => {
+    const { Build, events } = building(folder);
+
+    const rejection = await assertRejects(
+      () =>
+        Build.execute({
+          context: context(folder),
+          model: model('https://example.test/build.git'),
+          services: ['app'],
+          build: () => Promise.reject(new Rejection(['compose_failed'])),
+        }),
+      Rejection,
+    );
+
+    assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
+    assertEquals(events, ['Stacks.Build started', 'Stacks.Build rejected']);
+  }),
+);

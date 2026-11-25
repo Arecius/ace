@@ -1,6 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import { type Check, inspect, type InspectInput } from '@/deploys/checks.ts';
+import { type Check, createValidate, type InspectInput } from '@/deploys/operations/validate.ts';
 import { tagPrefix } from '@/deploys/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 
@@ -39,6 +39,8 @@ type DeployPlan = {
  * @error What Git refuses passes through.
  */
 export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
+  const Validate = createValidate({ git, trace });
+
   return operation({
     name: 'Deploys.Plan',
     trace,
@@ -47,7 +49,7 @@ export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
   });
 
   async function validate(input: InspectInput): Promise<DeployPlan> {
-    const inspection = await inspect({ git, input, fetching: false });
+    const inspection = await Validate.execute({ ...input, fetching: false });
 
     const {
       checks,

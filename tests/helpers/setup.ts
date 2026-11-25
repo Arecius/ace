@@ -1,9 +1,9 @@
 import { join } from '@std/path';
 import { attempt, type OperationResult } from '@/core/operation.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { loadProject } from '@/projects/load.ts';
 import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
+import { loadProject } from './load-project.ts';
 import { resultOf } from './result.ts';
 
 // The setup that `ace up` runs before Compose, run on its own for the project in `project`:

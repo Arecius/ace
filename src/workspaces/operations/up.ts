@@ -2,7 +2,6 @@ import { operation, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createSetup, type SetupInventory } from '@/projects/operations/setup.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
@@ -16,7 +15,7 @@ import {
   type ServiceReadiness,
   variantChanged,
 } from '@/stacks/operations/up.ts';
-import { type BuildResult, createSharedBuilds } from '@/stacks/shared-builds.ts';
+import { type BuildResult, createBuild } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
 import { addNotes, createRun } from '@/tasks/operations/run.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
@@ -129,12 +128,12 @@ export function createUp({
 }) {
   const { report } = trace;
 
-  const sharedBuilds = createSharedBuilds({
+  const sharedBuilds = createBuild({
     docker,
-    git: createGit({ runner, signal }),
     slotsDir: () => slotPoolDir(),
     notice,
     signal,
+    trace,
   });
 
   const Derive = createDerive({ inspection, probe, trace });

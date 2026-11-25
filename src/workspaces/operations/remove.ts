@@ -11,7 +11,7 @@ import { createGit } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/marker.ts';
-import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
+import { createRelease } from '@/volumes/operations/release.ts';
 import { createSelect } from '@/projects/operations/select.ts';
 import { removeDisposableFolder } from '@/stacks/lib/root-cleanup.ts';
 
@@ -72,6 +72,7 @@ export function createRemove({
 }) {
   const git = createGit({ runner, signal });
   const Select = createSelect({ trace });
+  const Release = createRelease({ docker, trace });
 
   return operation({
     name: 'Workspaces.Remove',
@@ -101,7 +102,7 @@ export function createRemove({
       }
 
       // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-      removed.volumes.push(...(await releaseSeeds(docker, { projectId })));
+      removed.volumes.push(...(await Release.execute({ projectId })));
 
       // Everything that could hold work was checked above (or discarded on request), and the
       // copied environment files are untracked, so Git must be told to go on.

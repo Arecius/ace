@@ -1,9 +1,9 @@
 import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { loadProject } from '@/projects/load.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
+import { loadProject } from './helpers/load-project.ts';
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce } from './helpers/derived-project.ts';
 import { resultOf } from './helpers/result.ts';

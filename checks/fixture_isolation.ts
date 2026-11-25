@@ -3,8 +3,8 @@ import { dirname, fromFileUrl, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { checkIsolation } from '@/stacks/lib/isolation.ts';
 import { attempt } from '@/core/operation.ts';
-import { loadProject } from '@/projects/load.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
+import { loadProject } from '../tests/helpers/load-project.ts';
 
 const fixtures = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures');
 const composeProject = 'ace-fixture-default-abcd1234';

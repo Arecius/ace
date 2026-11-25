@@ -99,7 +99,7 @@ Deno.test('Projects.Resolve finds the default workspace from a folder inside it'
       await composeProjectName({ project: 'shop', workspace: 'default', folder: project }),
     );
 
-    assertEquals(events, ['started', 'completed']);
+    assertEquals(events, ['started', 'started', 'completed', 'completed']);
   }),
 );
 

@@ -2,7 +2,7 @@ import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { type Envelope, exitCode, renderEnvelope } from '@/cli/output.ts';
 import { fail } from '@/core/operation.ts';
-import { resolveRef } from '@/deploys/checks.ts';
+import { resolveRef } from '@/deploys/lib/checks.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';

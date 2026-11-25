@@ -100,6 +100,8 @@ Deno.test('a directory under ace.yaml without a marker is the default workspace'
       events.map((event) => [event.operation, event.event]),
       [
         ['Projects.Resolve', 'started'],
+        ['Projects.Load', 'started'],
+        ['Projects.Load', 'completed'],
         ['Projects.Resolve', 'completed'],
       ],
     );

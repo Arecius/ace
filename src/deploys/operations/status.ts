@@ -1,7 +1,7 @@
 import { resolve } from '@std/path';
 import { attempt, operation, reject, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
+import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/lib/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';

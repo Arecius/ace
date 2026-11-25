@@ -1,6 +1,6 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import { checkoutRun } from '@/deploys/checks.ts';
+import { checkoutRun } from '@/deploys/lib/checks.ts';
 import {
   foregroundStart,
   type ProcessRunner,

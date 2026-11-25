@@ -1,0 +1,120 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { Rejection, succeed } from '@/core/operation.ts';
+import { createValidate } from '@/deploys/operations/validate.ts';
+import { commit, fakeGit, withProject } from '@/deploys/tests/fakes.ts';
+import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
+
+const deploy = {
+  production: { argv: ['deploy-it'] },
+  loaded: { argv: ['deploy-it'], environmentFiles: ['loaded.env'] },
+  refused: { argv: ['deploy-it'], environmentFiles: ['refused.env'] },
+};
+
+const files = {
+  'loaded.env': { text: 'TOKEN=secret\n' },
+  'refused.env': { text: 'LD_PRELOAD=/tmp/x.so\n' },
+};
+
+type Answers = Parameters<typeof fakeGit>[1];
+
+function validating(context: ReturnType<typeof contextOf>, root: string, answers: Answers = {}) {
+  const { git, calls } = fakeGit(root, answers);
+  const { trace, events } = tracing();
+  const Validate = createValidate({ git, trace });
+
+  const validate = (fetching: boolean, environment = 'production') =>
+    Validate.execute({ context, environment, ref: 'main', forwarded: ['--fast'], fetching });
+
+  return { validate, calls, events };
+}
+
+Deno.test('Deploys.Validate gives what the checks found, with fetching or without', () =>
+  withProject(deploy, files, async ({ root, context }) => {
+    const fetching = validating(context, root);
+    const found = await fetching.validate(true, 'loaded');
+
+    assertEquals(
+      [found.commit, found.version, found.command, found.values, found.refusal],
+      [commit, 'v1', ['deploy-it', '--fast'], { TOKEN: 'secret' }, null],
+    );
+
+    assertEquals(
+      found.checks.map(({ name, error }) => [name, error]),
+      [
+        ['environment is declared', null],
+        ['working tree is clean', null],
+        ['origin was fetched', null],
+        ['ref resolves to a commit', null],
+        ['commit is on origin', null],
+        ['environment file loaded.env', null],
+        ['variables can be passed on', null],
+        ['values can be passed on', null],
+      ],
+    );
+
+    assertEquals(fetching.calls.includes('fetchOrigin'), true);
+    assertEquals(fetching.events, ['Deploys.Validate started', 'Deploys.Validate completed']);
+
+    const planning = validating(context, root);
+
+    assertEquals((await planning.validate(false)).commit, commit);
+    assertEquals(planning.calls.includes('fetchOrigin'), false);
+  }),
+);
+
+Deno.test(
+  'Deploys.Validate with fetching raises the first failed check and reads nothing after',
+  () =>
+    withProject(deploy, files, async ({ root, context }) => {
+      const { validate, calls, events } = validating(context, root, {
+        status: succeed([' M a.txt']),
+        onOrigin: succeed(false),
+      });
+
+      const rejection = await assertRejects(() => validate(true), Rejection);
+
+      assertEquals(rejection.errors, [{ id: 'deploy_tree_dirty' }]);
+      assertEquals(rejection.details, { stderr: ' M a.txt', exitCode: null, truncated: false });
+      assertEquals(calls, ['checkoutTop', 'status']);
+      assertEquals(events, ['Deploys.Validate started', 'Deploys.Validate rejected']);
+
+      const unknown = validating(context, root);
+
+      assertEquals((await assertRejects(() => unknown.validate(true, 'ghost'), Rejection)).errors, [
+        { id: 'deploy_environment_unknown' },
+      ]);
+
+      assertEquals(unknown.calls, []);
+    }),
+);
+
+Deno.test('Deploys.Validate without fetching gives every failed check instead of raising', () =>
+  withProject(deploy, files, async ({ root, context }) => {
+    const { validate, events } = validating(context, root, {
+      status: succeed([' M a.txt']),
+      onOrigin: succeed(false),
+    });
+
+    const found = await validate(false);
+
+    assertEquals(
+      found.checks.flatMap(({ error }) => (error ? [error] : [])),
+      [{ id: 'deploy_tree_dirty' }, { id: 'deploy_commit_unpublished' }],
+    );
+
+    assertEquals(found.changes, [' M a.txt']);
+    assertEquals(found.refusal?.errors, [{ id: 'deploy_tree_dirty' }]);
+    assertEquals(events, ['Deploys.Validate started', 'Deploys.Validate completed']);
+  }),
+);
+
+Deno.test('Deploys.Validate refuses a variable that cannot be passed on, naming it', () =>
+  withProject(deploy, files, async ({ root, context }) => {
+    const rejection = await assertRejects(
+      () => validating(context, root).validate(true, 'refused'),
+      Rejection,
+    );
+
+    assertEquals(rejection.errors, [{ id: 'deploy_environment_refused', variable: 'LD_PRELOAD' }]);
+  }),
+);

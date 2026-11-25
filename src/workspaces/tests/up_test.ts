@@ -164,7 +164,7 @@ function runningSource() {
 
 // The log without the steps of finding the project and the plan of its setup.
 function steps(events: string[]): string[] {
-  const inner = /^Projects\.(Select|Resolve|Setup\.Plan) |^Projects\.Setup planned$/;
+  const inner = /^Projects\.(Select|Resolve|Load|Setup\.Plan) |^Projects\.Setup planned$/;
 
   return events.filter((event) => !inner.test(event));
 }

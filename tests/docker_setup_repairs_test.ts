@@ -4,8 +4,8 @@ import { runCli } from '@/cli/run.ts';
 import { attempt, fail, Rejection } from '@/core/operation.ts';
 import {} from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
-import { loadProject } from '@/projects/load.ts';
 import { createSetup } from '@/projects/operations/setup.ts';
+import { loadProject } from './helpers/load-project.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
 

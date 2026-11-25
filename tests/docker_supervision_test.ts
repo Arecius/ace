@@ -38,7 +38,7 @@ function bypassesSupervision(source: string): boolean {
 const hostScripts = [
   // checkoutRun runs a user-provided host script for ops/status. Supervising it would require
   // parent-death handling for arbitrary scripts and their terminal process groups.
-  { path: 'deploys/checks.ts', pattern: /export function checkoutRun\([\s\S]*?\n}\n/ },
+  { path: 'deploys/lib/checks.ts', pattern: /export function checkoutRun\([\s\S]*?\n}\n/ },
   // runScript runs a user-provided host deploy script. Supervising it would require parent-death
   // handling coordinated with deploy worktree cleanup and tag publication.
   { path: 'deploys/operations/deploy.ts', pattern: / {2}function runScript\([\s\S]*?\n {2}}\n/ },

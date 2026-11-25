@@ -9,7 +9,7 @@ import {
   type PlannedResource,
 } from '@/stacks/ownership.ts';
 import { type Plan, plan } from '@/stacks/plan.ts';
-import { type BuildResult, type SharedBuilds } from '@/stacks/shared-builds.ts';
+import type { Build, BuildResult } from '@/stacks/operations/build.ts';
 import { sameVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
@@ -245,7 +245,7 @@ export function createUp({
   docker: Docker;
   inspection: DockerInspection;
   // Reuses images built by other copies of the project; without it every up builds.
-  sharedBuilds?: SharedBuilds;
+  sharedBuilds?: Build;
   trace: Trace;
 }) {
   return operation({
@@ -260,7 +260,7 @@ export function createUp({
       let buildResults: BuildResult[] | undefined;
 
       if (builds.length && sharedBuilds) {
-        buildResults = await sharedBuilds.prepare({
+        buildResults = await sharedBuilds.execute({
           context,
           model: prepared.model,
           services: builds,

@@ -1,14 +1,5 @@
-import { join, relative, resolve } from '@std/path';
-import {
-  attempt,
-  type Failure,
-  MaxStderrLength,
-  Rejection,
-  type RejectionError,
-  rejectionError,
-  unwrap,
-} from '@/core/operation.ts';
-import { isDeployTag } from '@/deploys/tags.ts';
+import { resolve } from '@std/path';
+import { MaxStderrLength, type Failure, Rejection, type RejectionError } from '@/core/operation.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
@@ -16,38 +7,7 @@ import type { Manifest } from '@/projects/schemas.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
-// What `ace deploy` and `ace plan deploy` both establish, in the same order. `ace deploy` stops at
-// the first failed check; the plan carries on and reports them all.
-
-export type InspectInput = {
-  context: ResolveOutput;
-  environment: string;
-  ref: string;
-  forwarded: string[];
-};
-
-// `note` is what a passing check could not settle.
-export type Check = { name: string; error: RejectionError | null; note?: string };
-
-export type Inspection = {
-  checks: Check[];
-  // What keeps the working tree from being clean, one `XY path` entry each.
-  changes: string[];
-  commit: string | null;
-  version: string | null;
-  command: string[] | null;
-  repository: string;
-  // The folder the script runs from, relative to the top of the repository.
-  folder: string;
-  timeoutSeconds: number | null;
-  environmentFiles: string[];
-  // Never shown, stored or traced: only `ace deploy` reads this, to hand it to the script.
-  values: Record<string, string>;
-  // The first failed check, with the tool's own words or the files in the way.
-  refusal: Rejection | null;
-};
-
-type Definition = Manifest['deploy'][string];
+export type Definition = Manifest['deploy'][string];
 
 // `tag` is the tag's plain name, when the ref named a tag.
 type ResolvedRef = { commit: string | null; error: string | null; tag?: string };
@@ -58,9 +18,6 @@ const loaderVariable = /^\p{White_Space}*(LD_|DYLD_)/iu;
 const notBlank = /\P{White_Space}/u;
 
 const refused = (error: string): ResolvedRef => ({ commit: null, error });
-
-const unconfirmedTag =
-  'only a local tag reaches it, and that cannot be confirmed without the network; ace deploy will confirm it against origin';
 
 // The shell replaces itself with the target, which keeps the script's own shebang. The run grants
 // are compiled in, so a project's script could never be listed in them.
@@ -153,7 +110,7 @@ export async function exists(path: string): Promise<boolean> {
 }
 
 // A refusal that carries words of its own, cut where a tool's are.
-function refusalWith(error: string, words: string): Rejection {
+export function refusalWith(error: string, words: string): Rejection {
   return new Rejection([error], {
     details: {
       stderr: words.slice(0, MaxStderrLength),
@@ -316,55 +273,6 @@ export async function checkoutOf(
   return top === (await Deno.realPath(folder)) ? top : null;
 }
 
-type Recorder = (name: string, error: string | RejectionError | null, refusal?: Rejection) => void;
-
-type CommitChecks = {
-  git: Git;
-  root: string;
-  ref: string;
-  definition: Definition | undefined;
-  inspection: Inspection;
-  record: Recorder;
-};
-
-// What a commit has to hold for the deploy to run from it.
-async function checkContents({
-  git,
-  root,
-  definition,
-  inspection,
-  record,
-  commit,
-}: CommitChecks & { definition: Definition; commit: string }): Promise<void> {
-  const { folder } = inspection;
-
-  if (folder) {
-    const present = await git.folderExists(root, commit, folder);
-
-    record('folder exists at the commit', present ? null : { id: 'deploy_folder_missing', folder });
-
-    if (!present) {
-      return;
-    }
-  }
-
-  if (definition.script === undefined) {
-    return;
-  }
-
-  const script = definition.script.replace(/^\.\//, '');
-  const mode = await git.fileMode(root, commit, join(folder, script));
-
-  if (mode === null) {
-    record('script exists at the commit', { id: 'deploy_script_missing', script });
-  } else {
-    record(
-      'script is executable at the commit',
-      mode === '100644' ? { id: 'deploy_script_not_executable', script } : null,
-    );
-  }
-}
-
 // A failure to read origin under the caller's identifier. Git says nothing at a deadline, so the
 // rejection says what happened in its place.
 export function originRejection(failure: Failure, error: string): Rejection {
@@ -373,205 +281,9 @@ export function originRejection(failure: Failure, error: string): Rejection {
     : new Rejection([error], { details: failure.details });
 }
 
-// The fetch and origin's tags, read once. Either failing is the same refusal: what is published
-// cannot be told. Null when it failed.
-async function readOrigin(
-  git: Git,
-  root: string,
-  record: Recorder,
-): Promise<Map<string, string> | null> {
-  const fetched = await attempt(null, () => git.fetchOrigin(root));
-  const tags = fetched.success ? await attempt(null, () => git.originTags(root)) : fetched;
-
-  if (tags.success || tags.errors[0].id === 'operation_cancelled') {
-    const read = unwrap(tags);
-
-    record('origin was fetched', null);
-
-    return read;
-  }
-
-  record('origin was fetched', 'deploy_fetch_failed', originRejection(tags, 'deploy_fetch_failed'));
-
-  return null;
-}
-
-// A commit from a deleted branch would stay deployable for as long as a deploy tag names it.
-async function publishedByTag(
-  git: Git,
-  root: string,
-  commit: string,
-  originTags: Map<string, string> | null,
-): Promise<boolean> {
-  if (originTags) {
-    const commits = [...originTags].flatMap(([name, tagged]) =>
-      isDeployTag(name) ? [] : [tagged],
-    );
-
-    return git.reachableFrom(root, commit, commits);
-  }
-
-  const held = await git.localTagsHolding(root, commit);
-
-  return held.some((name) => !isDeployTag(name));
-}
-
-// Published means a branch or a tag of origin reaches the commit, and a deploy tag does not count.
-// Without `originTags` this is a plan, which has only the local tags to go by and says what it
-// could not confirm.
-async function checkPublished(
-  { git, root, inspection, record }: CommitChecks,
-  commit: string,
-  originTags: Map<string, string> | null,
-): Promise<void> {
-  const name = 'commit is on origin';
-
-  if (await git.onOrigin(root, commit)) {
-    record(name, null);
-
-    return;
-  }
-
-  const tagged = await publishedByTag(git, root, commit, originTags);
-
-  if (tagged && !originTags) {
-    inspection.checks.push({ name, error: null, note: unconfirmedTag });
-  } else {
-    record(name, tagged ? null : 'deploy_commit_unpublished');
-  }
-}
-
-// Every check that looks at the checkout or the commit, stopping as `stopped` says.
-async function checkCommit(
-  checks: CommitChecks,
-  fetching: boolean,
-  stopped: () => boolean,
-): Promise<void> {
-  const { git, root, ref, definition, inspection, record } = checks;
-  const dirty = await git.status(root);
-
-  inspection.changes = dirty;
-
-  record(
-    'working tree is clean',
-    dirty.length ? 'deploy_tree_dirty' : null,
-    refusalWith('deploy_tree_dirty', dirty.join('\n')),
-  );
-
-  if (stopped()) {
-    return;
-  }
-
-  let originTags: Map<string, string> | null = null;
-
-  if (fetching) {
-    originTags = await readOrigin(git, root, record);
-
-    if (stopped()) {
-      return;
-    }
-  }
-
-  const { commit, error, tag } = await resolveRef({ git, root, ref });
-
-  record('ref resolves to a commit', error);
-
-  if (stopped() || !commit) {
-    return;
-  }
-
-  if (tag && originTags) {
-    const held = originTags.get(tag);
-
-    record('tag is the same on origin', held && held !== commit ? 'deploy_tag_differs' : null);
-
-    if (stopped()) {
-      return;
-    }
-  }
-
-  await checkPublished(checks, commit, originTags);
-
-  if (stopped()) {
-    return;
-  }
-
-  inspection.version = await git.describe(root, commit);
-  inspection.commit = commit;
-
-  if (definition) {
-    await checkContents({ ...checks, definition, commit });
-  }
-}
-
-// Runs the checks and gives what they found: each check with its identifier, and the first one
-// that failed as `refusal`. It rejects only when Git cannot answer, with Git's own identifier.
-export async function inspect({
-  git,
-  input,
-  fetching,
-}: {
-  git: Git;
-  input: InspectInput;
-  // `ace deploy` fetches and stops at the first failure; the plan does neither.
-  fetching: boolean;
-}): Promise<Inspection> {
-  const { context, environment, ref, forwarded } = input;
-
-  const definition = Object.hasOwn(context.manifest.deploy, environment)
-    ? context.manifest.deploy[environment]
-    : undefined;
-
-  const folder = sourceFolder(context, definition);
-
-  const inspection: Inspection = {
-    checks: [],
-    changes: [],
-    commit: null,
-    version: null,
-    command: definition ? commandOf(definition, forwarded) : null,
-    repository: folder,
-    folder: '',
-    timeoutSeconds: definition?.timeoutSeconds ?? null,
-    environmentFiles: definition?.environmentFiles ?? [],
-    values: {},
-    refusal: null,
-  };
-
-  const record: Recorder = (name, given, refusal) => {
-    const error = given === null ? null : rejectionError(given);
-
-    inspection.checks.push({ name, error });
-
-    if (error) {
-      inspection.refusal ??= refusal ?? new Rejection([error]);
-    }
-  };
-
-  const stopped = () => fetching && inspection.refusal !== null;
-
-  record('environment is declared', definition ? null : 'deploy_environment_unknown');
-
-  if (stopped()) {
-    return inspection;
-  }
-
-  const root = await checkoutOf(git, folder, Boolean(definition?.repository));
-
-  if (root === null) {
-    record('folder is a Git checkout', 'deploy_repository_missing');
-  } else {
-    inspection.repository = root;
-    inspection.folder = relative(root, folder);
-
-    await checkCommit({ git, root, ref, definition, inspection, record }, fetching, stopped);
-  }
-
-  if (stopped()) {
-    return inspection;
-  }
-
-  inspection.values = await readEnvironment(folder, inspection.environmentFiles, record);
-
-  return inspection;
-}
+// What a check records: its name and what it found; the refusal says more than the identifier.
+export type Recorder = (
+  name: string,
+  error: string | RejectionError | null,
+  refusal?: Rejection,
+) => void;

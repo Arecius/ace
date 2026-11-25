@@ -105,7 +105,12 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
     // What it did beside the result is in what it returns, not in the report.
     assertEquals(trace.report, {});
 
-    assertEquals(events, ['Deploys.Run started', 'Deploys.Run completed']);
+    assertEquals(events, [
+      'Deploys.Run started',
+      'Deploys.Validate started',
+      'Deploys.Validate completed',
+      'Deploys.Run completed',
+    ]);
   }),
 );
 
@@ -136,7 +141,12 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
 
       assertEquals(refused.requests, []);
       assertEquals(refused.calls.includes('detachedWorktree'), false);
-      assertEquals(refused.events, ['Deploys.Run started', 'Deploys.Run rejected']);
+      assertEquals(refused.events, [
+        'Deploys.Run started',
+        'Deploys.Validate started',
+        'Deploys.Validate rejected',
+        'Deploys.Run rejected',
+      ]);
 
       return rejection;
     };

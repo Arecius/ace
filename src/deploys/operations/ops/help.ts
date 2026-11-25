@@ -1,7 +1,7 @@
 import { resolve } from '@std/path';
 import { operation } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import { sourceFolder } from '@/deploys/checks.ts';
+import { sourceFolder } from '@/deploys/lib/checks.ts';
 import { findEnvironment, findTask } from '@/deploys/lib/ops-checks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/lib/header.ts';

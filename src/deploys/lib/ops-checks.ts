@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import { reject, type RejectionError } from '@/core/operation.ts';
-import { commandOf, readEnvironment, sourceFolder } from '@/deploys/checks.ts';
+import { commandOf, readEnvironment, sourceFolder } from '@/deploys/lib/checks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/lib/header.ts';
 import type { Manifest } from '@/projects/schemas.ts';

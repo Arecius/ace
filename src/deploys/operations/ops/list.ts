@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import { sourceFolder } from '@/deploys/checks.ts';
+import { sourceFolder } from '@/deploys/lib/checks.ts';
 import { findEnvironment, summaryOf } from '@/deploys/lib/ops-checks.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 

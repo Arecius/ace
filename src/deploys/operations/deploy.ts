@@ -1,13 +1,12 @@
 import { dirname, isAbsolute, join } from '@std/path';
 import { operation, reject, Rejection, unwrap, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
+import { exists, shellStart } from '@/deploys/lib/checks.ts';
 import {
-  exists,
-  inspect,
+  createValidate,
   type Inspection,
   type InspectInput,
-  shellStart,
-} from '@/deploys/checks.ts';
+} from '@/deploys/operations/validate.ts';
 import { type DeployResult, deployTagName, pushTagCommand } from '@/deploys/tags.ts';
 import { type Git, tagTimeoutMs } from '@/infrastructure/git.ts';
 import {
@@ -121,6 +120,8 @@ export function createDeploy({
   // Of the deploy that is running; one deploy runs at a time.
   let notes: Notes = {};
 
+  const Validate = createValidate({ git, trace });
+
   return operation({
     name: 'Deploys.Run',
     trace,
@@ -178,12 +179,8 @@ export function createDeploy({
   async function validate(input: InspectInput): Promise<Prepared> {
     cleanupProject = input.context.composeProject;
 
-    const inspection = await inspect({ git, input, fetching: true });
-    const { refusal, commit, version, command } = inspection;
-
-    if (refusal) {
-      throw refusal;
-    }
+    const inspection = await Validate.execute({ ...input, fetching: true });
+    const { commit, version, command } = inspection;
 
     if (!commit || !version || !command) {
       return reject('internal_error');

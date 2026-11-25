@@ -6,7 +6,7 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { composeProjectName, hasComposeNameShape } from '@/projects/compose-name.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
-import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
+import { createRelease } from '@/volumes/operations/release.ts';
 import { createSelect } from '@/projects/operations/select.ts';
 
 type PruneInput = {
@@ -63,6 +63,7 @@ export function createPrune({
   trace: Trace;
 }) {
   const Select = createSelect({ trace });
+  const Release = createRelease({ docker, trace });
 
   return operation({
     name: 'Workspaces.Prune',
@@ -77,7 +78,7 @@ export function createPrune({
 
         // A seed snapshot that no remaining workspace uses goes with the volumes.
         if (volumes) {
-          await releaseSeeds(docker, { projectId: project });
+          await Release.execute({ projectId: project });
         }
       }
 

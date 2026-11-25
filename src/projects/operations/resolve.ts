@@ -1,9 +1,9 @@
 import { dirname, join } from '@std/path';
-import { operation, reject } from '@/core/operation.ts';
+import { operation, reject, type Executable } from '@/core/operation.ts';
 import { isSystemError } from '@/core/system-error.ts';
 import type { Trace } from '@/core/trace.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { loadProject } from '@/projects/load.ts';
+import { createLoad, type LoadInput } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { workspaceDefinitionDirectory } from '@/projects/definition-files.ts';
@@ -34,9 +34,11 @@ type Located = { marker: WorkspaceMarker | null; folder: string } | null;
  * @error `permission_required`: a folder or file on the way cannot be read.
  * @error `workspace_resolution_failed`: the system refused a read for another reason.
  * @error `project_name_invalid`, `workspace_name_invalid`: an empty name reached the Compose name.
- * @error The identifiers of `loadProject`, when the ace.yaml cannot be used.
+ * @error The identifiers of `Projects.Load`, when the ace.yaml cannot be used.
  */
 export function createResolve({ trace }: { trace: Trace }) {
+  const Load = createLoad({ trace });
+
   return operation({
     name: 'Projects.Resolve',
     trace,
@@ -74,8 +76,8 @@ export function createResolve({ trace }: { trace: Trace }) {
       const projectRoot = marker?.primaryRoot ?? workspaceRoot;
 
       const project = marker
-        ? await loadWorkspaceProject({ workspaceRoot, projectRoot })
-        : await loadProject(join(workspaceRoot, 'ace.yaml'));
+        ? await loadWorkspaceProject({ Load, workspaceRoot, projectRoot })
+        : await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') });
 
       if (marker && marker.project !== project.manifest.project.id) {
         return reject('workspace_project_mismatch');
@@ -128,16 +130,18 @@ async function locate(directory: string): Promise<Located> {
 // A named workspace reads its own ace.yaml when it has one (the worktree of a monorepo carries it),
 // otherwise the primary's; either way every relative path resolves against the workspace folder.
 async function loadWorkspaceProject({
+  Load,
   workspaceRoot,
   projectRoot,
 }: {
+  Load: Executable<LoadInput, Project>;
   workspaceRoot: string;
   projectRoot: string;
 }): Promise<Project> {
   const own = join(workspaceRoot, 'ace.yaml');
 
   if (await exists(own)) {
-    return loadProject(own);
+    return Load.execute({ manifestFile: own });
   }
 
   const primary = join(projectRoot, 'ace.yaml');
@@ -146,7 +150,7 @@ async function loadWorkspaceProject({
     return reject('project_required');
   }
 
-  const primaryProject = await loadProject(primary);
+  const primaryProject = await Load.execute({ manifestFile: primary });
 
   const directory = workspaceDefinitionDirectory({
     manifest: primaryProject.manifest,
@@ -156,7 +160,10 @@ async function loadWorkspaceProject({
 
   const inside = join(directory, 'ace.yaml');
 
-  return loadProject((await exists(inside)) ? inside : primary, directory);
+  return Load.execute({
+    manifestFile: (await exists(inside)) ? inside : primary,
+    definitionDirectory: directory,
+  });
 }
 
 async function exists(path: string): Promise<boolean> {

@@ -4,13 +4,12 @@ import { parseArguments } from '@/cli/arguments.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Git } from '@/infrastructure/git.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createPruneImages } from '@/stacks/operations/prune-images.ts';
-import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { createSharedBuilds } from './helpers/shared-builds.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
@@ -223,7 +222,6 @@ async function cacheBuild(name: string, value: string, reject = false) {
 
   const shared = createSharedBuilds({
     docker,
-    git: {} as Git,
     slotsDir: () => dir,
     notice: (line) => notices.push(line),
   });
@@ -397,7 +395,6 @@ Deno.test(
 
     const shared = createSharedBuilds({
       docker,
-      git: {} as Git,
       slotsDir: () => dir,
       notice: () => {},
     });

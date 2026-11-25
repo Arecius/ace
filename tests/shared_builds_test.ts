@@ -3,18 +3,13 @@ import { join } from '@std/path';
 import { fail, succeed } from '@/core/operation.ts';
 import { exitCode as exitCodeOf } from '@/cli/output.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import {
-  createProcessRunner,
-  hostEnvironment,
-  type ProcessOutcome,
-} from '@/infrastructure/process.ts';
+import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createPruneImages } from '@/stacks/operations/prune-images.ts';
-import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { readHolders } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { createSharedBuilds } from './helpers/shared-builds.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 import { runAce, testRoot } from './helpers/derived-project.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
@@ -25,8 +20,6 @@ const pause = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
-
-const git = createGit({ runner: createProcessRunner(), signal: new AbortController().signal });
 
 async function sh(cwd: string, ...args: string[]): Promise<void> {
   const result = await new Deno.Command('git', {
@@ -143,7 +136,6 @@ function fakeImages(images = new Map<string, string>()) {
 function sharedBuilds(docker: Docker, notices: string[] = []) {
   return createSharedBuilds({
     docker,
-    git,
     slotsDir: () => slotsDir,
     notice: (line) => notices.push(line),
   });
@@ -832,7 +824,6 @@ cleanTest(
 
     const builds = createSharedBuilds({
       docker: fake.docker,
-      git,
       slotsDir: () => slots,
       notice: () => {},
     });

@@ -55,7 +55,12 @@ Deno.test('Deploys.Plan gives what a deploy would run, with every check, and fet
 
     assertEquals(calls.includes('fetchOrigin'), false);
     assertEquals(trace.report, {});
-    assertEquals(events, ['Deploys.Plan started', 'Deploys.Plan completed']);
+    assertEquals(events, [
+      'Deploys.Plan started',
+      'Deploys.Validate started',
+      'Deploys.Validate completed',
+      'Deploys.Plan completed',
+    ]);
   }),
 );
 
@@ -103,7 +108,12 @@ Deno.test('Deploys.Plan rejects with every failed check at once, and the plan', 
     );
 
     assertEquals(dirty.trace.report, {});
-    assertEquals(dirty.events, ['Deploys.Plan started', 'Deploys.Plan rejected']);
+    assertEquals(dirty.events, [
+      'Deploys.Plan started',
+      'Deploys.Validate started',
+      'Deploys.Validate completed',
+      'Deploys.Plan rejected',
+    ]);
   }),
 );
 

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { attempt, rejectTool } from '@/core/operation.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import type { BuildResult } from '@/stacks/shared-builds.ts';
+import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { Invocation, RunState } from '@/tasks/lib/run-state.ts';
 import type { TaskPlan } from '@/tasks/plan.ts';
 
@@ -197,7 +197,7 @@ export async function startPrerequisites(
   let results: BuildResult[] = [];
 
   if (planned.builds.length && state.builds) {
-    results = await state.builds.prepare({
+    results = await state.builds.execute({
       context,
       model: invocation.model,
       services: planned.builds,

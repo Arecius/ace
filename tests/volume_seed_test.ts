@@ -11,7 +11,7 @@ import {
   sizeScript,
 } from '@/volumes/helper.ts';
 import { createSeed } from '@/volumes/operations/seed.ts';
-import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
+import { createRelease } from '@/volumes/operations/release.ts';
 import { join } from '@std/path';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
@@ -647,7 +647,10 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   fake.volumes.delete(`${workspace}_pgdata`);
 
   const released = await resultOf(() =>
-    releaseSeeds(fake.docker, { projectId: 'cru', composeProject: workspace }),
+    createRelease({ docker: fake.docker, trace: trace() }).execute({
+      projectId: 'cru',
+      composeProject: workspace,
+    }),
   );
 
   assertEquals(released.success && released.data, [upper]);
@@ -657,7 +660,9 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   fake.volumes.delete(`${other}_pgdata`);
   fake.volumes.delete(`${other}_pgdata_seedupper`);
 
-  const last = await resultOf(() => releaseSeeds(fake.docker, { projectId: 'cru' }));
+  const last = await resultOf(() =>
+    createRelease({ docker: fake.docker, trace: trace() }).execute({ projectId: 'cru' }),
+  );
 
   assertEquals(last.success && last.data, [base]);
   assertEquals(fake.volumes.get(`${source}_pgdata`)?.files, 'restored-dump');
@@ -698,7 +703,9 @@ Deno.test('seed cleanup keeps to its own project', async () => {
     },
   });
 
-  const released = await resultOf(() => releaseSeeds(fake.docker, { projectId: 'cru' }));
+  const released = await resultOf(() =>
+    createRelease({ docker: fake.docker, trace: trace() }).execute({ projectId: 'cru' }),
+  );
 
   assertEquals(released.success && released.data, ['ace-cru-default-1111aaaa_pgdata_seedbase']);
   assertEquals([...fake.volumes.keys()], ['ace-shop-default-9999ffff_pgdata_seedbase']);
