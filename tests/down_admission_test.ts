@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { succeed } from '@/core/operation.ts';
-import { cancelTaskRuns, openRunOwner } from '@/tasks/run-owner.ts';
+import { cancelTaskRuns, openRunOwner } from '@/stacks/run-owner.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createProject, runAce, testRoot } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';

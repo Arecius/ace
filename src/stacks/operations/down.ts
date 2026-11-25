@@ -8,7 +8,7 @@ import {
   liveTaskRuns,
   recoverTaskRuns,
   withRunAdmission,
-} from '@/tasks/run-owner.ts';
+} from '@/stacks/run-owner.ts';
 import { builtImageName } from '@/stacks/shared-builds.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';

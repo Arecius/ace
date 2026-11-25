@@ -32,7 +32,7 @@ import {
   type SlotHolder,
   slotPoolDir,
 } from '@/slots/pool.ts';
-import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/tasks/run-owner.ts';
+import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { BuildResult, SharedBuilds } from '@/stacks/shared-builds.ts';

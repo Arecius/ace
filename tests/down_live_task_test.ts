@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
-import { openRunOwner } from '@/tasks/run-owner.ts';
+import { openRunOwner } from '@/stacks/run-owner.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createProject, fixtureProjectName, runAce, testRoot } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';

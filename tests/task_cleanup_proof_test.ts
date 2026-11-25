@@ -1,7 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { createDocker } from '@/infrastructure/docker.ts';
-import { openRunOwner } from '@/tasks/run-owner.ts';
+import { openRunOwner } from '@/stacks/run-owner.ts';
 import {
   createProcessRunner,
   type ProcessRequest,

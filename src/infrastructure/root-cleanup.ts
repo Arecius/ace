@@ -8,7 +8,7 @@ import {
   runDocker,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
-import { openRunOwner, withRunAdmission } from '@/tasks/run-owner.ts';
+import { openRunOwner, withRunAdmission } from '@/stacks/run-owner.ts';
 
 // A known toolset, independent of service entrypoints, shells and users. Pull only on the
 // exceptional path; a cached digest works offline and a missing image fails closed.
