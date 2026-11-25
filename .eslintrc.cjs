@@ -1,9 +1,8 @@
-// Each folder of src imports only from the folders listed before it. `environment` and `ops`
-// leave in the moves of the plan.
+// Each folder of src imports only from the folders listed before it. `ops` leaves in the moves
+// of the plan.
 const layers = [
   'core',
   'infrastructure',
-  'environment',
   'projects',
   'slots',
   'volumes',

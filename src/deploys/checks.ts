@@ -8,7 +8,7 @@ import {
   succeed,
 } from '@/core/operation.ts';
 import { isDeployTag } from '@/deploys/tags.ts';
-import { loadEnvironmentFiles } from '@/environment/precedence.ts';
+import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import type { Manifest } from '@/projects/schemas.ts';

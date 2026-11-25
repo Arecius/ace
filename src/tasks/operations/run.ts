@@ -13,7 +13,7 @@ import {
   environmentArguments,
   loadEnvironmentFiles,
   resolveTaskEnvironment,
-} from '@/environment/precedence.ts';
+} from '@/tasks/lib/environment.ts';
 import type { Compose, ComposeInvocation } from '@/infrastructure/compose.ts';
 import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';

@@ -3,7 +3,7 @@ import { dirname, fromFileUrl, join } from '@std/path';
 import { type Envelope, exitCode, renderEnvelope } from '@/cli/output.ts';
 import { succeed } from '@/core/operation.ts';
 import { resolveRef } from '@/deploys/checks.ts';
-import { loadEnvironmentFiles } from '@/environment/precedence.ts';
+import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';

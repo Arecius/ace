@@ -1,5 +1,5 @@
 import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
-import { environmentArguments } from '@/environment/precedence.ts';
+import { environmentArguments } from '@/tasks/lib/environment.ts';
 import type { ComposeInvocation, Compose } from '@/infrastructure/compose.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';

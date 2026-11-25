@@ -159,11 +159,11 @@ guide/                     the documentation this README links to
 src/cli.ts                 entry point
 src/cli/                   argument parsing, command dispatch, output and error messages
 src/core/                  shared result and error types
-src/environment/           environment files and variable precedence
 src/projects/              ace.yaml schema, validation, loading
 src/workspaces/            find the workspace, create and remove it, markers, Compose project name
 src/stacks/                ports, endpoint URLs, image builds, up/stop/down/status/logs/open/restart/start
-src/tasks/                 run and exec tasks, shards, the machine's slot pool
+src/slots/                 the machine's pool of CPUs and memory that heavy tasks hold
+src/tasks/                 run and exec tasks, shards, environment files and variable precedence
 src/volumes/               seed a workspace's volumes, import the volumes of an older stack
 src/deploys/               deploy checks, the deploy script, tags and history
 src/ops/                   ops tasks and the help in a script's header

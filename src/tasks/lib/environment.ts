@@ -1,5 +1,5 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { parseDotenv } from '@/environment/dotenv.ts';
+import { parseDotenv } from '@/core/dotenv.ts';
 
 type Environment = Record<string, string>;
 

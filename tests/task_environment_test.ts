@@ -1,12 +1,12 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { fail, succeed } from '@/core/operation.ts';
-import { parseDotenv } from '@/environment/dotenv.ts';
+import { parseDotenv } from '@/core/dotenv.ts';
 import {
   environmentArguments,
   loadEnvironmentFiles,
   resolveTaskEnvironment,
-} from '@/environment/precedence.ts';
+} from '@/tasks/lib/environment.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 async function temporaryRoot(): Promise<string> {
