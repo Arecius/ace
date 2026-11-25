@@ -74,7 +74,7 @@ export function runTask({
     notice,
   };
 
-  return createRun({
+  const Run = createRun({
     compose,
     inspection,
     cleanupDocker,
@@ -91,14 +91,18 @@ export function runTask({
     }),
     cancel: () => cancellation.abort(),
     trace,
-  }).execute({
-    context,
-    task,
-    forwarded: input.forwarded,
-    json: input.json,
-    shards: input.shards,
-    wait: !input['no-wait'] && !noWaitFromEnvironment(),
   });
+
+  return attempt(trace, () =>
+    Run.execute({
+      context,
+      task,
+      forwarded: input.forwarded,
+      json: input.json,
+      shards: input.shards,
+      wait: !input['no-wait'] && !noWaitFromEnvironment(),
+    }),
+  );
 }
 
 export async function runExec(
@@ -121,15 +125,17 @@ export async function runExec(
 
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
-  const result = await createExec({ compose, inspection, trace }).execute({
-    invocation,
-    composeProject: context.composeProject,
-    service,
-    argv: input.forwarded,
-    environment: {},
-    timeoutMs: execTimeoutMs,
-    stdin: inputIsTerminal() ? 'closed' : 'inherit',
-  });
+  const result = await attempt(trace, () =>
+    createExec({ compose, inspection, trace }).execute({
+      invocation,
+      composeProject: context.composeProject,
+      service,
+      argv: input.forwarded,
+      environment: {},
+      timeoutMs: execTimeoutMs,
+      stdin: inputIsTerminal() ? 'closed' : 'inherit',
+    }),
+  );
 
   return result.success ? succeed({ service }) : result;
 }

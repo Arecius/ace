@@ -11,6 +11,7 @@ import { planTask } from '@/tasks/plan.ts';
 import { shardLimitOverride, writeShardLimits } from '@/tasks/shard-limits.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { fakeStack, outcome } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derived-project.ts';
 
 const base = {
@@ -236,14 +237,14 @@ const shown = {
   shardTeardown: 'test:db-drop',
 };
 
-Deno.test('the task plan carries the parallel block, and null for a task without one', () => {
+Deno.test('the task plan carries the parallel block, and null for a task without one', async () => {
   const model = ComposeSchema.parse({ services: { web: {}, app: {} } });
-  const planned = planTask(parallelManifest(), model, 'test', []);
+  const planned = await resultOf(() => planTask(parallelManifest(), model, 'test', []));
 
   assert(planned.success);
   assertEquals(planned.data.tasks[0].parallel, shown);
 
-  const plain = planTask(parallelManifest(), model, 'test:db', []);
+  const plain = await resultOf(() => planTask(parallelManifest(), model, 'test:db', []));
 
   assert(plain.success);
   assertEquals(plain.data.tasks[0].parallel, null);

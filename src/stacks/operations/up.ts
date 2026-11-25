@@ -300,13 +300,29 @@ export function createUp({
       report.startupTasks = completed;
 
       for (const task of context.manifest.startup.tasks) {
-        const ran = await Run.execute({ context, task, forwarded: [] });
+        let refusal: Rejection | null = null;
+
+        try {
+          await Run.execute({ context, task, forwarded: [] });
+        } catch (error) {
+          if (!(error instanceof Rejection)) {
+            throw error;
+          }
+
+          refusal = error;
+        }
 
         // The task's own report fields are about that task, not about this `up`.
         delete report.completed;
         delete report.halted;
 
-        unwrap(ran, { startupFailed: task });
+        if (refusal) {
+          throw new Rejection(refusal.errors, {
+            fields: { ...refusal.fields, startupFailed: task },
+            details: refusal.details,
+          });
+        }
+
         completed.push(task);
       }
 

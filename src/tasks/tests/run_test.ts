@@ -1,0 +1,208 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { join } from '@std/path';
+import { Rejection } from '@/core/operation.ts';
+import {
+  container,
+  contextOf,
+  fakeCompose,
+  fakeDocker,
+  fakeInspection,
+  modelOf,
+  tracing,
+} from '@/stacks/tests/fakes.ts';
+import { createRun } from '@/tasks/operations/run.ts';
+
+Deno.env.set('ACE_SLOTS_DIR', join(Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests', 'slots'));
+
+// Every task here runs inside the running `web` service, so no step container is created.
+const tasks = {
+  migrate: { service: 'web', mode: 'exec', argv: ['bin/migrate'] },
+  test: {
+    service: 'web',
+    mode: 'exec',
+    argv: ['bin/test'],
+    forwardArgs: 'append',
+    dependsOn: ['migrate'],
+  },
+  console: { service: 'web', mode: 'exec', interactive: true, argv: ['bin/console'] },
+  suite: { service: 'web', argv: ['bin/suite'], dependsOn: ['migrate'], parallel: { shards: 2 } },
+};
+
+function running({
+  refusal = null as string | null,
+  failing = null as string | null,
+  exitCode = 2,
+  // Docker refuses to list the containers of the project.
+  unlisted = false,
+} = {}) {
+  const { compose, commands } = fakeCompose({
+    model: modelOf({ web: { image: 'web' } }),
+    refusal,
+    answer: (argv) => (failing && argv.includes(failing) ? { exitCode } : undefined),
+  });
+
+  const { docker, calls } = fakeDocker({
+    answer: (argv) => (unlisted && argv[0] === 'ps' ? { exitCode: 1 } : undefined),
+  });
+
+  const { trace, events } = tracing();
+
+  const Run = createRun({
+    compose,
+    inspection: fakeInspection([container('web')]),
+    cleanupDocker: docker,
+    trace,
+  });
+
+  return { Run, context: contextOf({ tasks }), commands, calls, events, trace };
+}
+
+Deno.test('Tasks.Run runs the tasks a task depends on, then the task', async () => {
+  const { Run, context, commands, events, trace } = running();
+
+  assertEquals(await Run.execute({ context, task: 'test', forwarded: ['spec/a'] }), {
+    task: 'test',
+    completed: ['migrate', 'test'],
+  });
+
+  assertEquals(commands, [
+    ['exec', '-T', 'web', 'bin/migrate'],
+    ['exec', '-T', 'web', 'bin/test', 'spec/a'],
+  ]);
+
+  assertEquals(events, [
+    'Tasks.Run started',
+    'Tasks.Exec started',
+    'Tasks.Exec completed',
+    'Tasks.Exec started',
+    'Tasks.Exec completed',
+    'Tasks.Run completed',
+  ]);
+
+  assertEquals(trace.report, {
+    task: 'test',
+    order: ['migrate', 'test'],
+    completed: ['migrate', 'test'],
+    halted: [],
+    cleanupComplete: true,
+  });
+});
+
+Deno.test('Tasks.Run rejects what its input does not allow before anything runs', async () => {
+  const refusals = [
+    { input: { task: 'ghost', forwarded: [] }, error: 'task_unknown' },
+    { input: { task: 'test', forwarded: [], shards: 2 }, error: 'task_shards_invalid' },
+    { input: { task: 'migrate', forwarded: ['x'] }, error: 'task_arguments_not_allowed' },
+    {
+      input: { task: 'console', forwarded: [], json: true },
+      error: 'interactive_json_not_allowed',
+    },
+  ];
+
+  for (const { input, error } of refusals) {
+    const { Run, context, commands, calls, events, trace } = running();
+    const rejection = await assertRejects(() => Run.execute({ context, ...input }), Rejection);
+
+    assertEquals(rejection.errors, [error]);
+    assertEquals(commands, []);
+    assertEquals(calls, []);
+    assertEquals(events, ['Tasks.Run started', 'Tasks.Run rejected']);
+    assertEquals(trace.report, {});
+  }
+
+  const unprepared = running({ refusal: 'compose_output_invalid' });
+
+  const invalid = await assertRejects(
+    () => unprepared.Run.execute({ context: unprepared.context, task: 'test', forwarded: [] }),
+    Rejection,
+  );
+
+  assertEquals(invalid.errors, ['compose_output_invalid']);
+  assertEquals(unprepared.calls, []);
+  assertEquals(unprepared.trace.report, {});
+});
+
+Deno.test('Tasks.Run stops at the first task that fails and says what did not run', async () => {
+  const { Run, context, commands, events, trace } = running({ failing: 'bin/migrate' });
+
+  const rejection = await assertRejects(
+    () => Run.execute({ context, task: 'test', forwarded: [] }),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, ['task_failed']);
+  assertEquals(rejection.fields, { childExitCode: 2 });
+  assertEquals(rejection.details, { stderr: '', exitCode: 2, truncated: false });
+  assertEquals(commands, [['exec', '-T', 'web', 'bin/migrate']]);
+
+  assertEquals(events, [
+    'Tasks.Run started',
+    'Tasks.Exec started',
+    'Tasks.Exec rejected',
+    'Tasks.Run rejected',
+  ]);
+
+  assertEquals(trace.report, {
+    task: 'test',
+    order: ['migrate', 'test'],
+    completed: [],
+    halted: ['test'],
+    cleanupComplete: true,
+    childExitCode: 2,
+  });
+});
+
+Deno.test('Tasks.Run fails as a shard run when a dependency of a sharded task fails', async () => {
+  const { Run, context, commands } = running({ failing: 'bin/migrate', exitCode: 7 });
+
+  const rejection = await assertRejects(
+    () => Run.execute({ context, task: 'suite', forwarded: [] }),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, ['task_shard_failed', 'task_failed']);
+
+  assertEquals(rejection.fields, {
+    childExitCode: 7,
+    shards: {
+      task: 'suite',
+      count: 2,
+      choice: { by: 'fixed' },
+      cpus: 1,
+      memoryBytes: null,
+      durationMs: 0,
+      results: [],
+      notStarted: { reason: 'dependency_failed', task: 'migrate' },
+    },
+  });
+
+  assertEquals(rejection.details, { stderr: '', exitCode: 7, truncated: false });
+  assertEquals(commands, [['exec', '-T', 'web', 'bin/migrate']]);
+});
+
+Deno.test(
+  'Tasks.Run reports a cleanup it could not finish before it closes, and runs nothing',
+  async () => {
+    const { Run, context, commands, trace } = running({ unlisted: true });
+
+    const rejection = await assertRejects(
+      () => Run.execute({ context, task: 'test', forwarded: [] }),
+      Rejection,
+    );
+
+    const pending = ['com.docker.compose.project=ace-shop-feature-abcd1234,dev.ace.standin=true'];
+
+    assertEquals(rejection.errors, ['cleanup_incomplete']);
+    assertEquals(rejection.fields, { cleanupComplete: false, cleanupPending: pending });
+    assertEquals(commands, []);
+
+    assertEquals(trace.report, {
+      task: 'test',
+      order: ['migrate', 'test'],
+      completed: [],
+      halted: ['migrate', 'test'],
+      cleanupComplete: false,
+      cleanupPending: pending,
+    });
+  },
+);

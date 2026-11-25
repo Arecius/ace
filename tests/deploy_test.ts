@@ -14,6 +14,7 @@ import {
 } from '@/infrastructure/process.ts';
 import { createProject, envelope, git, runAce, testRoot } from './helpers/derived-project.ts';
 import { outcome } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 
 const sentinel = 'sentinel-value-must-stay-hidden';
@@ -1561,7 +1562,7 @@ cleanTest('a value holding NUL is refused by variable name, without the value', 
 cleanTest('a task environment file that is a folder is an identifier, not a crash', async () => {
   const { base } = await deployProject('deploy-env-loader');
 
-  assertEquals(await loadEnvironmentFiles([base]), {
+  assertEquals(await resultOf(() => loadEnvironmentFiles([base])), {
     success: false,
     errors: ['environment_file_unreadable'],
   });

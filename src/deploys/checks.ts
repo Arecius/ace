@@ -1,5 +1,6 @@
 import { join, relative, resolve } from '@std/path';
 import {
+  attempt,
   fail,
   type Failure,
   failWithDetails,
@@ -281,7 +282,7 @@ export async function readEnvironment(
   const values: Record<string, string> = {};
 
   for (const file of files) {
-    const loaded = await loadEnvironmentFiles([resolve(folder, file)]);
+    const loaded = await attempt(null, () => loadEnvironmentFiles([resolve(folder, file)]));
 
     if (!loaded.success) {
       const error = fileRefusals[loaded.errors[0]] ?? 'deploy_environment_file_unreadable';

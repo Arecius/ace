@@ -1,9 +1,9 @@
-import { fail, failWithDetails, type OperationResult, succeed } from '@/core/operation.ts';
+import { operation, reject, Rejection, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { type ComposeInvocation } from '@/infrastructure/compose.ts';
 
 type ExecInput = {
@@ -26,6 +26,16 @@ type ExecInput = {
 
 const interruptions = ['operation_timeout', 'operation_cancelled'];
 
+/**
+ * Tasks.Exec: runs a command inside the running container of a service.
+ *
+ * @returns Nothing.
+ * @error `target_not_running`: no container of the Compose project runs the service.
+ * @error `task_failed`: the command exited with an error; its exit code goes in the field
+ *   `childExitCode`.
+ * @error `operation_timeout`, `operation_cancelled`: the exec was ended; the field `limitations`
+ *   says that what it started inside the container was not.
+ */
 export function createExec({
   compose,
   inspection,
@@ -35,80 +45,67 @@ export function createExec({
   inspection: DockerInspection;
   trace: Trace;
 }) {
-  const { report } = trace;
+  return operation({
+    name: 'Tasks.Exec',
+    trace,
+    validate,
 
-  // The target is running when a container of the derived Compose project runs the service.
-  async function targetRunning({
-    composeProject,
-    service,
-  }: ExecInput): Promise<OperationResult<boolean>> {
-    const listed = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
-    );
+    async process(input: ExecInput): Promise<void> {
+      const environment = environmentArguments(input.environment);
 
-    if (!listed.success) {
-      return listed;
-    }
+      const result = await compose.command(
+        input.interactive
+          ? {
+              invocation: input.invocation,
+              argv: ['exec', ...environment, input.service, ...input.argv],
+              stdin: 'inherit',
+              output: 'inherit',
+              timeoutMs: null,
+            }
+          : {
+              invocation: input.invocation,
+              argv: ['exec', '-T', ...environment, input.service, ...input.argv],
+              stream: true,
+              stdin: input.stdin ?? 'closed',
+              timeoutMs: input.timeoutMs,
+              linePrefix: input.linePrefix,
+              until: input.until,
+            },
+      );
 
-    return succeed(
-      listed.data.some(
-        (container) =>
-          (container.Config?.Labels ?? container.Labels ?? {})['com.docker.compose.service'] ===
-            service && container.State?.Status === 'running',
-      ),
-    );
-  }
-
-  return operation<ExecInput, void>('Tasks.Exec', trace, async (input) => {
-    const running = await targetRunning(input);
-
-    if (!running.success) {
-      return running;
-    }
-
-    if (!running.data) {
-      return fail('target_not_running');
-    }
-
-    const environment = environmentArguments(input.environment);
-
-    const result = await compose.command(
-      input.interactive
-        ? {
-            invocation: input.invocation,
-            argv: ['exec', ...environment, input.service, ...input.argv],
-            stdin: 'inherit',
-            output: 'inherit',
-            timeoutMs: null,
-          }
-        : {
-            invocation: input.invocation,
-            argv: ['exec', '-T', ...environment, input.service, ...input.argv],
-            stream: true,
-            stdin: input.stdin ?? 'closed',
-            timeoutMs: input.timeoutMs,
-            linePrefix: input.linePrefix,
-            until: input.until,
-          },
-    );
-
-    if (!result.success) {
       // design.md §18.1: Ace stops its own exec client but cannot safely terminate what that
       // process started inside a shared service container, so it never kills the service.
-      if (result.errors.some((error) => interruptions.includes(error))) {
-        report.limitations = ['exec_descendants_not_terminated'];
+      const interrupted =
+        !result.success && result.errors.some((error) => interruptions.includes(error));
+
+      const outcome = unwrap(
+        result,
+        interrupted ? { limitations: ['exec_descendants_not_terminated'] } : {},
+      );
+
+      if (!processSucceeded(outcome)) {
+        throw new Rejection(['task_failed'], {
+          fields: { childExitCode: outcome.exitCode },
+          details: { stderr: '', exitCode: outcome.exitCode, truncated: false },
+        });
       }
-
-      return result;
-    }
-
-    if (!processSucceeded(result.data)) {
-      report.childExitCode = result.data.exitCode;
-
-      return failWithDetails('task_failed', { stderr: '', exitCode: result.data.exitCode });
-    }
-
-    return succeed(undefined);
+    },
   });
+
+  // The target is running when a container of the derived Compose project runs the service.
+  async function validate({ composeProject, service }: ExecInput): Promise<void> {
+    const listed = unwrap(
+      await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
+    );
+
+    const running = listed.some(
+      (container) =>
+        (container.Config?.Labels ?? container.Labels ?? {})['com.docker.compose.service'] ===
+          service && container.State?.Status === 'running',
+    );
+
+    if (!running) {
+      reject('target_not_running');
+    }
+  }
 }

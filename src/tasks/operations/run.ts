@@ -1,15 +1,7 @@
 import { resolve } from '@std/path';
 import { z } from 'zod';
-import {
-  attempt,
-  fail,
-  type Failure,
-  failWithDetails,
-  type OperationResult,
-  succeed,
-  toolFailure,
-  unwrap,
-} from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import {
   environmentArguments,
@@ -19,11 +11,10 @@ import {
 import type { Compose } from '@/stacks/compose.ts';
 import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { generateOperationLabels } from '@/stacks/ownership.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
-import { planTask } from '@/tasks/plan.ts';
+import { planTask, type TaskPlan } from '@/tasks/plan.ts';
 import { writeShardLimits } from '@/tasks/shard-limits.ts';
 import { chooseShards, type ShardChoice, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
 import {
@@ -32,6 +23,7 @@ import {
   readHeld,
   type SlotAmount,
   type SlotHolder,
+  type SlotLease,
   slotPoolDir,
 } from '@/slots/pool.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/run-owner.ts';
@@ -74,8 +66,6 @@ export type ShardHost = {
   notice: (line: string) => void;
 };
 
-type TaskPlan = Extract<ReturnType<typeof planTask>, { success: true }>['data'];
-
 type PlannedTask = TaskPlan['tasks'][number];
 
 type Invocation = ComposeInvocation;
@@ -99,23 +89,25 @@ const pause = (ms: number) =>
     setTimeout(done, ms);
   });
 
-function validate({ context, task, forwarded, json = false, shards }: RunInput): string[] {
+function refuseInput({ context, task, forwarded, json = false, shards }: RunInput): void {
   const { manifest } = context;
   const definition = manifest.tasks[task];
 
   if (!definition) {
-    return ['task_unknown'];
+    reject('task_unknown');
   }
 
   if (shards !== undefined && !definition.parallel) {
-    return ['task_shards_invalid'];
+    reject('task_shards_invalid');
   }
 
   if (forwarded.length && definition.forwardArgs !== 'append') {
-    return ['task_arguments_not_allowed'];
+    reject('task_arguments_not_allowed');
   }
 
-  return json && requiresTerminal(manifest, task) ? ['interactive_json_not_allowed'] : [];
+  if (json && requiresTerminal(manifest, task)) {
+    reject('interactive_json_not_allowed');
+  }
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -212,21 +204,27 @@ function describeHeld(held: SlotAmount, capacity: SlotAmount, budgetsMemory: boo
   return `${cpus}${memory}`;
 }
 
-const exitOf = (result: OperationResult<void>): number | null =>
-  result.success ? 0 : (result.details?.exitCode ?? null);
+// How a step ended: null when it succeeded, its rejection when it was refused.
+type StepEnd = Rejection | null;
+
+const exitOf = (end: StepEnd): number | null => (end ? (end.details?.exitCode ?? null) : 0);
+
+// The same rejection under other identifiers, keeping its fields and the tool's message.
+const renamed = (rejection: Rejection, errors: string[]) =>
+  new Rejection(errors, { fields: rejection.fields, details: rejection.details });
 
 // One shard's result from its steps: a cancel wins, then running out of time, then the first step
-// that failed.
+// that failed. `task` is undefined when the setup failed and the task never ran.
 function shardOutcome(
-  setup: OperationResult<void>,
-  task: OperationResult<void> | null,
-  teardown: OperationResult<void>,
+  setup: StepEnd,
+  task: StepEnd | undefined,
+  teardown: StepEnd,
 ): Pick<ShardResult, 'result' | 'exitCode' | 'errors'> {
-  const steps = [setup, task, teardown].filter((step) => step !== null);
+  const steps = [setup, task, teardown].filter((step) => step instanceof Rejection);
   const errors = [...new Set(steps.flatMap((step) => step.errors))];
 
-  const endedBy = (error: string) => (step: OperationResult<void> | null) =>
-    step !== null && !step.success && step.errors.includes(error);
+  const endedBy = (error: string) => (step: StepEnd | undefined) =>
+    step instanceof Rejection && step.errors.includes(error);
 
   const cancelled = endedBy('operation_cancelled');
   const timedOut = endedBy('operation_timeout');
@@ -239,15 +237,15 @@ function shardOutcome(
     return { result: 'timed_out', exitCode: null, errors };
   }
 
-  if (!setup.success) {
+  if (setup) {
     return { result: 'setup_failed', exitCode: exitOf(setup), errors };
   }
 
-  if (task && !task.success) {
+  if (task) {
     return { result: 'failed', exitCode: exitOf(task), errors };
   }
 
-  if (!teardown.success) {
+  if (teardown) {
     return { result: 'teardown_failed', exitCode: exitOf(teardown), errors };
   }
 
@@ -287,6 +285,31 @@ type StepOptions = {
   until?: AbortSignal;
 };
 
+/**
+ * Tasks.Run: runs a task after the tasks it depends on, each in a one-off container or inside its
+ * running service, and removes what it started. A task with a parallel block runs as shards.
+ *
+ * @returns The task, the tasks completed in order and, when they apply, the shards, the waits for
+ *   machine slots and the images built.
+ * @error `task_unknown`: the task is not in ace.yaml.
+ * @error `task_shards_invalid`: `--shards` was given for a task with no parallel block.
+ * @error `task_arguments_not_allowed`: arguments were given to a task that takes none.
+ * @error `interactive_json_not_allowed`: the task needs the terminal and the caller asked for JSON.
+ * @error `compose_failed`: Compose refused a build or the start of the services the task requires;
+ *   its exit code goes in the field `childExitCode`.
+ * @error `task_failed`: a step exited with an error; the report holds its `childExitCode`.
+ * @error `task_limits_unwritable`, `shard_limits_unwritable`: the file with the limits of a step
+ *   could not be written.
+ * @error `slot_request_exceeds_capacity`, `slot_pool_unusable`: the shards cannot take their slots.
+ * @error `operation_cancelled`: the wait for a machine slot was cancelled.
+ * @error `task_shard_failed`: a shard failed, with `operation_cancelled`, `operation_timeout` and
+ *   `cleanup_incomplete` when they apply and the field `childExitCode`; or a task it depends on
+ *   failed first, with that task's identifiers and the field `shards`.
+ * @error `cleanup_incomplete`: alone or beside the step's own identifiers, a container of the run
+ *   could not be proven gone; the report holds `cleanupPending`.
+ * @error What the Compose model, the plan, the environment files, the builds, the slot pool, the
+ *   recovery of earlier runs, `Tasks.Exec` and Docker refuse passes through.
+ */
 export function createRun({
   compose,
   inspection,
@@ -343,23 +366,44 @@ export function createRun({
       }
     : live;
 
-  async function runCompose(
-    invocation: Invocation,
-    argv: string[],
-  ): Promise<OperationResult<void>> {
-    const result = await compose.command({ invocation, argv });
+  // What a rejection says beside its identifiers goes to the report at once, not when the caller
+  // reads the rejection: closing the run's owner reads `cleanupComplete` from the report, and the
+  // run goes on after a shard's step is refused.
+  async function reporting<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof Rejection) {
+        Object.assign(report, error.fields);
+      }
 
-    if (!result.success) {
-      return result;
+      throw error;
     }
+  }
 
-    if (!processSucceeded(result.data)) {
-      report.childExitCode = result.data.exitCode;
+  // How a step ended.
+  async function endOf(step: () => Promise<void>): Promise<StepEnd> {
+    try {
+      await reporting(step);
 
-      return toolFailure('docker compose', 'compose_failed', result.data);
+      return null;
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+
+      return error;
     }
+  }
 
-    return succeed(undefined);
+  async function runCompose(invocation: Invocation, argv: string[]): Promise<void> {
+    const result = unwrap(await compose.command({ invocation, argv }));
+
+    if (!processSucceeded(result)) {
+      rejectTool('docker compose', 'compose_failed', result, {
+        childExitCode: result.exitCode,
+      });
+    }
   }
 
   // A failed or unreadable probe is never evidence that Compose can be skipped.
@@ -528,47 +572,36 @@ export function createRun({
     invocation: Invocation,
     planned: TaskPlan,
     waits: boolean,
-  ): Promise<OperationResult<BuildResult[]>> {
+  ): Promise<BuildResult[]> {
     const steps = [...planned.tasks, planned.shardSetup, planned.shardTeardown];
 
     const prerequisites = [...new Set(steps.flatMap((task) => (task ? task.prerequisites : [])))];
     let results: BuildResult[] = [];
 
     if (planned.builds.length && builds) {
-      const prepared = await attempt(trace, () =>
-        builds.prepare({
-          context,
-          model: invocation.model,
-          services: planned.builds,
-          build: async (services) => unwrap(await runCompose(invocation, ['build', ...services])),
-          wait: waits,
-        }),
-      );
+      results = await builds.prepare({
+        context,
+        model: invocation.model,
+        services: planned.builds,
+        build: (services) => runCompose(invocation, ['build', ...services]),
+        wait: waits,
+      });
 
-      if (!prepared.success) {
-        return prepared;
-      }
-
-      results = prepared.data;
       report.builds = results;
     } else if (planned.builds.length) {
-      const built = await runCompose(invocation, ['build', ...planned.builds]);
-
-      if (!built.success) {
-        return built;
-      }
+      await runCompose(invocation, ['build', ...planned.builds]);
     }
 
     if (
       !prerequisites.length ||
       (await prerequisitesCurrent(invocation, prerequisites, context.composeProject))
     ) {
-      return succeed(results);
+      return results;
     }
 
-    const started = await runCompose(invocation, ['up', '-d', '--wait', ...prerequisites]);
+    await runCompose(invocation, ['up', '-d', '--wait', ...prerequisites]);
 
-    return started.success ? succeed(results) : started;
+    return results;
   }
 
   // Removes only containers that carry this operation's label and belong to the derived project.
@@ -858,7 +891,7 @@ export function createRun({
     environment: Record<string, string>,
     timeoutMs: number,
     { steps = live, operation: operationLabel = operationId, linePrefix, until }: StepOptions = {},
-  ): Promise<OperationResult<void>> {
+  ): Promise<void> {
     const runOwner = (await owner)!;
 
     const labelArguments = Object.entries({
@@ -931,7 +964,7 @@ export function createRun({
         report.cleanupComplete = false;
         report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
 
-        return fail('cleanup_incomplete');
+        reject('cleanup_incomplete');
       }
 
       const result = await steps.compose.command(
@@ -958,12 +991,14 @@ export function createRun({
       );
 
       {
-        let failure: OperationResult<void> = succeed(undefined);
+        let failure: StepEnd = null;
 
         if (!result.success) {
-          failure = result;
+          failure = new Rejection(result.errors, { details: result.details });
         } else if (!processSucceeded(result.data)) {
-          failure = failWithDetails('task_failed', { stderr: '', exitCode: result.data.exitCode });
+          failure = new Rejection(['task_failed'], {
+            details: { stderr: '', exitCode: result.data.exitCode, truncated: false },
+          });
         }
 
         if (result.success && !processSucceeded(result.data)) {
@@ -1084,16 +1119,23 @@ export function createRun({
           complete &&= observed;
         }
 
-        if (complete) {
-          return failure;
+        if (!complete) {
+          report.cleanupComplete = false;
+          report.cleanupPending = [
+            ...((report.cleanupPending as string[] | undefined) ?? []),
+            name,
+          ];
+
+          if (!failure) {
+            reject('cleanup_incomplete');
+          }
+
+          throw renamed(failure, [...failure.errors, 'cleanup_incomplete']);
         }
 
-        report.cleanupComplete = false;
-        report.cleanupPending = [...((report.cleanupPending as string[] | undefined) ?? []), name];
-
-        return failure.success
-          ? fail('cleanup_incomplete')
-          : { ...failure, errors: [...failure.errors, 'cleanup_incomplete'] };
+        if (failure) {
+          throw failure;
+        }
       }
     } finally {
       await watch.stop(cleanupDeadlines.get(operationLabel));
@@ -1104,7 +1146,7 @@ export function createRun({
   async function taskEnvironment(
     context: DerivedContext,
     task: PlannedTask,
-  ): Promise<OperationResult<Record<string, string>>> {
+  ): Promise<Record<string, string>> {
     const definition = context.manifest.tasks[task.id];
     const directory = environmentDirectory(context, task.id);
 
@@ -1112,18 +1154,12 @@ export function createRun({
       definition.environmentFiles.map((file) => resolve(directory, file)),
     );
 
-    if (!files.success) {
-      return files;
-    }
-
-    return succeed(
-      resolveTaskEnvironment({
-        service: {},
-        files: files.data,
-        inline: definition.environment,
-        bindings: {},
-      }).overrides,
-    );
+    return resolveTaskEnvironment({
+      service: {},
+      files,
+      inline: definition.environment,
+      bindings: {},
+    }).overrides;
   }
 
   async function runTask(
@@ -1131,19 +1167,15 @@ export function createRun({
     invocation: Invocation,
     task: PlannedTask,
     options: StepOptions = {},
-  ): Promise<OperationResult<void>> {
+  ): Promise<void> {
     const definition = context.manifest.tasks[task.id];
     const timeoutMs = definition.timeoutSeconds * 1000;
     const environment = await taskEnvironment(context, task);
 
-    if (!environment.success) {
-      return environment;
-    }
-
     const cpus = definition.parallel?.cpus ?? definition.cpus;
 
     const variables = {
-      ...environment.data,
+      ...environment,
       ...options.environment,
       ...(cpus === undefined ? {} : { ACE_TASK_CPUS: String(Math.max(1, Math.floor(cpus))) }),
     };
@@ -1174,7 +1206,7 @@ export function createRun({
     }).catch(onSystemError(null));
 
     if (!folder) {
-      return fail('task_limits_unwritable');
+      return reject('task_limits_unwritable');
     }
 
     try {
@@ -1186,7 +1218,7 @@ export function createRun({
       }).catch(onSystemError(null));
 
       if (!limits) {
-        return fail('task_limits_unwritable');
+        return reject('task_limits_unwritable');
       }
 
       return await runContainer(
@@ -1208,28 +1240,17 @@ export function createRun({
     context: DerivedContext,
     task: PlannedTask,
     waits: boolean,
-  ): Promise<OperationResult<{ waitedMs: number; release: () => Promise<void> }>> {
+  ): Promise<{ waitedMs: number; release: () => Promise<void> }> {
     const definition = context.manifest.tasks[task.id];
     const cpus = definition.cpus!;
     const memoryBytes = definition.memoryBytes ?? null;
     const host = shardHost ?? defaultShardHost();
-    const engine = await engineCapacity(cleanupDocker);
-
-    if (!engine.success) {
-      return engine;
-    }
-
-    const pool = await attempt(trace, async () => hostCapacity(engine.data));
-
-    if (!pool.success) {
-      return pool;
-    }
-
-    const capacity = pool.data;
+    const capacity = hostCapacity(unwrap(await engineCapacity(cleanupDocker)));
     const started = performance.now();
+    let lease: SlotLease;
 
-    const lease = await attempt(trace, () =>
-      acquireSlots(host.slotsDir, {
+    try {
+      lease = await acquireSlots(host.slotsDir, {
         cpus,
         ...(memoryBytes === null ? {} : { memoryBytes }),
         capacity: {
@@ -1243,20 +1264,22 @@ export function createRun({
           host.notice(
             `[${task.id}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`,
           ),
-      }),
-    );
+      });
+    } catch (error) {
+      if (error instanceof Rejection && error.errors.includes('slot_wait_cancelled')) {
+        return reject('operation_cancelled');
+      }
 
-    if (!lease.success) {
-      return lease.errors.includes('slot_wait_cancelled') ? fail('operation_cancelled') : lease;
+      throw error;
     }
 
     const waitedMs = Math.round(performance.now() - started);
 
-    if (lease.data.waitedMs) {
+    if (lease.waitedMs) {
       host.notice(`[${task.id}] got a machine slot after ${Math.round(waitedMs / 1000)}s`);
     }
 
-    return succeed({ waitedMs: lease.data.waitedMs ? waitedMs : 0, release: lease.data.release });
+    return { waitedMs: lease.waitedMs ? waitedMs : 0, release: lease.release };
   }
 
   // A task with a parallel block runs as `count` shards at once, each in a one-off
@@ -1271,37 +1294,25 @@ export function createRun({
     flag: number | undefined,
     forwarded: string[],
     waits: boolean,
-  ): Promise<OperationResult<ShardRun>> {
+  ): Promise<ShardRun> {
     const parallel = task.parallel!;
     const host = shardHost ?? defaultShardHost();
     const timeoutMs = context.manifest.tasks[task.id].timeoutSeconds * 1000;
     const { slotsDir } = host;
     const { cpus, memoryBytes } = parallel;
-    const engine = await engineCapacity(cleanupDocker);
-
-    if (!engine.success) {
-      return engine;
-    }
-
-    const pool = await attempt(trace, async () => hostCapacity(engine.data));
-
-    if (!pool.success) {
-      return pool;
-    }
-
-    const capacity = pool.data;
+    const capacity = hostCapacity(unwrap(await engineCapacity(cleanupDocker)));
 
     if (
       waits &&
       (cpus > capacity.cpus || (memoryBytes !== null && memoryBytes > capacity.memoryBytes))
     ) {
-      return fail('slot_request_exceeds_capacity');
+      return reject('slot_request_exceeds_capacity');
     }
 
     const held = await readHeld(slotsDir).catch(() => null);
 
     if (!held) {
-      return fail('slot_pool_unusable');
+      return reject('slot_pool_unusable');
     }
 
     const { count, choice } = chooseShards({ parallel, flag, forwarded, capacity, held });
@@ -1327,7 +1338,7 @@ export function createRun({
     }).catch(() => null);
 
     if (!folder) {
-      return fail('shard_limits_unwritable');
+      return reject('shard_limits_unwritable');
     }
 
     // Each shard's deadline starts once it holds its slots: a shard waiting for other runs, maybe
@@ -1335,17 +1346,14 @@ export function createRun({
     const cancelled = host.signal ?? new AbortController().signal;
 
     // A step its deadline ended reads as cancelled; it ran out of time.
-    const ranOut = (step: OperationResult<void>, deadline: AbortSignal): OperationResult<void> =>
-      !step.success &&
-      deadline.aborted &&
-      !cancelled.aborted &&
-      step.errors.includes('operation_cancelled')
-        ? {
-            ...step,
-            errors: step.errors.map((error) =>
+    const ranOut = (step: StepEnd, deadline: AbortSignal): StepEnd =>
+      step && deadline.aborted && !cancelled.aborted && step.errors.includes('operation_cancelled')
+        ? renamed(
+            step,
+            step.errors.map((error) =>
               error === 'operation_cancelled' ? 'operation_timeout' : error,
             ),
-          }
+          )
         : step;
 
     const slotCapacity = {
@@ -1357,8 +1365,10 @@ export function createRun({
       const tag = `${shard}/${count}`;
       const waitStarted = performance.now();
 
-      const lease = await attempt(trace, () =>
-        acquireSlots(slotsDir, {
+      let lease: SlotLease;
+
+      try {
+        lease = await acquireSlots(slotsDir, {
           cpus,
           ...(memoryBytes === null ? {} : { memoryBytes }),
           capacity: slotCapacity,
@@ -1369,17 +1379,20 @@ export function createRun({
             host.notice(
               `[${tag}] ${describeWait(others, holders, capacity, memoryBytes !== null)}`,
             ),
-        }),
-      );
+        });
+      } catch (error) {
+        if (!(error instanceof Rejection)) {
+          throw error;
+        }
+
+        // A shard that never got its slots never started, so it has nothing to tear down.
+        const result = error.errors.includes('slot_wait_cancelled') ? 'cancelled' : 'failed';
+        const slotWaitMs = Math.round(performance.now() - waitStarted);
+
+        return { shard, result, exitCode: null, durationMs: 0, slotWaitMs, errors: error.errors };
+      }
 
       const slotWaitMs = Math.round(performance.now() - waitStarted);
-
-      // A shard that never got its slots never started, so it has nothing to tear down.
-      if (!lease.success) {
-        const result = lease.errors.includes('slot_wait_cancelled') ? 'cancelled' : 'failed';
-
-        return { shard, result, exitCode: null, durationMs: 0, slotWaitMs, errors: lease.errors };
-      }
 
       const deadline = new AbortController();
       const timer = setTimeout(() => deadline.abort(), timeoutMs);
@@ -1401,16 +1414,18 @@ export function createRun({
       });
 
       try {
-        const setup = planned.shardSetup
+        const { shardSetup, shardTeardown } = planned;
+
+        const setup = shardSetup
           ? ranOut(
-              await runTask(context, shardInvocation, planned.shardSetup, step('setup')),
+              await endOf(() => runTask(context, shardInvocation, shardSetup, step('setup'))),
               deadline.signal,
             )
-          : succeed(undefined);
+          : null;
 
-        let ran: OperationResult<void> | null = null;
+        let ran: StepEnd | undefined;
 
-        if (setup.success) {
+        if (!setup) {
           const limits = await writeShardLimits({
             directory: folder!,
             service: task.service,
@@ -1419,7 +1434,7 @@ export function createRun({
           }).catch(() => null);
 
           if (!limits) {
-            ran = fail('shard_limits_unwritable');
+            ran = new Rejection(['shard_limits_unwritable']);
           } else {
             try {
               const limited = {
@@ -1427,20 +1442,25 @@ export function createRun({
                 prefix: [...invocation.prefix, ...limits.composeArguments],
               };
 
-              ran = ranOut(await runTask(context, limited, task, step(null)), deadline.signal);
+              ran = ranOut(
+                await endOf(() => runTask(context, limited, task, step(null))),
+                deadline.signal,
+              );
             } finally {
               await limits.remove().catch(() => {});
             }
           }
         }
 
-        const teardown = planned.shardTeardown
-          ? await runTask(context, shardInvocation, planned.shardTeardown, {
-              ...step('teardown'),
-              steps: lasting,
-              until: undefined,
-            })
-          : succeed(undefined);
+        const teardown = shardTeardown
+          ? await endOf(() =>
+              runTask(context, shardInvocation, shardTeardown, {
+                ...step('teardown'),
+                steps: lasting,
+                until: undefined,
+              }),
+            )
+          : null;
 
         return {
           shard,
@@ -1450,7 +1470,7 @@ export function createRun({
         };
       } finally {
         clearTimeout(timer);
-        await lease.data.release();
+        await lease.release();
       }
     }
 
@@ -1488,11 +1508,11 @@ export function createRun({
     const failed = results.filter(({ result }) => result !== 'ok');
 
     if (!failed.length) {
-      return succeed(run);
+      return run;
     }
 
     const errors = results.flatMap((result) => result.errors);
-    report.childExitCode = failed.find(({ exitCode }) => exitCode !== null)?.exitCode ?? null;
+    const childExitCode = failed.find(({ exitCode }) => exitCode !== null)?.exitCode ?? null;
 
     if (errors.includes('cleanup_incomplete')) {
       report.cleanupComplete = false;
@@ -1503,11 +1523,14 @@ export function createRun({
       operation_timeout: 'timed_out',
     };
 
-    return fail(
-      'task_shard_failed',
-      ...['operation_cancelled', 'operation_timeout', 'cleanup_incomplete'].filter(
-        (error) => errors.includes(error) || failed.some(({ result }) => result === said[error]),
-      ),
+    throw new Rejection(
+      [
+        'task_shard_failed',
+        ...['operation_cancelled', 'operation_timeout', 'cleanup_incomplete'].filter(
+          (error) => errors.includes(error) || failed.some(({ result }) => result === said[error]),
+        ),
+      ],
+      { fields: { childExitCode } },
     );
   }
 
@@ -1518,8 +1541,8 @@ export function createRun({
     dependency: string,
     flag: number | undefined,
     forwarded: string[],
-    failure: Failure,
-  ): OperationResult<never> {
+    failure: Rejection,
+  ): never {
     const parallel = task.parallel!;
     const none = { cpus: 0, memoryBytes: 0 };
 
@@ -1539,164 +1562,149 @@ export function createRun({
       notStarted: { reason: 'dependency_failed', task: dependency },
     };
 
-    report.shards = run;
-
-    return { ...failure, errors: ['task_shard_failed', ...failure.errors] };
+    throw new Rejection(['task_shard_failed', ...failure.errors], {
+      fields: { ...failure.fields, shards: run },
+      details: failure.details,
+    });
   }
 
-  return operation<RunInput, RunOutput>('Tasks.Run', trace, async (input) => {
-    runTaskName = input.task;
+  return operation({
+    name: 'Tasks.Run',
+    trace,
+    validate,
 
-    try {
-      const errors = validate(input);
+    async process(input: RunInput, { invocation, planned }): Promise<RunOutput> {
+      runTaskName = input.task;
 
-      if (errors.length) {
-        return fail(...errors);
-      }
+      try {
+        const { context, task, forwarded, shards } = input;
+        const waits = input.wait ?? true;
+        const slotWaits: SlotWait[] = [];
+        const order = planned.tasks.map((entry) => entry.id);
+        const completed: string[] = [];
+        report.task = task;
+        report.order = order;
+        report.completed = completed;
+        report.halted = order;
+        report.cleanupComplete = true;
 
-      const { context, task, forwarded, shards } = input;
-      const waits = input.wait ?? true;
-      const slotWaits: SlotWait[] = [];
-      const prepared = await attempt(trace, () => compose.prepare({ context }));
+        await withRunAdmission(context.composeProject, async () => {
+          owner = openRunOwner({ project: context.composeProject, task, cancel });
+          await owner;
+        });
 
-      if (!prepared.success) {
-        return prepared;
-      }
+        await reporting(() => removeStandins(cleanupDocker, context.composeProject, report));
+        await reporting(() => recoverTaskRuns(cleanupDocker, context.composeProject, report));
 
-      const invocation = prepared.data;
-      const planned = planTask(context.manifest, invocation.model, task, forwarded);
+        const started = await startPrerequisites(context, invocation, planned, waits);
+        const built = started.length ? { builds: started } : {};
+        const target = planned.tasks.find(({ id }) => id === task);
 
-      if (!planned.success) {
-        return planned;
-      }
+        for (const entry of planned.tasks) {
+          if (entry.id === task && entry.parallel) {
+            const sharded = await runShards(
+              context,
+              invocation,
+              planned,
+              entry,
+              shards,
+              forwarded,
+              waits,
+            ).catch((error) => {
+              if (error instanceof Rejection) {
+                report.halted = [];
+              }
 
-      const order = planned.data.tasks.map((entry) => entry.id);
-      const completed: string[] = [];
-      report.task = task;
-      report.order = order;
-      report.completed = completed;
-      report.halted = order;
-      report.cleanupComplete = true;
+              throw error;
+            });
 
-      await withRunAdmission(context.composeProject, async () => {
-        owner = openRunOwner({ project: context.composeProject, task, cancel });
-        await owner;
-      });
-
-      const recovered = await attempt(trace, () =>
-        removeStandins(cleanupDocker, context.composeProject, report),
-      );
-
-      if (!recovered.success) {
-        return recovered;
-      }
-
-      const recoveredRuns = await attempt(trace, () =>
-        recoverTaskRuns(cleanupDocker, context.composeProject, report),
-      );
-
-      if (!recoveredRuns.success) {
-        return recoveredRuns;
-      }
-
-      const started = await startPrerequisites(context, invocation, planned.data, waits);
-
-      if (!started.success) {
-        return started;
-      }
-
-      const built = started.data.length ? { builds: started.data } : {};
-
-      for (const entry of planned.data.tasks) {
-        if (entry.id === task && entry.parallel) {
-          const sharded = await runShards(
-            context,
-            invocation,
-            planned.data,
-            entry,
-            shards,
-            forwarded,
-            waits,
-          );
-
-          if (!sharded.success) {
+            completed.push(entry.id);
             report.halted = [];
 
-            return sharded;
+            return {
+              task,
+              completed,
+              shards: sharded,
+              ...(slotWaits.length ? { slotWaits } : {}),
+              ...built,
+            };
+          }
+
+          const held =
+            context.manifest.tasks[entry.id].cpus === undefined
+              ? null
+              : await holdSlots(context, entry, waits).catch((error) => {
+                  if (!(error instanceof Rejection)) {
+                    throw error;
+                  }
+
+                  report.halted = order.slice(order.indexOf(entry.id));
+
+                  if (target?.parallel) {
+                    return notStarted(target, entry.id, shards, forwarded, error);
+                  }
+
+                  throw error;
+                });
+
+          if (held) {
+            slotWaits.push({ task: entry.id, waitedMs: held.waitedMs });
+            report.slotWaits = slotWaits;
+          }
+
+          let failure: StepEnd;
+
+          try {
+            failure = await endOf(() => runTask(context, invocation, entry));
+          } finally {
+            await held?.release();
+          }
+
+          if (failure) {
+            report.halted = order.slice(order.indexOf(entry.id) + 1);
+
+            // Every step of a plain run carries the run's own label, so one look finds them all.
+            const swept =
+              entry.mode === 'run'
+                ? await sweep(context.composeProject, [operationId])
+                : new Set<string>();
+
+            const result =
+              swept.size && !failure.errors.includes('cleanup_incomplete')
+                ? renamed(failure, [...failure.errors, 'cleanup_incomplete'])
+                : failure;
+
+            if (swept.size) {
+              report.cleanupComplete = false;
+            }
+
+            if (target?.parallel) {
+              return notStarted(target, entry.id, shards, forwarded, result);
+            }
+
+            throw result;
           }
 
           completed.push(entry.id);
-          report.halted = [];
-
-          return succeed({
-            task,
-            completed,
-            shards: sharded.data,
-            ...(slotWaits.length ? { slotWaits } : {}),
-            ...built,
-          });
         }
 
-        const held =
-          context.manifest.tasks[entry.id].cpus === undefined
-            ? null
-            : await holdSlots(context, entry, waits);
+        report.halted = [];
 
-        if (held && !held.success) {
-          report.halted = order.slice(order.indexOf(entry.id));
-
-          const target = planned.data.tasks.find(({ id }) => id === task);
-
-          return target?.parallel ? notStarted(target, entry.id, shards, forwarded, held) : held;
-        }
-
-        if (held) {
-          slotWaits.push({ task: entry.id, waitedMs: held.data.waitedMs });
-          report.slotWaits = slotWaits;
-        }
-
-        let ran: OperationResult<void>;
-
-        try {
-          ran = await runTask(context, invocation, entry);
-        } finally {
-          await held?.data.release();
-        }
-
-        if (!ran.success) {
-          report.halted = order.slice(order.indexOf(entry.id) + 1);
-
-          // Every step of a plain run carries the run's own label, so one look finds them all.
-          const swept =
-            entry.mode === 'run'
-              ? await sweep(context.composeProject, [operationId])
-              : new Set<string>();
-
-          const result =
-            swept.size && !ran.errors.includes('cleanup_incomplete')
-              ? { ...ran, errors: [...ran.errors, 'cleanup_incomplete'] }
-              : ran;
-
-          if (swept.size) {
-            report.cleanupComplete = false;
-          }
-
-          const target = planned.data.tasks.find(({ id }) => id === task);
-
-          return target?.parallel
-            ? notStarted(target, entry.id, shards, forwarded, result)
-            : result;
-        }
-
-        completed.push(entry.id);
+        return { task, completed, ...(slotWaits.length ? { slotWaits } : {}), ...built };
+      } finally {
+        await (await owner)?.close(report.cleanupComplete !== true);
+        owner = undefined;
       }
-
-      report.halted = [];
-
-      return succeed({ task, completed, ...(slotWaits.length ? { slotWaits } : {}), ...built });
-    } finally {
-      await (await owner)?.close(report.cleanupComplete !== true);
-      owner = undefined;
-    }
+    },
   });
+
+  // The refusals known before anything runs: the input, the Compose model and the plan.
+  async function validate(input: RunInput) {
+    refuseInput(input);
+
+    const { context, task, forwarded } = input;
+    const invocation = await compose.prepare({ context });
+
+    return { invocation, planned: planTask(context.manifest, invocation.model, task, forwarded) };
+  }
 }

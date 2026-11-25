@@ -1119,10 +1119,12 @@ async function dispatch({
       operationName = 'Tasks.Plan';
 
       return complete(
-        await createTaskPlan({
-          compose: createCompose({ runner, signal, trace }),
-          trace: taskCommand.trace,
-        }).execute({ context, task: operands[0], forwarded: input.forwarded }),
+        await attempt(taskCommand.trace, () =>
+          createTaskPlan({
+            compose: createCompose({ runner, signal, trace }),
+            trace: taskCommand.trace,
+          }).execute({ context, task: operands[0], forwarded: input.forwarded }),
+        ),
       );
     }
 

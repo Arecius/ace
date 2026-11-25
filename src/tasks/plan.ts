@@ -1,6 +1,6 @@
-import { fail, failureOf, type OperationResult, Rejection, succeed } from '@/core/operation.ts';
+import { reject, unwrap } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
-import { plan as stackPlan, type Plan } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/plan.ts';
 import { closure } from '@/core/graph.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
@@ -15,7 +15,7 @@ export type PlannedTask = {
   parallel: Parallel | null;
 };
 
-type TaskPlan = {
+export type TaskPlan = {
   // Run in this order, once; the requested task is last.
   tasks: PlannedTask[];
   // For a requested task that runs in shards: what runs before and after each shard.
@@ -25,20 +25,6 @@ type TaskPlan = {
   repositories: string[];
   startupRoots: string[];
 };
-
-// Bridge: the stack's plan as the result this file still reads. `attempt` cannot stand here, as
-// the callers below are not async. Removed when this domain moves to the operation base.
-function plan(...input: Parameters<typeof stackPlan>): OperationResult<Plan> {
-  try {
-    return succeed(stackPlan(...input));
-  } catch (error) {
-    if (!(error instanceof Rejection)) {
-      throw error;
-    }
-
-    return failureOf(error);
-  }
-}
 
 // A script path as written, made explicitly relative when it has no directory part so the file
 // runs instead of a program of that name on PATH.
@@ -57,20 +43,23 @@ function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string
   return forwarding ? (task.targetedArgv ?? argv) : argv;
 }
 
+// What running a task takes: its dependencies in order, its shard steps, the images to build and
+// the services to start. Rejects with `task_unknown`, `task_arguments_not_allowed`,
+// `dependency_cycle`, `reference_unknown` or what the stack's plan refuses.
 export function planTask(
   manifest: Manifest,
   model: ComposeModel,
   taskId: string,
   forwarded: string[],
-): OperationResult<TaskPlan> {
+): TaskPlan {
   const requested = manifest.tasks[taskId];
 
   if (!requested) {
-    return fail('task_unknown');
+    return reject('task_unknown');
   }
 
   if (forwarded.length && requested.forwardArgs !== 'append') {
-    return fail('task_arguments_not_allowed');
+    return reject('task_arguments_not_allowed');
   }
 
   const graph = Object.fromEntries(
@@ -82,89 +71,57 @@ export function planTask(
 
   // The dependencies of the shard setup and teardown run once with the task's own, before any
   // shard, and the requested task stays last.
-  const order = closure(
-    [...shardSteps.flatMap((id) => manifest.tasks[id]?.dependsOn ?? []), taskId],
-    graph,
+  const order = unwrap(
+    closure([...shardSteps.flatMap((id) => manifest.tasks[id]?.dependsOn ?? []), taskId], graph),
   );
-
-  if (!order.success) {
-    return order;
-  }
 
   const builds = new Set<string>();
   const repositories = new Set<string>();
 
-  function planned(id: string, extraArguments: string[]): OperationResult<PlannedTask> {
+  function planned(id: string, extraArguments: string[]): PlannedTask {
     const task = manifest.tasks[id];
 
     if (!task) {
-      return fail('task_unknown');
+      return reject('task_unknown');
     }
 
     const prerequisites = plan(manifest, model, task.requires);
     const requirements = plan(manifest, model, [task.service, ...task.requires]);
 
-    if (!prerequisites.success) {
-      return prerequisites;
-    }
-
-    if (!requirements.success) {
-      return requirements;
-    }
-
-    requirements.data.builds.forEach((service) => {
+    requirements.builds.forEach((service) => {
       builds.add(service);
     });
 
-    requirements.data.repositories.forEach((repository) => {
+    requirements.repositories.forEach((repository) => {
       repositories.add(repository);
     });
 
     const command = commandOf(task, extraArguments.length > 0);
 
-    return succeed({
+    return {
       id,
       service: task.service,
       mode: task.mode,
       interactive: task.interactive ?? false,
       argv: [...command, ...extraArguments],
-      prerequisites: prerequisites.data.runtime,
+      prerequisites: prerequisites.runtime,
       parallel: task.parallel ?? null,
-    });
+    };
   }
 
-  const tasks: PlannedTask[] = [];
+  const tasks = [...order.filter((entry) => entry !== taskId), taskId].map((id) =>
+    planned(id, id === taskId ? forwarded : []),
+  );
 
-  for (const id of [...order.data.filter((entry) => entry !== taskId), taskId]) {
-    const entry = planned(id, id === taskId ? forwarded : []);
+  const shardStep = (id: string | undefined): PlannedTask | null =>
+    id === undefined ? null : planned(id, []);
 
-    if (!entry.success) {
-      return entry;
-    }
-
-    tasks.push(entry.data);
-  }
-
-  const shardStep = (id: string | undefined): OperationResult<PlannedTask | null> =>
-    id === undefined ? succeed(null) : planned(id, []);
-
-  const setup = shardStep(shardSetup);
-  const teardown = shardStep(shardTeardown);
-
-  if (!setup.success) {
-    return setup;
-  }
-
-  if (!teardown.success) {
-    return teardown;
-  }
-
-  return succeed({
+  return {
     tasks,
-    shardSetup: setup.data,
-    shardTeardown: teardown.data,
+    shardSetup: shardStep(shardSetup),
+    shardTeardown: shardStep(shardTeardown),
     builds: [...builds],
     repositories: [...repositories],
     startupRoots: [...manifest.defaults.services],
-  });
+  };
 }

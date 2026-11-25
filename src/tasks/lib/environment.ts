@@ -1,46 +1,52 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject, unwrap } from '@/core/operation.ts';
 import { parseDotenv } from '@/core/dotenv.ts';
 
 type Environment = Record<string, string>;
 
-// Reads task environment files in order into plain values; nothing reaches Deno.env.
-export async function loadEnvironmentFiles(
-  paths: string[],
-): Promise<OperationResult<Environment[]>> {
+// Reads task environment files in order into plain values; nothing reaches Deno.env. Rejects with
+// `environment_file_missing`, `permission_required`, `environment_file_unreadable` or what the
+// dotenv parser refuses.
+export async function loadEnvironmentFiles(paths: string[]): Promise<Environment[]> {
   const parsed: Environment[] = [];
 
   for (const path of paths) {
-    let text: string;
-
-    try {
-      // Reading a FIFO would wait for a writer.
-      if (!(await Deno.stat(path)).isFile) {
-        return fail('environment_file_unreadable');
-      }
-
-      text = await Deno.readTextFile(path);
-    } catch (error) {
-      if (error instanceof Deno.errors.NotFound) {
-        return fail('environment_file_missing');
-      }
-
-      if (error instanceof Deno.errors.PermissionDenied) {
-        return fail('permission_required');
-      }
-
-      return fail('environment_file_unreadable');
-    }
-
-    const values = parseDotenv(text);
-
-    if (!values.success) {
-      return values;
-    }
-
-    parsed.push(values.data);
+    parsed.push(unwrap(parseDotenv(await readEnvironmentFile(path))));
   }
 
-  return succeed(parsed);
+  return parsed;
+}
+
+async function readEnvironmentFile(path: string): Promise<string> {
+  let regular: boolean;
+
+  try {
+    // Reading a FIFO would wait for a writer.
+    regular = (await Deno.stat(path)).isFile;
+  } catch (error) {
+    return reject(unreadableAs(error));
+  }
+
+  if (!regular) {
+    return reject('environment_file_unreadable');
+  }
+
+  try {
+    return await Deno.readTextFile(path);
+  } catch (error) {
+    return reject(unreadableAs(error));
+  }
+}
+
+function unreadableAs(error: unknown): string {
+  if (error instanceof Deno.errors.NotFound) {
+    return 'environment_file_missing';
+  }
+
+  if (error instanceof Deno.errors.PermissionDenied) {
+    return 'permission_required';
+  }
+
+  return 'environment_file_unreadable';
 }
 
 // design.md §15.2: service Compose environment → task files in order → task inline environment →

@@ -7,6 +7,7 @@ import {
   loadEnvironmentFiles,
   resolveTaskEnvironment,
 } from '@/tasks/lib/environment.ts';
+import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 async function temporaryRoot(): Promise<string> {
@@ -104,18 +105,21 @@ Deno.test(
     await Deno.writeTextFile(second, 'OTHER=1\n');
 
     assertEquals(
-      await loadEnvironmentFiles([first, second]),
+      await resultOf(() => loadEnvironmentFiles([first, second])),
       succeed<Record<string, string>[]>([{ ACE_P4_PROBE: 'a$b' }, { OTHER: '1' }]),
     );
 
     assertEquals(Deno.env.get('ACE_P4_PROBE'), undefined);
     assertEquals(
-      await loadEnvironmentFiles([join(root, 'missing.env')]),
+      await resultOf(() => loadEnvironmentFiles([join(root, 'missing.env')])),
       fail('environment_file_missing'),
     );
 
     await Deno.writeTextFile(second, 'broken line\n');
-    assertEquals(await loadEnvironmentFiles([first, second]), fail('dotenv_malformed'));
+    assertEquals(
+      await resultOf(() => loadEnvironmentFiles([first, second])),
+      fail('dotenv_malformed'),
+    );
   },
 );
 
