@@ -1,0 +1,179 @@
+# Daily use and workspaces
+
+[← Back to the README](../README.md)
+
+## Daily use
+
+Run these from any folder inside the project.
+
+```sh
+ace up                    # start the default services (and run the startup tasks)
+ace status                # the state of each service
+ace logs web              # last 200 lines (--tail 50, --follow)
+ace open                  # open the default endpoint in a browser (--print: only print the URL)
+ace run test              # run a task            (ace run alone lists them)
+ace run test -- --fast    # words after -- go to tasks that accept them
+ace run test --shards 1   # a task with a parallel block, run serially
+ace exec web ls /app      # a command in a running service (`--` before it is optional)
+ace restart web           # restart containers
+ace start                 # start in the foreground, attached, until you press Ctrl-C
+ace stop                  # stop containers, keep them
+ace down                  # remove containers and networks, keep data volumes
+ace down --volumes        # the same, and delete this stack's volumes (-v for short)
+```
+
+`ace down --volumes` is `docker compose down --volumes`: it deletes the volumes the Compose file
+declares for this stack, and never one marked `external`. It asks nothing, so scripts can call it;
+`--json` lists the deleted volumes in `deletedVolumes`. Run it in a checkout before you delete the
+folder, as nothing can find that folder's volumes once it is gone (`ace doctor` lists what is left).
+
+### What `ace up` does
+
+`ace up` clones missing repositories that have a `remote`, copies missing environment files, starts
+`defaults.services` (or the services you name: `ace up web`), waits until they are ready and runs
+`startup.tasks`. It always starts `defaults.services`; Ace does not remember what you started last.
+It prints each service it started with its container id (shortened in the [examples](examples.md)) and its
+state: `ready` (its healthcheck passed), `unverified` (it has no healthcheck) or `exited` (a
+one-shot service that finished).
+
+Before it does any of that, `ace up` looks at the workspace's containers. When
+every service it would start already has a running container, it starts nothing, sets nothing up and
+runs no startup task, and says so. As with `docker compose up`, that is a success (exit 0);
+`--json` gives `{ "alreadyRunning": true, "workspace": …, "services": […] }`:
+
+```console
+$ ace up
+shop · default is already up (services: web, tools). Nothing was started and no setup or startup task ran; ace restart restarts it.
+```
+
+`-d`/`--detach` is accepted and changes nothing: `ace up` always runs detached.
+
+When only some of those services are running, or their containers exist but are stopped (after
+`ace stop` or an interrupted run), `ace up` starts what is missing. The services listed are
+the ones the command would start, with the services they depend on.
+
+### Planning
+
+`ace plan up` shows what `ace up` would do without doing it: the repositories it would clone, the
+environment files it would copy (under `setup`), the services it would start and their ports.
+`ace plan task <task>` shows what a task would run.
+
+## Working on another branch: named workspaces
+
+```sh
+ace up -w feature         # create the workspace "feature" and start it
+ace open -w feature       # the URL of that workspace
+ace run test -w feature   # any command takes -w
+```
+
+`ace up -w feature` creates, next to your project:
+
+- a folder, `../<project id>-workspaces/feature` (or `<workspaces.root>/feature`);
+- for each declared repository, a Git worktree in that folder on the branch `ace/feature`
+  (`<branchPrefix>feature`). An existing branch of that name is used as it is; a new one starts at
+  `baseRef`. `--branch repo:name` picks another branch for one repository;
+- the environment files and, where no worktree provides them, `ace.yaml` and the Compose files;
+- a small `.ace/` folder inside it (see [What Ace writes](what-ace-writes.md)).
+
+Then it starts the stack. The stack has its own Compose project, its own containers, network and
+volumes, and its own host ports: the preferred port when it is free, otherwise the next free one.
+Running `ace up -w feature` again starts only what is not running; when all of it is running it
+says it is already up, as in [Daily use](#daily-use).
+
+Git works inside the workspace's containers too. A worktree's `.git` is a file that points into the
+main checkout's Git folder, which a container mounting only the workspace cannot reach. So for each
+service whose bind mount holds a worktree's root, Ace also mounts that Git folder read-only at its
+own path. Reading the commit, branch or tags works; writing (commit, fetch) does not.
+
+Workspace names are lower case letters, digits, `-` and `_`, start with a letter, at most 40
+characters. `default` is not a name you can give: it always means the project's own checkout, and it
+cannot be created or removed as a named workspace. Both are refused with
+`workspace_default_protected` (exit 3):
+
+```console
+$ ace workspace create default
+workspace_default_protected: default is the project's own checkout: it cannot be created or removed as a named workspace.
+```
+
+To create a folder without starting anything, give a real name: `ace workspace create feature`.
+
+You can also work from inside the workspace folder: run commands there **without** `-w` and Ace uses
+that workspace. From inside a workspace, `-w default` or `-w other` still reaches the others.
+
+```sh
+ace workspace list        # default and the named workspaces, with their folder and whether their
+                          # stack is running, stopped or none
+ace workspace path feature
+ace workspace remove feature
+```
+
+## Removing
+
+### A workspace
+
+```sh
+ace workspace remove feature            # asks you to confirm; --yes skips the question
+```
+
+It removes the workspace's containers and networks, its volumes, its Git worktrees and its folder.
+It stops before removing anything when:
+
+- the workspace holds **uncommitted changes, untracked files or commits that no other branch has**:
+  pass `--discard-source` to remove it anyway. A copied environment file does not count;
+- it has **data volumes** (every volume not marked `persistent: false` in `ace.yaml`): pass
+  `--delete-data`;
+- it is `default`: the main checkout is never removed (`workspace_default_protected`, exit 3).
+
+Without `--yes` the command asks you to confirm. When there is no terminal to ask on (a script, a
+pipe) it removes nothing and fails with `confirmation_required` (exit 2): pass `--yes`:
+
+```console
+$ ace workspace remove other
+confirmation_required: ace workspace remove asks you to confirm and there is no terminal to ask on. Pass --yes to confirm it.
+```
+
+The refusals for data volumes (`data_deletion_not_authorized`, exit 2) and for unsaved work
+(`workspace_dirty`, exit 3) come before anything is removed.
+
+The Git branch is left in place, and the output lists the branches left (`branchesLeft`). Delete a
+branch yourself with `git branch -D ace/feature` when you no longer want it. Running the command
+again after an interruption finishes the job.
+
+### Stacks whose folder is gone
+
+```sh
+ace workspace prune             # lists, asks, then removes; -f skips the question
+ace workspace prune --volumes   # also deletes the volumes left behind
+ace workspace prune -a          # also removes the images Compose built for them (--all)
+```
+
+Like `docker system prune`, for this project's stacks only, from any checkout of it (a clone
+elsewhere, a deleted named workspace):
+
+- a stack whose containers ran from a folder that no longer exists loses its containers and
+  networks, and with `--volumes` its volumes;
+- a stack with no container left (only networks, or volumes) that is not a workspace of this checkout
+  loses its networks, and with `--volumes` its volumes. Nothing records where such a stack ran, so a
+  checkout elsewhere that is only `down` looks the same: read the list before you answer.
+- with `-a` (`--all`, as in `docker system prune -a`), both also lose the images Compose built for
+  them, and a stack of which only built images are left is removed too. Images carry the stack's
+  name but no folder, so the same caution holds; a removed image costs a rebuild, not data. An image
+  a container still uses stays, as Docker refuses to remove it.
+
+This checkout's own workspaces are never touched, nor a stack whose folder is still there, nor an
+external volume. Another project whose id starts with this one's can have names of the same shape
+(`ace-shop-…` and `ace-shop-api-…`); the list shows each stack's name. Without `-f`, a script or
+`--json` gets `confirmation_required` (exit 2) with the list in `report.prune`; `--json -f` lists
+what was removed in `stacks`.
+
+### Ace from a project
+
+1. `ace down` in the default workspace and in every named workspace (`-w <name>`).
+2. `ace workspace remove <name> --yes` for each named workspace (add `--delete-data` to delete its
+   volumes, `--discard-source` to drop unsaved work). `ace workspace list` shows them.
+3. Delete the data volumes of the default workspace if you want them gone: `ace down --volumes`.
+4. Delete the leftover `ace/*` branches and the empty `../<project id>-workspaces` folder.
+5. Delete `ace.yaml`, and the `.env` files Ace copied if you do not want them.
+
+To remove Ace itself, delete the `ace` executable that `scripts/install.sh` installed, the two
+`ace` skill folders and the checkout. Ace keeps nothing else on your machine.
