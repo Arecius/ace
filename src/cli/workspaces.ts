@@ -84,11 +84,13 @@ export async function createWorkspace({
     return project;
   }
 
-  const ensured = await createEnsure({ runner, signal, trace }).execute({
-    context: project.data,
-    name,
-    branches: input.branches,
-  });
+  const ensured = await attempt(trace, () =>
+    createEnsure({ runner, signal, trace }).execute({
+      context: project.data,
+      name,
+      branches: input.branches,
+    }),
+  );
 
   return ensured.success ? succeed({ name, ...ensured.data, created: true }) : ensured;
 }
@@ -101,7 +103,7 @@ export async function listWorkspaces({
 }: WorkspaceCommand): Promise<OperationResult<unknown>> {
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
-  return createList({ inspection, trace }).execute({ directory: cwd });
+  return attempt(trace, () => createList({ inspection, trace }).execute({ directory: cwd }));
 }
 
 export async function workspacePath({
@@ -156,19 +158,21 @@ export async function removeWorkspace({
 
   const docker = createDocker({ runner, signal });
 
-  return createRemove({
-    docker,
-    inspection: createDockerInspection({ docker, signal }),
-    runner,
-    signal,
-    trace,
-  }).execute({
-    directory: cwd,
-    name,
-    // `-v`/`--volumes` is Docker's name for it.
-    deleteData: input['delete-data'] === true || input.volumes === true,
-    discardSource: input['discard-source'] === true,
-  });
+  return attempt(trace, () =>
+    createRemove({
+      docker,
+      inspection: createDockerInspection({ docker, signal }),
+      runner,
+      signal,
+      trace,
+    }).execute({
+      directory: cwd,
+      name,
+      // `-v`/`--volumes` is Docker's name for it.
+      deleteData: input['delete-data'] === true || input.volumes === true,
+      discardSource: input['discard-source'] === true,
+    }),
+  );
 }
 
 // What prune would remove, one line per stack, for the question.
@@ -208,7 +212,7 @@ export async function pruneWorkspaces({
   });
 
   const request = { directory: cwd, volumes: input.volumes === true, images: input.all === true };
-  const listed = await Prune.execute({ ...request, apply: false });
+  const listed = await attempt(trace, () => Prune.execute({ ...request, apply: false }));
 
   if (!listed.success || !listed.data.stacks.length) {
     return listed;
@@ -234,5 +238,5 @@ export async function pruneWorkspaces({
     }
   }
 
-  return Prune.execute({ ...request, apply: true });
+  return attempt(trace, () => Prune.execute({ ...request, apply: true }));
 }

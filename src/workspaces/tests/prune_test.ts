@@ -1,0 +1,143 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { join } from '@std/path';
+import { Rejection } from '@/core/operation.ts';
+import type { Inspection } from '@/infrastructure/docker.ts';
+import { composeProjectName } from '@/projects/compose-name.ts';
+import { tracing } from '@/stacks/tests/fakes.ts';
+import { createPrune } from '@/workspaces/operations/prune.ts';
+import { fakeDocker, named, withProject } from '@/workspaces/tests/fakes.ts';
+
+const stackLabel = 'com.docker.compose.project';
+const directoryLabel = 'com.docker.compose.project.working_dir';
+
+const gone = 'ace-shop-gone-11111111';
+const left = 'ace-shop-left-22222222';
+const other = 'ace-store-main-33333333';
+
+const of = (stack: string, name: string, labels: Record<string, string> = {}) =>
+  named(name, { [stackLabel]: stack, ...labels });
+
+// What Docker holds: this checkout's `feature` (running from its folder), a stack whose folder is
+// gone, what is left of a stack that is down, and a stack of another project.
+async function holdings(feature: string, root: string): Promise<Record<string, Inspection[]>> {
+  const own = await composeProjectName({ project: 'shop', workspace: 'feature', folder: feature });
+
+  return {
+    container: [
+      of(own, '/feature-web-1', { [directoryLabel]: feature }),
+      of(gone, '/gone-web-1', { [directoryLabel]: join(root, 'nowhere') }),
+      of(other, '/store-web-1', { [directoryLabel]: join(root, 'nowhere') }),
+    ],
+    network: [of(own, 'feature_default'), of(gone, 'gone_default'), of(left, 'left_default')],
+    volume: [of(own, 'feature_db'), of(gone, 'gone_db'), of(left, 'left_db')],
+    image: [
+      { ...of(gone, ''), Name: undefined, Id: 'sha256:abc', RepoTags: [] },
+      { ...of(left, ''), Name: undefined, RepoTags: ['left-web:latest'] },
+    ],
+  };
+}
+
+function pruning(
+  directory: string,
+  objects: Record<string, Inspection[]>,
+  answer?: Parameters<typeof fakeDocker>[0],
+) {
+  const { trace, events } = tracing();
+  const { docker, inspection, calls } = fakeDocker({ listed: (kind) => objects[kind], ...answer });
+  const Prune = createPrune({ docker, inspection, trace });
+  const input = { directory, volumes: false, images: false, apply: false };
+
+  return {
+    prune: (given: Partial<typeof input> = {}) => Prune.execute({ ...input, ...given }),
+    calls,
+    events,
+  };
+}
+
+const listings = ['container', 'network', 'volume'].map((kind) => `list ${kind} ${stackLabel}`);
+
+Deno.test('Workspaces.Prune lists the stacks nothing uses and removes nothing', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const { prune, calls, events } = pruning(primary, await holdings(feature, root));
+
+    assertEquals(await prune(), {
+      stacks: [
+        {
+          composeProject: gone,
+          folder: join(root, 'nowhere'),
+          containers: ['gone-web-1'],
+          networks: ['gone_default'],
+          volumes: [],
+          images: [],
+        },
+        {
+          composeProject: left,
+          folder: null,
+          containers: [],
+          networks: ['left_default'],
+          volumes: [],
+          images: [],
+        },
+      ],
+    });
+
+    assertEquals(calls, listings);
+    assertEquals(events.at(0), 'Workspaces.Prune started');
+    assertEquals(events.at(-1), 'Workspaces.Prune completed');
+  }),
+);
+
+Deno.test('Workspaces.Prune removes each stack: containers, networks, volumes, then images', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const { prune, calls } = pruning(primary, await holdings(feature, root));
+    const { stacks } = await prune({ volumes: true, images: true, apply: true });
+
+    assertEquals(
+      stacks.map(({ volumes, images }) => ({ volumes, images })),
+      [
+        { volumes: ['gone_db'], images: ['sha256:abc'] },
+        { volumes: ['left_db'], images: ['left-web:latest'] },
+      ],
+    );
+
+    assertEquals(calls.slice(0, 12), [
+      ...listings,
+      `list image ${stackLabel}`,
+      'rm --force gone-web-1',
+      'network rm gone_default',
+      'volume rm gone_db',
+      'image rm sha256:abc',
+      'network rm left_default',
+      'volume rm left_db',
+      'image rm left-web:latest',
+      calls[11],
+    ]);
+
+    // With the volumes go the seed snapshots no workspace uses any more.
+    assertEquals(calls.length, 12);
+    assertEquals(calls[11].startsWith('volume ls --filter label='), true);
+  }),
+);
+
+Deno.test('Workspaces.Prune stops at the object Docker refuses to remove', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const { prune, calls, events } = pruning(primary, await holdings(feature, root), {
+      answer: ([command]) =>
+        command === 'network' ? { exitCode: 1, stderr: 'network in use' } : undefined,
+    });
+
+    const rejection = await assertRejects(() => prune({ apply: true }), Rejection);
+
+    assertEquals(rejection.errors, ['docker_remove_failed']);
+
+    assertEquals(rejection.details, {
+      stderr: 'network in use',
+      exitCode: 1,
+      truncated: false,
+      tool: 'docker',
+    });
+
+    assertEquals(calls, [...listings, 'rm --force gone-web-1', 'network rm gone_default']);
+    assertEquals(events.at(-1), 'Workspaces.Prune rejected');
+  }),
+);

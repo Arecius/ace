@@ -1,21 +1,15 @@
 import { join, relative, resolve } from '@std/path';
-import {
-  attempt,
-  fail,
-  failWithDetails,
-  type OperationResult,
-  succeed,
-  toolFailure,
-} from '@/core/operation.ts';
+import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
+import { rejectWithWords } from '@/workspaces/refusal.ts';
 import { definitionCopies } from '@/projects/definition-files.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { remainingPaths } from '@/infrastructure/root-cleanup.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { listNamedWorkspaces } from '@/projects/marker.ts';
 import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
 import { createSelect } from '@/projects/operations/select.ts';
@@ -39,50 +33,27 @@ export type RemoveOutput = {
   branchesLeft: { repository: string; branch: string }[];
 };
 
+type Worktree = { key: string; primaryPath: string; path: string };
+
 const composeProjectLabel = 'com.docker.compose.project';
 
-// What a worktree holds that no branch or remote does: uncommitted or untracked changes, except
-// the environment files Ace copied into it, and commits that only this checkout has.
-async function unsavedWork({
-  git,
-  path,
-  workspaceRoot,
-  repository,
-}: {
-  git: ReturnType<typeof createGit>;
-  path: string;
-  workspaceRoot: string;
-  repository: Manifest['repositories'][string];
-}): Promise<OperationResult<string[]>> {
-  const status = await git.status(path, {
-    ignore: repository.environmentFiles.map((file) => file.destination),
-  });
-
-  if (!status.success) {
-    return status;
-  }
-
-  const unpublished = await git.unpublishedCommits(path);
-
-  if (!unpublished.success) {
-    return unpublished;
-  }
-
-  const place = relative(workspaceRoot, path) || '.';
-
-  return succeed([
-    ...status.data.map((entry) => `${entry.slice(0, 3)}${join(place, entry.slice(3))}`),
-    ...(unpublished.data > 0 ? [`${place}: ${unpublished.data} unpublished commit(s)`] : []),
-  ]);
-}
-
-function identity(object: Inspection): string {
-  return (object.Name ?? object.Id ?? '').replace(/^\//, '');
-}
-
-// Removes a named workspace: its Docker objects, its Git worktrees and its folder, in that order.
-// Everything that can refuse is checked before anything is removed, and every step skips what is
-// already gone, so an interrupted removal is finished by running it again.
+/**
+ * Workspaces.Remove: removes a named workspace: its Docker objects, its Git worktrees and its
+ * folder, in that order. Everything that can refuse is checked before anything is removed, and
+ * every step skips what is already gone, so an interrupted removal is finished by running it
+ * again. A refusal of the project selection, of Git or of Docker passes through.
+ *
+ * @returns What was removed, and the branches its worktrees left behind.
+ * @error `workspace_default_protected`: `default` is the project's own checkout.
+ * @error `workspace_not_found`: the project has no workspace of that name.
+ * @error `workspace_root_invalid`: the workspace's folder is the project's, or holds it.
+ * @error `data_deletion_not_authorized`: a volume holds data and `deleteData` was not given.
+ * @error `workspace_dirty`: a worktree holds unsaved work, or the folder holds what Ace did not
+ *   put there, and `discardSource` was not given; the details list what was found.
+ * @error `docker_remove_failed`: Docker refused to remove a container, a network or a volume.
+ * @error `permission_denied`: the folder could not be emptied; the fields `cleanupComplete` and
+ *   `cleanupRemaining` say what is left. A worktree Git could not remove carries the same fields.
+ */
 export function createRemove({
   docker,
   inspection,
@@ -96,96 +67,136 @@ export function createRemove({
   signal: AbortSignal;
   trace: Trace;
 }) {
-  const { report } = trace;
   const git = createGit({ runner, signal });
   const Select = createSelect({ trace });
 
-  function reportRemaining(paths: string[]) {
-    report.cleanupComplete = false;
-    report.cleanupRemaining = paths;
-  }
+  return operation({
+    name: 'Workspaces.Remove',
+    trace,
+    validate,
 
-  async function removeObjects(
-    kind: 'container' | 'network' | 'volume',
-    ids: string[],
-  ): Promise<OperationResult<void>> {
-    const argv = {
-      container: ['rm', '--force'],
-      network: ['network', 'rm'],
-      volume: ['volume', 'rm'],
-    }[kind];
+    async process({ name, discardSource }: RemoveInput, loaded) {
+      const { projectId, workspaceRoot, composeProject, worktrees, copies } = loaded;
+      const { containers, networks, volumes, branchesLeft } = loaded;
 
-    for (const id of ids) {
-      const removed = await docker.command([...argv, id]);
+      const removed: RemoveOutput = {
+        name,
+        folder: workspaceRoot,
+        containers: containers.map(identity),
+        networks: networks.map(identity),
+        volumes: volumes.map(identity),
+        worktrees: worktrees.map(({ path }) => path),
+        branchesLeft,
+      };
 
-      if (!removed.success) {
-        return removed;
+      for (const [kind, objects] of [
+        ['container', containers],
+        ['network', networks],
+        ['volume', volumes],
+      ] as const) {
+        await removeObjects(kind, objects.map(identity));
       }
 
-      if (!processSucceeded(removed.data)) {
-        return toolFailure('docker', 'docker_remove_failed', removed.data);
+      // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
+      removed.volumes.push(...(await releaseSeeds(docker, { projectId })));
+
+      // Everything that could hold work was checked above (or discarded on request), and the
+      // copied environment files are untracked, so Git must be told to go on.
+      const blocked: Worktree[] = [];
+
+      for (const worktree of worktrees) {
+        const gone = await git.removeWorktree(worktree.primaryPath, worktree.path, { force: true });
+
+        if (!gone.success) {
+          if (gone.errors.includes('permission_denied')) {
+            blocked.push(worktree);
+          } else {
+            unwrap(gone, remainingFields(await remainingPaths(worktree.path)));
+          }
+        }
       }
+
+      if (blocked.length) {
+        // Recheck foreign contents before authorizing removal of the whole workspace. A single
+        // isolated mount handles all its blocked repositories, never one container per shard.
+        const foreign = discardSource
+          ? []
+          : await foreignContents({
+              workspaceRoot,
+              worktrees: worktrees.map(({ path }) => path),
+              copies,
+              identical: true,
+            });
+
+        if (foreign.length) {
+          return rejectWithWords('workspace_dirty', foreign.join('\n'));
+        }
+
+        await emptyFolder(workspaceRoot, composeProject);
+
+        for (const { primaryPath, path } of blocked) {
+          const gone = await git.removeWorktree(primaryPath, path, { force: true, locked: true });
+
+          if (!gone.success) {
+            unwrap(gone, remainingFields(await remainingPaths(path)));
+          }
+        }
+      }
+
+      // What is left is Ace's own (the `.ace` folder, copied definition files); the folder goes
+      // only when nothing else is in it, or when the user discarded it.
+      const left =
+        discardSource || !(await exists(workspaceRoot))
+          ? []
+          : await foreignContents({ workspaceRoot, worktrees: [], copies, identical: true });
+
+      if (left.length) {
+        return rejectWithWords('workspace_dirty', left.join('\n'));
+      }
+
+      await emptyFolder(workspaceRoot, composeProject);
+
+      return removed;
+    },
+  });
+
+  // Everything that can refuse before the first removal, and what the removal needs.
+  async function validate({ directory, name, deleteData, discardSource }: RemoveInput) {
+    if (name === 'default') {
+      return reject('workspace_default_protected');
     }
 
-    return succeed(undefined);
-  }
+    const project = await Select.execute({ directory });
+    const named = await listNamedWorkspaces(project);
 
-  return operation<RemoveInput, RemoveOutput>('Workspaces.Remove', trace, async (input) => {
-    if (input.name === 'default') {
-      return fail('workspace_default_protected');
+    if (!named.includes(name)) {
+      return reject('workspace_not_found');
     }
 
-    const project = await attempt(trace, () => Select.execute({ directory: input.directory }));
-
-    if (!project.success) {
-      return project;
-    }
-
-    const named = await attempt(trace, () => listNamedWorkspaces(project.data));
-
-    if (!named.success) {
-      return named;
-    }
-
-    if (!named.data.includes(input.name)) {
-      return fail('workspace_not_found');
-    }
-
-    const selected = await attempt(trace, () =>
-      Select.execute({ directory: input.directory, workspace: input.name }),
-    );
-
-    if (!selected.success) {
-      return selected;
-    }
-
-    const { manifest, workspaceRoot, composeProject } = selected.data;
-    const primaryRoot = project.data.projectRoot;
+    const selected = await Select.execute({ directory, workspace: name });
+    const { manifest, workspaceRoot, composeProject } = selected;
+    const primaryRoot = project.projectRoot;
     const label = `${composeProjectLabel}=${composeProject}`;
 
     // The folder must be a workspace folder next to the project, never the project itself.
     if (workspaceRoot === primaryRoot || contains(workspaceRoot, primaryRoot)) {
-      return fail('workspace_root_invalid');
+      return reject('workspace_root_invalid');
     }
 
-    const volumes = await inspection.listByLabel('volume', label);
-
-    if (!volumes.success) {
-      return volumes;
-    }
+    const volumes = unwrap(await inspection.listByLabel('volume', label));
 
     // A volume ace.yaml declares with `persistent: false` is disposable; any other holds data.
-    const holdsData = volumes.data.some(
+    const holdsData = volumes.some(
       (volume) =>
         manifest.resources.volumes[volume.Labels?.['com.docker.compose.volume'] ?? '']
           ?.persistent !== false,
     );
 
-    if (holdsData && !input.deleteData) {
-      return fail('data_deletion_not_authorized');
+    if (holdsData && !deleteData) {
+      return reject('data_deletion_not_authorized');
     }
 
-    const worktrees: { key: string; primaryPath: string; path: string }[] = [];
+    const worktrees: Worktree[] = [];
     const unsaved: string[] = [];
 
     for (const [key, repository] of Object.entries(manifest.repositories)) {
@@ -198,13 +209,7 @@ export function createRemove({
           path,
         });
 
-        const checked = await unsavedWork({ git, path, workspaceRoot, repository });
-
-        if (!checked.success) {
-          return checked;
-        }
-
-        unsaved.push(...checked.data);
+        unsaved.push(...(await unsavedWork({ git, path, workspaceRoot, repository })));
       }
     }
 
@@ -225,156 +230,104 @@ export function createRemove({
       })),
     );
 
-    if (unsaved.length && !input.discardSource) {
-      return failWithDetails('workspace_dirty', { stderr: unsaved.join('\n'), exitCode: null });
+    if (unsaved.length && !discardSource) {
+      return rejectWithWords('workspace_dirty', unsaved.join('\n'));
     }
 
     const branchesLeft: RemoveOutput['branchesLeft'] = [];
 
     for (const { key, path } of worktrees) {
-      const branch = await git.currentBranch(path);
+      const branch = unwrap(await git.currentBranch(path));
 
-      if (!branch.success) {
-        return branch;
-      }
-
-      if (branch.data) {
-        branchesLeft.push({ repository: key, branch: branch.data });
+      if (branch) {
+        branchesLeft.push({ repository: key, branch });
       }
     }
 
     const containers = await inspection.listByLabel('container', label);
     const networks = await inspection.listByLabel('network', label);
 
-    if (!containers.success) {
-      return containers;
-    }
-
-    if (!networks.success) {
-      return networks;
-    }
-
-    const removed: RemoveOutput = {
-      name: input.name,
-      folder: workspaceRoot,
-      containers: containers.data.map(identity),
-      networks: networks.data.map(identity),
-      volumes: volumes.data.map(identity),
-      worktrees: worktrees.map(({ path }) => path),
+    return {
+      projectId: manifest.project.id,
+      workspaceRoot,
+      composeProject,
+      worktrees,
+      copies,
       branchesLeft,
+      containers: unwrap(containers),
+      networks: unwrap(networks),
+      volumes,
     };
+  }
 
-    for (const [kind, objects] of [
-      ['container', containers.data],
-      ['network', networks.data],
-      ['volume', volumes.data],
-    ] as const) {
-      const done = await removeObjects(kind, objects.map(identity));
+  async function removeObjects(
+    kind: 'container' | 'network' | 'volume',
+    ids: string[],
+  ): Promise<void> {
+    const argv = {
+      container: ['rm', '--force'],
+      network: ['network', 'rm'],
+      volume: ['volume', 'rm'],
+    }[kind];
 
-      if (!done.success) {
-        return done;
+    for (const id of ids) {
+      const removed = unwrap(await docker.command([...argv, id]));
+
+      if (!processSucceeded(removed)) {
+        rejectTool('docker', 'docker_remove_failed', removed);
       }
     }
+  }
 
-    // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-    const released = await attempt(trace, () =>
-      releaseSeeds(docker, { projectId: manifest.project.id }),
-    );
+  // Deletes the folder, through the helper that can remove what a container left as another user.
+  async function emptyFolder(folder: string, project: string): Promise<void> {
+    const cleared = await removeDisposableFolder({ folder, project, runner });
 
-    if (!released.success) {
-      return released;
+    if (!cleared.complete) {
+      rejectWithWords(
+        'permission_denied',
+        cleared.remaining.join('\n') || 'Cleanup helper failed.',
+        remainingFields(cleared.remaining),
+      );
     }
+  }
+}
 
-    removed.volumes.push(...released.data);
+// What a removal that stopped half way left on disk, for the report.
+function remainingFields(paths: string[]) {
+  return { cleanupComplete: false, cleanupRemaining: paths };
+}
 
-    // Everything that could hold work was checked above (or discarded on request), and the
-    // copied environment files are untracked, so Git must be told to go on.
-    const blocked: typeof worktrees = [];
+// What a worktree holds that no branch or remote does: uncommitted or untracked changes, except
+// the environment files Ace copied into it, and commits that only this checkout has.
+async function unsavedWork({
+  git,
+  path,
+  workspaceRoot,
+  repository,
+}: {
+  git: ReturnType<typeof createGit>;
+  path: string;
+  workspaceRoot: string;
+  repository: Manifest['repositories'][string];
+}): Promise<string[]> {
+  const status = unwrap(
+    await git.status(path, {
+      ignore: repository.environmentFiles.map((file) => file.destination),
+    }),
+  );
 
-    for (const worktree of worktrees) {
-      const gone = await git.removeWorktree(worktree.primaryPath, worktree.path, { force: true });
+  const unpublished = unwrap(await git.unpublishedCommits(path));
+  const place = relative(workspaceRoot, path) || '.';
 
-      if (!gone.success) {
-        if (gone.errors.includes('permission_denied')) {
-          blocked.push(worktree);
-        } else {
-          reportRemaining(await remainingPaths(worktree.path));
+  return [
+    ...status.map((entry) => `${entry.slice(0, 3)}${join(place, entry.slice(3))}`),
+    ...(unpublished > 0 ? [`${place}: ${unpublished} unpublished commit(s)`] : []),
+  ];
+}
 
-          return gone;
-        }
-      }
-    }
-
-    if (blocked.length) {
-      // Recheck foreign contents before authorizing removal of the whole workspace. A single
-      // isolated mount handles all its blocked repositories, never one container per shard.
-      const foreign = input.discardSource
-        ? []
-        : await foreignContents({
-            workspaceRoot,
-            worktrees: worktrees.map(({ path }) => path),
-            copies,
-            identical: true,
-          });
-
-      if (foreign.length) {
-        return failWithDetails('workspace_dirty', { stderr: foreign.join('\n'), exitCode: null });
-      }
-
-      const cleared = await removeDisposableFolder({
-        folder: workspaceRoot,
-        project: composeProject,
-        runner,
-      });
-
-      if (!cleared.complete) {
-        reportRemaining(cleared.remaining);
-
-        return failWithDetails('permission_denied', {
-          stderr: cleared.remaining.join('\n') || 'Cleanup helper failed.',
-          exitCode: null,
-        });
-      }
-
-      for (const { primaryPath, path } of blocked) {
-        const gone = await git.removeWorktree(primaryPath, path, { force: true, locked: true });
-
-        if (!gone.success) {
-          reportRemaining(await remainingPaths(path));
-
-          return gone;
-        }
-      }
-    }
-
-    // What is left is Ace's own (the `.ace` folder, copied definition files); the folder goes
-    // only when nothing else is in it, or when the user discarded it.
-    const left =
-      input.discardSource || !(await exists(workspaceRoot))
-        ? []
-        : await foreignContents({ workspaceRoot, worktrees: [], copies, identical: true });
-
-    if (left.length) {
-      return failWithDetails('workspace_dirty', { stderr: left.join('\n'), exitCode: null });
-    }
-
-    const remaining = await removeDisposableFolder({
-      folder: workspaceRoot,
-      project: composeProject,
-      runner,
-    });
-
-    if (!remaining.complete) {
-      reportRemaining(remaining.remaining);
-
-      return failWithDetails('permission_denied', {
-        stderr: remaining.remaining.join('\n') || 'Cleanup helper failed.',
-        exitCode: null,
-      });
-    }
-
-    return succeed(removed);
-  });
+function identity(object: Inspection): string {
+  return (object.Name ?? object.Id ?? '').replace(/^\//, '');
 }
 
 async function exists(path: string): Promise<boolean> {

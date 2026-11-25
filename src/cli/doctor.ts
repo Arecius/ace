@@ -1,4 +1,4 @@
-import type { OperationResult } from '@/core/operation.ts';
+import { attempt, type OperationResult } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -22,13 +22,15 @@ export function runDoctor({
 }): Promise<OperationResult<DoctorOutput>> {
   const docker = createDocker({ runner, signal });
 
-  return createDoctor({
-    docker,
-    inspection: createDockerInspection({ docker, signal }),
-    compose: createCompose({ runner, signal, trace }),
-    runner,
-    signal,
-    probe,
-    trace,
-  }).execute({ directory: cwd });
+  return attempt(trace, () =>
+    createDoctor({
+      docker,
+      inspection: createDockerInspection({ docker, signal }),
+      compose: createCompose({ runner, signal, trace }),
+      runner,
+      signal,
+      probe,
+      trace,
+    }).execute({ directory: cwd }),
+  );
 }

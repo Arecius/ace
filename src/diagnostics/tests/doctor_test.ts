@@ -1,0 +1,139 @@
+import { assertEquals } from '@std/assert';
+import { join } from '@std/path';
+import type { Inspection } from '@/infrastructure/docker.ts';
+import { createDoctor } from '@/diagnostics/operations/doctor.ts';
+import { fakeCompose, tracing } from '@/stacks/tests/fakes.ts';
+import { fakeDocker, fakeRunner, markerOf, named, withProject } from '@/workspaces/tests/fakes.ts';
+
+const stackLabel = 'com.docker.compose.project';
+const directoryLabel = 'com.docker.compose.project.working_dir';
+
+function diagnosing({
+  refusal = null,
+  objects = {},
+}: { refusal?: string | null; objects?: Record<string, Inspection[]> } = {}) {
+  const { trace, events } = tracing();
+
+  const { docker, inspection } = fakeDocker({
+    listed: (kind) => objects[kind] ?? [],
+    answer: ([command]) =>
+      command === 'compose' ? { exitCode: 1, stderr: 'unknown command\n' } : { stdout: '27.3.1\n' },
+  });
+
+  const Doctor = createDoctor({
+    docker,
+    inspection,
+    compose: fakeCompose({ refusal }).compose,
+    runner: fakeRunner('git version 2.47.0\n').runner,
+    signal: new AbortController().signal,
+    trace,
+  });
+
+  return { Doctor, events };
+}
+
+const tools = {
+  docker: { available: true, version: '27.3.1', message: null },
+  compose: { available: false, version: null, message: 'unknown command' },
+  git: { available: true, version: 'git version 2.47.0', message: null },
+};
+
+Deno.test('Diagnostics.Doctor checks only the tools outside a project', () =>
+  withProject(async ({ root }) => {
+    const { Doctor, events } = diagnosing();
+
+    assertEquals(await Doctor.execute({ directory: root }), { tools, project: null });
+    assertEquals(events.at(0), 'Diagnostics.Doctor started');
+    assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
+  }),
+);
+
+Deno.test('Diagnostics.Doctor reports a manifest it cannot read instead of failing', () =>
+  withProject(
+    async ({ primary }) => {
+      const { Doctor, events } = diagnosing();
+
+      assertEquals(await Doctor.execute({ directory: primary }), {
+        tools,
+        project: {
+          id: null,
+          manifest: { valid: false, error: 'manifest_invalid' },
+          workspaces: [],
+          orphans: [],
+          leftoverVolumes: [],
+          invalidMarkers: [],
+          helpWarnings: [],
+          parallelTasks: [],
+        },
+      });
+
+      assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
+    },
+    { manifest: ['unknown: true'] },
+  ),
+);
+
+Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data', () =>
+  withProject(async ({ primary, workspaces, feature }) => {
+    await Deno.mkdir(join(workspaces, 'broken', '.ace'), { recursive: true });
+    await Deno.writeTextFile(join(workspaces, 'broken', '.ace', 'workspace.json'), '{');
+    await Deno.mkdir(join(workspaces, 'renamed', '.ace'), { recursive: true });
+
+    await Deno.writeTextFile(
+      join(workspaces, 'renamed', '.ace', 'workspace.json'),
+      markerOf(primary, 'original'),
+    );
+
+    const orphan = named('/old-web-1', {
+      [stackLabel]: 'ace-shop-old-11111111',
+      [directoryLabel]: join(workspaces, 'old'),
+    });
+
+    const { Doctor, events } = diagnosing({
+      refusal: 'compose_output_invalid',
+      objects: {
+        container: [orphan, orphan],
+        volume: [named('old_db')],
+      },
+    });
+
+    const { project } = await Doctor.execute({ directory: primary });
+
+    assertEquals(project?.id, 'shop');
+    assertEquals(project?.manifest, { valid: true, error: null });
+
+    assertEquals(project?.workspaces, [
+      { name: 'default', path: primary, isolation: ['compose_output_invalid'] },
+      { name: 'feature', path: feature, isolation: ['compose_output_invalid'] },
+    ]);
+
+    assertEquals(project?.orphans, [
+      {
+        composeProject: 'ace-shop-old-11111111',
+        containers: 2,
+        command: 'docker compose --project-name ace-shop-old-11111111 down --remove-orphans',
+        volumes: ['old_db'],
+        deleteDataCommand: 'docker volume rm old_db',
+      },
+    ]);
+
+    assertEquals(
+      project?.invalidMarkers.sort((left, right) => left.folder.localeCompare(right.folder)),
+      [
+        { folder: join(workspaces, 'broken'), error: 'workspace_marker_invalid' },
+        { folder: join(workspaces, 'renamed'), error: 'workspace_marker_mismatch' },
+      ],
+    );
+
+    assertEquals(project?.leftoverVolumes, []);
+    assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
+
+    // A stack that can be prepared is isolated.
+    const sound = await diagnosing().Doctor.execute({ directory: primary });
+
+    assertEquals(
+      sound.project?.workspaces.map(({ isolation }) => isolation),
+      ['ok', 'ok'],
+    );
+  }),
+);

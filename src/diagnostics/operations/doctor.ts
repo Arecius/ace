@@ -1,5 +1,6 @@
 import { join, relative, SEPARATOR } from '@std/path';
-import { attempt, succeed } from '@/core/operation.ts';
+import { operation, Rejection } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
@@ -9,7 +10,6 @@ import {
   hasComposeNameShape,
 } from '@/projects/compose-name.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { type HelpWarning, helpWarnings } from '@/deploys/lib/ops-checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
@@ -20,6 +20,8 @@ import { createSelect } from '@/projects/operations/select.ts';
 type DoctorInput = { directory: string };
 
 const workingDirectoryLabel = 'com.docker.compose.project.working_dir';
+
+type Project = NonNullable<DoctorOutput['project']>;
 
 type Tool = { available: boolean; version: string | null; message: string | null };
 
@@ -57,8 +59,13 @@ export type DoctorOutput = {
 const leftoverNote =
   "Volumes named like this project's workspaces, with no stack and no workspace folder. A project whose id starts with this one's can have volumes named the same way: check them before deleting. The command deletes their data.";
 
-// Reports and changes nothing: tool versions, then, inside a project, its manifest, the
-// isolation of each workspace, stacks that belong to no workspace and unusable workspace markers.
+/**
+ * Diagnostics.Doctor: reports and changes nothing: tool versions, then, inside a project, its
+ * manifest, the isolation of each workspace, stacks that belong to no workspace and unusable
+ * workspace markers. It raises no identifier: what it finds wrong is part of what it returns.
+ *
+ * @returns The tools and, inside a project, what was found about it.
+ */
 export function createDoctor({
   docker,
   inspection,
@@ -79,19 +86,13 @@ export function createDoctor({
   const Select = createSelect({ trace });
   const Derive = createDerive({ inspection, probe, trace });
 
-  async function tool(run: () => ReturnType<Docker['command']>): Promise<Tool> {
-    const result = await run();
+  return operation({
+    name: 'Diagnostics.Doctor',
+    trace,
+    process,
+  });
 
-    if (!result.success) {
-      return { available: false, version: null, message: result.errors[0] };
-    }
-
-    return processSucceeded(result.data)
-      ? { available: true, version: result.data.stdout.trim(), message: null }
-      : { available: false, version: null, message: result.data.stderr.trim() };
-  }
-
-  return operation<DoctorInput, DoctorOutput>('Diagnostics.Doctor', trace, async (input) => {
+  async function process({ directory }: DoctorInput): Promise<DoctorOutput> {
     const tools = {
       docker: await tool(() => docker.command(['version', '--format', '{{.Server.Version}}'])),
       compose: await tool(() => docker.command(['compose', 'version', '--short'])),
@@ -99,7 +100,7 @@ export function createDoctor({
         runner.run({
           executable: 'git',
           argv: ['--version'],
-          cwd: input.directory,
+          cwd: directory,
           env: {},
           stdin: 'closed',
           output: 'capture',
@@ -109,57 +110,36 @@ export function createDoctor({
       ),
     };
 
-    const selected = await attempt(trace, () => Select.execute({ directory: input.directory }));
+    const selected = await refusalOr(() => Select.execute({ directory }));
 
-    if (!selected.success && selected.errors[0] === 'project_required') {
-      return succeed({ tools, project: null });
+    if (selected instanceof Rejection) {
+      return { tools, project: unusableProject(selected.errors[0]) };
     }
 
-    if (!selected.success) {
-      return succeed({
-        tools,
-        project: {
-          id: null,
-          manifest: { valid: false, error: selected.errors[0] },
-          workspaces: [],
-          orphans: [],
-          leftoverVolumes: [],
-          invalidMarkers: [],
-          helpWarnings: [],
-          parallelTasks: [],
-        },
-      });
-    }
-
-    const { manifest, projectRoot } = selected.data;
-    const named = await attempt(trace, () => listNamedWorkspaces({ manifest, projectRoot }));
+    const { manifest, projectRoot } = selected;
+    const listed = await refusalOr(() => listNamedWorkspaces({ manifest, projectRoot }));
+    const named = listed instanceof Rejection ? [] : listed;
     const root = workspacesRoot(manifest, projectRoot);
 
     const folders = [
       { name: 'default', path: projectRoot },
-      ...(named.success ? named.data : []).map((name) => ({ name, path: join(root, name) })),
+      ...named.map((name) => ({ name, path: join(root, name) })),
     ];
 
-    const workspaces: NonNullable<DoctorOutput['project']>['workspaces'] = [];
+    const workspaces: Project['workspaces'] = [];
 
     for (const { name, path } of folders) {
-      const derived = await attempt(trace, () =>
-        Derive.execute({ directory: projectRoot, workspace: name }),
+      const prepared = await refusalOr(async () =>
+        compose.prepare({
+          context: await Derive.execute({ directory: projectRoot, workspace: name }),
+        }),
       );
 
-      let isolation: 'ok' | string[] = 'ok';
-
-      if (derived.success) {
-        const prepared = await attempt(trace, () => compose.prepare({ context: derived.data }));
-
-        if (!prepared.success) {
-          isolation = prepared.errors;
-        }
-      } else {
-        isolation = derived.errors;
-      }
-
-      workspaces.push({ name, path, isolation });
+      workspaces.push({
+        name,
+        path,
+        isolation: prepared instanceof Rejection ? prepared.errors : 'ok',
+      });
     }
 
     // Folders that carry a marker no workspace can use: unreadable, or naming another workspace.
@@ -171,15 +151,15 @@ export function createDoctor({
       for await (const entry of Deno.readDir(root)) {
         if (entry.isDirectory) {
           const folder = join(root, entry.name);
-          const marker = await attempt(trace, () => readWorkspaceMarker(folder));
+          const marker = await refusalOr(() => readWorkspaceMarker(folder));
 
-          if (!marker.success) {
+          if (marker instanceof Rejection) {
             invalidMarkers.push({ folder, error: marker.errors[0] });
           } else if (
-            marker.data &&
-            (marker.data.workspace !== entry.name ||
-              marker.data.project !== manifest.project.id ||
-              (await canonical(marker.data.primaryRoot)) !== primaryRoot)
+            marker &&
+            (marker.workspace !== entry.name ||
+              marker.project !== manifest.project.id ||
+              (await canonical(marker.primaryRoot)) !== primaryRoot)
           ) {
             invalidMarkers.push({ folder, error: 'workspace_marker_mismatch' });
           }
@@ -193,8 +173,8 @@ export function createDoctor({
 
     // Stacks whose working directory is a workspace folder of this project that no longer exists or
     // no longer holds a valid marker. Compose records the directory on every container it starts.
-    const orphans: NonNullable<DoctorOutput['project']>['orphans'] = [];
-    const valid = new Set(named.success ? named.data : []);
+    const orphans: Project['orphans'] = [];
+    const valid = new Set(named);
     const containers = await inspection.listByLabel('container', workingDirectoryLabel);
 
     if (containers.success) {
@@ -202,11 +182,11 @@ export function createDoctor({
 
       for (const container of containers.data) {
         const labels = container.Config?.Labels ?? {};
-        const directory = labels[workingDirectoryLabel];
+        const ranFrom = labels[workingDirectoryLabel];
         const stack = labels['com.docker.compose.project'];
 
-        if (directory && stack && directory !== root && contains(root, directory)) {
-          const [workspace] = relative(root, directory).split(SEPARATOR);
+        if (ranFrom && stack && ranFrom !== root && contains(root, ranFrom)) {
+          const [workspace] = relative(root, ranFrom).split(SEPARATOR);
 
           if (!valid.has(workspace)) {
             counts.set(stack, (counts.get(stack) ?? 0) + 1);
@@ -241,7 +221,7 @@ export function createDoctor({
     const existing = new Set<string>();
 
     for (const { name, path } of folders) {
-      const stackName = await attempt(trace, async () =>
+      const stackName = await refusalOr(async () =>
         composeProjectName({
           project: manifest.project.id,
           workspace: name,
@@ -249,8 +229,8 @@ export function createDoctor({
         }),
       );
 
-      if (stackName.success) {
-        existing.add(stackName.data);
+      if (!(stackName instanceof Rejection)) {
+        existing.add(stackName);
       }
     }
 
@@ -297,7 +277,7 @@ export function createDoctor({
       }
     }
 
-    const leftoverVolumes: NonNullable<DoctorOutput['project']>['leftoverVolumes'] = [...leftovers]
+    const leftoverVolumes: Project['leftoverVolumes'] = [...leftovers]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([composeProject, volumes]) => ({
         composeProject,
@@ -306,7 +286,7 @@ export function createDoctor({
         note: leftoverNote,
       }));
 
-    return succeed({
+    return {
       tools,
       project: {
         id: manifest.project.id,
@@ -315,11 +295,54 @@ export function createDoctor({
         orphans,
         leftoverVolumes,
         invalidMarkers,
-        helpWarnings: await helpWarnings(selected.data),
+        helpWarnings: await helpWarnings(selected),
         parallelTasks: Object.entries(manifest.tasks).flatMap(([task, { parallel }]) =>
           parallel ? [{ task, parallel }] : [],
         ),
       },
-    });
-  });
+    };
+  }
+
+  async function tool(run: () => ReturnType<Docker['command']>): Promise<Tool> {
+    const result = await run();
+
+    if (!result.success) {
+      return { available: false, version: null, message: result.errors[0] };
+    }
+
+    return processSucceeded(result.data)
+      ? { available: true, version: result.data.stdout.trim(), message: null }
+      : { available: false, version: null, message: result.data.stderr.trim() };
+  }
+}
+
+// Outside a project only the tools are checked; a project that cannot be read says why.
+function unusableProject(error: string): DoctorOutput['project'] {
+  if (error === 'project_required') {
+    return null;
+  }
+
+  return {
+    id: null,
+    manifest: { valid: false, error },
+    workspaces: [],
+    orphans: [],
+    leftoverVolumes: [],
+    invalidMarkers: [],
+    helpWarnings: [],
+    parallelTasks: [],
+  };
+}
+
+// What `run` gives, or the refusal it raised: doctor reports a refusal, it does not stop at one.
+async function refusalOr<T>(run: () => Promise<T>): Promise<T | Rejection> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return error;
+  }
 }

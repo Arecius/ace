@@ -99,11 +99,13 @@ export async function runUp({
       return project;
     }
 
-    const ensured = await createEnsure({ runner, signal, trace }).execute({
-      context: project.data,
-      name: input.workspace as string,
-      branches: input.branches,
-    });
+    const ensured = await attempt(trace, () =>
+      createEnsure({ runner, signal, trace }).execute({
+        context: project.data,
+        name: input.workspace as string,
+        branches: input.branches,
+      }),
+    );
 
     if (!ensured.success) {
       return ensured;

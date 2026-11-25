@@ -1,8 +1,8 @@
 import { join } from '@std/path';
-import { attempt, succeed } from '@/core/operation.ts';
+import { operation } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import { createSelect } from '@/projects/operations/select.ts';
@@ -16,67 +16,64 @@ export type WorkspaceEntry = {
   stack: 'running' | 'stopped' | 'none' | 'unknown';
 };
 
-// `default` plus the named workspaces found next to the project, each with what Docker holds.
+/**
+ * Workspaces.List: `default` plus the named workspaces found next to the project, each with what
+ * Docker holds. It raises no identifier of its own: a refusal of the project selection, of the
+ * workspace listing or of a stack's name passes through.
+ *
+ * @returns One entry per workspace, `default` first.
+ */
 export function createList({ inspection, trace }: { inspection: DockerInspection; trace: Trace }) {
   const Select = createSelect({ trace });
 
-  return operation<ListInput, WorkspaceEntry[]>('Workspaces.List', trace, async (input) => {
-    const selected = await attempt(trace, () => Select.execute({ directory: input.directory }));
+  return operation({
+    name: 'Workspaces.List',
+    trace,
+    validate,
 
-    if (!selected.success) {
-      return selected;
-    }
+    async process(_input: ListInput, { manifest, folders }) {
+      const entries: WorkspaceEntry[] = [];
 
-    const { manifest, projectRoot } = selected.data;
-    const named = await attempt(trace, () => listNamedWorkspaces({ manifest, projectRoot }));
-
-    if (!named.success) {
-      return named;
-    }
-
-    const folders = [
-      { name: 'default', path: projectRoot },
-      ...named.data.map((name) => ({
-        name,
-        path: join(workspacesRoot(manifest, projectRoot), name),
-      })),
-    ];
-
-    const entries: WorkspaceEntry[] = [];
-
-    for (const { name, path } of folders) {
-      const composeProject = await attempt(trace, async () =>
-        composeProjectName({
+      for (const { name, path } of folders) {
+        const composeProject = await composeProjectName({
           project: manifest.project.id,
           workspace: name,
           folder: await canonical(path),
-        }),
-      );
+        });
 
-      if (!composeProject.success) {
-        return composeProject;
-      }
+        const containers = await inspection.listByLabel(
+          'container',
+          `com.docker.compose.project=${composeProject}`,
+        );
 
-      const containers = await inspection.listByLabel(
-        'container',
-        `com.docker.compose.project=${composeProject.data}`,
-      );
+        let stack: WorkspaceEntry['stack'] = 'unknown';
 
-      let stack: WorkspaceEntry['stack'] = 'unknown';
+        if (containers.success) {
+          stack = 'none';
 
-      if (containers.success) {
-        stack = 'none';
-
-        if (containers.data.length) {
-          stack = containers.data.some((container) => container.State?.Status === 'running')
-            ? 'running'
-            : 'stopped';
+          if (containers.data.length) {
+            stack = containers.data.some((container) => container.State?.Status === 'running')
+              ? 'running'
+              : 'stopped';
+          }
         }
+
+        entries.push({ name, path, stack });
       }
 
-      entries.push({ name, path, stack });
-    }
-
-    return succeed(entries);
+      return entries;
+    },
   });
+
+  async function validate({ directory }: ListInput) {
+    const { manifest, projectRoot } = await Select.execute({ directory });
+    const named = await listNamedWorkspaces({ manifest, projectRoot });
+
+    const folders = [
+      { name: 'default', path: projectRoot },
+      ...named.map((name) => ({ name, path: join(workspacesRoot(manifest, projectRoot), name) })),
+    ];
+
+    return { manifest, folders };
+  }
 }
