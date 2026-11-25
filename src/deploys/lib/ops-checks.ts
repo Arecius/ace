@@ -2,7 +2,7 @@ import { resolve } from '@std/path';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { commandOf, readEnvironment, sourceFolder } from '@/deploys/checks.ts';
 import { printable } from '@/core/text.ts';
-import { readHeader } from '@/ops/header.ts';
+import { readHeader } from '@/deploys/lib/header.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
 

@@ -1,6 +1,6 @@
 import { fail, succeed } from '@/core/operation.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { inspectTask, summaryOf, type TaskInput } from '@/ops/checks.ts';
+import { inspectTask, summaryOf, type TaskInput } from '@/deploys/lib/ops-checks.ts';
 
 // `canAsk`: this invocation has a terminal to put the question on.
 type PlanInput = TaskInput & { yes: boolean; canAsk: boolean };

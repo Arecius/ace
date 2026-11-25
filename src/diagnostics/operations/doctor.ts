@@ -10,7 +10,7 @@ import {
 } from '@/workspaces/compose-name.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { type HelpWarning, helpWarnings } from '@/ops/checks.ts';
+import { type HelpWarning, helpWarnings } from '@/deploys/lib/ops-checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/workspaces/marker.ts';
 import { createDerive, createSelect } from '@/workspaces/operations/derive.ts';

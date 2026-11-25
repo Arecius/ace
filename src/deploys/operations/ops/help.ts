@@ -2,9 +2,9 @@ import { resolve } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { sourceFolder } from '@/deploys/checks.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { type Environment, findEnvironment, findTask } from '@/ops/checks.ts';
+import { type Environment, findEnvironment, findTask } from '@/deploys/lib/ops-checks.ts';
 import { printable } from '@/core/text.ts';
-import { readHeader } from '@/ops/header.ts';
+import { readHeader } from '@/deploys/lib/header.ts';
 import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
 
 type ScriptEntry = { script: string | null; summary: string | null; text: string | null };

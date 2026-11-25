@@ -3,7 +3,7 @@ import { describeVariant, type StackVariant, variantActive } from '@/stacks/vari
 import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
-import type { HelpWarning } from '@/ops/checks.ts';
+import type { HelpWarning } from '@/deploys/lib/ops-checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
 import type { SlotsOutput } from '@/slots/operations/list.ts';

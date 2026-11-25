@@ -1,5 +1,4 @@
-// Each folder of src imports only from the folders listed before it. `ops` leaves in the moves
-// of the plan.
+// Each folder of src imports only from the folders listed before it.
 const layers = [
   'core',
   'infrastructure',
@@ -9,7 +8,6 @@ const layers = [
   'stacks',
   'tasks',
   'deploys',
-  'ops',
   'workspaces',
   'diagnostics',
   'cli',
@@ -26,7 +24,6 @@ const wrongWay = {
   'stacks > workspaces': ['compose-name.ts', 'marker.ts', 'operations/derive.ts'],
   'tasks > workspaces': ['operations/derive.ts'],
   'deploys > workspaces': ['operations/resolve.ts'],
-  'ops > workspaces': ['operations/resolve.ts'],
   'diagnostics > cli': ['stacks.ts'],
 };
 

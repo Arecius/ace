@@ -165,8 +165,7 @@ src/stacks/                ports, endpoint URLs, image builds, up/stop/down/stat
 src/slots/                 the machine's pool of CPUs and memory that heavy tasks hold
 src/tasks/                 run and exec tasks, shards, environment files and variable precedence
 src/volumes/               seed a workspace's volumes, import the volumes of an older stack
-src/deploys/               deploy checks, the deploy script, tags and history
-src/ops/                   ops tasks and the help in a script's header
+src/deploys/               deploy checks, the deploy script, tags and history, and ops tasks
 src/diagnostics/           isolation checks and `ace doctor`
 src/infrastructure/        Docker, Compose, Git and process wrappers
 fixtures/                  example projects used by tests and by hand

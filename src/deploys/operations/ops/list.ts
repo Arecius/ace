@@ -1,7 +1,7 @@
 import { fail, succeed } from '@/core/operation.ts';
 import { sourceFolder } from '@/deploys/checks.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { findEnvironment, summaryOf } from '@/ops/checks.ts';
+import { findEnvironment, summaryOf } from '@/deploys/lib/ops-checks.ts';
 import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
 
 type ListInput = { context: ResolveOutput; environment?: string };
