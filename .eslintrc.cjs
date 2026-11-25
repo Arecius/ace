@@ -1,3 +1,48 @@
+// Each folder of src imports only from the folders listed before it. `slots` joins after
+// `projects` when it exists; `environment` and `ops` leave in the moves of the plan.
+const layers = [
+  'core',
+  'infrastructure',
+  'environment',
+  'projects',
+  'volumes',
+  'stacks',
+  'tasks',
+  'deploys',
+  'ops',
+  'workspaces',
+  'diagnostics',
+  'cli',
+];
+
+// Today's imports against that order: `<folder> > <folder it imports>` and the files it takes.
+// Nothing is added here; each move of the plan deletes the lines it makes unnecessary.
+const wrongWay = {
+  'infrastructure > stacks': ['plan.ts', 'variants.ts'],
+  'infrastructure > tasks': ['run-owner.ts'],
+  'infrastructure > workspaces': ['git-mounts.ts', 'operations/derive.ts'],
+  'infrastructure > diagnostics': ['isolation.ts'],
+  'projects > ops': ['header.ts'],
+  'projects > workspaces': ['selection.ts'],
+  'volumes > stacks': ['plan.ts'],
+  'volumes > workspaces': ['compose-name.ts'],
+  'stacks > tasks': ['operations/run.ts', 'run-owner.ts', 'slot-pool.ts'],
+  'stacks > workspaces': ['compose-name.ts', 'marker.ts', 'operations/derive.ts', 'selection.ts'],
+  'tasks > workspaces': ['operations/derive.ts', 'selection.ts'],
+  'deploys > workspaces': ['operations/resolve.ts'],
+  'ops > workspaces': ['operations/resolve.ts'],
+  'diagnostics > cli': ['stacks.ts'],
+};
+
+const layerZones = layers.flatMap((target, index) =>
+  layers.slice(index + 1).map((from) => ({
+    target: `./src/${target}`,
+    from: `./src/${from}`,
+    except: (wrongWay[`${target} > ${from}`] ?? []).map((file) => `./${file}`),
+    message: `src/${target} is below src/${from} in the layer order (.eslintrc.cjs).`,
+  })),
+);
+
 module.exports = {
   root: true,
   extends: ['airbnb-base', 'plugin:@typescript-eslint/recommended', 'plugin:prettier/recommended'],
@@ -24,6 +69,7 @@ module.exports = {
     // Deno uses explicit TypeScript imports; shared conventions require named exports.
     'import/extensions': ['error', 'ignorePackages', { ts: 'always' }],
     'import/prefer-default-export': 'off',
+    'import/no-restricted-paths': ['error', { zones: layerZones }],
     'import/no-extraneous-dependencies': 'off',
     // TypeScript checks bindings and declarations, including erased types.
     'no-undef': 'off',
