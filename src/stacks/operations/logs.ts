@@ -1,7 +1,7 @@
-import { fail, toolFailure, succeed } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type LogsInput = {
@@ -11,69 +11,64 @@ type LogsInput = {
   tail: number;
 };
 
-type LogsOutput = { service: string | null; follow: boolean; tail: number; truncated: boolean };
-
 const finiteTimeoutMs = 120000;
 
 // Following ends on the AbortSignal; this is the largest delay setTimeout accepts.
 const followTimeoutMs = 2 ** 31 - 1;
 
-function validate({ tail }: LogsInput): string[] {
-  const errors: string[] = [];
-
-  if (!Number.isInteger(tail) || tail < 0) {
-    errors.push('arguments_invalid');
-  }
-
-  return errors;
-}
-
+/**
+ * Stacks.Logs: streams the logs of one service, or of all, to the terminal.
+ *
+ * @returns What was asked for, and whether the captured output was cut.
+ * @error `arguments_invalid`: `tail` is not a whole number from zero up.
+ * @error `service_unknown`: the service is not in the Compose model.
+ * @error `compose_failed`: Compose refused; its exit code goes in the field `childExitCode`.
+ */
 export function createLogs({ compose, trace }: { compose: Compose; trace: Trace }) {
-  const { report } = trace;
+  return operation({
+    name: 'Stacks.Logs',
+    trace,
+    validate,
 
-  return operation<LogsInput, LogsOutput>('Stacks.Logs', trace, async (input) => {
-    const errors = validate(input);
+    async process({ service, follow, tail }: LogsInput, { invocation }) {
+      const argv = [
+        'logs',
+        ...(follow ? ['--follow'] : []),
+        '--tail',
+        String(tail),
+        ...(service ? [service] : []),
+      ];
 
-    if (errors.length) {
-      return fail(...errors);
-    }
+      const result = unwrap(
+        await compose.command({
+          invocation,
+          argv,
+          stream: true,
+          timeoutMs: follow ? followTimeoutMs : finiteTimeoutMs,
+        }),
+      );
 
-    const { context, service, follow, tail } = input;
-    const prepared = await compose.prepare({ context });
+      if (!processSucceeded(result)) {
+        return rejectTool('docker compose', 'compose_failed', result, {
+          childExitCode: result.exitCode,
+        });
+      }
 
-    if (!prepared.success) {
-      return prepared;
-    }
-
-    if (service && !prepared.data.model.services[service]) {
-      return fail('service_unknown');
-    }
-
-    const argv = [
-      'logs',
-      ...(follow ? ['--follow'] : []),
-      '--tail',
-      String(tail),
-      ...(service ? [service] : []),
-    ];
-
-    const result = await compose.command({
-      invocation: prepared.data,
-      argv,
-      stream: true,
-      timeoutMs: follow ? followTimeoutMs : finiteTimeoutMs,
-    });
-
-    if (!result.success) {
-      return result;
-    }
-
-    if (!processSucceeded(result.data)) {
-      report.childExitCode = result.data.exitCode;
-
-      return toolFailure('docker compose', 'compose_failed', result.data);
-    }
-
-    return succeed({ service, follow, tail, truncated: result.data.truncated });
+      return { service, follow, tail, truncated: result.truncated };
+    },
   });
+
+  async function validate({ context, service, tail }: LogsInput) {
+    if (!Number.isInteger(tail) || tail < 0) {
+      return reject('arguments_invalid');
+    }
+
+    const invocation = await compose.prepare({ context });
+
+    if (service && !invocation.model.services[service]) {
+      return reject('service_unknown');
+    }
+
+    return { invocation };
+  }
 }

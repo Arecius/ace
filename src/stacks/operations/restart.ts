@@ -1,7 +1,7 @@
-import { fail, succeed, toolFailure } from '@/core/operation.ts';
+import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type RestartInput = {
@@ -9,38 +9,42 @@ type RestartInput = {
   services: string[];
 };
 
-type RestartOutput = { services: string[] };
-
+/**
+ * Stacks.Restart: restarts the containers of the named services, or of all, without recreating
+ * them.
+ *
+ * @returns The services restarted.
+ * @error `service_unknown`: a named service is not in the Compose model.
+ * @error `compose_failed`: Compose refused.
+ */
 export function createRestart({ compose, trace }: { compose: Compose; trace: Trace }) {
-  return operation<RestartInput, RestartOutput>('Stacks.Restart', trace, async (input) => {
-    const { context, services } = input;
-    const prepared = await compose.prepare({ context });
+  return operation({
+    name: 'Stacks.Restart',
+    trace,
+    validate,
 
-    if (!prepared.success) {
-      return prepared;
-    }
+    async process({ services }: RestartInput, { invocation, declared }) {
+      // Single `docker compose restart [services]` command — no stop/rm/up recreation.
+      const restarted = unwrap(
+        await compose.command({ invocation, argv: ['restart', ...services], steps: true }),
+      );
 
-    const declared = Object.keys(prepared.data.model.services);
+      if (!processSucceeded(restarted)) {
+        return rejectTool('docker compose', 'compose_failed', restarted);
+      }
 
-    if (services.length && services.some((service) => !declared.includes(service))) {
-      return fail('service_unknown');
-    }
-
-    // Single `docker compose restart [services]` command — no stop/rm/up recreation.
-    const restarted = await compose.command({
-      invocation: prepared.data,
-      argv: ['restart', ...services],
-      steps: true,
-    });
-
-    if (!restarted.success) {
-      return restarted;
-    }
-
-    if (!processSucceeded(restarted.data)) {
-      return toolFailure('docker compose', 'compose_failed', restarted.data);
-    }
-
-    return succeed({ services: services.length ? services : declared });
+      return { services: services.length ? services : declared };
+    },
   });
+
+  async function validate({ context, services }: RestartInput) {
+    const invocation = await compose.prepare({ context });
+    const declared = Object.keys(invocation.model.services);
+
+    if (services.some((service) => !declared.includes(service))) {
+      return reject('service_unknown');
+    }
+
+    return { invocation, declared };
+  }
 }

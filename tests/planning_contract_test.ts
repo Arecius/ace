@@ -3,6 +3,7 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { plan } from '@/stacks/plan.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
+import { resultOf } from './helpers/result.ts';
 
 Deno.test('manifest validation rejects unselected task and repository cycles', () => {
   const manifest = ManifestSchema.parse({
@@ -23,7 +24,7 @@ Deno.test('manifest validation rejects unselected task and repository cycles', (
   assertEquals(validateReferences(manifest), ['dependency_cycle']);
 });
 
-Deno.test('planner rejects build-owner cycles even when images happen to match', () => {
+Deno.test('planner rejects build-owner cycles even when images happen to match', async () => {
   const manifest = ManifestSchema.parse({
     schemaVersion: 1,
     project: { id: 'graph-fixture' },
@@ -42,13 +43,13 @@ Deno.test('planner rejects build-owner cycles even when images happen to match',
     },
   });
 
-  assertEquals(plan(manifest, model, ['alpha']), {
+  assertEquals(await resultOf(() => plan(manifest, model, ['alpha'])), {
     success: false,
     errors: ['dependency_cycle'],
   });
 });
 
-Deno.test('explicit roots do not hide invalid default service references', () => {
+Deno.test('explicit roots do not hide invalid default service references', async () => {
   const manifest = ManifestSchema.parse({
     schemaVersion: 1,
     project: { id: 'graph-fixture' },
@@ -58,5 +59,8 @@ Deno.test('explicit roots do not hide invalid default service references', () =>
 
   const model = ComposeSchema.parse({ services: { web: { image: 'nginx' } } });
 
-  assertEquals(plan(manifest, model, ['web']), { success: false, errors: ['service_unknown'] });
+  assertEquals(await resultOf(() => plan(manifest, model, ['web'])), {
+    success: false,
+    errors: ['service_unknown'],
+  });
 });

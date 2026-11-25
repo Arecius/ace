@@ -1,0 +1,51 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { Rejection } from '@/core/operation.ts';
+import { createStart } from '@/stacks/operations/start.ts';
+import { contextOf, fakeCompose, tracing } from './fakes.ts';
+
+const context = contextOf();
+
+Deno.test('Stacks.Start runs compose up attached for the named services', async () => {
+  const { compose, commands } = fakeCompose();
+  const { trace, events } = tracing();
+
+  assertEquals(await createStart({ compose, trace }).execute({ context, services: ['db'] }), {
+    exitCode: 0,
+  });
+
+  assertEquals(commands, [['up', 'db']]);
+  assertEquals(events, ['Stacks.Start started', 'Stacks.Start completed']);
+});
+
+Deno.test('Stacks.Start rejects an unknown service before Compose runs', async () => {
+  const { compose, commands } = fakeCompose();
+  const { trace, events } = tracing();
+
+  const rejection = await assertRejects(
+    () => createStart({ compose, trace }).execute({ context, services: ['ghost'] }),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, ['service_unknown']);
+  assertEquals(commands, []);
+  assertEquals(events, ['Stacks.Start started', 'Stacks.Start rejected']);
+});
+
+Deno.test('Stacks.Start rejects with what Compose said when it ends with an error', async () => {
+  const { compose } = fakeCompose({ answer: () => ({ exitCode: 3, stderr: 'web exited' }) });
+
+  const rejection = await assertRejects(
+    () => createStart({ compose, trace: tracing().trace }).execute({ context, services: [] }),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, ['compose_failed']);
+  assertEquals(rejection.fields, {});
+
+  assertEquals(rejection.details, {
+    stderr: 'web exited',
+    exitCode: 3,
+    truncated: false,
+    tool: 'docker compose',
+  });
+});

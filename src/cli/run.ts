@@ -968,10 +968,12 @@ async function dispatch({
     workspaceName = derived.data.workspaceName;
 
     return complete(
-      await createComposeCommand({
-        compose: createCompose({ runner, signal, trace }),
-        trace,
-      }).execute({ context: derived.data, argv: input.forwarded }),
+      await attempt(trace, () =>
+        createComposeCommand({
+          compose: createCompose({ runner, signal, trace }),
+          trace,
+        }).execute({ context: derived.data, argv: input.forwarded }),
+      ),
     );
   }
 
@@ -1205,12 +1207,14 @@ async function dispatch({
     projectId = derived.data.manifest.project.id;
 
     return complete(
-      await createImagesPrune({ docker: createDocker({ runner, signal }), trace }).execute({
-        projectId,
-        composeProject: derived.data.composeProject,
-        legacy: input.legacy,
-        dryRun: input['dry-run'],
-      }),
+      await attempt(trace, () =>
+        createImagesPrune({ docker: createDocker({ runner, signal }), trace }).execute({
+          projectId: derived.data.manifest.project.id,
+          composeProject: derived.data.composeProject,
+          legacy: input.legacy,
+          dryRun: input['dry-run'],
+        }),
+      ),
     );
   }
 
@@ -1269,10 +1273,12 @@ async function dispatch({
     projectId = derived.data.manifest.project.id;
     workspaceName = derived.data.workspaceName;
 
-    const planned = await createPlan({
-      compose: createCompose({ runner, signal, trace }),
-      trace,
-    }).execute({ context: derived.data, services: operands });
+    const planned = await attempt(trace, () =>
+      createPlan({
+        compose: createCompose({ runner, signal, trace }),
+        trace,
+      }).execute({ context: derived.data, services: operands }),
+    );
 
     if (!planned.success) {
       return complete(planned);

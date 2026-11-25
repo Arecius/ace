@@ -1,5 +1,5 @@
 import { basename, dirname, join, resolve } from '@std/path';
-import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
+import { reject, rejectTool, rejectWith, unwrap } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
@@ -147,10 +147,7 @@ async function deadOwner(path: string): Promise<boolean> {
 }
 
 // Use the same conservative owner proof as recovery: only a refused owner socket is dead.
-export async function liveTaskRuns(
-  docker: Docker,
-  project: string,
-): Promise<OperationResult<LiveRun[]>> {
+export async function liveTaskRuns(docker: Docker, project: string): Promise<LiveRun[]> {
   const runs = new Map<string, string>();
   const folder = slotPoolDir();
   await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
@@ -204,44 +201,36 @@ export async function liveTaskRuns(
 
   for await (const entry of Deno.readDir(folder)) {
     if (!(await readRecord(entry.name))) {
-      return fail('run_owner_invalid');
+      return reject('run_owner_invalid');
     }
   }
 
   const deadline = Date.now() + 20000;
 
-  const listed = await docker.command(
-    [
-      'ps',
-      '--all',
-      '--quiet',
-      '--filter',
-      `label=com.docker.compose.project=${project}`,
-      '--filter',
-      'label=dev.ace.operation',
-    ],
-    deadline,
+  const listed = unwrap(
+    await docker.command(
+      [
+        'ps',
+        '--all',
+        '--quiet',
+        '--filter',
+        `label=com.docker.compose.project=${project}`,
+        '--filter',
+        'label=dev.ace.operation',
+      ],
+      deadline,
+    ),
   );
 
-  if (!listed.success) {
-    return listed;
+  if (!processSucceeded(listed)) {
+    return rejectTool('docker', 'docker_inspect_failed', listed);
   }
 
-  if (!processSucceeded(listed.data)) {
-    return toolFailure('docker', 'docker_inspect_failed', listed.data);
-  }
-
-  for (const id of listed.data.stdout
+  for (const id of listed.stdout
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)) {
-    const inspected = await docker.inspect('container', id, deadline);
-
-    if (!inspected.success) {
-      return inspected;
-    }
-
-    const container = inspected.data;
+    const container = unwrap(await docker.inspect('container', id, deadline));
     const labels = container?.Config?.Labels ?? {};
     const run = labels['dev.ace.operation'];
     const owner = labels['dev.ace.owner'];
@@ -257,18 +246,15 @@ export async function liveTaskRuns(
     }
   }
 
-  return succeed([...runs].map(([path, task]) => ({ path, task })));
+  return [...runs].map(([path, task]) => ({ path, task }));
 }
 
 // Ask only the exact owner sockets discovered for this workspace. The owning process uses its
 // normal cancellation path, including teardown and cleanup, before closing its socket.
-export async function cancelTaskRuns(
-  runs: LiveRun[],
-  timeoutMs = 30000,
-): Promise<OperationResult<void>> {
+export async function cancelTaskRuns(runs: LiveRun[], timeoutMs = 30000): Promise<void> {
   for (const run of runs) {
     if (!ownerPath(run.path)) {
-      return fail('run_owner_invalid');
+      reject('run_owner_invalid');
     }
 
     try {
@@ -307,11 +293,11 @@ export async function cancelTaskRuns(
     pending = live;
 
     if (!pending.length) {
-      return succeed(undefined);
+      return;
     }
 
     if (Date.now() >= deadline) {
-      return fail(
+      reject(
         'cleanup_incomplete',
         ...pending.map(({ task }) => `stack_task_cancel_timeout:${task}`),
       );
@@ -321,15 +307,13 @@ export async function cancelTaskRuns(
       setTimeout(done, 50);
     });
   }
-
-  return succeed(undefined);
 }
 
 export async function recoverTaskRuns(
   docker: Docker,
   project: string,
   report: Record<string, unknown>,
-): Promise<OperationResult<void>> {
+): Promise<void> {
   const deadline = Date.now() + 20000;
 
   const listed = await docker.command(
@@ -420,12 +404,10 @@ export async function recoverTaskRuns(
   }
 
   if (pending.length) {
-    Object.assign(report, {
+    rejectWith('cleanup_incomplete', {
       cleanupComplete: false,
       cleanupPending: [...((report.cleanupPending as string[] | undefined) ?? []), ...pending],
     });
-
-    return fail('cleanup_incomplete');
   }
 
   for (const owner of owners) {
@@ -433,6 +415,4 @@ export async function recoverTaskRuns(
     await Deno.remove(`${owner}.${encodeURIComponent(project)}.json`).catch(() => {});
     await Deno.remove(owner).catch(() => {});
   }
-
-  return succeed(undefined);
 }

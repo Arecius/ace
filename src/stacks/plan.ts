@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject, unwrap } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { closure } from '@/core/graph.ts';
 import type { ComposeModel } from '@/infrastructure/compose-model.ts';
@@ -143,38 +143,27 @@ function repositoryRoots(runtime: string[], buildSources: string[], manifest: Ma
   return [...new Set(sources)];
 }
 
-export function plan(
-  manifest: Manifest,
-  model: ComposeModel,
-  roots: string[],
-): OperationResult<Plan> {
+export function plan(manifest: Manifest, model: ComposeModel, roots: string[]): Plan {
   const modelError = validateModelReferences(manifest, model, roots);
 
   if (modelError) {
-    return fail(modelError);
+    return reject(modelError);
   }
 
-  const runtime = closure(roots, serviceDependencies(model));
+  const runtime = unwrap(closure(roots, serviceDependencies(model)));
+  const ownership = buildOwnership(runtime, manifest, model);
 
-  if (!runtime.success) {
-    return runtime;
-  }
-
-  const ownership = buildOwnership(runtime.data, manifest, model);
-
-  const repositories = closure(
-    repositoryRoots(runtime.data, ownership.sources, manifest),
-    Object.fromEntries(
-      Object.entries(manifest.repositories).map(([key, repository]) => [key, repository.requires]),
+  const repositories = unwrap(
+    closure(
+      repositoryRoots(runtime, ownership.sources, manifest),
+      Object.fromEntries(
+        Object.entries(manifest.repositories).map(([key, repository]) => [
+          key,
+          repository.requires,
+        ]),
+      ),
     ),
   );
 
-  return repositories.success
-    ? succeed({
-        roots,
-        runtime: runtime.data,
-        builds: ownership.builds,
-        repositories: repositories.data,
-      })
-    : repositories;
+  return { roots, runtime, builds: ownership.builds, repositories };
 }

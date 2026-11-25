@@ -18,6 +18,7 @@ import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 import { runAce, testRoot } from './helpers/derived-project.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 
 const pause = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -132,7 +133,7 @@ function fakeImages(images = new Map<string, string>()) {
       images.set(`${composeProject}-${service}`, `sha256:built${built}`),
     );
 
-    return Promise.resolve(succeed(undefined));
+    return Promise.resolve();
   };
 
   return { docker, images, calls, build, builds: () => built };
@@ -220,12 +221,14 @@ cleanTest(
     const one = contextOf(first, 'default');
     const two = contextOf(second, 'ws1');
 
-    const built = await builds.prepare({
-      context: one,
-      model: model(first),
-      services: ['app'],
-      build: fake.build(one.composeProject),
-    });
+    const built = await resultOf(() =>
+      builds.prepare({
+        context: one,
+        model: model(first),
+        services: ['app'],
+        build: fake.build(one.composeProject),
+      }),
+    );
 
     assert(built.success);
     assertEquals(
@@ -237,12 +240,14 @@ cleanTest(
     const cacheTag = `ace-build-shop:${hash}-${built.data[0].seconds}s`;
     assertEquals(fake.images.get(cacheTag), 'sha256:built1');
 
-    const reused = await builds.prepare({
-      context: two,
-      model: model(second),
-      services: ['app'],
-      build: fake.build(two.composeProject),
-    });
+    const reused = await resultOf(() =>
+      builds.prepare({
+        context: two,
+        model: model(second),
+        services: ['app'],
+        build: fake.build(two.composeProject),
+      }),
+    );
 
     assert(reused.success);
     assertEquals(fake.builds(), 1);
@@ -263,13 +268,15 @@ cleanTest(
     const hash = await builds.inputHash(context, model(first), 'app');
     fake.images.set(`ace-build-shop:${hash}-99s`, 'sha256:old');
 
-    const forced = await builds.prepare({
-      context,
-      model: model(first),
-      services: ['app'],
-      build: fake.build(context.composeProject),
-      force: true,
-    });
+    const forced = await resultOf(() =>
+      builds.prepare({
+        context,
+        model: model(first),
+        services: ['app'],
+        build: fake.build(context.composeProject),
+        force: true,
+      }),
+    );
 
     assert(forced.success);
     assertEquals(fake.builds(), 1);
@@ -297,19 +304,23 @@ cleanTest(
       return fake.build(one.composeProject)(services);
     };
 
-    const a = builds.prepare({ context: one, model: model(first), services: ['app'], build: slow });
+    const a = resultOf(() =>
+      builds.prepare({ context: one, model: model(first), services: ['app'], build: slow }),
+    );
 
     // The first holds the hash before the second asks for it.
     while (!fake.calls.some(([verb]) => verb === 'info')) {
       await pause(10);
     }
 
-    const b = builds.prepare({
-      context: two,
-      model: model(second),
-      services: ['app'],
-      build: fake.build(two.composeProject),
-    });
+    const b = resultOf(() =>
+      builds.prepare({
+        context: two,
+        model: model(second),
+        services: ['app'],
+        build: fake.build(two.composeProject),
+      }),
+    );
 
     while (!notices.some((line) => line.includes('waiting'))) {
       await pause(10);
@@ -337,16 +348,18 @@ cleanTest(
     const context = contextOf(first, 'default', 3);
     let during: Awaited<ReturnType<typeof readHolders>> = [];
 
-    const built = await builds.prepare({
-      context,
-      model: model(first),
-      services: ['app'],
-      build: async (services) => {
-        during = await readHolders(join(testRoot, 'slots'));
+    const built = await resultOf(() =>
+      builds.prepare({
+        context,
+        model: model(first),
+        services: ['app'],
+        build: async (services) => {
+          during = await readHolders(join(testRoot, 'slots'));
 
-        return fake.build(context.composeProject)(services);
-      },
-    });
+          return fake.build(context.composeProject)(services);
+        },
+      }),
+    );
 
     assert(built.success);
     assertEquals(
@@ -418,10 +431,12 @@ cleanTest(
       emit: () => {},
     };
 
-    const pruned = await createImagesPrune({ docker, trace }).execute({
-      projectId: 'shop',
-      composeProject: 'ace-shop-default-0000abcd',
-    });
+    const pruned = await resultOf(() =>
+      createImagesPrune({ docker, trace }).execute({
+        projectId: 'shop',
+        composeProject: 'ace-shop-default-0000abcd',
+      }),
+    );
 
     assertEquals(
       pruned.success
@@ -493,13 +508,13 @@ cleanTest(
       build: fake.build(context.composeProject),
     };
 
-    assert((await builds.prepare(request)).success);
+    assert((await resultOf(() => builds.prepare(request))).success);
     await Deno.writeTextFile(join(first, 'msg'), 'two\n');
     await sh(first, 'add', 'msg');
     await sh(first, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'source only');
-    assert((await builds.prepare(request)).success);
+    assert((await resultOf(() => builds.prepare(request))).success);
     assertEquals(fake.builds(), 2, 'different committed build inputs must build twice');
-    const same = await builds.prepare(request);
+    const same = await resultOf(() => builds.prepare(request));
     assert(same.success);
     assertEquals(same.data[0].outcome, 'reused');
     assertEquals(fake.builds(), 2);
@@ -646,12 +661,12 @@ cleanTest('unreadable inputs never reuse a previously cached image', async () =>
     build: fake.build(context.composeProject),
   };
 
-  assert((await builds.prepare(request)).success);
+  assert((await resultOf(() => builds.prepare(request))).success);
   await Deno.chmod(join(first, 'msg'), 0);
 
   try {
     for (let i = 0; i < 2; i += 1) {
-      const result = await builds.prepare(request);
+      const result = await resultOf(() => builds.prepare(request));
       assert(result.success);
       assertEquals(result.data[0].outcome, 'unshared');
     }
@@ -711,12 +726,14 @@ cleanTest(
       { context: 'https://example.invalid/context.git' },
     ]) {
       for (let i = 0; i < 2; i += 1) {
-        const result = await builds.prepare({
-          context,
-          model: model(first, extra),
-          services: ['app'],
-          build: fake.build(context.composeProject),
-        });
+        const result = await resultOf(() =>
+          builds.prepare({
+            context,
+            model: model(first, extra),
+            services: ['app'],
+            build: fake.build(context.composeProject),
+          }),
+        );
 
         assert(result.success);
         assertEquals(result.data[0].outcome, 'unshared');
@@ -763,12 +780,14 @@ cleanTest('service platform changes build identity and the same platform reuses'
   assertNotEquals(amd64Hash, arm64Hash);
 
   for (const selected of [amd64, arm64, arm64]) {
-    const result = await builds.prepare({
-      context,
-      model: selected,
-      services: ['app'],
-      build: fake.build(context.composeProject),
-    });
+    const result = await resultOf(() =>
+      builds.prepare({
+        context,
+        model: selected,
+        services: ['app'],
+        build: fake.build(context.composeProject),
+      }),
+    );
 
     assert(result.success);
   }
@@ -821,12 +840,14 @@ cleanTest(
 
     const context = contextOf(first, 'default');
 
-    const built = await builds.prepare({
-      context,
-      model: model(first),
-      services: ['app'],
-      build: fake.build(context.composeProject),
-    });
+    const built = await resultOf(() =>
+      builds.prepare({
+        context,
+        model: model(first),
+        services: ['app'],
+        build: fake.build(context.composeProject),
+      }),
+    );
 
     assert(built.success);
     assertEquals(

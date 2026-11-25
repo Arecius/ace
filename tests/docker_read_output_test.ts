@@ -5,6 +5,7 @@ import { createProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
 import { testRoot } from './helpers/test-root.ts';
+import { resultOf } from './helpers/result.ts';
 
 await Deno.mkdir(testRoot, { recursive: true });
 
@@ -79,11 +80,13 @@ Deno.test('docker reads return output past 64 KB whole', async () => {
 
 Deno.test('images prune dry run reads a host with more image IDs than 64 KB holds', async () => {
   await withFakeDocker(async (docker) => {
-    const result = await createImagesPrune({ docker, trace }).execute({
-      projectId: 'shop',
-      composeProject: 'ace-shop-default-11111111',
-      dryRun: true,
-    });
+    const result = await resultOf(() =>
+      createImagesPrune({ docker, trace }).execute({
+        projectId: 'shop',
+        composeProject: 'ace-shop-default-11111111',
+        dryRun: true,
+      }),
+    );
 
     assert(result.success, JSON.stringify(result));
     assertEquals(result.data.decisions.length, imageCount);

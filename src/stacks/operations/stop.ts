@@ -39,7 +39,7 @@ export function createStop({ compose, trace }: { compose: Compose; trace: Trace 
   });
 
   async function validate({ context, services }: StopInput) {
-    const invocation = unwrap(await compose.prepare({ context }));
+    const invocation = await compose.prepare({ context });
     const declared = Object.keys(invocation.model.services);
 
     if (services.some((service) => !declared.includes(service))) {

@@ -3,6 +3,7 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { plan } from '@/stacks/plan.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
+import { resultOf } from './helpers/result.ts';
 
 function manifest(values: Record<string, unknown>) {
   return ManifestSchema.parse({
@@ -39,7 +40,7 @@ Deno.test(
 
 Deno.test(
   'planner validates unselected metadata and keeps runtime separate from build and source closures',
-  () => {
+  async () => {
     const value = manifest({
       repositories: {
         backend: { path: 'backend', requires: ['library'] },
@@ -60,56 +61,80 @@ Deno.test(
       },
     });
 
-    assertEquals(plan(value, model, ['worker']), { success: false, errors: ['service_unknown'] });
+    assertEquals(await resultOf(() => plan(value, model, ['worker'])), {
+      success: false,
+      errors: ['service_unknown'],
+    });
   },
 );
 
-Deno.test('planner checks unselected endpoint services and volume metadata against Compose', () => {
-  const model = ComposeSchema.parse({ services: { worker: {} }, volumes: {} });
+Deno.test(
+  'planner checks unselected endpoint services and volume metadata against Compose',
+  async () => {
+    const model = ComposeSchema.parse({ services: { worker: {} }, volumes: {} });
 
-  assertEquals(
-    plan(
-      manifest({
-        endpoints: { api: { service: 'missing', port: 'api' } },
-        ports: { api: { service: 'worker', target: 8080, variable: 'ACE_PORT_API' } },
-      }),
-      model,
-      ['worker'],
-    ),
-    { success: false, errors: ['service_unknown'] },
-  );
+    assertEquals(
+      await resultOf(() =>
+        plan(
+          manifest({
+            endpoints: { api: { service: 'missing', port: 'api' } },
+            ports: { api: { service: 'worker', target: 8080, variable: 'ACE_PORT_API' } },
+          }),
+          model,
+          ['worker'],
+        ),
+      ),
+      { success: false, errors: ['service_unknown'] },
+    );
 
-  assertEquals(plan(manifest({ resources: { volumes: { missing: {} } } }), model, ['worker']), {
-    success: false,
-    errors: ['volume_unknown'],
-  });
-});
+    assertEquals(
+      await resultOf(() =>
+        plan(manifest({ resources: { volumes: { missing: {} } } }), model, ['worker']),
+      ),
+      {
+        success: false,
+        errors: ['volume_unknown'],
+      },
+    );
+  },
+);
 
-Deno.test('planner validates all effective Compose dependency edges before selecting roots', () => {
-  const value = manifest({});
+Deno.test(
+  'planner validates all effective Compose dependency edges before selecting roots',
+  async () => {
+    const value = manifest({});
 
-  assertEquals(
-    plan(
-      value,
-      ComposeSchema.parse({
-        services: { worker: {}, alpha: { depends_on: ['beta'] }, beta: { depends_on: ['alpha'] } },
-      }),
-      ['worker'],
-    ),
-    { success: false, errors: ['dependency_cycle'] },
-  );
+    assertEquals(
+      await resultOf(() =>
+        plan(
+          value,
+          ComposeSchema.parse({
+            services: {
+              worker: {},
+              alpha: { depends_on: ['beta'] },
+              beta: { depends_on: ['alpha'] },
+            },
+          }),
+          ['worker'],
+        ),
+      ),
+      { success: false, errors: ['dependency_cycle'] },
+    );
 
-  assertEquals(
-    plan(
-      value,
-      ComposeSchema.parse({ services: { worker: {}, ignored: { depends_on: ['missing'] } } }),
-      ['worker'],
-    ),
-    { success: false, errors: ['service_unknown'] },
-  );
-});
+    assertEquals(
+      await resultOf(() =>
+        plan(
+          value,
+          ComposeSchema.parse({ services: { worker: {}, ignored: { depends_on: ['missing'] } } }),
+          ['worker'],
+        ),
+      ),
+      { success: false, errors: ['service_unknown'] },
+    );
+  },
+);
 
-Deno.test('planner rejects all build-owner cycles and accepts self ownership', () => {
+Deno.test('planner rejects all build-owner cycles and accepts self ownership', async () => {
   const value = manifest({
     services: {
       server: { buildOwner: 'server' },
@@ -127,45 +152,48 @@ Deno.test('planner rejects all build-owner cycles and accepts self ownership', (
     },
   });
 
-  assertEquals(plan(value, model, ['worker']), {
+  assertEquals(await resultOf(() => plan(value, model, ['worker'])), {
     success: false,
     errors: ['dependency_cycle'],
   });
 });
 
-Deno.test('planner accepts self ownership and includes all build-owner source repositories', () => {
-  const value = manifest({
-    repositories: {
-      worker: { path: 'worker' },
-      server: { path: 'server' },
-      builder: { path: 'builder' },
-    },
-    services: {
-      worker: { repositories: ['worker'], buildOwner: 'server' },
-      server: { repositories: ['server'], buildOwner: 'builder' },
-      builder: { repositories: ['builder'], buildOwner: 'builder' },
-    },
-  });
+Deno.test(
+  'planner accepts self ownership and includes all build-owner source repositories',
+  async () => {
+    const value = manifest({
+      repositories: {
+        worker: { path: 'worker' },
+        server: { path: 'server' },
+        builder: { path: 'builder' },
+      },
+      services: {
+        worker: { repositories: ['worker'], buildOwner: 'server' },
+        server: { repositories: ['server'], buildOwner: 'builder' },
+        builder: { repositories: ['builder'], buildOwner: 'builder' },
+      },
+    });
 
-  const model = ComposeSchema.parse({
-    services: {
-      worker: { image: 'app' },
-      server: { image: 'app', build: { context: '.' } },
-      builder: { image: 'app', build: { context: '.' } },
-    },
-  });
+    const model = ComposeSchema.parse({
+      services: {
+        worker: { image: 'app' },
+        server: { image: 'app', build: { context: '.' } },
+        builder: { image: 'app', build: { context: '.' } },
+      },
+    });
 
-  assertEquals(plan(value, model, ['worker']), {
-    success: true,
-    data: {
-      roots: ['worker'],
-      runtime: ['worker'],
-      builds: ['builder'],
-      repositories: ['worker', 'server', 'builder'],
-    },
-    errors: [],
-  });
-});
+    assertEquals(await resultOf(() => plan(value, model, ['worker'])), {
+      success: true,
+      data: {
+        roots: ['worker'],
+        runtime: ['worker'],
+        builds: ['builder'],
+        repositories: ['worker', 'server', 'builder'],
+      },
+      errors: [],
+    });
+  },
+);
 
 Deno.test('environmentBindings is no longer a manifest key', () => {
   const parsed = ManifestSchema.safeParse({

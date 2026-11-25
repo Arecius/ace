@@ -1,48 +1,45 @@
-import { failWithDetails, succeed } from '@/core/operation.ts';
+import { operation, rejectTool, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type ComposeCommandInput = { context: DerivedContext; argv: string[] };
 
-// Any Compose command on this workspace's stack: Ace gives the project name, files and
-// environment, and the terminal goes to Compose, as `docker compose` would have it.
+/**
+ * Stacks.Compose: any Compose command on this workspace's stack. Ace gives the project name, files
+ * and environment, and the terminal goes to Compose, as `docker compose` would have it.
+ *
+ * @returns The exit code of Compose, always 0.
+ * @error `compose_command_failed`: Compose ended with another exit code, which goes in the field
+ *   `childExitCode`.
+ */
 export function createComposeCommand({ compose, trace }: { compose: Compose; trace: Trace }) {
-  const { report } = trace;
-
-  return operation<ComposeCommandInput, { exitCode: number }>(
-    'Stacks.Compose',
+  return operation({
+    name: 'Stacks.Compose',
     trace,
-    async ({ context, argv }) => {
-      const prepared = await compose.prepare({ context });
+    validate: ({ context }: ComposeCommandInput) => compose.prepare({ context }),
 
-      if (!prepared.success) {
-        return prepared;
-      }
+    async process({ argv }: ComposeCommandInput, invocation) {
+      const ran = unwrap(
+        await compose.command({
+          invocation,
+          argv,
+          output: 'inherit',
+          stdin: 'inherit',
+          timeoutMs: null,
+        }),
+      );
 
-      const ran = await compose.command({
-        invocation: prepared.data,
-        argv,
-        output: 'inherit',
-        stdin: 'inherit',
-        timeoutMs: null,
-      });
-
-      if (!ran.success) {
-        return ran;
-      }
-
-      if (ran.data.exitCode !== 0) {
-        report.childExitCode = ran.data.exitCode;
-
-        return failWithDetails(
-          'compose_command_failed',
-          { stderr: '', exitCode: ran.data.exitCode },
+      if (ran.exitCode !== 0) {
+        return rejectTool(
           'docker compose',
+          'compose_command_failed',
+          { stderr: '', exitCode: ran.exitCode },
+          { childExitCode: ran.exitCode },
         );
       }
 
-      return succeed({ exitCode: 0 });
+      return { exitCode: 0 };
     },
-  );
+  });
 }

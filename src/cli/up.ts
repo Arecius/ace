@@ -132,10 +132,12 @@ export async function runUp({
   // --build still builds, and Compose then recreates what the new images changed; another variant
   // re-renders the stack, and Compose recreates what it changed.
   if (!created && !input.build && !variantChanged(context)) {
-    const running = await createUpCheck({ compose, inspection, trace }).execute({
-      context,
-      services: input.services,
-    });
+    const running = await attempt(trace, () =>
+      createUpCheck({ compose, inspection, trace }).execute({
+        context,
+        services: input.services,
+      }),
+    );
 
     if (!running.success) {
       return running;
@@ -163,7 +165,7 @@ export async function runUp({
     question,
     notice,
     modelOf: async () => {
-      const prepared = await compose.prepare({ context });
+      const prepared = await attempt(trace, () => compose.prepare({ context }));
 
       return prepared.success ? succeed(prepared.data.model) : prepared;
     },
@@ -186,22 +188,24 @@ export async function runUp({
     return seeded;
   }
 
-  const started = await createStackUp({
-    cancel: () => cancellation.abort(),
-    compose,
-    docker,
-    inspection,
-    // Startup task cleanup must still run after the caller's signal aborts the task.
-    cleanupDocker: createDocker({ runner, signal: new AbortController().signal }),
-    sharedBuilds: createSharedBuilds({
+  const started = await attempt(trace, () =>
+    createStackUp({
+      cancel: () => cancellation.abort(),
+      compose,
       docker,
-      git: createGit({ runner, signal }),
-      slotsDir: () => slotPoolDir(),
-      notice,
-      signal,
-    }),
-    trace,
-  }).execute({ context, services: input.services, build: input.build ?? false });
+      inspection,
+      // Startup task cleanup must still run after the caller's signal aborts the task.
+      cleanupDocker: createDocker({ runner, signal: new AbortController().signal }),
+      sharedBuilds: createSharedBuilds({
+        docker,
+        git: createGit({ runner, signal }),
+        slotsDir: () => slotPoolDir(),
+        notice,
+        signal,
+      }),
+      trace,
+    }).execute({ context, services: input.services, build: input.build ?? false }),
+  );
 
   if (!started.success) {
     return started;

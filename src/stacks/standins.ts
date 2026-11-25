@@ -1,15 +1,17 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { rejectWith } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 
 // A process can die after creating a name holder. Only these never-started, labelled containers
 // of the selected Compose project are recovered; ordinary task containers belong to their runs.
+// What could not be removed rejects with `cleanup_incomplete`; its fields add to the pending
+// cleanup the report already holds.
 export async function removeStandins(
   docker: Docker,
   project: string,
   report: Record<string, unknown>,
   deadline = Date.now() + 20000,
-): Promise<OperationResult<void>> {
+): Promise<void> {
   const pending: string[] = [];
 
   async function removeOne(id: string): Promise<string | null> {
@@ -74,13 +76,9 @@ export async function removeStandins(
   }
 
   if (pending.length) {
-    Object.assign(report, {
+    rejectWith('cleanup_incomplete', {
       cleanupComplete: false,
       cleanupPending: [...((report.cleanupPending as string[] | undefined) ?? []), ...pending],
     });
-
-    return fail('cleanup_incomplete');
   }
-
-  return succeed(undefined);
 }

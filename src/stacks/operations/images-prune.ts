@@ -1,7 +1,7 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { operation, reject, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { buildCacheRepository } from '@/stacks/shared-builds.ts';
 import { hasComposeNameShape } from '@/projects/compose-name.ts';
@@ -78,56 +78,45 @@ function legacyOwner(project: string, stack: string): 'own' | 'foreign' | 'ambig
 // Docker commands shown for manual review must quote tags as shell data.
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
+/**
+ * Images.Prune: removes the project's images no container uses: its cached builds and, on
+ * request, the images of its older stacks. With `dryRun` it only says what it would do.
+ *
+ * @returns The images removed, the bytes freed, how many were kept and the decision per image.
+ * @error `image_list_failed`: Docker could not list or describe images or containers, or its
+ *   answer was cut.
+ * @error `image_remove_failed`: Docker refused to remove an image.
+ */
 export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Trace }) {
-  async function read(argv: string[]): Promise<OperationResult<string[]>> {
-    const result = await docker.command(argv);
-
-    if (!result.success) {
-      return result;
-    }
-
-    return processSucceeded(result.data) && !result.data.truncated
-      ? succeed(lines(result.data.stdout))
-      : fail('image_list_failed');
-  }
-
-  return operation<ImagesPruneInput, ImagesPruneOutput>(
-    'Images.Prune',
+  return operation({
+    name: 'Images.Prune',
     trace,
-    async ({ projectId, composeProject, legacy = false, dryRun = false }) => {
+
+    async process({
+      projectId,
+      composeProject,
+      legacy = false,
+      dryRun = false,
+    }: ImagesPruneInput): Promise<ImagesPruneOutput> {
       const repository = buildCacheRepository(projectId);
       const listed = await read(['image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}']);
-
-      if (!listed.success) {
-        return listed;
-      }
-
       const containers = await read(['ps', '--all', '--quiet', '--no-trunc']);
-
-      if (!containers.success) {
-        return containers;
-      }
-
       const used = new Set<string>();
 
-      if (containers.data.length) {
+      if (containers.length) {
         const images = await read([
           'container',
           'inspect',
           '--format',
           '{{.Image}}',
-          ...containers.data,
+          ...containers,
         ]);
 
-        if (!images.success) {
-          return images;
-        }
-
-        images.data.forEach((id) => used.add(id));
+        images.forEach((id) => used.add(id));
       }
 
       const descriptions: string[] = [];
-      const ids = [...new Set(listed.data)];
+      const ids = [...new Set(listed)];
 
       for (let index = 0; index < ids.length; index += 100) {
         const described = await read([
@@ -138,11 +127,7 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
           ...ids.slice(index, index + 100),
         ]);
 
-        if (!described.success) {
-          return described;
-        }
-
-        descriptions.push(...described.data);
+        descriptions.push(...described);
       }
 
       const removed: PrunedImage[] = [];
@@ -209,11 +194,7 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
             `label=com.docker.compose.project=${stack}`,
           ]);
 
-          if (!live.success) {
-            return live;
-          }
-
-          if (live.data.length) {
+          if (live.length) {
             item.decision = 'keep';
             item.reason = 'compose_project_in_use';
           }
@@ -233,14 +214,10 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
           } else {
             if (!dryRun) {
               for (const tag of targets) {
-                const untagged = await docker.command(['image', 'rm', tag]);
+                const untagged = unwrap(await docker.command(['image', 'rm', tag]));
 
-                if (!untagged.success) {
-                  return untagged;
-                }
-
-                if (!processSucceeded(untagged.data)) {
-                  return fail('image_remove_failed');
+                if (!processSucceeded(untagged)) {
+                  return reject('image_remove_failed');
                 }
               }
             }
@@ -256,13 +233,22 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
         decisions.push(item);
       }
 
-      return succeed({
+      return {
         removed,
         freedBytes: dryRun ? 0 : removed.reduce((sum, image) => sum + image.sizeBytes, 0),
         kept: decisions.filter(({ decision }) => decision !== 'remove').length,
         dryRun,
         decisions,
-      });
+      };
     },
-  );
+  });
+
+  // The lines Docker printed, whole.
+  async function read(argv: string[]): Promise<string[]> {
+    const result = unwrap(await docker.command(argv));
+
+    return processSucceeded(result) && !result.truncated
+      ? lines(result.stdout)
+      : reject('image_list_failed');
+  }
 }

@@ -13,6 +13,7 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
+import { resultOf } from './helpers/result.ts';
 
 const trace: Trace = {
   invocationId: 'cleanup',
@@ -63,7 +64,11 @@ function inventory(images: Image[], used: string[] = []) {
 async function prune(images: Image[], options = {}, used: string[] = []) {
   const fake = inventory(images, used);
   const request = { projectId: 'shop', composeProject: own, ...options };
-  const result = await createImagesPrune({ docker: fake.docker, trace }).execute(request);
+
+  const result = await resultOf(() =>
+    createImagesPrune({ docker: fake.docker, trace }).execute(request),
+  );
+
   assert(result.success);
 
   return {
@@ -161,9 +166,7 @@ Deno.test('down --rmi local untags only this stack and leaves shared build tags'
 
   const compose = {
     prepare: () =>
-      Promise.resolve(
-        succeed({ model: { services: { app: { build: '.' } }, volumes: {}, networks: {} } }),
-      ),
+      Promise.resolve({ model: { services: { app: { build: '.' } }, volumes: {}, networks: {} } }),
     command: ({ argv }: { argv: string[] }) => {
       composeCalls.push(argv);
 
@@ -182,7 +185,11 @@ Deno.test('down --rmi local untags only this stack and leaves shared build tags'
   } as DerivedContext;
 
   const request = { context, rmi: 'local' as const };
-  const result = await createDown({ docker: fake.docker, compose, trace }).execute(request);
+
+  const result = await resultOf(() =>
+    createDown({ docker: fake.docker, compose, trace }).execute(request),
+  );
+
   assert(result.success);
   assertEquals(composeCalls, [['down', '--remove-orphans']]);
   assertEquals(fake.removed, [`${own}-app`]);
@@ -239,13 +246,13 @@ async function cacheBuild(name: string, value: string, reject = false) {
     build: () => {
       builds += 1;
 
-      return Promise.resolve(succeed(undefined));
+      return Promise.resolve();
     },
   };
 
   try {
-    assert((await shared.prepare(request)).success);
-    assert((await shared.prepare(request)).success);
+    assert((await resultOf(() => shared.prepare(request))).success);
+    assert((await resultOf(() => shared.prepare(request))).success);
 
     return { calls, notices, builds, dir, shared, request };
   } finally {
@@ -301,11 +308,13 @@ Deno.test('legacy ownership accounts for truncated project IDs and workspace hyp
   const stack = 'ace-abcdefghijklmnopqrst-default-33333333';
   const fake = inventory([{ id: 'truncated', tags: [`${stack}-app:latest`], stack }]);
 
-  const result = await createImagesPrune({ docker: fake.docker, trace }).execute({
-    projectId: 'abcdefghijklmnopqrst',
-    composeProject: 'own',
-    legacy: true,
-  });
+  const result = await resultOf(() =>
+    createImagesPrune({ docker: fake.docker, trace }).execute({
+      projectId: 'abcdefghijklmnopqrst',
+      composeProject: 'own',
+      legacy: true,
+    }),
+  );
 
   assert(result.success);
   assertEquals(result.data.decisions[0].reason, 'ambiguous_owner');
@@ -320,11 +329,13 @@ Deno.test('legacy images with a container in the compose project are kept', asyn
       ? Promise.resolve(succeed(outcome({ stdout: 'container-on-another-image' })))
       : command(argv);
 
-  const result = await createImagesPrune({ docker: fake.docker, trace }).execute({
-    projectId: 'shop',
-    composeProject: own,
-    legacy: true,
-  });
+  const result = await resultOf(() =>
+    createImagesPrune({ docker: fake.docker, trace }).execute({
+      projectId: 'shop',
+      composeProject: own,
+      legacy: true,
+    }),
+  );
 
   assert(result.success);
   assertEquals(result.data.decisions[0].reason, 'compose_project_in_use');
@@ -339,7 +350,7 @@ Deno.test('an expired cache stamp allows maintenance again', async () => {
   Deno.env.set('ACE_BUILD_CACHE_HOURS', '24');
 
   try {
-    assert((await result.shared.prepare(result.request)).success);
+    assert((await resultOf(() => result.shared.prepare(result.request))).success);
     assertEquals(result.calls.filter(([verb]) => verb === 'builder').length, 2);
   } finally {
     if (previous === undefined) {
@@ -394,27 +405,27 @@ Deno.test(
     });
 
     try {
-      const result = await shared.prepare({
-        context: {
-          composeProject: own,
-          manifest: { project: { id: 'shop' }, services: { app: {} } },
-          project: { root: dir },
-        } as unknown as DerivedContext,
-        model: {
-          services: { app: { build: 'https://example.test/build.git' } },
-          volumes: {},
-          networks: {},
-        } as ComposeModel,
-        services: ['app'],
-        force: true,
-        build: async () => {
-          building = true;
-          await maintenanceStarted;
-          release();
-
-          return succeed(undefined);
-        },
-      });
+      const result = await resultOf(() =>
+        shared.prepare({
+          context: {
+            composeProject: own,
+            manifest: { project: { id: 'shop' }, services: { app: {} } },
+            project: { root: dir },
+          } as unknown as DerivedContext,
+          model: {
+            services: { app: { build: 'https://example.test/build.git' } },
+            volumes: {},
+            networks: {},
+          } as ComposeModel,
+          services: ['app'],
+          force: true,
+          build: async () => {
+            building = true;
+            await maintenanceStarted;
+            release();
+          },
+        }),
+      );
 
       assert(result.success);
     } finally {
@@ -439,11 +450,13 @@ Deno.test('image inventory tolerates Docker images whose Config has no Labels ke
         )
       : command(argv);
 
-  const result = await createImagesPrune({ docker: fake.docker, trace }).execute({
-    projectId: 'shop',
-    composeProject: own,
-    dryRun: true,
-  });
+  const result = await resultOf(() =>
+    createImagesPrune({ docker: fake.docker, trace }).execute({
+      projectId: 'shop',
+      composeProject: own,
+      dryRun: true,
+    }),
+  );
 
   assert(result.success);
 });
@@ -455,10 +468,12 @@ Deno.test(
     const tags = ['ace-build-shop-foo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-1s', `${stack}-app:latest`];
     const fake = inventory([{ id: 'owned', tags, stack }]);
 
-    const result = await createImagesPrune({ docker: fake.docker, trace }).execute({
-      projectId: 'shop-foo',
-      composeProject: 'ace-shop-foo-default-11111111',
-    });
+    const result = await resultOf(() =>
+      createImagesPrune({ docker: fake.docker, trace }).execute({
+        projectId: 'shop-foo',
+        composeProject: 'ace-shop-foo-default-11111111',
+      }),
+    );
 
     assert(result.success);
     assertEquals(fake.removed, tags);
@@ -476,10 +491,12 @@ Deno.test('truncated Docker inventory is refused before any tags are removed', a
       : result;
   };
 
-  const result = await createImagesPrune({ docker: fake.docker, trace }).execute({
-    projectId: 'shop',
-    composeProject: own,
-  });
+  const result = await resultOf(() =>
+    createImagesPrune({ docker: fake.docker, trace }).execute({
+      projectId: 'shop',
+      composeProject: own,
+    }),
+  );
 
   assertEquals(result.success, false);
   assertEquals(fake.removed, []);

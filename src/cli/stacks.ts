@@ -68,11 +68,13 @@ export async function deriveContext({
     signal,
   });
 
-  const derived = await createDerive({ inspection, probe, trace }).execute({
-    directory: cwd,
-    workspace: input.workspace,
-    variant: requestedVariant(input),
-  });
+  const derived = await attempt(trace, () =>
+    createDerive({ inspection, probe, trace }).execute({
+      directory: cwd,
+      workspace: input.workspace,
+      variant: requestedVariant(input),
+    }),
+  );
 
   if (!derived.success || changeVariant) {
     return derived;
@@ -117,25 +119,29 @@ export function runStack({
   }
 
   if (action === 'down') {
-    return createDown({ compose, docker, trace }).execute({
-      context,
-      force: input.force,
-      volumes: input.volumes,
-      rmi: input.rmi,
-    });
+    return attempt(trace, () =>
+      createDown({ compose, docker, trace }).execute({
+        context,
+        force: input.force,
+        volumes: input.volumes,
+        rmi: input.rmi,
+      }),
+    );
   }
 
   if (action === 'status') {
-    return createStatus({ inspection, trace }).execute({ context });
+    return attempt(trace, () => createStatus({ inspection, trace }).execute({ context }));
   }
 
   if (action === 'logs') {
-    return createLogs({ compose, trace }).execute({
-      context,
-      service: operands[0] ?? null,
-      follow: input.follow,
-      tail: input.tail ?? defaultLogTail,
-    });
+    return attempt(trace, () =>
+      createLogs({ compose, trace }).execute({
+        context,
+        service: operands[0] ?? null,
+        follow: input.follow,
+        tail: input.tail ?? defaultLogTail,
+      }),
+    );
   }
 
   return Promise.resolve(refuseArguments(trace, `Unknown command ${action}.`));
@@ -149,7 +155,10 @@ export async function runOpen({
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
   const [, endpoint] = input.command;
-  const resolved = await createOpen({ trace }).execute({ context, endpoint: endpoint ?? null });
+
+  const resolved = await attempt(trace, () =>
+    createOpen({ trace }).execute({ context, endpoint: endpoint ?? null }),
+  );
 
   // --print only reports the URL; it never launches a browser.
   if (!resolved.success || input.print) {
@@ -205,10 +214,12 @@ export function runRestart({
 }: StackCommand): Promise<OperationResult<unknown>> {
   const compose = createCompose({ runner, signal, trace });
 
-  return createRestart({ compose, trace }).execute({
-    context,
-    services: [...input.command.slice(1), ...input.services],
-  });
+  return attempt(trace, () =>
+    createRestart({ compose, trace }).execute({
+      context,
+      services: [...input.command.slice(1), ...input.services],
+    }),
+  );
 }
 
 export function runStart({
@@ -220,8 +231,10 @@ export function runStart({
 }: StackCommand): Promise<OperationResult<unknown>> {
   const compose = createCompose({ runner, signal, trace });
 
-  return createStackStart({ compose, trace }).execute({
-    context,
-    services: [...input.command.slice(1), ...input.services],
-  });
+  return attempt(trace, () =>
+    createStackStart({ compose, trace }).execute({
+      context,
+      services: [...input.command.slice(1), ...input.services],
+    }),
+  );
 }

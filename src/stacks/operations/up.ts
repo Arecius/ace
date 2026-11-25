@@ -1,8 +1,8 @@
-import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection, Inspection, Readiness } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import {
   checkNameConflicts,
   type ExistingResource,
@@ -44,10 +44,6 @@ type Preflight = {
   prepared: ComposeInvocation;
   planned: Omit<Plan, 'repositories'>;
 };
-
-function validate({ services }: UpInput): string[] {
-  return services.includes('all') && services.length > 1 ? ['arguments_invalid'] : [];
-}
 
 // No command line services (or `all`) means the manifest's default services.
 function selectRoots({ manifest }: DerivedContext, services: string[]): string[] {
@@ -109,7 +105,7 @@ function inspectedLabels(inspection: Inspection): Record<string, string> | undef
   return inspection.Config?.Labels ?? inspection.Labels ?? undefined;
 }
 
-// Fails with `stack_already_running:<workspace>:<services>` when every service `up` would start
+// Rejects with `stack_already_running:<workspace>:<services>` when every service `up` would start
 // already has what `up` would give it: a running container, or, for a one-shot service, a
 // container that finished successfully. Reads Docker's state; nothing is written.
 async function refuseRunningStack({
@@ -122,20 +118,18 @@ async function refuseRunningStack({
   inspection: DockerInspection;
   model: ComposeModel;
   runtime: string[];
-}): Promise<OperationResult<void>> {
-  const owned = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
+}): Promise<void> {
+  const owned = unwrap(
+    await inspection.listByLabel(
+      'container',
+      `com.docker.compose.project=${context.composeProject}`,
+    ),
   );
-
-  if (!owned.success) {
-    return owned;
-  }
 
   const oneShots = oneShotServices(model);
 
   const settled = runtime.filter((service) =>
-    owned.data.some((container) => {
+    owned.some((container) => {
       const status = container.State?.Status;
 
       return (
@@ -146,16 +140,34 @@ async function refuseRunningStack({
     }),
   );
 
-  return settled.length === runtime.length
-    ? fail(`stack_already_running:${context.workspaceName}:${runtime.join(',')}`)
-    : succeed(undefined);
+  if (settled.length === runtime.length) {
+    reject(`stack_already_running:${context.workspaceName}:${runtime.join(',')}`);
+  }
 }
 
 const stackAlreadyRunning = /^stack_already_running:/;
 
-// Whether `ace up` would find nothing to do, asked before it sets anything up. Anything that
-// keeps the question from being answered (a Compose file that needs a missing env file, Docker
-// not answering) is left for `ace up` itself to report.
+// Runs a check and passes on only the refusal that says the stack runs. Any other refusal means
+// the question could not be answered, and is left for what comes next to report.
+async function refuseOnlyRunning(check: () => Promise<void>): Promise<void> {
+  try {
+    await check();
+  } catch (error) {
+    if (!(error instanceof Rejection) || stackAlreadyRunning.test(error.errors[0])) {
+      throw error;
+    }
+  }
+}
+
+/**
+ * Stacks.UpCheck: whether `ace up` would find nothing to do, asked before it sets anything up.
+ * Anything that keeps the question from being answered (a Compose file that needs a missing env
+ * file, Docker not answering) is left for `ace up` itself to report.
+ *
+ * @returns Nothing.
+ * @error `stack_already_running:<workspace>:<services>`: every service `up` would start is
+ *   already running, or finished successfully when it is a one-shot.
+ */
 export function createUpCheck({
   compose,
   inspection,
@@ -165,47 +177,51 @@ export function createUpCheck({
   inspection: DockerInspection;
   trace: Trace;
 }) {
-  return operation<{ context: DerivedContext; services: string[] }, void>(
-    'Stacks.UpCheck',
+  return operation({
+    name: 'Stacks.UpCheck',
     trace,
-    async ({ context, services }) => {
-      // Nothing of this workspace exists yet: there is nothing to find running, and Compose must
-      // not read the project's files before `ace up` has set them up.
-      const owned = await inspection.listByLabel(
-        'container',
-        `com.docker.compose.project=${context.composeProject}`,
-      );
+    validate,
+    process: () => {},
+  });
 
-      if (!owned.success || owned.data.length === 0) {
-        return succeed(undefined);
-      }
+  async function validate({ context, services }: { context: DerivedContext; services: string[] }) {
+    // Nothing of this workspace exists yet: there is nothing to find running, and Compose must
+    // not read the project's files before `ace up` has set them up.
+    const owned = await inspection.listByLabel(
+      'container',
+      `com.docker.compose.project=${context.composeProject}`,
+    );
 
-      const prepared = await compose.prepare({ context });
+    if (!owned.success || owned.data.length === 0) {
+      return;
+    }
 
-      if (!prepared.success) {
-        return succeed(undefined);
-      }
+    await refuseOnlyRunning(async () => {
+      const { model } = await compose.prepare({ context });
+      const { runtime } = plan(context.manifest, model, selectRoots(context, services));
 
-      const planned = plan(context.manifest, prepared.data.model, selectRoots(context, services));
-
-      if (!planned.success) {
-        return succeed(undefined);
-      }
-
-      const running = await refuseRunningStack({
-        context,
-        inspection,
-        model: prepared.data.model,
-        runtime: planned.data.runtime,
-      });
-
-      return !running.success && stackAlreadyRunning.test(running.errors[0])
-        ? running
-        : succeed(undefined);
-    },
-  );
+      await refuseRunningStack({ context, inspection, model, runtime });
+    });
+  }
 }
 
+/**
+ * Stacks.Up: builds what the selected services need, starts them detached, waits until they are
+ * ready and runs the startup tasks in order.
+ *
+ * @returns The roots, the services started with their readiness, the builds and their outcomes.
+ * @error `arguments_invalid`: `all` was named together with services.
+ * @error `stack_already_running:<workspace>:<services>`: there is nothing to start.
+ * @error `foreign_resource_conflict:<kind>:<name>`: an object the stack would create exists
+ *   under another Compose project; one per object.
+ * @error `compose_failed`: Compose refused to build or start; its exit code goes in the field
+ *   `childExitCode`.
+ * @error `stack_start_conflict`: Compose found the stack's names taken twice and no other `up`
+ *   brought it up; its exit code goes in the field `childExitCode`.
+ * @error `container_missing`: a started service has no container.
+ *
+ * A startup task's own rejection passes through with the task in the field `startupFailed`.
+ */
 export function createUp({
   compose,
   docker,
@@ -236,6 +252,101 @@ export function createUp({
     trace,
   });
 
+  return operation({
+    name: 'Stacks.Up',
+    trace,
+    validate,
+
+    async process(input: UpInput, { prepared, planned }): Promise<UpOutput> {
+      const { context, timeoutMs = 120000, pollIntervalMs = 500, conflictRetryMs = 1000 } = input;
+      const { roots, runtime, builds } = planned;
+
+      let buildResults: BuildResult[] = [];
+
+      if (builds.length && sharedBuilds) {
+        buildResults = await sharedBuilds.prepare({
+          context,
+          model: prepared.model,
+          services: builds,
+          build: (services) => runCompose(prepared, ['build', ...services]),
+          force: input.build ?? false,
+        });
+
+        report.builds = buildResults;
+      } else if (builds.length) {
+        await runCompose(prepared, ['build', ...builds]);
+      }
+
+      await runCompose(prepared, ['up', '-d', ...roots], {
+        retryAfterMs: conflictRetryMs,
+        findRunning: () =>
+          refuseRunningStack({ context, inspection, model: prepared.model, runtime }),
+      });
+
+      const services = await awaitReadiness({
+        composeProject: context.composeProject,
+        model: prepared.model,
+        runtime,
+        timeoutMs,
+        pollIntervalMs,
+      });
+
+      const readinessUnverified = services.some((entry) => entry.state === 'unverified');
+      report.readinessUnverified = readinessUnverified;
+
+      // Startup tasks run in order on every up, once the stack is up; the first failure stops the
+      // rest and is the error of `up`.
+      const completed: string[] = [];
+      report.startupTasks = completed;
+
+      for (const task of context.manifest.startup.tasks) {
+        const ran = await Run.execute({ context, task, forwarded: [] });
+
+        // The task's own report fields are about that task, not about this `up`.
+        delete report.completed;
+        delete report.halted;
+
+        unwrap(ran, { startupFailed: task });
+        completed.push(task);
+      }
+
+      return {
+        roots,
+        runtime,
+        builds,
+        services,
+        readinessUnverified,
+        ...(buildResults.length ? { buildResults } : {}),
+      };
+    },
+  });
+
+  // Everything up checks before it creates or starts anything.
+  async function validate({ context, services, build }: UpInput): Promise<Preflight> {
+    if (services.includes('all') && services.length > 1) {
+      return reject('arguments_invalid');
+    }
+
+    const prepared = await compose.prepare({ context });
+    const { model } = prepared;
+
+    const { roots, runtime, builds } = plan(
+      context.manifest,
+      model,
+      selectRoots(context, services),
+    );
+
+    // --build rebuilds a running stack too; Compose then recreates what the new images changed.
+    // Another variant re-renders it, and Compose recreates what that changed.
+    if (!build && !variantChanged(context)) {
+      await refuseRunningStack({ context, inspection, model, runtime });
+    }
+
+    await refuseForeignObjects({ composeProject: context.composeProject, model, runtime });
+
+    return { prepared, planned: { roots, runtime, builds } };
+  }
+
   // A planned object that already exists under another Compose project is not this workspace's.
   async function refuseForeignObjects({
     composeProject,
@@ -245,28 +356,21 @@ export function createUp({
     composeProject: string;
     model: ComposeModel;
     runtime: string[];
-  }): Promise<OperationResult<void>> {
+  }): Promise<void> {
     const planned = plannedResources(model, composeProject, runtime);
     const existing: ExistingResource[] = [];
 
     for (const resource of planned) {
-      const inspected = await docker.inspect(
-        resource.kind as 'container' | 'volume' | 'network',
-        resource.name,
+      const inspected = unwrap(
+        await docker.inspect(resource.kind as 'container' | 'volume' | 'network', resource.name),
       );
 
-      if (!inspected.success) {
-        return inspected;
-      }
-
-      if (inspected.data) {
-        existing.push({ ...resource, labels: inspectedLabels(inspected.data) });
+      if (inspected) {
+        existing.push({ ...resource, labels: inspectedLabels(inspected) });
       }
     }
 
-    return checkNameConflicts(planned, existing, {
-      'com.docker.compose.project': composeProject,
-    });
+    checkNameConflicts(planned, existing, { 'com.docker.compose.project': composeProject });
   }
 
   async function runCompose(
@@ -275,27 +379,19 @@ export function createUp({
     {
       retryAfterMs,
       findRunning,
-    }: { retryAfterMs?: number; findRunning?: () => Promise<OperationResult<void>> } = {},
-  ): Promise<OperationResult<void>> {
-    const result = await compose.command({ invocation, argv, steps: argv[0] === 'up' });
+    }: { retryAfterMs?: number; findRunning?: () => Promise<void> } = {},
+  ): Promise<void> {
+    const result = unwrap(await compose.command({ invocation, argv, steps: argv[0] === 'up' }));
 
-    if (!result.success) {
-      return result;
-    }
-
-    if (processSucceeded(result.data)) {
-      return succeed(undefined);
+    if (processSucceeded(result)) {
+      return;
     }
 
     // Another `ace up` of the same workspace can create the same objects at the same moment.
     // Without a lock the loser sees a name conflict; it looks at the containers again, and if
     // the other command has not won either, tries once more.
-    if (retryAfterMs !== undefined && findRunning && nameConflict.test(result.data.stderr)) {
-      const won = await findRunning();
-
-      if (!won.success && stackAlreadyRunning.test(won.errors[0])) {
-        return won;
-      }
+    if (retryAfterMs !== undefined && findRunning && nameConflict.test(result.stderr)) {
+      await refuseOnlyRunning(findRunning);
 
       await new Promise((resolve) => {
         setTimeout(resolve, retryAfterMs);
@@ -304,25 +400,21 @@ export function createUp({
       const again = await compose.command({ invocation, argv, steps: argv[0] === 'up' });
 
       if (again.success && processSucceeded(again.data)) {
-        return succeed(undefined);
+        return;
       }
 
       if (again.success && nameConflict.test(again.data.stderr)) {
-        const wonLater = await findRunning();
+        await refuseOnlyRunning(findRunning);
 
-        if (!wonLater.success && stackAlreadyRunning.test(wonLater.errors[0])) {
-          return wonLater;
-        }
-
-        report.childExitCode = again.data.exitCode;
-
-        return toolFailure('docker compose', 'stack_start_conflict', again.data);
+        rejectTool('docker compose', 'stack_start_conflict', again.data, {
+          childExitCode: again.data.exitCode,
+        });
       }
     }
 
-    report.childExitCode = result.data.exitCode;
-
-    return toolFailure('docker compose', 'compose_failed', result.data);
+    rejectTool('docker compose', 'compose_failed', result, {
+      childExitCode: result.exitCode,
+    });
   }
 
   async function awaitReadiness({
@@ -337,189 +429,37 @@ export function createUp({
     runtime: string[];
     timeoutMs: number;
     pollIntervalMs: number;
-  }): Promise<OperationResult<ServiceReadiness[]>> {
+  }): Promise<ServiceReadiness[]> {
     const deadline = performance.now() + timeoutMs;
 
-    const owned = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
+    const owned = unwrap(
+      await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
     );
-
-    if (!owned.success) {
-      return owned;
-    }
 
     const oneShots = oneShotServices(model);
     const services: ServiceReadiness[] = [];
 
     for (const service of runtime) {
-      const container = owned.data.find(
+      const container = owned.find(
         (candidate) => inspectedLabels(candidate)?.['com.docker.compose.service'] === service,
       );
 
       if (!container?.Id) {
-        return fail('container_missing');
+        return reject('container_missing');
       }
 
-      const ready = await inspection.waitForReady({
-        containerId: container.Id,
-        expectation: oneShots.has(service) ? 'oneshot' : 'daemon',
-        timeoutMs: Math.max(0, deadline - performance.now()),
-        pollIntervalMs,
-      });
+      const ready = unwrap(
+        await inspection.waitForReady({
+          containerId: container.Id,
+          expectation: oneShots.has(service) ? 'oneshot' : 'daemon',
+          timeoutMs: Math.max(0, deadline - performance.now()),
+          pollIntervalMs,
+        }),
+      );
 
-      if (!ready.success) {
-        return ready;
-      }
-
-      services.push({ service, containerId: container.Id, state: ready.data.state });
+      services.push({ service, containerId: container.Id, state: ready.state });
     }
 
-    return succeed(services);
+    return services;
   }
-
-  // Everything up checks before it creates or starts anything.
-  async function preflight({
-    context,
-    services,
-    build,
-  }: UpInput): Promise<OperationResult<Preflight>> {
-    const prepared = await compose.prepare({ context });
-
-    if (!prepared.success) {
-      return prepared;
-    }
-
-    const { model } = prepared.data;
-    const planned = plan(context.manifest, model, selectRoots(context, services));
-
-    if (!planned.success) {
-      return planned;
-    }
-
-    const { roots, runtime, builds } = planned.data;
-
-    // --build rebuilds a running stack too; Compose then recreates what the new images changed.
-    // Another variant re-renders it, and Compose recreates what that changed.
-    const running =
-      build || variantChanged(context)
-        ? succeed(undefined)
-        : await refuseRunningStack({ context, inspection, model, runtime });
-
-    if (!running.success) {
-      return running;
-    }
-
-    const foreign = await refuseForeignObjects({
-      composeProject: context.composeProject,
-      model,
-      runtime,
-    });
-
-    if (!foreign.success) {
-      return foreign;
-    }
-
-    return succeed({ prepared: prepared.data, planned: { roots, runtime, builds } });
-  }
-
-  return operation<UpInput, UpOutput>('Stacks.Up', trace, async (input) => {
-    const errors = validate(input);
-
-    if (errors.length) {
-      return fail(...errors);
-    }
-
-    const { context, timeoutMs = 120000, pollIntervalMs = 500, conflictRetryMs = 1000 } = input;
-
-    const checked = await preflight(input);
-
-    if (!checked.success) {
-      return checked;
-    }
-
-    const { prepared, planned } = checked.data;
-    const { roots, runtime, builds } = planned;
-
-    let buildResults: BuildResult[] = [];
-
-    if (builds.length && sharedBuilds) {
-      const sharedBuild = await sharedBuilds.prepare({
-        context,
-        model: prepared.model,
-        services: builds,
-        build: (services) => runCompose(prepared, ['build', ...services]),
-        force: input.build ?? false,
-      });
-
-      if (!sharedBuild.success) {
-        return sharedBuild;
-      }
-
-      buildResults = sharedBuild.data;
-      report.builds = buildResults;
-    } else if (builds.length) {
-      const built = await runCompose(prepared, ['build', ...builds]);
-
-      if (!built.success) {
-        return built;
-      }
-    }
-
-    const started = await runCompose(prepared, ['up', '-d', ...roots], {
-      retryAfterMs: conflictRetryMs,
-      findRunning: () =>
-        refuseRunningStack({ context, inspection, model: prepared.model, runtime }),
-    });
-
-    if (!started.success) {
-      return started;
-    }
-
-    const readiness = await awaitReadiness({
-      composeProject: context.composeProject,
-      model: prepared.model,
-      runtime,
-      timeoutMs,
-      pollIntervalMs,
-    });
-
-    if (!readiness.success) {
-      return readiness;
-    }
-
-    const readinessUnverified = readiness.data.some((entry) => entry.state === 'unverified');
-    report.readinessUnverified = readinessUnverified;
-
-    // Startup tasks run in order on every up, once the stack is up; the first failure stops the
-    // rest and is the error of `up`.
-    const startup = context.manifest.startup.tasks;
-    const completed: string[] = [];
-    report.startupTasks = completed;
-
-    for (const task of startup) {
-      const ran = await Run.execute({ context, task, forwarded: [] });
-
-      // The task's own report fields are about that task, not about this `up`.
-      delete report.completed;
-      delete report.halted;
-
-      if (!ran.success) {
-        report.startupFailed = task;
-
-        return ran;
-      }
-
-      completed.push(task);
-    }
-
-    return succeed({
-      roots,
-      runtime,
-      builds,
-      services: readiness.data,
-      readinessUnverified,
-      ...(buildResults.length ? { buildResults } : {}),
-    });
-  });
 }

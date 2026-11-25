@@ -57,7 +57,7 @@ export async function importVolumes({
   }
 
   const compose = createCompose({ runner, signal, trace });
-  const prepared = await compose.prepare({ context });
+  const prepared = await attempt(trace, () => compose.prepare({ context }));
 
   if (!prepared.success) {
     return prepared;

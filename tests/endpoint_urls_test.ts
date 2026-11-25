@@ -2,6 +2,7 @@ import { assertEquals } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { endpointUrlVariables } from '@/stacks/endpoint-urls.ts';
+import { resultOf } from './helpers/result.ts';
 
 const manifest = ManifestSchema.parse({
   schemaVersion: 1,
@@ -18,11 +19,13 @@ const manifest = ManifestSchema.parse({
   },
 });
 
-Deno.test('each endpoint becomes an ACE_URL variable built from its resolved port', () => {
-  const result = endpointUrlVariables(manifest, [
-    { key: 'web', port: 20001 },
-    { key: 'admin', port: 20002 },
-  ]);
+Deno.test('each endpoint becomes an ACE_URL variable built from its resolved port', async () => {
+  const result = await resultOf(() =>
+    endpointUrlVariables(manifest, [
+      { key: 'web', port: 20001 },
+      { key: 'admin', port: 20002 },
+    ]),
+  );
 
   assertEquals(result, {
     success: true,
@@ -34,11 +37,14 @@ Deno.test('each endpoint becomes an ACE_URL variable built from its resolved por
   });
 });
 
-Deno.test('an endpoint whose port key has no resolved port is unavailable', () => {
-  assertEquals(endpointUrlVariables(manifest, [{ key: 'web', port: 20001 }]), {
-    success: false,
-    errors: ['endpoint_unavailable'],
-  });
+Deno.test('an endpoint whose port key has no resolved port is unavailable', async () => {
+  assertEquals(
+    await resultOf(() => endpointUrlVariables(manifest, [{ key: 'web', port: 20001 }])),
+    {
+      success: false,
+      errors: ['endpoint_unavailable'],
+    },
+  );
 });
 
 function manifestWithEndpoints(keys: string[]) {
@@ -66,11 +72,14 @@ Deno.test('endpoint keys must start with a lowercase letter and stay lowercase',
   assertEquals(validateReferences(manifestWithEndpoints(['web', 'admin-ui', 'api_2'])), []);
 });
 
-Deno.test('endpointUrlVariables fails instead of overwriting colliding keys', () => {
+Deno.test('endpointUrlVariables fails instead of overwriting colliding keys', async () => {
   const colliding = manifestWithEndpoints(['admin-ui', 'admin_ui']);
 
-  assertEquals(endpointUrlVariables(colliding, [{ key: 'web', port: 20001 }]), {
-    success: false,
-    errors: ['endpoint_invalid'],
-  });
+  assertEquals(
+    await resultOf(() => endpointUrlVariables(colliding, [{ key: 'web', port: 20001 }])),
+    {
+      success: false,
+      errors: ['endpoint_invalid'],
+    },
+  );
 });

@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject, unwrap } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { type ComposeInvocation, createComposeCommands } from '@/infrastructure/compose.ts';
 import { hostEnvironment, type ProcessRunner } from '@/infrastructure/process.ts';
@@ -23,12 +23,9 @@ export function createCompose({
 
   // Argv and environment come from ace.yaml and the derived context. The only files written are a
   // named workspace's Git mounts, which Ace adds after checking the project's own model, and the
-  // variant the stack is rendered with.
-  async function prepare({
-    context,
-  }: {
-    context: DerivedContext;
-  }): Promise<OperationResult<ComposeInvocation>> {
+  // variant the stack is rendered with. Rejects with `definition_missing:<file>`, what Compose
+  // refused of the model, or the identifiers of the isolation check.
+  async function prepare({ context }: { context: DerivedContext }): Promise<ComposeInvocation> {
     const { project, manifest, composeProject } = context;
     const definitionDirectory = project.directory;
 
@@ -37,7 +34,7 @@ export function createCompose({
     const [missing] = project.unresolvedDefinitions ?? [];
 
     if (missing) {
-      return fail(`definition_missing:${missing}`);
+      return reject(`definition_missing:${missing}`);
     }
 
     const prefix = ['compose'];
@@ -62,22 +59,18 @@ export function createCompose({
       directory: project.root,
     };
 
-    const normalized = await normalize(invocation);
-
-    if (!normalized.success) {
-      return normalized;
-    }
+    const model = unwrap(await normalize(invocation));
 
     const errors = await checkIsolation({
       manifest,
       projectRoot: project.root,
       composeProject,
-      model: normalized.data,
+      model,
       reservations: context.ports.map(({ key, port }) => ({ key, port, host: '127.0.0.1' })),
     });
 
     if (errors.length) {
-      return fail(...errors);
+      return reject(...errors);
     }
 
     // Worktrees need their common Git directory; any checkout may also use external objects.
@@ -85,7 +78,7 @@ export function createCompose({
       manifest,
       projectRoot: project.root,
       workspaceRoot: context.workspaceRoot,
-      model: normalized.data,
+      model,
       alternatesOnly: context.workspaceName === 'default',
     });
 
@@ -102,7 +95,7 @@ export function createCompose({
       variant: context.variant,
     });
 
-    return succeed({ ...invocation, model: normalized.data });
+    return { ...invocation, model };
   }
 
   return { prepare, command };

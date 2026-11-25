@@ -9,6 +9,7 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
+import { resultOf } from './helpers/result.ts';
 
 const repository = 'ace-build-shop';
 const now = Date.parse('2026-03-10T18:00:00Z');
@@ -267,25 +268,27 @@ async function rebuild(name: string, contents: [string, string], force = false) 
     notice: (line) => notices.push(line),
   });
 
-  const result = await shared.prepare({
-    context: {
-      composeProject: 'ace-shop-default-11111111',
-      manifest: { project: { id: 'shop' }, services: { app: {} } },
-      project: { root: dir },
-    } as unknown as DerivedContext,
-    model: {
-      services: { app: { build: 'https://example.test/build.git' } },
-      volumes: {},
-      networks: {},
-    } as ComposeModel,
-    services: ['app'],
-    force,
-    build: () => {
-      built = true;
+  const result = await resultOf(() =>
+    shared.prepare({
+      context: {
+        composeProject: 'ace-shop-default-11111111',
+        manifest: { project: { id: 'shop' }, services: { app: {} } },
+        project: { root: dir },
+      } as unknown as DerivedContext,
+      model: {
+        services: { app: { build: 'https://example.test/build.git' } },
+        volumes: {},
+        networks: {},
+      } as ComposeModel,
+      services: ['app'],
+      force,
+      build: () => {
+        built = true;
 
-      return Promise.resolve(succeed(undefined));
-    },
-  });
+        return Promise.resolve();
+      },
+    }),
+  );
 
   assertEquals(result.success, true);
 

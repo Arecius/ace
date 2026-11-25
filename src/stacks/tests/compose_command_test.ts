@@ -1,0 +1,41 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { Rejection } from '@/core/operation.ts';
+import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
+import { contextOf, fakeCompose, tracing } from './fakes.ts';
+
+const context = contextOf();
+
+Deno.test('Stacks.Compose hands the arguments to Compose as they are', async () => {
+  const { compose, commands } = fakeCompose();
+  const { trace, events } = tracing();
+
+  assertEquals(
+    await createComposeCommand({ compose, trace }).execute({ context, argv: ['ps', '--all'] }),
+    { exitCode: 0 },
+  );
+
+  assertEquals(commands, [['ps', '--all']]);
+  assertEquals(events, ['Stacks.Compose started', 'Stacks.Compose completed']);
+});
+
+Deno.test('Stacks.Compose rejects with the exit code of a command that failed', async () => {
+  const { compose } = fakeCompose({ answer: () => ({ exitCode: 17, stderr: 'not kept' }) });
+  const { trace, events } = tracing();
+
+  const rejection = await assertRejects(
+    () => createComposeCommand({ compose, trace }).execute({ context, argv: ['exec', 'web'] }),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, ['compose_command_failed']);
+  assertEquals(rejection.fields, { childExitCode: 17 });
+
+  assertEquals(rejection.details, {
+    stderr: '',
+    exitCode: 17,
+    truncated: false,
+    tool: 'docker compose',
+  });
+
+  assertEquals(events, ['Stacks.Compose started', 'Stacks.Compose rejected']);
+});

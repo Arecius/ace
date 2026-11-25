@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { fail, Rejection, succeed } from '@/core/operation.ts';
+import { Rejection, succeed } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
@@ -8,12 +8,13 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 const context = { workspaceName: 'feature' } as DerivedContext;
 const invocation = { model: { services: { web: {}, db: {} } } };
 
-function stopping({ exitCode = 0, prepared = succeed(invocation) as unknown } = {}) {
+function stopping({ exitCode = 0, refusal = null as string | null } = {}) {
   const commands: string[][] = [];
   const events: string[] = [];
 
   const compose = {
-    prepare: () => Promise.resolve(prepared),
+    prepare: () =>
+      refusal ? Promise.reject(new Rejection([refusal])) : Promise.resolve(invocation),
     command: ({ argv }: { argv: string[] }) => {
       commands.push(argv);
 
@@ -66,7 +67,7 @@ Deno.test(
 );
 
 Deno.test('Stacks.Stop passes on the refusal of the Compose model and of Compose', async () => {
-  const unprepared = stopping({ prepared: fail('compose_output_invalid') });
+  const unprepared = stopping({ refusal: 'compose_output_invalid' });
 
   const invalid = await assertRejects(
     () => unprepared.Stop.execute({ context, services: [] }),

@@ -1,5 +1,5 @@
 import { join, normalize, relative, resolve } from '@std/path';
-import { attempt as attemptResult, fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject, Rejection, unwrap } from '@/core/operation.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -48,8 +48,8 @@ type BuildRequest = {
   context: DerivedContext;
   model: ComposeModel;
   services: string[];
-  // Runs `compose build` for these services.
-  build: (services: string[]) => Promise<OperationResult<void>>;
+  // Runs `compose build` for these services; a refusal is a rejection it raises.
+  build: (services: string[]) => Promise<void>;
   // `ace up --build`: build even when an identical image exists.
   force?: boolean;
   // false takes the build's cpus at once, over the pool's capacity if need be.
@@ -324,20 +324,18 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
   // Every cached build of the project: its tag and how long it took, by input hash.
   async function cachedBuilds(
     repository: string,
-  ): Promise<OperationResult<Map<string, { tag: string; seconds: number }>>> {
-    const listed = await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]);
+  ): Promise<Map<string, { tag: string; seconds: number }>> {
+    const listed = unwrap(
+      await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]),
+    );
 
-    if (!listed.success) {
-      return listed;
-    }
-
-    if (!processSucceeded(listed.data)) {
-      return fail('image_list_failed');
+    if (!processSucceeded(listed)) {
+      return reject('image_list_failed');
     }
 
     const builds = new Map<string, { tag: string; seconds: number }>();
 
-    for (const name of listed.data.stdout.split('\n').map((line) => line.trim())) {
+    for (const name of listed.stdout.split('\n').map((line) => line.trim())) {
       const match = /^([0-9a-f]+)-(\d+)s$/.exec(name);
 
       if (match && match[1].length === hashLength) {
@@ -345,17 +343,30 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       }
     }
 
-    return succeed(builds);
+    return builds;
   }
 
-  async function tag(source: string, target: string): Promise<OperationResult<void>> {
-    const tagged = await docker.command(['image', 'tag', source, target]);
+  // After a forced build a listing Docker refuses only means no older build is replaced.
+  async function cachedBuildsIfListed(
+    repository: string,
+  ): Promise<Map<string, { tag: string; seconds: number }> | null> {
+    try {
+      return await cachedBuilds(repository);
+    } catch (error) {
+      if (error instanceof Rejection) {
+        return null;
+      }
 
-    if (!tagged.success) {
-      return tagged;
+      throw error;
     }
+  }
 
-    return processSucceeded(tagged.data) ? succeed(undefined) : fail('image_tag_failed');
+  async function tag(source: string, target: string): Promise<void> {
+    const tagged = unwrap(await docker.command(['image', 'tag', source, target]));
+
+    if (!processSucceeded(tagged)) {
+      reject('image_tag_failed');
+    }
   }
 
   // Waits until no other process builds this hash, then holds it: a socket that answers who builds,
@@ -364,11 +375,11 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
     hash: string,
     owner: SlotOwner,
     onWait: (other: SlotOwner | null) => void,
-  ): Promise<OperationResult<() => Promise<void>>> {
+  ): Promise<() => Promise<void>> {
     const dir = join(slotsDir(), 'builds');
 
     if (!(await ensurePoolDir(dir))) {
-      return fail('slot_pool_unusable');
+      return reject('slot_pool_unusable');
     }
 
     // A socket path holds 103 bytes on macOS: the first 16 hex digits of the key name the lock, as
@@ -376,7 +387,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
     const path = join(dir, `${hash.slice(0, 16)}.sock`);
 
     if (!fitsSocketPath(path)) {
-      return fail('slot_pool_unusable:path_too_long');
+      return reject('slot_pool_unusable:path_too_long');
     }
 
     let told = false;
@@ -397,10 +408,10 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       });
 
       if ('listener' in attempt) {
-        return succeed(
-          answerConnections(attempt.listener, `${JSON.stringify({ owner, pid: Deno.pid })}\n`, () =>
-            Deno.remove(path).catch(() => {}),
-          ),
+        return answerConnections(
+          attempt.listener,
+          `${JSON.stringify({ owner, pid: Deno.pid })}\n`,
+          () => Deno.remove(path).catch(() => {}),
         );
       }
 
@@ -412,7 +423,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       await pause(lockPollMs, signal);
     }
 
-    return fail('operation_cancelled');
+    return reject('operation_cancelled');
   }
 
   // Holds the build's cpus from the machine's pool while it runs. A pool Docker cannot size is not
@@ -422,50 +433,52 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
     services: string[],
     owner: SlotOwner,
     wait: boolean,
-  ): Promise<OperationResult<() => Promise<void>>> {
+  ): Promise<() => Promise<void>> {
     const engine = await engineCapacity(docker);
 
     if (!engine.success) {
-      return succeed(async () => {});
+      return async () => {};
     }
 
-    const pool = await attemptResult(null, async () => hostCapacity(engine.data));
-
-    if (!pool.success) {
-      return pool;
-    }
+    const pool = hostCapacity(engine.data);
 
     const wanted = services.reduce(
       (sum, service) => sum + (context.manifest.services[service]?.buildCpus ?? 2),
       0,
     );
 
-    const lease = await attemptResult(null, () =>
-      acquireSlots(slotsDir(), {
-        cpus: Math.min(wanted, pool.data.cpus),
-        capacity: { cpus: pool.data.cpus },
+    try {
+      const lease = await acquireSlots(slotsDir(), {
+        cpus: Math.min(wanted, pool.cpus),
+        capacity: { cpus: pool.cpus },
         ...(signal ? { signal } : {}),
         owner,
         wait,
         onWait: (held) =>
           notice(
-            `[build] waiting for a machine slot: ${held.cpus} of ${pool.data.cpus} CPUs held by other runs`,
+            `[build] waiting for a machine slot: ${held.cpus} of ${pool.cpus} CPUs held by other runs`,
           ),
-      }),
-    );
+      });
 
-    if (!lease.success) {
-      return lease.errors.includes('slot_wait_cancelled') ? fail('operation_cancelled') : lease;
+      return lease.release;
+    } catch (error) {
+      if (error instanceof Rejection && error.errors.includes('slot_wait_cancelled')) {
+        return reject('operation_cancelled');
+      }
+
+      throw error;
     }
-
-    return succeed(lease.data.release);
   }
 
-  async function prepare(request: BuildRequest): Promise<OperationResult<BuildResult[]>> {
+  // The outcome of each service's image: reused from an identical build, or built now. Rejects
+  // with `image_list_failed`, `image_tag_failed`, `slot_pool_unusable`,
+  // `slot_pool_unusable:path_too_long`, `operation_cancelled`, what the slot pool refused, or
+  // whatever `build` rejects with.
+  async function prepare(request: BuildRequest): Promise<BuildResult[]> {
     const { context, model, services, build, force = false, wait = true } = request;
 
     if (!services.length) {
-      return succeed([]);
+      return [];
     }
 
     const repository = buildCacheRepository(context.manifest.project.id);
@@ -484,24 +497,20 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
     const reuse = async (
       service: string,
       cached: Map<string, { tag: string; seconds: number }>,
-    ): Promise<OperationResult<boolean>> => {
+    ): Promise<boolean> => {
       const hash = hashes.get(service);
       const found = hash ? cached.get(hash) : undefined;
 
       if (!found) {
-        return succeed(false);
+        return false;
       }
 
       const started = performance.now();
 
-      const tagged = await tag(
+      await tag(
         `${repository}:${found.tag}`,
         builtImageName(model, context.composeProject, service),
       );
-
-      if (!tagged.success) {
-        return tagged;
-      }
 
       const seconds = Math.round((performance.now() - started) / 100) / 10;
       results.push({ service, outcome: 'reused', seconds, savedSeconds: found.seconds });
@@ -509,7 +518,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
         `[build] reused the ${service} image from an identical build (saved about ${found.seconds}s)`,
       );
 
-      return succeed(true);
+      return true;
     };
 
     try {
@@ -517,21 +526,10 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
 
       if (!force) {
         const cached = await cachedBuilds(repository);
-
-        if (!cached.success) {
-          return cached;
-        }
-
         const left: string[] = [];
 
         for (const service of pending) {
-          const reused = await reuse(service, cached.data);
-
-          if (!reused.success) {
-            return reused;
-          }
-
-          if (!reused.data) {
+          if (!(await reuse(service, cached))) {
             left.push(service);
           }
         }
@@ -540,7 +538,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       }
 
       if (!pending.length) {
-        return succeed(results);
+        return results;
       }
 
       // One build of a hash at a time on this machine; a copy that waited reuses what the other built.
@@ -549,36 +547,21 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       ].sort() as string[];
 
       for (const hash of hashed) {
-        const held = await holdBuild(hash, owner, (other) =>
-          notice(
-            `[build] waiting for an identical build${other ? ` by ${other.stack}` : ''} to finish`,
+        releases.push(
+          await holdBuild(hash, owner, (other) =>
+            notice(
+              `[build] waiting for an identical build${other ? ` by ${other.stack}` : ''} to finish`,
+            ),
           ),
         );
-
-        if (!held.success) {
-          return held;
-        }
-
-        releases.push(held.data);
       }
 
       if (!force && hashed.length) {
         const cached = await cachedBuilds(repository);
-
-        if (!cached.success) {
-          return cached;
-        }
-
         const left: string[] = [];
 
         for (const service of pending) {
-          const reused = await reuse(service, cached.data);
-
-          if (!reused.success) {
-            return reused;
-          }
-
-          if (!reused.data) {
+          if (!(await reuse(service, cached))) {
             left.push(service);
           }
         }
@@ -587,16 +570,10 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       }
 
       if (!pending.length) {
-        return succeed(results);
+        return results;
       }
 
-      const cpus = await holdCpus(context, pending, owner, wait);
-
-      if (!cpus.success) {
-        return cpus;
-      }
-
-      releases.push(cpus.data);
+      releases.push(await holdCpus(context, pending, owner, wait));
 
       maintenance = Promise.all([
         pruneBuildCache(docker, slotsDir(), notice),
@@ -613,14 +590,10 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       }
 
       const started = performance.now();
-      const built = await build(pending);
-
-      if (!built.success) {
-        return built;
-      }
+      await build(pending);
 
       const seconds = Math.round((performance.now() - started) / 1000);
-      const previous = force ? await cachedBuilds(repository) : null;
+      const previous = force ? await cachedBuildsIfListed(repository) : null;
 
       for (const service of pending) {
         const hash = hashes.get(service);
@@ -640,18 +613,14 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
       for (const service of pending.filter((name) => hashes.get(name))) {
         const hash = hashes.get(service) as string;
 
-        const tagged = await tag(
+        await tag(
           builtImageName(model, context.composeProject, service),
           `${repository}:${hash}-${seconds}s`,
         );
 
-        if (!tagged.success) {
-          return tagged;
-        }
-
         // A forced build replaces the cached one of the same inputs. The old image may still run
         // in a container, so its tag goes with --force; Docker keeps what a container uses.
-        const old = previous?.success ? previous.data.get(hash) : undefined;
+        const old = previous?.get(hash);
 
         if (old && old.tag !== `${hash}-${seconds}s`) {
           await docker.command(['image', 'rm', '--force', `${repository}:${old.tag}`]);
@@ -660,7 +629,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
 
       notice(`[build] built ${pending.join(', ')} in ${seconds}s`);
 
-      return succeed(results);
+      return results;
     } finally {
       await maintenance;
 

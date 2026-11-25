@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
 
@@ -22,25 +22,25 @@ function endpointUrl(
 export function endpointUrlVariables(
   manifest: Manifest,
   ports: { key: string; port: number }[],
-): OperationResult<Record<string, string>> {
+): Record<string, string> {
   const variables: Record<string, string> = {};
 
   for (const key of Object.keys(manifest.endpoints)) {
     const url = endpointUrl(manifest, ports, key);
 
     if (!url) {
-      return fail('endpoint_unavailable');
+      return reject('endpoint_unavailable');
     }
 
     const variable = endpointVariableName(key);
 
     // Colliding keys would silently overwrite each other.
     if (variable in variables) {
-      return fail('endpoint_invalid');
+      return reject('endpoint_invalid');
     }
 
     variables[variable] = url;
   }
 
-  return succeed(variables);
+  return variables;
 }

@@ -5,6 +5,7 @@ import { validateReferences } from '@/projects/validation.ts';
 import { endpointUrlVariables } from '@/stacks/endpoint-urls.ts';
 import { plan } from '@/stacks/plan.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
+import { resultOf } from './helpers/result.ts';
 
 function manifest(values: Record<string, unknown> = {}) {
   return ManifestSchema.parse({
@@ -32,22 +33,22 @@ Deno.test('an endpoint path must start with a slash', () => {
   assertEquals(parsed.success, false);
 });
 
-Deno.test('https on port 443 drops the default port from the URL', () => {
+Deno.test('https on port 443 drops the default port from the URL', async () => {
   const value = manifest({ endpoints: { web: { service: 'web', port: 'web', scheme: 'https' } } });
 
-  assertEquals(endpointUrlVariables(value, [{ key: 'web', port: 443 }]), {
+  assertEquals(await resultOf(() => endpointUrlVariables(value, [{ key: 'web', port: 443 }])), {
     success: true,
     data: { ACE_URL_WEB: 'https://127.0.0.1/' },
     errors: [],
   });
 });
 
-Deno.test('a percent-encoded path stays encoded in the URL', () => {
+Deno.test('a percent-encoded path stays encoded in the URL', async () => {
   const value = manifest({
     endpoints: { web: { service: 'web', port: 'web', path: '/api%2Fv1' } },
   });
 
-  assertEquals(endpointUrlVariables(value, [{ key: 'web', port: 20001 }]), {
+  assertEquals(await resultOf(() => endpointUrlVariables(value, [{ key: 'web', port: 20001 }])), {
     success: true,
     data: { ACE_URL_WEB: 'http://127.0.0.1:20001/api%2Fv1' },
     errors: [],
@@ -128,11 +129,13 @@ Deno.test('a volume or network outside the workspace namespace is refused', asyn
 
 // ── Plan: build and source closures ───────────────────────────────────────
 
-Deno.test('a service with a Compose build but no buildOwner is built by the plan', () => {
-  const planned = plan(
-    manifest(),
-    ComposeSchema.parse({ services: { web: { image: 'shop:local', build: { context: '.' } } } }),
-    ['web'],
+Deno.test('a service with a Compose build but no buildOwner is built by the plan', async () => {
+  const planned = await resultOf(() =>
+    plan(
+      manifest(),
+      ComposeSchema.parse({ services: { web: { image: 'shop:local', build: { context: '.' } } } }),
+      ['web'],
+    ),
   );
 
   assertEquals(planned, {
@@ -142,40 +145,45 @@ Deno.test('a service with a Compose build but no buildOwner is built by the plan
   });
 });
 
-Deno.test('the definition repository is always part of the source closure', () => {
+Deno.test('the definition repository is always part of the source closure', async () => {
   const value = manifest({
     repositories: { app: { path: 'app' }, definition: { path: 'definition' } },
     services: { web: { repositories: ['app'] } },
     compose: { files: ['compose.yaml'], definitionRepository: 'definition' },
   });
 
-  const planned = plan(value, ComposeSchema.parse({ services: { web: { image: 'nginx' } } }), [
-    'web',
-  ]);
+  const planned = await resultOf(() =>
+    plan(value, ComposeSchema.parse({ services: { web: { image: 'nginx' } } }), ['web']),
+  );
 
   assertEquals(planned.success && planned.data.repositories, ['app', 'definition']);
 });
 
-Deno.test('a single repository at the project root is always part of the source closure', () => {
-  const value = manifest({ repositories: { app: { path: '.' } } });
+Deno.test(
+  'a single repository at the project root is always part of the source closure',
+  async () => {
+    const value = manifest({ repositories: { app: { path: '.' } } });
 
-  const planned = plan(value, ComposeSchema.parse({ services: { web: { image: 'nginx' } } }), [
-    'web',
-  ]);
+    const planned = await resultOf(() =>
+      plan(value, ComposeSchema.parse({ services: { web: { image: 'nginx' } } }), ['web']),
+    );
 
-  assertEquals(planned.success && planned.data.repositories, ['app']);
+    assertEquals(planned.success && planned.data.repositories, ['app']);
 
-  const nested = manifest({ repositories: { app: { path: 'app' } } });
+    const nested = manifest({ repositories: { app: { path: 'app' } } });
 
-  assertEquals(
-    plan(nested, ComposeSchema.parse({ services: { web: { image: 'nginx' } } }), ['web']),
-    {
-      success: true,
-      data: { roots: ['web'], runtime: ['web'], builds: [], repositories: [] },
-      errors: [],
-    },
-  );
-});
+    assertEquals(
+      await resultOf(() =>
+        plan(nested, ComposeSchema.parse({ services: { web: { image: 'nginx' } } }), ['web']),
+      ),
+      {
+        success: true,
+        data: { roots: ['web'], runtime: ['web'], builds: [], repositories: [] },
+        errors: [],
+      },
+    );
+  },
+);
 
 // ── Validation ────────────────────────────────────────────────────────────
 

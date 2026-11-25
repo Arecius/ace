@@ -7,6 +7,7 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { createResolvePorts, probeFreeOnAllInterfaces } from '@/stacks/operations/resolve-ports.ts';
 import { outcome } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 
 type FakeContainer = {
   id: string;
@@ -105,7 +106,7 @@ Deno.test('a port already published by a container of the project is reused', as
     [3000],
   );
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result, {
     success: true,
@@ -123,7 +124,7 @@ Deno.test('a stopped container of another service or target does not donate its 
     { id: 'c2', service: 'web', bindings: { '9999/tcp': [{ HostPort: '24568' }] } },
   ]);
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 3000 }]);
 });
@@ -140,7 +141,9 @@ Deno.test(
       },
     ]);
 
-    const result = await operation.execute({ ports: only(['web']), composeProject });
+    const result = await resultOf(() =>
+      operation.execute({ ports: only(['web']), composeProject }),
+    );
 
     assertEquals(result.success && result.data.ports, [{ key: 'web', port: 24567 }]);
   },
@@ -159,7 +162,7 @@ Deno.test('a stopped container whose port is now held by someone else is not reu
     [24567],
   );
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 3000 }]);
 });
@@ -177,7 +180,7 @@ Deno.test('a taken stopped port and a taken preferred port give the next free po
     [24567, 3000],
   );
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 3001 }]);
 });
@@ -188,7 +191,7 @@ Deno.test('a running container keeps its port even when the probe says it is tak
     [24567],
   );
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 24567 }]);
 });
@@ -212,35 +215,41 @@ Deno.test('the next stopped container is tried when the first one port is taken'
     [24002],
   );
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 24009 }]);
 });
 
 Deno.test('the preferred port is used when it is free', async () => {
   const { operation } = resolver([]);
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 3000 }]);
 });
 
 Deno.test('a taken preferred port gives the next free port', async () => {
   const { operation } = resolver([], [3000, 3001]);
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 3002 }]);
 });
 
 Deno.test('a port without a preferred value starts at 20000', async () => {
   const { operation } = resolver([], [20000]);
-  const result = await operation.execute({ ports: only(['cache']), composeProject });
+
+  const result = await resultOf(() =>
+    operation.execute({ ports: only(['cache']), composeProject }),
+  );
 
   assertEquals(result.success && result.data.environment, { ACE_PORT_CACHE: '20001' });
 });
 
 Deno.test('two keys never get the same port, even when both prefer it', async () => {
   const { operation } = resolver([]);
-  const result = await operation.execute({ ports: only(['web', 'db']), composeProject });
+
+  const result = await resultOf(() =>
+    operation.execute({ ports: only(['web', 'db']), composeProject }),
+  );
 
   assertEquals(result, {
     success: true,
@@ -260,7 +269,9 @@ Deno.test('a reused port is never handed to another key', async () => {
     { id: 'c1', service: 'web', bindings: { '3000/tcp': [{ HostPort: '3001' }] } },
   ]);
 
-  const result = await operation.execute({ ports: only(['web', 'db']), composeProject });
+  const result = await resultOf(() =>
+    operation.execute({ ports: only(['web', 'db']), composeProject }),
+  );
 
   assertEquals(result.success && result.data.ports, [
     { key: 'db', port: 3000 },
@@ -270,7 +281,10 @@ Deno.test('a reused port is never handed to another key', async () => {
 
 Deno.test('a missing compose project is rejected before touching Docker', async () => {
   const { operation, events } = resolver([]);
-  const result = await operation.execute({ ports: only(['web']), composeProject: '' });
+
+  const result = await resultOf(() =>
+    operation.execute({ ports: only(['web']), composeProject: '' }),
+  );
 
   assertEquals(result, { success: false, errors: ['stack_project_invalid'] });
   assertEquals(
@@ -318,7 +332,7 @@ Deno.test('the same target on tcp and udp are distinct ports', async () => {
     },
   };
 
-  const result = await operation.execute({ ports, composeProject });
+  const result = await resultOf(() => operation.execute({ ports, composeProject }));
 
   assertEquals(result.success && result.data.ports, [
     { key: 'tcp', port: 24001 },
@@ -336,7 +350,7 @@ Deno.test('one reused host port is never handed to two keys', async () => {
     b: { ...twin, variable: 'ACE_PORT_B', host: '127.0.0.1' as const },
   };
 
-  const result = await operation.execute({ ports, composeProject });
+  const result = await resultOf(() => operation.execute({ ports, composeProject }));
 
   assertEquals(result.success && result.data.ports, [
     { key: 'a', port: 24001 },
@@ -356,7 +370,7 @@ Deno.test('a running container wins over a stopped one, then the lowest host por
     },
   ]);
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 24005 }]);
 });
@@ -377,7 +391,7 @@ Deno.test('the lowest host port wins among stopped containers too', async () => 
     },
   ]);
 
-  const result = await operation.execute({ ports: only(['web']), composeProject });
+  const result = await resultOf(() => operation.execute({ ports: only(['web']), composeProject }));
 
   assertEquals(result.success && result.data.ports, [{ key: 'web', port: 24002 }]);
 });
@@ -392,7 +406,9 @@ Deno.test('bindings with an empty, null or zero host port are ignored', async ()
       },
     ]);
 
-    const result = await operation.execute({ ports: only(['web']), composeProject });
+    const result = await resultOf(() =>
+      operation.execute({ ports: only(['web']), composeProject }),
+    );
 
     assertEquals(result.success && result.data.ports, [{ key: 'web', port: 3000 }]);
   }
@@ -401,7 +417,7 @@ Deno.test('bindings with an empty, null or zero host port are ignored', async ()
 Deno.test('an empty ports map is rejected as required', async () => {
   const { operation } = resolver([]);
 
-  assertEquals(await operation.execute({ ports: {}, composeProject }), {
+  assertEquals(await resultOf(() => operation.execute({ ports: {}, composeProject })), {
     success: false,
     errors: ['ports_required'],
   });

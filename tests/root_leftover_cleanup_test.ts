@@ -15,6 +15,7 @@ import {
   symlink,
 } from './helpers/derived-project.ts';
 import { fakeStack, outcome } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 
 // A non-writable containing directory reproduces the host unlink refusal without requiring
 // privileged tests. The fake helper acts as root by restoring permission before deleting it.
@@ -517,7 +518,7 @@ Deno.test('existing dead-owner recovery removes a labelled cleanup helper', asyn
     assertEquals(labels['dev.ace.root-cleanup'], 'true');
     recovering = true;
     const docker = createDocker({ runner, signal: new AbortController().signal });
-    assertEquals((await recoverTaskRuns(docker, project, {})).success, true);
+    assertEquals((await resultOf(() => recoverTaskRuns(docker, project, {}))).success, true);
     assertEquals(recovered, 1);
     assertEquals(await Deno.lstat(labels['dev.ace.owner']).catch(() => null), null);
   } finally {

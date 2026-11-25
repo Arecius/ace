@@ -143,11 +143,14 @@ export function createDoctor({
     const workspaces: NonNullable<DoctorOutput['project']>['workspaces'] = [];
 
     for (const { name, path } of folders) {
-      const derived = await Derive.execute({ directory: projectRoot, workspace: name });
+      const derived = await attempt(trace, () =>
+        Derive.execute({ directory: projectRoot, workspace: name }),
+      );
+
       let isolation: 'ok' | string[] = 'ok';
 
       if (derived.success) {
-        const prepared = await compose.prepare({ context: derived.data });
+        const prepared = await attempt(trace, () => compose.prepare({ context: derived.data }));
 
         if (!prepared.success) {
           isolation = prepared.errors;

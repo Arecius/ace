@@ -14,6 +14,7 @@ import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Project } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { testRoot } from './helpers/test-root.ts';
+import { resultOf } from './helpers/result.ts';
 
 function outcome(overrides: Partial<ProcessOutcome> = {}): ProcessOutcome {
   return {
@@ -145,7 +146,7 @@ Deno.test(
         trace: t,
       });
 
-      const result = await compose.prepare({ context });
+      const result = await resultOf(() => compose.prepare({ context }));
 
       assert(result.success);
       assertEquals(requests.length, 1);
@@ -201,7 +202,7 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
     trace: t,
   });
 
-  const result = await compose.prepare({ context });
+  const result = await resultOf(() => compose.prepare({ context }));
 
   assertEquals(result, {
     success: false,
@@ -223,7 +224,7 @@ Deno.test('compose normalize rejects unparseable output with compose_output_inva
     trace: t,
   });
 
-  const result = await compose.prepare({ context });
+  const result = await resultOf(() => compose.prepare({ context }));
 
   assertEquals(result, fail('compose_output_invalid'));
 });
@@ -243,7 +244,7 @@ Deno.test('compose normalize reads the model whole and rejects a cut one', async
     trace: t,
   });
 
-  const result = await compose.prepare({ context });
+  const result = await resultOf(() => compose.prepare({ context }));
 
   assertEquals(result, fail('compose_output_invalid'));
   assertEquals(requests.length, 1);
@@ -300,7 +301,7 @@ Deno.test('an unmanaged published port is rejected', async () => {
     trace: t,
   });
 
-  const result = await compose.prepare({ context });
+  const result = await resultOf(() => compose.prepare({ context }));
 
   assertEquals(result.success, false);
 
@@ -333,7 +334,7 @@ Deno.test('a bind-mount source outside the workspace root is rejected', async ()
     trace: t,
   });
 
-  const result = await compose.prepare({ context });
+  const result = await resultOf(() => compose.prepare({ context }));
 
   assertEquals(result.success, false);
 
@@ -361,7 +362,7 @@ Deno.test('a build image tag outside the workspace namespace is rejected', async
     trace: t,
   });
 
-  const result = await compose.prepare({ context });
+  const result = await resultOf(() => compose.prepare({ context }));
 
   assertEquals(result.success, false);
 

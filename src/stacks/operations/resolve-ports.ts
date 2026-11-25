@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { fail, succeed } from '@/core/operation.ts';
+import { operation, reject, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type ResolvePortsInput = {
@@ -64,23 +64,18 @@ export function probeFreeOnAllInterfaces(port: number, protocol: Protocol): Prom
   return Promise.resolve(true);
 }
 
-function validate({ ports, composeProject }: ResolvePortsInput): string[] {
-  const errors: string[] = [];
-
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(composeProject)) {
-    errors.push('stack_project_invalid');
-  }
-
-  if (Object.keys(ports).length === 0) {
-    errors.push('ports_required');
-  }
-
-  return errors;
-}
-
 // Whether a host port is free; tests inject one so port choice does not depend on the machine.
 export type Probe = (port: number, protocol: Protocol) => Promise<boolean>;
 
+/**
+ * Stacks.ResolvePorts: gives each declared port a host port. A port a container of the stack
+ * already publishes is kept; the others take the preferred port, or the first free one after it.
+ *
+ * @returns The host port of each key, and the variables that carry them.
+ * @error `stack_project_invalid`: the Compose project name is not one Compose accepts.
+ * @error `ports_required`: no port was declared.
+ * @error `port_conflict`: no free host port is left for a key.
+ */
 export function createResolvePorts({
   inspection,
   probe = probeFreeOnAllInterfaces,
@@ -90,31 +85,17 @@ export function createResolvePorts({
   probe?: Probe;
   trace: Trace;
 }) {
-  return operation<ResolvePortsInput, ResolvePortsOutput>(
-    'Stacks.ResolvePorts',
+  return operation({
+    name: 'Stacks.ResolvePorts',
     trace,
-    async (input) => {
-      const errors = validate(input);
+    validate,
 
-      if (errors.length) {
-        return fail(...errors);
-      }
-
-      const { ports, composeProject } = input;
-
-      const listed = input.containers
-        ? { success: true as const, data: input.containers }
-        : await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`);
-
-      if (!listed.success) {
-        return listed;
-      }
-
+    async process({ ports }: ResolvePortsInput, { containers }): Promise<ResolvePortsOutput> {
       // `<service>:<target>/<protocol>` -> host ports published by existing containers, best first:
       // running before stopped, then the lowest host port.
       const candidates = new Map<string, { running: boolean; hostPort: number }[]>();
 
-      for (const container of listed.data) {
+      for (const container of containers) {
         const service = container.Config?.Labels?.['com.docker.compose.service'];
         const config = HostConfigSchema.safeParse(container.HostConfig);
         const running = container.State?.Status === 'running';
@@ -171,13 +152,13 @@ export function createResolvePorts({
         }
 
         if (chosen === null) {
-          return fail('port_conflict');
+          return reject('port_conflict');
         }
 
         assigned.set(key, chosen);
       }
 
-      return succeed({
+      return {
         ports: keys.map((key) => ({ key, port: assigned.get(key) as number })),
         environment: Object.fromEntries(
           keys.flatMap((key) => {
@@ -186,7 +167,31 @@ export function createResolvePorts({
             return variable ? [[variable, String(assigned.get(key))]] : [];
           }),
         ),
-      });
+      };
     },
-  );
+  });
+
+  async function validate({ ports, composeProject, containers }: ResolvePortsInput) {
+    const errors: string[] = [];
+
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(composeProject)) {
+      errors.push('stack_project_invalid');
+    }
+
+    if (Object.keys(ports).length === 0) {
+      errors.push('ports_required');
+    }
+
+    if (errors.length) {
+      return reject(...errors);
+    }
+
+    return {
+      containers:
+        containers ??
+        unwrap(
+          await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
+        ),
+    };
+  }
 }

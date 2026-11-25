@@ -1,4 +1,4 @@
-import { succeed } from '@/core/operation.ts';
+import { attempt, succeed } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { planTask } from '@/tasks/plan.ts';
@@ -12,7 +12,7 @@ type PlanInput = {
 
 export function createPlan({ compose, trace }: { compose: Compose; trace: Trace }) {
   return operation('Tasks.Plan', trace, async ({ context, task, forwarded }: PlanInput) => {
-    const prepared = await compose.prepare({ context });
+    const prepared = await attempt(trace, () => compose.prepare({ context }));
 
     if (!prepared.success) {
       return prepared;

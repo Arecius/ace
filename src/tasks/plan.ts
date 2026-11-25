@@ -1,6 +1,6 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, failureOf, type OperationResult, Rejection, succeed } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
-import { plan } from '@/stacks/plan.ts';
+import { plan as stackPlan, type Plan } from '@/stacks/plan.ts';
 import { closure } from '@/core/graph.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
@@ -25,6 +25,20 @@ type TaskPlan = {
   repositories: string[];
   startupRoots: string[];
 };
+
+// Bridge: the stack's plan as the result this file still reads. `attempt` cannot stand here, as
+// the callers below are not async. Removed when this domain moves to the operation base.
+function plan(...input: Parameters<typeof stackPlan>): OperationResult<Plan> {
+  try {
+    return succeed(stackPlan(...input));
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return failureOf(error);
+  }
+}
 
 // A script path as written, made explicitly relative when it has no directory part so the file
 // runs instead of a program of that name on PATH.

@@ -5,6 +5,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createProject, runAce, testRoot } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fake-docker.ts';
+import { resultOf } from './helpers/result.ts';
 
 const pause = (ms: number) =>
   new Promise<void>((done) => {
@@ -154,7 +155,7 @@ cleanTest('owner cancellation reports a live owner that exceeds its deadline', a
   const owner = await openRunOwner();
 
   try {
-    const result = await cancelTaskRuns([{ path: owner.path, task: 'test' }], 10);
+    const result = await resultOf(() => cancelTaskRuns([{ path: owner.path, task: 'test' }], 10));
     assertEquals(result, {
       success: false,
       errors: ['cleanup_incomplete', 'stack_task_cancel_timeout:test'],

@@ -11,6 +11,7 @@ import {
 import { plan } from '@/stacks/plan.ts';
 import { succeed } from '@/core/operation.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
+import { resultOf } from './helpers/result.ts';
 
 const manifest = ManifestSchema.parse({
   schemaVersion: 1,
@@ -51,7 +52,7 @@ const manifest = ManifestSchema.parse({
   },
 });
 
-Deno.test('runtime, build and source closures are independent', () => {
+Deno.test('runtime, build and source closures are independent', async () => {
   const model = ComposeSchema.parse({
     services: {
       worker: {
@@ -69,7 +70,7 @@ Deno.test('runtime, build and source closures are independent', () => {
   });
 
   assertEquals(
-    plan(manifest, model, ['worker']),
+    await resultOf(() => plan(manifest, model, ['worker'])),
     succeed({
       roots: ['worker'],
       runtime: ['db', 'worker'],

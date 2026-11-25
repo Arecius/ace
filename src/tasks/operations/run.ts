@@ -8,6 +8,7 @@ import {
   type OperationResult,
   succeed,
   toolFailure,
+  unwrap,
 } from '@/core/operation.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import {
@@ -534,13 +535,15 @@ export function createRun({
     let results: BuildResult[] = [];
 
     if (planned.builds.length && builds) {
-      const prepared = await builds.prepare({
-        context,
-        model: invocation.model,
-        services: planned.builds,
-        build: (services) => runCompose(invocation, ['build', ...services]),
-        wait: waits,
-      });
+      const prepared = await attempt(trace, () =>
+        builds.prepare({
+          context,
+          model: invocation.model,
+          services: planned.builds,
+          build: async (services) => unwrap(await runCompose(invocation, ['build', ...services])),
+          wait: waits,
+        }),
+      );
 
       if (!prepared.success) {
         return prepared;
@@ -1554,7 +1557,7 @@ export function createRun({
       const { context, task, forwarded, shards } = input;
       const waits = input.wait ?? true;
       const slotWaits: SlotWait[] = [];
-      const prepared = await compose.prepare({ context });
+      const prepared = await attempt(trace, () => compose.prepare({ context }));
 
       if (!prepared.success) {
         return prepared;
@@ -1580,13 +1583,17 @@ export function createRun({
         await owner;
       });
 
-      const recovered = await removeStandins(cleanupDocker, context.composeProject, report);
+      const recovered = await attempt(trace, () =>
+        removeStandins(cleanupDocker, context.composeProject, report),
+      );
 
       if (!recovered.success) {
         return recovered;
       }
 
-      const recoveredRuns = await recoverTaskRuns(cleanupDocker, context.composeProject, report);
+      const recoveredRuns = await attempt(trace, () =>
+        recoverTaskRuns(cleanupDocker, context.composeProject, report),
+      );
 
       if (!recoveredRuns.success) {
         return recoveredRuns;

@@ -1,0 +1,97 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { Rejection } from '@/core/operation.ts';
+import type { Inspection } from '@/infrastructure/docker.ts';
+import { createResolvePorts } from '@/stacks/operations/resolve-ports.ts';
+import { composeProject, contextOf, fakeInspection, tracing } from './fakes.ts';
+
+const { ports } = contextOf({
+  ports: {
+    web: { service: 'web', target: 3000, variable: 'ACE_PORT_WEB' },
+    db: { service: 'db', target: 5432, preferred: 5432 },
+  },
+}).manifest;
+
+const publishing = {
+  Id: 'id-web',
+  Config: { Labels: { 'com.docker.compose.service': 'web' } },
+  HostConfig: { PortBindings: { '3000/tcp': [{ HostPort: '24567' }] } },
+  State: { Status: 'running', ExitCode: 0 },
+} as Inspection;
+
+Deno.test(
+  'Stacks.ResolvePorts keeps a published port and gives the others a free one',
+  async () => {
+    const { trace, events } = tracing();
+
+    const ResolvePorts = createResolvePorts({
+      inspection: fakeInspection([publishing]),
+      probe: (port) => Promise.resolve(port !== 5432),
+      trace,
+    });
+
+    assertEquals(await ResolvePorts.execute({ ports, composeProject }), {
+      ports: [
+        { key: 'db', port: 5433 },
+        { key: 'web', port: 24567 },
+      ],
+      environment: { ACE_PORT_WEB: '24567' },
+    });
+
+    assertEquals(events, ['Stacks.ResolvePorts started', 'Stacks.ResolvePorts completed']);
+  },
+);
+
+Deno.test(
+  'Stacks.ResolvePorts rejects a bad Compose project name and no ports, together',
+  async () => {
+    const { trace, events } = tracing();
+
+    const ResolvePorts = createResolvePorts({
+      inspection: fakeInspection(),
+      probe: () => Promise.resolve(true),
+      trace,
+    });
+
+    const both = await assertRejects(
+      () => ResolvePorts.execute({ ports: {}, composeProject: 'Bad Name' }),
+      Rejection,
+    );
+
+    assertEquals(both.errors, ['stack_project_invalid', 'ports_required']);
+    assertEquals(events, ['Stacks.ResolvePorts started', 'Stacks.ResolvePorts rejected']);
+
+    const unnamed = await assertRejects(
+      () => ResolvePorts.execute({ ports, composeProject: '' }),
+      Rejection,
+    );
+
+    assertEquals(unnamed.errors, ['stack_project_invalid']);
+
+    const none = await assertRejects(
+      () => ResolvePorts.execute({ ports: {}, composeProject }),
+      Rejection,
+    );
+
+    assertEquals(none.errors, ['ports_required']);
+  },
+);
+
+Deno.test('Stacks.ResolvePorts rejects when no host port is left for a key', async () => {
+  const ResolvePorts = createResolvePorts({
+    inspection: fakeInspection(),
+    probe: () => Promise.resolve(false),
+    trace: tracing().trace,
+  });
+
+  const rejection = await assertRejects(
+    () =>
+      ResolvePorts.execute({
+        ports: { db: { ...ports.db, preferred: 65535 } },
+        composeProject,
+        containers: [],
+      }),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, ['port_conflict']);
+});

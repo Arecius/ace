@@ -1,6 +1,6 @@
-import { succeed } from '@/core/operation.ts';
+import { operation, unwrap } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { noVariant, type StackVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -45,6 +45,11 @@ function serviceOf(container: Inspection): string | undefined {
   return container.Config?.Labels?.['com.docker.compose.service'];
 }
 
+/**
+ * Stacks.Status: the state of every default service and of every service that has a container.
+ *
+ * @returns The variant the stack's containers carry and one entry per service.
+ */
 export function createStatus({
   inspection,
   trace,
@@ -52,42 +57,43 @@ export function createStatus({
   inspection: DockerInspection;
   trace: Trace;
 }) {
-  return operation<StatusInput, StatusOutput>('Stacks.Status', trace, async (input) => {
-    const { context } = input;
+  return operation({
+    name: 'Stacks.Status',
+    trace,
 
-    // A container belongs to the workspace when its Compose project label is the derived name.
-    const owned = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${context.composeProject}`,
-    );
+    async process({ context }: StatusInput): Promise<StatusOutput> {
+      // A container belongs to the workspace when its Compose project label is the derived name.
+      const owned = unwrap(
+        await inspection.listByLabel(
+          'container',
+          `com.docker.compose.project=${context.composeProject}`,
+        ),
+      );
 
-    if (!owned.success) {
-      return owned;
-    }
+      const observed = owned.flatMap((container) => {
+        const service = serviceOf(container);
 
-    const observed = owned.data.flatMap((container) => {
-      const service = serviceOf(container);
+        return service ? [service] : [];
+      });
 
-      return service ? [service] : [];
-    });
+      const names = [...new Set([...context.manifest.defaults.services, ...observed])];
 
-    const names = [...new Set([...context.manifest.defaults.services, ...observed])];
+      const services = names.map((service): ServiceStatus => {
+        const container = owned.find((candidate) => serviceOf(candidate) === service);
 
-    const services = names.map((service): ServiceStatus => {
-      const container = owned.data.find((candidate) => serviceOf(candidate) === service);
+        if (!container) {
+          return { service, containerId: null, state: 'absent', exitCode: null };
+        }
 
-      if (!container) {
-        return { service, containerId: null, state: 'absent', exitCode: null };
-      }
+        return {
+          service,
+          containerId: container.Id ?? null,
+          state: runtimeState(container),
+          exitCode: container.State?.ExitCode ?? null,
+        };
+      });
 
-      return {
-        service,
-        containerId: container.Id ?? null,
-        state: runtimeState(container),
-        exitCode: container.State?.ExitCode ?? null,
-      };
-    });
-
-    return succeed({ variant: input.context.runningVariant ?? noVariant, services });
+      return { variant: context.runningVariant ?? noVariant, services };
+    },
   });
 }

@@ -1,5 +1,5 @@
-import { fail, succeed } from '@/core/operation.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { operation, reject } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -7,23 +7,6 @@ type OpenInput = {
   context: DerivedContext;
   endpoint: string | null;
 };
-
-type OpenOutput = { endpoint: string; url: string };
-
-function selectEndpoint({ context, endpoint }: OpenInput): string | undefined {
-  return endpoint ?? context.manifest.defaults.endpoint;
-}
-
-function validate(input: OpenInput): string[] {
-  const errors: string[] = [];
-  const endpoint = selectEndpoint(input);
-
-  if (!endpoint || !Object.hasOwn(input.context.manifest.endpoints, endpoint)) {
-    errors.push('endpoint_unknown');
-  }
-
-  return errors;
-}
 
 // Parent desktop-session variables xdg-open needs to reach the user's session; PATH lets the
 // script resolve its helpers and the browser. They are forwarded only when present.
@@ -62,18 +45,32 @@ export function resolveOpener(
   return null;
 }
 
-// Resolves the endpoint URL only; opening a browser is outside this operation.
+/**
+ * Stacks.Open: resolves the URL of the named endpoint, or of the default one. Opening a browser
+ * is outside this operation.
+ *
+ * @returns The endpoint and its URL.
+ * @error `endpoint_unknown`: no endpoint was named and there is no default, or ace.yaml does not
+ *   declare it.
+ * @error `endpoint_unavailable`: the endpoint has no URL in the derived environment.
+ */
 export function createOpen({ trace }: { trace: Trace }) {
-  return operation<OpenInput, OpenOutput>('Stacks.Open', trace, (input) => {
-    const errors = validate(input);
-
-    if (errors.length) {
-      return Promise.resolve(fail(...errors));
-    }
-
-    const endpoint = selectEndpoint(input) as string;
-    const url = input.context.environment[endpointVariableName(endpoint)];
-
-    return Promise.resolve(url ? succeed({ endpoint, url }) : fail('endpoint_unavailable'));
+  return operation({
+    name: 'Stacks.Open',
+    trace,
+    validate,
+    process: (_input: OpenInput, resolved) => resolved,
   });
+}
+
+function validate({ context, endpoint: named }: OpenInput) {
+  const endpoint = named ?? context.manifest.defaults.endpoint;
+
+  if (!endpoint || !Object.hasOwn(context.manifest.endpoints, endpoint)) {
+    return reject('endpoint_unknown');
+  }
+
+  const url = context.environment[endpointVariableName(endpoint)];
+
+  return url ? { endpoint, url } : reject('endpoint_unavailable');
 }
