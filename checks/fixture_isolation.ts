@@ -1,9 +1,9 @@
 import { assert, assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
-import { checkIsolation } from '@/diagnostics/isolation.ts';
+import { checkIsolation } from '@/stacks/lib/isolation.ts';
 import { loadProject } from '@/projects/load.ts';
-import { ComposeSchema } from '@/stacks/plan.ts';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 
 const fixtures = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures');
 const composeProject = 'ace-fixture-default-abcd1234';
