@@ -1,4 +1,4 @@
-import { operation, unwrap } from '@/core/operation.ts';
+import { operation } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { noVariant, type StackVariant } from '@/stacks/variants.ts';
@@ -63,11 +63,9 @@ export function createStatus({
 
     async process({ context }: StatusInput): Promise<StatusOutput> {
       // A container belongs to the workspace when its Compose project label is the derived name.
-      const owned = unwrap(
-        await inspection.listByLabel(
-          'container',
-          `com.docker.compose.project=${context.composeProject}`,
-        ),
+      const owned = await inspection.listByLabel(
+        'container',
+        `com.docker.compose.project=${context.composeProject}`,
       );
 
       const observed = owned.flatMap((container) => {

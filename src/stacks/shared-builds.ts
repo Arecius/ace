@@ -1,5 +1,5 @@
 import { join, normalize, relative, resolve } from '@std/path';
-import { reject, Rejection, unwrap } from '@/core/operation.ts';
+import { reject, Rejection, attempt as attemptResult } from '@/core/operation.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -325,9 +325,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
   async function cachedBuilds(
     repository: string,
   ): Promise<Map<string, { tag: string; seconds: number }>> {
-    const listed = unwrap(
-      await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]),
-    );
+    const listed = await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]);
 
     if (!processSucceeded(listed)) {
       return reject('image_list_failed');
@@ -362,7 +360,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
   }
 
   async function tag(source: string, target: string): Promise<void> {
-    const tagged = unwrap(await docker.command(['image', 'tag', source, target]));
+    const tagged = await docker.command(['image', 'tag', source, target]);
 
     if (!processSucceeded(tagged)) {
       reject('image_tag_failed');
@@ -434,7 +432,7 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
     owner: SlotOwner,
     wait: boolean,
   ): Promise<() => Promise<void>> {
-    const engine = await engineCapacity(docker);
+    const engine = await attemptResult(null, () => engineCapacity(docker));
 
     if (!engine.success) {
       return async () => {};
@@ -623,7 +621,9 @@ export function createSharedBuilds({ docker, slotsDir, notice, signal }: SharedB
         const old = previous?.get(hash);
 
         if (old && old.tag !== `${hash}-${seconds}s`) {
-          await docker.command(['image', 'rm', '--force', `${repository}:${old.tag}`]);
+          await attemptResult(null, () =>
+            docker.command(['image', 'rm', '--force', `${repository}:${old.tag}`]),
+          );
         }
       }
 

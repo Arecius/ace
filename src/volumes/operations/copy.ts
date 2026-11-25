@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -56,20 +56,18 @@ export function createCopy({ docker, trace }: { docker: Docker; trace: Trace }) 
     }: CopyInput) {
       // An empty volume of that name may exist (the plan refused a non-empty one): it is replaced
       // so the new one carries Compose's labels.
-      const existing = unwrap(await docker.inspect('volume', target));
+      const existing = await docker.inspect('volume', target);
 
       if (existing) {
         await removeTarget(target);
       }
 
-      const created = unwrap(
-        await docker.command([
-          'volume',
-          'create',
-          ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
-          target,
-        ]),
-      );
+      const created = await docker.command([
+        'volume',
+        'create',
+        ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
+        target,
+      ]);
 
       if (!processSucceeded(created)) {
         return rejectTool('docker', 'volume_copy_failed', created);
@@ -102,7 +100,7 @@ export function createCopy({ docker, trace }: { docker: Docker; trace: Trace }) 
   });
 
   async function removeTarget(target: string) {
-    await docker.command(['volume', 'rm', target]);
+    await attempt(null, () => docker.command(['volume', 'rm', target]));
   }
 
   function listing(volume: string, image: string) {

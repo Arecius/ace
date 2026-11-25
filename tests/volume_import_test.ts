@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { attempt, fail, succeed } from '@/core/operation.ts';
+import { attempt, fail, Rejection } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { copyScript, firstEntryScript, listingScript, sizeScript } from '@/volumes/helper.ts';
@@ -40,8 +40,14 @@ const model = ComposeSchema.parse({
   networks: {},
 });
 
-const done = (stdout = '', exitCode = 0) =>
-  succeed({ stdout, stderr: '', exitCode, signal: null, timedOut: false, truncated: false });
+const done = (stdout = '', exitCode = 0) => ({
+  stdout,
+  stderr: '',
+  exitCode,
+  signal: null,
+  timedOut: false,
+  truncated: false,
+});
 
 // Docker with volumes whose content is a text standing for their files: `cp -a` copies it, the
 // listing script hashes it.
@@ -134,18 +140,16 @@ function fakeDocker(options: FakeOptions = {}) {
         return Promise.resolve(helper(argv));
       }
 
-      return Promise.resolve(fail('unexpected_call'));
+      return Promise.reject(new Rejection(['unexpected_call']));
     },
     inspect(kind: string, id: string) {
       if (kind === 'volume') {
         const volume = volumes.get(id);
 
-        return Promise.resolve(
-          succeed(volume ? ({ Name: id, Labels: volume.labels } as Inspection) : null),
-        );
+        return Promise.resolve(volume ? ({ Name: id, Labels: volume.labels } as Inspection) : null);
       }
 
-      return Promise.resolve(succeed(images.has(id) ? ({ Id: id } as Inspection) : null));
+      return Promise.resolve(images.has(id) ? ({ Id: id } as Inspection) : null);
     },
   } as unknown as Docker;
 
@@ -154,11 +158,9 @@ function fakeDocker(options: FakeOptions = {}) {
       const [key, value] = label.split('=');
 
       return Promise.resolve(
-        succeed(
-          [...volumes.entries()]
-            .filter(([, volume]) => volume.labels[key] === value)
-            .map(([name, volume]) => ({ Name: name, Labels: volume.labels }) as Inspection),
-        ),
+        [...volumes.entries()]
+          .filter(([, volume]) => volume.labels[key] === value)
+          .map(([name, volume]) => ({ Name: name, Labels: volume.labels }) as Inspection),
       );
     },
   } as unknown as DockerInspection;

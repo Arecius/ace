@@ -1,4 +1,3 @@
-import { succeed } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import {
@@ -48,20 +47,18 @@ export function fakeDocker({
 
       const stdout = argv[0] === 'run' ? (scriptOutput[argv.at(-1) as string] ?? '') : '';
 
-      return Promise.resolve(
-        succeed({
-          stdout,
-          stderr: '',
-          exitCode: 0,
-          signal: null,
-          timedOut: false,
-          truncated: false,
-          ...answer(argv),
-        }),
-      );
+      return Promise.resolve({
+        stdout,
+        stderr: '',
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        truncated: false,
+        ...answer(argv),
+      });
     },
     inspect(_kind: string, id: string) {
-      return Promise.resolve(succeed(existing.has(id) ? ({ Name: id } as Inspection) : null));
+      return Promise.resolve(existing.has(id) ? ({ Name: id } as Inspection) : null);
     },
   } as unknown as Docker;
 
@@ -70,11 +67,9 @@ export function fakeDocker({
       const [key, value] = label.split('=');
 
       return Promise.resolve(
-        succeed(
-          Object.entries(labelled)
-            .filter(([, labels]) => labels[key] === value)
-            .map(([name, labels]) => ({ Name: name, Labels: labels }) as Inspection),
-        ),
+        Object.entries(labelled)
+          .filter(([, labels]) => labels[key] === value)
+          .map(([name, labels]) => ({ Name: name, Labels: labels }) as Inspection),
       );
     },
   } as unknown as DockerInspection;

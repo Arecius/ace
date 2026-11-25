@@ -1,5 +1,5 @@
 import { join, relative, resolve } from '@std/path';
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool, unwrap, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
@@ -105,7 +105,9 @@ export function createRemove({
       const blocked: Worktree[] = [];
 
       for (const worktree of worktrees) {
-        const gone = await git.removeWorktree(worktree.primaryPath, worktree.path, { force: true });
+        const gone = await attempt(null, () =>
+          git.removeWorktree(worktree.primaryPath, worktree.path, { force: true }),
+        );
 
         if (!gone.success) {
           if (gone.errors.includes('permission_denied')) {
@@ -135,7 +137,9 @@ export function createRemove({
         await emptyFolder(workspaceRoot, composeProject);
 
         for (const { primaryPath, path } of blocked) {
-          const gone = await git.removeWorktree(primaryPath, path, { force: true, locked: true });
+          const gone = await attempt(null, () =>
+            git.removeWorktree(primaryPath, path, { force: true, locked: true }),
+          );
 
           if (!gone.success) {
             unwrap(gone, remainingFields(await remainingPaths(path)));
@@ -183,7 +187,7 @@ export function createRemove({
       return reject('workspace_root_invalid');
     }
 
-    const volumes = unwrap(await inspection.listByLabel('volume', label));
+    const volumes = await inspection.listByLabel('volume', label);
 
     // A volume ace.yaml declares with `persistent: false` is disposable; any other holds data.
     const holdsData = volumes.some(
@@ -237,15 +241,15 @@ export function createRemove({
     const branchesLeft: RemoveOutput['branchesLeft'] = [];
 
     for (const { key, path } of worktrees) {
-      const branch = unwrap(await git.currentBranch(path));
+      const branch = await git.currentBranch(path);
 
       if (branch) {
         branchesLeft.push({ repository: key, branch });
       }
     }
 
-    const containers = await inspection.listByLabel('container', label);
-    const networks = await inspection.listByLabel('network', label);
+    const containers = await attempt(null, () => inspection.listByLabel('container', label));
+    const networks = await attempt(null, () => inspection.listByLabel('network', label));
 
     return {
       projectId: manifest.project.id,
@@ -271,7 +275,7 @@ export function createRemove({
     }[kind];
 
     for (const id of ids) {
-      const removed = unwrap(await docker.command([...argv, id]));
+      const removed = await docker.command([...argv, id]);
 
       if (!processSucceeded(removed)) {
         rejectTool('docker', 'docker_remove_failed', removed);
@@ -311,13 +315,11 @@ async function unsavedWork({
   workspaceRoot: string;
   repository: Manifest['repositories'][string];
 }): Promise<string[]> {
-  const status = unwrap(
-    await git.status(path, {
-      ignore: repository.environmentFiles.map((file) => file.destination),
-    }),
-  );
+  const status = await git.status(path, {
+    ignore: repository.environmentFiles.map((file) => file.destination),
+  });
 
-  const unpublished = unwrap(await git.unpublishedCommits(path));
+  const unpublished = await git.unpublishedCommits(path);
   const place = relative(workspaceRoot, path) || '.';
 
   return [

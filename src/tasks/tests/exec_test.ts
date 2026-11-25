@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { fail, Rejection } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { container, fakeCompose, fakeInspection, tracing } from '@/stacks/tests/fakes.ts';
@@ -72,7 +72,7 @@ Deno.test(
   async () => {
     const refusing = (error: string) =>
       createExec({
-        compose: { command: () => Promise.resolve(fail(error)) } as unknown as Compose,
+        compose: { command: () => Promise.reject(new Rejection([error])) } as unknown as Compose,
         inspection: fakeInspection([container('web')]),
         trace: tracing().trace,
       });
@@ -99,7 +99,7 @@ Deno.test(
         createExec({
           compose,
           inspection: {
-            listByLabel: () => Promise.resolve(fail('docker_inspect_failed')),
+            listByLabel: () => Promise.reject(new Rejection(['docker_inspect_failed'])),
           } as unknown as DockerInspection,
           trace: tracing().trace,
         }).execute(input),

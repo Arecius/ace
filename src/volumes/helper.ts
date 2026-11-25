@@ -22,24 +22,22 @@ export async function runHelper(
     deadlineMs = 60000,
   }: { image: string; mounts: string[]; script: string; deadlineMs?: number },
 ): Promise<string> {
-  const result = unwrap(
-    await docker.command(
-      [
-        'run',
-        '--rm',
-        '--network',
-        'none',
-        '--user',
-        '0',
-        '--entrypoint',
-        'sh',
-        ...mounts.flatMap((mount) => ['-v', mount]),
-        image,
-        '-c',
-        script,
-      ],
-      Date.now() + deadlineMs,
-    ),
+  const result = await docker.command(
+    [
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--user',
+      '0',
+      '--entrypoint',
+      'sh',
+      ...mounts.flatMap((mount) => ['-v', mount]),
+      image,
+      '-c',
+      script,
+    ],
+    Date.now() + deadlineMs,
   );
 
   if (result.exitCode === 127) {

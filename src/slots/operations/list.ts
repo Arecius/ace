@@ -1,4 +1,4 @@
-import { operation, reject } from '@/core/operation.ts';
+import { operation, reject, attempt } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/system-error.ts';
 import type { Trace } from '@/core/trace.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
@@ -46,7 +46,7 @@ export function createSlots({
   });
 
   async function validate() {
-    const engine = await engineCapacity(docker);
+    const engine = await attempt(null, () => engineCapacity(docker));
     const capacity = engine.success ? hostCapacity(engine.data) : null;
     const holders = await readHolders(poolFolder()).catch(onSystemError(null));
 

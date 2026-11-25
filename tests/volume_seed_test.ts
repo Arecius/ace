@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { fail, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Docker, Inspection } from '@/infrastructure/docker.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
@@ -75,8 +75,14 @@ const upperScript =
   'mkdir -p /u/upper /u/work && chown "$(stat -c %u:%g /b)" /u/upper && ' +
   'chmod "$(stat -c %a /b)" /u/upper';
 
-const done = (stdout = '', exitCode = 0) =>
-  succeed({ stdout, stderr: '', exitCode, signal: null, timedOut: false, truncated: false });
+const done = (stdout = '', exitCode = 0) => ({
+  stdout,
+  stderr: '',
+  exitCode,
+  signal: null,
+  timedOut: false,
+  truncated: false,
+});
 
 // Docker whose volumes hold a text standing for their files: `cp` copies it, the listing hashes it,
 // and a reflink probe succeeds only when the options say the filesystem has reflinks.
@@ -238,14 +244,12 @@ function fakeDocker(options: FakeOptions = {}) {
         return Promise.resolve(helper(argv));
       }
 
-      return Promise.resolve(fail('unexpected_call'));
+      return Promise.reject(new Rejection(['unexpected_call']));
     },
     inspect(kind: string, id: string) {
       const volume = kind === 'volume' ? volumes.get(id) : undefined;
 
-      return Promise.resolve(
-        succeed(volume ? ({ Name: id, Labels: volume.labels } as Inspection) : null),
-      );
+      return Promise.resolve(volume ? ({ Name: id, Labels: volume.labels } as Inspection) : null);
     },
   } as unknown as Docker;
 

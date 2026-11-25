@@ -7,6 +7,7 @@ import {
   type ProcessRequest,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
+import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/test-root.ts';
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -94,12 +95,14 @@ Deno.test('a cancelled remote-HEAD lookup stops with operation_cancelled', async
       argv.includes('symbolic-ref') ? processOutcome({ exitCode: null, cancelled: true }) : null,
     );
 
-    const result = await createGit({ runner, signal: new AbortController().signal }).worktree({
-      primaryPath: await Deno.realPath(primary),
-      workspacePath: join(root, 'feature'),
-      branch: 'feature',
-      baseRef: '',
-    });
+    const result = await resultOf(async () =>
+      createGit({ runner, signal: new AbortController().signal }).worktree({
+        primaryPath: await Deno.realPath(primary),
+        workspacePath: join(root, 'feature'),
+        branch: 'feature',
+        baseRef: '',
+      }),
+    );
 
     assertEquals(result, { success: false, errors: ['operation_cancelled'] });
     assertEquals(
@@ -120,14 +123,14 @@ Deno.test('ref probe failures other than absence stop with their own identifier'
     const worktree = (inject: (request: ProcessRequest) => ProcessOutcome | null) => {
       const { runner, calls } = injectingRunner(inject);
 
-      return createGit({ runner, signal: new AbortController().signal })
-        .worktree({
+      return resultOf(() =>
+        createGit({ runner, signal: new AbortController().signal }).worktree({
           primaryPath,
           workspacePath: join(root, 'feature'),
           branch: 'feature',
           baseRef: 'main',
-        })
-        .then((result) => ({ result, added: calls.filter((argv) => argv.includes('worktree')) }));
+        }),
+      ).then((result) => ({ result, added: calls.filter((argv) => argv.includes('worktree')) }));
     };
 
     assertEquals(
@@ -170,15 +173,17 @@ Deno.test('a genuinely absent remote HEAD without a base ref is base_ref_unresol
   const { root, primary } = await fixture();
 
   try {
-    const result = await createGit({
-      runner: createProcessRunner(),
-      signal: new AbortController().signal,
-    }).worktree({
-      primaryPath: await Deno.realPath(primary),
-      workspacePath: join(root, 'feature'),
-      branch: 'feature',
-      baseRef: '',
-    });
+    const result = await resultOf(async () =>
+      createGit({
+        runner: createProcessRunner(),
+        signal: new AbortController().signal,
+      }).worktree({
+        primaryPath: await Deno.realPath(primary),
+        workspacePath: join(root, 'feature'),
+        branch: 'feature',
+        baseRef: '',
+      }),
+    );
 
     assertEquals(result, { success: false, errors: ['base_ref_unresolved'] });
     await assertRejects(() => Deno.stat(join(root, 'feature')), Deno.errors.NotFound);
@@ -204,7 +209,7 @@ Deno.test(
         signal: new AbortController().signal,
       });
 
-      assertEquals(await Git.removeWorktree(primary, clean), {
+      assertEquals(await resultOf(() => Git.removeWorktree(primary, clean)), {
         success: true,
         data: undefined,
         errors: [],
@@ -212,7 +217,7 @@ Deno.test(
 
       assertEquals(await exists(clean), false);
 
-      const refused = await Git.removeWorktree(primary, dirty);
+      const refused = await resultOf(() => Git.removeWorktree(primary, dirty));
 
       assertEquals(refused.errors, ['git_failed']);
       assertEquals(!refused.success && refused.details?.tool, 'git');
@@ -225,12 +230,12 @@ Deno.test(
 
       assertEquals(await Deno.readTextFile(join(dirty, 'scratch.txt')), 'untracked\n');
 
-      assertEquals(await Git.removeWorktree(primary, 'relative/path'), {
+      assertEquals(await resultOf(() => Git.removeWorktree(primary, 'relative/path')), {
         success: false,
         errors: ['repository_path_invalid'],
       });
 
-      assertEquals(await Git.removeWorktree(primary, dirty, { force: true }), {
+      assertEquals(await resultOf(() => Git.removeWorktree(primary, dirty, { force: true })), {
         success: true,
         data: undefined,
         errors: [],
@@ -257,7 +262,7 @@ Deno.test('worktrees lists the checkout and every registered worktree', async ()
 
     await git(primary, 'worktree', 'add', '--quiet', '-b', 'feature', worktree);
 
-    const listed = await Git.worktrees(primary);
+    const listed = await resultOf(() => Git.worktrees(primary));
 
     assertEquals(listed.success && listed.data.sort(), [primary, worktree].sort());
   } finally {
@@ -280,11 +285,20 @@ Deno.test(
 
       await git(primary, 'worktree', 'add', '--quiet', '-b', 'feature', worktree);
 
-      assertEquals(await Git.status(worktree), { success: true, data: [], errors: [] });
-      assertEquals(await Git.unpublishedCommits(worktree), { success: true, data: 0, errors: [] });
+      assertEquals(await resultOf(() => Git.status(worktree)), {
+        success: true,
+        data: [],
+        errors: [],
+      });
+
+      assertEquals(await resultOf(() => Git.unpublishedCommits(worktree)), {
+        success: true,
+        data: 0,
+        errors: [],
+      });
 
       await Deno.writeTextFile(join(worktree, 'notes.txt'), 'x');
-      assertEquals(await Git.status(worktree), {
+      assertEquals(await resultOf(() => Git.status(worktree)), {
         success: true,
         data: ['?? notes.txt'],
         errors: [],
@@ -303,7 +317,11 @@ Deno.test(
         'work',
       );
 
-      assertEquals(await Git.unpublishedCommits(worktree), { success: true, data: 1, errors: [] });
+      assertEquals(await resultOf(() => Git.unpublishedCommits(worktree)), {
+        success: true,
+        data: 1,
+        errors: [],
+      });
     } finally {
       await Deno.remove(root, { recursive: true });
     }
@@ -319,12 +337,14 @@ Deno.test('an existing local branch gets a worktree without a configured base', 
 
     await git(primary, 'branch', 'existing');
 
-    const created = await Git.worktree({
-      primaryPath: await Deno.realPath(primary),
-      workspacePath,
-      branch: 'existing',
-      baseRef: '',
-    });
+    const created = await resultOf(async () =>
+      Git.worktree({
+        primaryPath: await Deno.realPath(primary),
+        workspacePath,
+        branch: 'existing',
+        baseRef: '',
+      }),
+    );
 
     assertEquals(created.success, true);
     assertEquals((await git(workspacePath, 'branch', '--show-current')).trim(), 'existing');
@@ -369,18 +389,21 @@ Deno.test(
       await Deno.writeTextFile(join(worktree, 'my notes.txt'), 'x');
       await Deno.writeTextFile(join(worktree, '.env'), 'x');
 
-      assertEquals(await Git.status(worktree), {
+      assertEquals(await resultOf(() => Git.status(worktree)), {
         success: true,
         data: [' M a.txt', ' D b.txt', 'R  moved c.txt', '?? .env', '?? my notes.txt'],
         errors: [],
       });
 
       // Only an untracked file named exactly in `ignore` is left out.
-      assertEquals(await Git.status(worktree, { ignore: ['.env', 'a.txt', './my notes.txt'] }), {
-        success: true,
-        data: [' M a.txt', ' D b.txt', 'R  moved c.txt'],
-        errors: [],
-      });
+      assertEquals(
+        await resultOf(() => Git.status(worktree, { ignore: ['.env', 'a.txt', './my notes.txt'] })),
+        {
+          success: true,
+          data: [' M a.txt', ' D b.txt', 'R  moved c.txt'],
+          errors: [],
+        },
+      );
     } finally {
       await Deno.remove(root, { recursive: true });
     }
@@ -396,7 +419,7 @@ Deno.test('worktrees reads a path with spaces whole', async () => {
 
     await git(primary, 'worktree', 'add', '--quiet', '-b', 'feature', worktree);
 
-    const listed = await Git.worktrees(primary);
+    const listed = await resultOf(() => Git.worktrees(primary));
 
     assertEquals(listed.success && listed.data.sort(), [primary, worktree].sort());
   } finally {

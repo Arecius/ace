@@ -165,12 +165,13 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
     import { createCompose } from ${JSON.stringify(composeModule)};
     import { createDocker } from ${JSON.stringify(new URL('../src/infrastructure/docker.ts', import.meta.url).href)};
     import { createProcessRunner } from ${JSON.stringify(processModule)};
+    import { resultOf } from ${JSON.stringify(new URL('./helpers/result.ts', import.meta.url).href)};
     setTimeout(() => Deno.exit(0), 6000);
     const controller = new AbortController();
     if (${JSON.stringify(phase)} === 'pre-create') setTimeout(() => controller.abort(), 100);
-    if (${JSON.stringify(phase)} === 'cleanup') createDocker({ runner: createProcessRunner(), signal: controller.signal }).command(['rm', '--force', 'app']);
+    if (${JSON.stringify(phase)} === 'cleanup') resultOf(() => createDocker({ runner: createProcessRunner(), signal: controller.signal }).command(['rm', '--force', 'app']));
     else if (${JSON.stringify(phase)} === 'direct') createProcessRunner().run({ executable: ${JSON.stringify(join(bin, 'docker'))}, argv: ['info'], cwd: Deno.cwd(), env: Deno.env.toObject(), stdin: 'closed', output: 'capture', timeoutMs: 5000, signal: controller.signal, parentBound: false, group: false });
-    else createCompose({ runner: createProcessRunner(), signal: controller.signal, trace: { invocationId: 'app', report: {}, emit() {} } }).command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['run', 'web'], stdin: ${JSON.stringify(phase)} === 'inherited' ? 'inherit' : 'closed', beforeInterrupt: async () => { await Deno.writeTextFile('waiting', 'yes'); await new Promise(done => setTimeout(done, 3000)); } });
+    else resultOf(() => createCompose({ runner: createProcessRunner(), signal: controller.signal, trace: { invocationId: 'app', report: {}, emit() {} } }).command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['run', 'web'], stdin: ${JSON.stringify(phase)} === 'inherited' ? 'inherit' : 'closed', beforeInterrupt: async () => { await Deno.writeTextFile('waiting', 'yes'); await new Promise(done => setTimeout(done, 3000)); } }));
   `,
     );
 

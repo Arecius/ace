@@ -1,4 +1,4 @@
-import { operation, Rejection } from '@/core/operation.ts';
+import { operation, Rejection, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -78,11 +78,14 @@ export function createImport({
           result.copied.push(volume.target);
         }
 
-        if (move && volume.source && volume.image) {
-          const removed = await docker.command(['volume', 'rm', volume.source]);
+        const { source } = volume;
+
+        if (move && source && volume.image) {
+          const removed = await attempt(null, () => docker.command(['volume', 'rm', source]));
+
           const gone = removed.success && processSucceeded(removed.data);
 
-          (gone ? result.removed : result.notRemoved).push(volume.source);
+          (gone ? result.removed : result.notRemoved).push(source);
         }
       }
 

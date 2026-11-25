@@ -1,4 +1,4 @@
-import { Rejection, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { ComposeModel } from '@/infrastructure/compose-model.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
@@ -84,7 +84,7 @@ export function fakeCompose({
     command: ({ argv }: { argv: string[] }) => {
       commands.push(argv);
 
-      return Promise.resolve(succeed(outcome(answer(argv))));
+      return Promise.resolve(outcome(answer(argv)));
     },
   } as unknown as Compose;
 
@@ -105,8 +105,8 @@ export function container(
 // The inspection of a stack that has these containers; every one of them is ready.
 export function fakeInspection(containers: Inspection[] = []) {
   return {
-    listByLabel: () => Promise.resolve(succeed(containers)),
-    waitForReady: () => Promise.resolve(succeed({ state: 'ready', exitCode: 0 })),
+    listByLabel: () => Promise.resolve(containers),
+    waitForReady: () => Promise.resolve({ state: 'ready', exitCode: 0 }),
   } as unknown as DockerInspection;
 }
 
@@ -124,9 +124,9 @@ export function fakeDocker({
     command(argv: string[]) {
       calls.push(argv);
 
-      return Promise.resolve(succeed(outcome(answer(argv))));
+      return Promise.resolve(outcome(answer(argv)));
     },
-    inspect: (kind: string, name: string) => Promise.resolve(succeed(inspect(kind, name))),
+    inspect: (kind: string, name: string) => Promise.resolve(inspect(kind, name)),
   } as unknown as Docker;
 
   return { docker, calls };

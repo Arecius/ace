@@ -6,6 +6,7 @@ import { createProcessRunner, type ProcessRunner } from '@/infrastructure/proces
 import { composeTail, fakeStack } from './helpers/fake-docker.ts';
 import { createProject, runAce } from './helpers/derived-project.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
+import { resultOf } from './helpers/result.ts';
 
 // Match the existing terminal tests: util-linux script provides the controlling terminal.
 const pty =
@@ -294,14 +295,16 @@ Deno.test(
       trace: { invocationId: 'app', projectId: null, workspaceId: null, report: {}, emit() {} },
     });
 
-    await docker.command(['info']);
-    await docker.command(['rm', '--force', 'app']);
+    await resultOf(() => docker.command(['info']));
+    await resultOf(() => docker.command(['rm', '--force', 'app']));
 
     for (const verb of ['config', 'up', 'down', 'run', 'exec', 'logs']) {
-      await compose.command({
-        invocation: { prefix: ['compose'], environment: {}, directory: Deno.cwd() },
-        argv: [verb],
-      });
+      await resultOf(() =>
+        compose.command({
+          invocation: { prefix: ['compose'], environment: {}, directory: Deno.cwd() },
+          argv: [verb],
+        }),
+      );
     }
 
     assert(stack.requests.length >= 8);
@@ -540,11 +543,12 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
       import { createProcessRunner } from ${JSON.stringify(
         new URL('../src/infrastructure/process.ts', import.meta.url).href,
       )};
+      import { resultOf } from ${JSON.stringify(new URL('./helpers/result.ts', import.meta.url).href)};
       setTimeout(() => Deno.exit(12), 5000);
       const controller = new AbortController();
       if (Deno.env.get('INPUT_MODE') === 'abort') setTimeout(() => controller.abort(), 1);
       const compose = createCompose({ runner: createProcessRunner(), signal: controller.signal, trace: { invocationId: 'app', report: {}, emit() {} } });
-      const result = await compose.command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['up', 'web'], stdin: 'inherit', timeoutMs: null });
+      const result = await resultOf(() => compose.command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['up', 'web'], stdin: 'inherit', timeoutMs: null }));
       console.log(JSON.stringify(result));
       Deno.exit(0);`,
     );

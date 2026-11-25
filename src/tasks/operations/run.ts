@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import { z } from 'zod';
-import { operation, reject, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectTool, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import {
@@ -397,7 +397,7 @@ export function createRun({
   }
 
   async function runCompose(invocation: Invocation, argv: string[]): Promise<void> {
-    const result = unwrap(await compose.command({ invocation, argv }));
+    const result = await compose.command({ invocation, argv });
 
     if (!processSucceeded(result)) {
       rejectTool('docker compose', 'compose_failed', result, {
@@ -424,27 +424,33 @@ export function createRun({
       // These read-only probes are independent. Wait for every result, including a thrown
       // probe, before falling back to `up --wait` so no probe outlives this check.
       const probes = await Promise.allSettled([
-        compose.command({
-          invocation,
-          argv: ['config', '--hash', services.join(',')],
-          captureBytes: DockerReadCaptureBytes,
-        }),
-        cleanupDocker.command([
-          'ps',
-          '--all',
-          '--quiet',
-          '--filter',
-          `label=com.docker.compose.project=${composeProject}`,
-          '--filter',
-          'label=com.docker.compose.oneoff=False',
-        ]),
-        cleanupDocker.command([
-          'image',
-          'inspect',
-          '--format',
-          '{{json .Id}}',
-          ...(images as string[]),
-        ]),
+        attempt(null, () =>
+          compose.command({
+            invocation,
+            argv: ['config', '--hash', services.join(',')],
+            captureBytes: DockerReadCaptureBytes,
+          }),
+        ),
+        attempt(null, () =>
+          cleanupDocker.command([
+            'ps',
+            '--all',
+            '--quiet',
+            '--filter',
+            `label=com.docker.compose.project=${composeProject}`,
+            '--filter',
+            'label=com.docker.compose.oneoff=False',
+          ]),
+        ),
+        attempt(null, () =>
+          cleanupDocker.command([
+            'image',
+            'inspect',
+            '--format',
+            '{{json .Id}}',
+            ...(images as string[]),
+          ]),
+        ),
       ]);
 
       const [hashProbe, listProbe, imageProbe] = probes;
@@ -497,13 +503,9 @@ export function createRun({
         '"status":{{json .State.Status}},"healthcheck":{{json .Config.Healthcheck}},' +
         '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}}}';
 
-      const inspected = await cleanupDocker.command([
-        'container',
-        'inspect',
-        '--format',
-        template,
-        ...ids,
-      ]);
+      const inspected = await attempt(null, () =>
+        cleanupDocker.command(['container', 'inspect', '--format', template, ...ids]),
+      );
 
       if (!inspected.success || !processSucceeded(inspected.data)) {
         return false;
@@ -612,9 +614,8 @@ export function createRun({
     const deadline = cleanupDeadline(operationLabel);
     const filter = `label=dev.ace.operation=${operationLabel}`;
 
-    const listed = await cleanupDocker.command(
-      ['ps', '--all', '--quiet', '--filter', filter],
-      deadline,
+    const listed = await attempt(null, () =>
+      cleanupDocker.command(['ps', '--all', '--quiet', '--filter', filter], deadline),
     );
 
     if (!listed.success || !processSucceeded(listed.data)) {
@@ -631,7 +632,7 @@ export function createRun({
     report.removedContainers = removed;
 
     for (const id of ids) {
-      const inspected = await cleanupDocker.inspect('container', id, deadline);
+      const inspected = await attempt(null, () => cleanupDocker.inspect('container', id, deadline));
 
       if (!inspected.success) {
         return false;
@@ -649,7 +650,9 @@ export function createRun({
           return false;
         }
 
-        const removal = await cleanupDocker.command(['rm', '--force', containerId], deadline);
+        const removal = await attempt(null, () =>
+          cleanupDocker.command(['rm', '--force', containerId], deadline),
+        );
 
         if (!removal.success) {
           return false;
@@ -721,26 +724,28 @@ export function createRun({
     let created;
 
     try {
-      created = await cleanupDocker.command(
-        [
-          'create',
-          '--name',
-          name,
-          '--label',
-          `com.docker.compose.project=${composeProject}`,
-          '--label',
-          `dev.ace.operation=${operationLabel}`,
-          '--label',
-          'dev.ace.standin=true',
-          '--network',
-          'none',
-          '--pull',
-          'never',
-          image,
-          // Never run, but an image with no command of its own refuses a container without one.
-          'true',
-        ],
-        deadline,
+      created = await attempt(null, () =>
+        cleanupDocker.command(
+          [
+            'create',
+            '--name',
+            name,
+            '--label',
+            `com.docker.compose.project=${composeProject}`,
+            '--label',
+            `dev.ace.operation=${operationLabel}`,
+            '--label',
+            'dev.ace.standin=true',
+            '--network',
+            'none',
+            '--pull',
+            'never',
+            image,
+            // Never run, but an image with no command of its own refuses a container without one.
+            'true',
+          ],
+          deadline,
+        ),
       );
 
       if (created.success && processSucceeded(created.data)) {
@@ -756,7 +761,9 @@ export function createRun({
       // Once an ID is known, even an unrelated replacement under the name cannot be removed.
       if (createdSuccessfully || creationFailed) {
         try {
-          const inspected = await cleanupDocker.inspect('container', createdId ?? name, deadline);
+          const inspected = await attempt(null, () =>
+            cleanupDocker.inspect('container', createdId ?? name, deadline),
+          );
 
           if (!inspected.success) {
             freed = false;
@@ -773,9 +780,10 @@ export function createRun({
             ) {
               freed = false;
             } else {
-              const removed = await cleanupDocker.command(
-                ['rm', '--force', inspected.data.Id],
-                deadline,
+              const containerId = inspected.data.Id;
+
+              const removed = await attempt(null, () =>
+                cleanupDocker.command(['rm', '--force', containerId], deadline),
               );
 
               freed = removed.success && processSucceeded(removed.data);
@@ -810,7 +818,7 @@ export function createRun({
       return 'refused';
     }
 
-    const inspected = await cleanupDocker.inspect('container', name, deadline);
+    const inspected = await attempt(null, () => cleanupDocker.inspect('container', name, deadline));
 
     if (!inspected.success) {
       return 'refused';
@@ -843,7 +851,11 @@ export function createRun({
       return 'refused';
     }
 
-    const removal = await cleanupDocker.command(['rm', '--force', inspected.data.Id], deadline);
+    const containerId = inspected.data.Id;
+
+    const removal = await attempt(null, () =>
+      cleanupDocker.command(['rm', '--force', containerId], deadline),
+    );
 
     if (!removal.success) {
       return 'refused';
@@ -967,27 +979,29 @@ export function createRun({
         reject('cleanup_incomplete');
       }
 
-      const result = await steps.compose.command(
-        task.interactive
-          ? {
-              invocation,
-              argv,
-              stdin: 'inherit',
-              output: 'inherit',
-              timeoutMs: null,
-              beforeInterrupt,
-              onInterrupt,
-            }
-          : {
-              invocation,
-              argv,
-              stream: true,
-              timeoutMs,
-              linePrefix,
-              until,
-              beforeInterrupt,
-              onInterrupt,
-            },
+      const result = await attempt(null, () =>
+        steps.compose.command(
+          task.interactive
+            ? {
+                invocation,
+                argv,
+                stdin: 'inherit',
+                output: 'inherit',
+                timeoutMs: null,
+                beforeInterrupt,
+                onInterrupt,
+              }
+            : {
+                invocation,
+                argv,
+                stream: true,
+                timeoutMs,
+                linePrefix,
+                until,
+                beforeInterrupt,
+                onInterrupt,
+              },
+        ),
       );
 
       {
@@ -1059,7 +1073,9 @@ export function createRun({
             let removed = false;
 
             while (Date.now() < deadline) {
-              const inspected = await cleanupDocker.inspect('container', watch.id, deadline);
+              const inspected = await attempt(null, () =>
+                cleanupDocker.inspect('container', watch.id!, deadline),
+              );
 
               if (!inspected.success) {
                 break;
@@ -1081,7 +1097,9 @@ export function createRun({
                 break;
               }
 
-              const removal = await cleanupDocker.command(['rm', '--force', watch.id], deadline);
+              const removal = await attempt(null, () =>
+                cleanupDocker.command(['rm', '--force', watch.id!], deadline),
+              );
 
               if (!removal.success) {
                 break;
@@ -1245,7 +1263,7 @@ export function createRun({
     const cpus = definition.cpus!;
     const memoryBytes = definition.memoryBytes ?? null;
     const host = shardHost ?? defaultShardHost();
-    const capacity = hostCapacity(unwrap(await engineCapacity(cleanupDocker)));
+    const capacity = hostCapacity(await engineCapacity(cleanupDocker));
     const started = performance.now();
     let lease: SlotLease;
 
@@ -1300,7 +1318,7 @@ export function createRun({
     const timeoutMs = context.manifest.tasks[task.id].timeoutSeconds * 1000;
     const { slotsDir } = host;
     const { cpus, memoryBytes } = parallel;
-    const capacity = hostCapacity(unwrap(await engineCapacity(cleanupDocker)));
+    const capacity = hostCapacity(await engineCapacity(cleanupDocker));
 
     if (
       waits &&

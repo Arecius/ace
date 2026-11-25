@@ -1,3 +1,4 @@
+import { attempt } from '@/core/operation.ts';
 import { isAbsolute, parse } from '@std/path';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { contains } from '@/infrastructure/paths.ts';
@@ -96,16 +97,15 @@ export async function removeDisposableFolder({
   try {
     // A deploy script can leave a detached writer. Refuse cleanup while any running container
     // has a writable bind intersecting this folder, including a bind of its parent.
-    const running = await docker.command(['ps', '--quiet'], deadline);
+    const running = await attempt(null, () => docker.command(['ps', '--quiet'], deadline));
 
     if (!running.success || !processSucceeded(running.data)) {
       return result(await remainingPaths(folder));
     }
 
     for (const id of running.data.stdout.trim().split(/\s+/).filter(Boolean)) {
-      const inspected = await docker.command(
-        ['inspect', '--format', '{{json .Mounts}}', id],
-        deadline,
+      const inspected = await attempt(null, () =>
+        docker.command(['inspect', '--format', '{{json .Mounts}}', id], deadline),
       );
 
       if (!inspected.success || !processSucceeded(inspected.data)) {
@@ -182,7 +182,10 @@ export async function removeDisposableFolder({
     const cleanup = createDocker({ runner, signal: new AbortController().signal });
 
     try {
-      const removed = await cleanup.command(['rm', '--force', name], Date.now() + 5000);
+      const removed = await attempt(null, () =>
+        cleanup.command(['rm', '--force', name], Date.now() + 5000),
+      );
+
       removedContainer =
         removed.success &&
         (processSucceeded(removed.data) || /No such container/i.test(removed.data.stderr));

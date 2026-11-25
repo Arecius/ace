@@ -377,7 +377,11 @@ Deno.test('engine capacity reads NCPU and MemTotal from docker info', async () =
 
   const docker = createDocker({ runner, signal: new AbortController().signal });
 
-  assertEquals(await engineCapacity(docker), succeed({ cpus: 16, memoryBytes: 49565007872 }));
+  assertEquals(
+    await resultOf(() => engineCapacity(docker)),
+    succeed({ cpus: 16, memoryBytes: 49565007872 }),
+  );
+
   assertEquals(
     requests.map((request) => [request.executable, ...request.argv]),
     [['docker', 'info', '--format', '{"cpus":{{json .NCPU}},"memoryBytes":{{json .MemTotal}}}']],
@@ -388,7 +392,9 @@ Deno.test('engine capacity refuses a failed or unreadable docker info', async ()
   const { signal } = new AbortController();
 
   const capacity = (respond: () => ProcessOutcome) =>
-    engineCapacity(createDocker({ runner: recordingRunner(respond).runner, signal }));
+    resultOf(() =>
+      engineCapacity(createDocker({ runner: recordingRunner(respond).runner, signal })),
+    );
 
   const down = await capacity(() =>
     outcome({ exitCode: 1, stderr: 'Cannot connect to the Docker daemon' }),
@@ -455,10 +461,12 @@ Deno.test('a shard run passes its override file to Compose and removes it after'
       directory: '/p',
     };
 
-    await compose.command({
-      invocation: { ...invocation, prefix: [...invocation.prefix, ...limits.composeArguments] },
-      argv: ['run', '--rm', 'app'],
-    });
+    await resultOf(() =>
+      compose.command({
+        invocation: { ...invocation, prefix: [...invocation.prefix, ...limits.composeArguments] },
+        argv: ['run', '--rm', 'app'],
+      }),
+    );
 
     assertEquals(limits.composeArguments, ['-f', limits.path]);
     assert(limits.path.startsWith(directory));

@@ -97,7 +97,7 @@ function fakeImages(images = new Map<string, string>()) {
       calls.push(argv);
 
       if (argv[0] === 'info') {
-        return Promise.resolve(succeed(done('{"cpus":16,"memoryBytes":17179869184}')));
+        return Promise.resolve(done('{"cpus":16,"memoryBytes":17179869184}'));
       }
 
       if (argv[0] === 'image' && argv[1] === 'ls') {
@@ -107,22 +107,22 @@ function fakeImages(images = new Map<string, string>()) {
           .filter((tag) => tag.startsWith(`${repository}:`))
           .map((tag) => tag.slice(repository.length + 1));
 
-        return Promise.resolve(succeed(done(tags.map((tag) => `${tag}\n`).join(''))));
+        return Promise.resolve(done(tags.map((tag) => `${tag}\n`).join('')));
       }
 
       if (argv[0] === 'image' && argv[1] === 'tag') {
         images.set(argv[3], images.get(argv[2]) as string);
 
-        return Promise.resolve(succeed(done()));
+        return Promise.resolve(done());
       }
 
       if (argv[0] === 'image' && argv[1] === 'rm') {
         images.delete(argv.at(-1) as string);
 
-        return Promise.resolve(succeed(done()));
+        return Promise.resolve(done());
       }
 
-      return Promise.resolve(succeed({ ...done(), exitCode: 1 }));
+      return Promise.resolve({ ...done(), exitCode: 1 });
     },
   } as unknown as Docker;
 
@@ -389,26 +389,24 @@ cleanTest(
         const line = argv.join(' ');
 
         if (line.startsWith('image ls')) {
-          return Promise.resolve(succeed(done(Object.keys(inspect).join('\n'))));
+          return Promise.resolve(done(Object.keys(inspect).join('\n')));
         }
 
         if (line.startsWith('ps')) {
-          return Promise.resolve(succeed(done('c1\n')));
+          return Promise.resolve(done('c1\n'));
         }
 
         if (line.startsWith('container inspect')) {
-          return Promise.resolve(succeed(done('sha256:running\n')));
+          return Promise.resolve(done('sha256:running\n'));
         }
 
         if (line.startsWith('image inspect')) {
           return Promise.resolve(
-            succeed(
-              done(
-                argv
-                  .slice(4)
-                  .map((id) => inspect[id])
-                  .join('\n'),
-              ),
+            done(
+              argv
+                .slice(4)
+                .map((id) => inspect[id])
+                .join('\n'),
             ),
           );
         }
@@ -416,10 +414,10 @@ cleanTest(
         if (line.startsWith('image rm')) {
           removed.push(argv[2]);
 
-          return Promise.resolve(succeed(done()));
+          return Promise.resolve(done());
         }
 
-        return Promise.resolve(succeed({ ...done(), exitCode: 1 }));
+        return Promise.resolve({ ...done(), exitCode: 1 });
       },
     } as unknown as Docker;
 

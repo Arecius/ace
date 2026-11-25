@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, join } from '@std/path';
-import { operation, reject, Rejection, unwrap } from '@/core/operation.ts';
+import { operation, reject, Rejection, unwrap, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import {
   exists,
@@ -192,7 +192,9 @@ export function createDeploy({
     }
 
     const remove = () =>
-      cleanupGit.removeWorktree(repository, worktree, { force: true, locked: true });
+      attempt(null, () =>
+        cleanupGit.removeWorktree(repository, worktree, { force: true, locked: true }),
+      );
 
     await remove();
 
@@ -221,7 +223,7 @@ export function createDeploy({
     // registrations belonging to other invocations.
     await remove();
 
-    const left = await cleanupGit.worktrees(repository);
+    const left = await attempt(null, () => cleanupGit.worktrees(repository));
 
     return (
       remaining.complete && left.success && !left.data.includes(worktree) && !(await exists(folder))
@@ -316,7 +318,7 @@ export function createDeploy({
   }
 
   async function addWorktree(repository: string, worktree: string, commit: string): Promise<void> {
-    const added = await git.detachedWorktree(repository, worktree, commit);
+    const added = await attempt(null, () => git.detachedWorktree(repository, worktree, commit));
 
     if (!added.success && added.errors[0] === 'git_failed') {
       throw new Rejection(['deploy_worktree_failed'], { details: added.details });
@@ -354,15 +356,18 @@ export function createDeploy({
 
     notice(`Pushing the deploy tag ${tag} to origin; approve the SSH key if your agent asks.`);
 
-    const pushed = await tagGit.pushTag(repository, commit, tag);
+    const pushed = await attempt(null, () => tagGit.pushTag(repository, commit, tag));
 
     if (pushed.success) {
       return true;
     }
 
     const reason = pushStops[pushed.errors[0]];
+
     // Kept here so `ace deploys` still shows this deploy until the tag reaches origin.
-    const recorded = await cleanupGit.recordPendingTag(repository, tag, commit);
+    const recorded = await attempt(null, () =>
+      cleanupGit.recordPendingTag(repository, tag, commit),
+    );
 
     report.tagPush = {
       tag,
@@ -387,7 +392,9 @@ export function createDeploy({
       return (await pushTag(prepared, tag)) ? null : 'deploy_tag_push_failed';
     }
 
-    const created = await cleanupGit.createLocalTag(prepared.repository, tag, prepared.commit);
+    const created = await attempt(null, () =>
+      cleanupGit.createLocalTag(prepared.repository, tag, prepared.commit),
+    );
 
     if (created.success) {
       return null;

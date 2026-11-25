@@ -1,4 +1,4 @@
-import { operation, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -20,15 +20,13 @@ export function createComposeCommand({ compose, trace }: { compose: Compose; tra
     validate: ({ context }: ComposeCommandInput) => compose.prepare({ context }),
 
     async process({ argv }: ComposeCommandInput, invocation) {
-      const ran = unwrap(
-        await compose.command({
-          invocation,
-          argv,
-          output: 'inherit',
-          stdin: 'inherit',
-          timeoutMs: null,
-        }),
-      );
+      const ran = await compose.command({
+        invocation,
+        argv,
+        output: 'inherit',
+        stdin: 'inherit',
+        timeoutMs: null,
+      });
 
       if (ran.exitCode !== 0) {
         return rejectTool(

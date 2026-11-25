@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import type { Compose } from '@/stacks/compose.ts';
@@ -25,9 +25,11 @@ export function createRestart({ compose, trace }: { compose: Compose; trace: Tra
 
     async process({ services }: RestartInput, { invocation, declared }) {
       // Single `docker compose restart [services]` command — no stop/rm/up recreation.
-      const restarted = unwrap(
-        await compose.command({ invocation, argv: ['restart', ...services], steps: true }),
-      );
+      const restarted = await compose.command({
+        invocation,
+        argv: ['restart', ...services],
+        steps: true,
+      });
 
       if (!processSucceeded(restarted)) {
         return rejectTool('docker compose', 'compose_failed', restarted);

@@ -1,5 +1,5 @@
 import { join, relative, resolve } from '@std/path';
-import { type Failure, MaxStderrLength, Rejection, unwrap } from '@/core/operation.ts';
+import { type Failure, MaxStderrLength, Rejection, unwrap, attempt } from '@/core/operation.ts';
 import { isDeployTag } from '@/deploys/tags.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -163,14 +163,14 @@ async function resolveBranch(
   branch: string,
   local: boolean,
 ): Promise<ResolvedRef> {
-  const published = unwrap(await git.commitOf(root, `refs/remotes/origin/${branch}`));
-  const held = local ? unwrap(await git.commitOf(root, `refs/heads/${branch}`)) : published;
+  const published = await git.commitOf(root, `refs/remotes/origin/${branch}`);
+  const held = local ? await git.commitOf(root, `refs/heads/${branch}`) : published;
 
   return { commit: published, error: held === published ? null : 'deploy_branch_differs' };
 }
 
 async function resolveCommit(git: Git, root: string, revision: string): Promise<ResolvedRef> {
-  const commit = unwrap(await git.commitOf(root, revision));
+  const commit = await git.commitOf(root, revision);
 
   return { commit, error: commit ? null : 'deploy_ref_unresolved' };
 }
@@ -192,15 +192,15 @@ export async function resolveRef({
   }
 
   // Revision syntax such as `HEAD~1` is no name: like a sha, it means a commit.
-  if (!unwrap(await git.refFormatValid(root, ref))) {
+  if (!(await git.refFormatValid(root, ref))) {
     return resolveCommit(git, root, ref);
   }
 
   const branch = ref.replace(/^(refs\/)?heads\//, '');
   const tagName = ref.replace(/^(refs\/)?tags\//, '');
-  const tag = unwrap(await git.refExists(root, `refs/tags/${tagName}`));
-  const local = unwrap(await git.refExists(root, `refs/heads/${branch}`));
-  const remote = unwrap(await git.branchOnOrigin(root, branch));
+  const tag = await git.refExists(root, `refs/tags/${tagName}`);
+  const local = await git.refExists(root, `refs/heads/${branch}`);
+  const remote = await git.branchOnOrigin(root, branch);
 
   if (tag && (local || remote)) {
     return refused('deploy_ref_ambiguous');
@@ -296,7 +296,7 @@ export async function checkoutOf(
     return null;
   }
 
-  const top = unwrap(await git.checkoutTop(folder));
+  const top = await git.checkoutTop(folder);
 
   if (!declared || top === null) {
     return top;
@@ -328,7 +328,7 @@ async function checkContents({
   const { folder } = inspection;
 
   if (folder) {
-    const present = unwrap(await git.folderExists(root, commit, folder));
+    const present = await git.folderExists(root, commit, folder);
 
     record('folder exists at the commit', present ? null : `deploy_folder_missing:${folder}`);
 
@@ -342,7 +342,7 @@ async function checkContents({
   }
 
   const script = definition.script.replace(/^\.\//, '');
-  const mode = unwrap(await git.fileMode(root, commit, join(folder, script)));
+  const mode = await git.fileMode(root, commit, join(folder, script));
 
   if (mode === null) {
     record('script exists at the commit', `deploy_script_missing:${script}`);
@@ -369,8 +369,8 @@ async function readOrigin(
   root: string,
   record: Recorder,
 ): Promise<Map<string, string> | null> {
-  const fetched = await git.fetchOrigin(root);
-  const tags = fetched.success ? await git.originTags(root) : fetched;
+  const fetched = await attempt(null, () => git.fetchOrigin(root));
+  const tags = fetched.success ? await attempt(null, () => git.originTags(root)) : fetched;
 
   if (tags.success || tags.errors[0] === 'operation_cancelled') {
     const read = unwrap(tags);
@@ -397,10 +397,10 @@ async function publishedByTag(
       isDeployTag(name) ? [] : [tagged],
     );
 
-    return unwrap(await git.reachableFrom(root, commit, commits));
+    return git.reachableFrom(root, commit, commits);
   }
 
-  const held = unwrap(await git.localTagsHolding(root, commit));
+  const held = await git.localTagsHolding(root, commit);
 
   return held.some((name) => !isDeployTag(name));
 }
@@ -415,7 +415,7 @@ async function checkPublished(
 ): Promise<void> {
   const name = 'commit is on origin';
 
-  if (unwrap(await git.onOrigin(root, commit))) {
+  if (await git.onOrigin(root, commit)) {
     record(name, null);
 
     return;
@@ -437,7 +437,7 @@ async function checkCommit(
   stopped: () => boolean,
 ): Promise<void> {
   const { git, root, ref, definition, inspection, record } = checks;
-  const dirty = unwrap(await git.status(root));
+  const dirty = await git.status(root);
 
   inspection.changes = dirty;
 
@@ -485,7 +485,7 @@ async function checkCommit(
     return;
   }
 
-  inspection.version = unwrap(await git.describe(root, commit));
+  inspection.version = await git.describe(root, commit);
   inspection.commit = commit;
 
   if (definition) {

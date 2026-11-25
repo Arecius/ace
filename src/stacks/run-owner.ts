@@ -1,5 +1,5 @@
 import { basename, dirname, join, resolve } from '@std/path';
-import { reject, rejectTool, rejectWith, unwrap } from '@/core/operation.ts';
+import { reject, rejectTool, rejectWith, attempt } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
@@ -207,19 +207,17 @@ export async function liveTaskRuns(docker: Docker, project: string): Promise<Liv
 
   const deadline = Date.now() + 20000;
 
-  const listed = unwrap(
-    await docker.command(
-      [
-        'ps',
-        '--all',
-        '--quiet',
-        '--filter',
-        `label=com.docker.compose.project=${project}`,
-        '--filter',
-        'label=dev.ace.operation',
-      ],
-      deadline,
-    ),
+  const listed = await docker.command(
+    [
+      'ps',
+      '--all',
+      '--quiet',
+      '--filter',
+      `label=com.docker.compose.project=${project}`,
+      '--filter',
+      'label=dev.ace.operation',
+    ],
+    deadline,
   );
 
   if (!processSucceeded(listed)) {
@@ -230,7 +228,7 @@ export async function liveTaskRuns(docker: Docker, project: string): Promise<Liv
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)) {
-    const container = unwrap(await docker.inspect('container', id, deadline));
+    const container = await docker.inspect('container', id, deadline);
     const labels = container?.Config?.Labels ?? {};
     const run = labels['dev.ace.operation'];
     const owner = labels['dev.ace.owner'];
@@ -316,24 +314,26 @@ export async function recoverTaskRuns(
 ): Promise<void> {
   const deadline = Date.now() + 20000;
 
-  const listed = await docker.command(
-    [
-      'ps',
-      '--all',
-      '--quiet',
-      '--filter',
-      `label=com.docker.compose.project=${project}`,
-      '--filter',
-      'label=dev.ace.operation',
-    ],
-    deadline,
+  const listed = await attempt(null, () =>
+    docker.command(
+      [
+        'ps',
+        '--all',
+        '--quiet',
+        '--filter',
+        `label=com.docker.compose.project=${project}`,
+        '--filter',
+        'label=dev.ace.operation',
+      ],
+      deadline,
+    ),
   );
 
   const pending: string[] = [];
   const owners = new Set<string>();
 
   async function removeOne(id: string): Promise<string | null> {
-    const inspected = await docker.inspect('container', id, deadline);
+    const inspected = await attempt(null, () => docker.inspect('container', id, deadline));
 
     if (!inspected.success) {
       return id;
@@ -355,7 +355,8 @@ export async function recoverTaskRuns(
     }
 
     // Re-inspect the immutable ID immediately before removal, just as the run's final sweep does.
-    const verified = await docker.inspect('container', container.Id, deadline);
+    const containerId = container.Id;
+    const verified = await attempt(null, () => docker.inspect('container', containerId, deadline));
 
     if (!verified.success) {
       return container.Id;
@@ -377,7 +378,11 @@ export async function recoverTaskRuns(
       return null;
     }
 
-    const removed = await docker.command(['rm', '--force', current.Id], deadline);
+    const currentId = current.Id;
+
+    const removed = await attempt(null, () =>
+      docker.command(['rm', '--force', currentId], deadline),
+    );
 
     if (!removed.success || !processSucceeded(removed.data)) {
       return current.Name ?? current.Id;

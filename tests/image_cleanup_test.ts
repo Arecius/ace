@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { parseArguments } from '@/cli/arguments.ts';
-import { fail, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -54,7 +54,7 @@ function inventory(images: Image[], used: string[] = []) {
         removed.push(argv[2]);
       }
 
-      return Promise.resolve(succeed(outcome({ stdout })));
+      return Promise.resolve(outcome({ stdout }));
     },
   } as unknown as Docker;
 
@@ -170,14 +170,14 @@ Deno.test('down --rmi local untags only this stack and leaves shared build tags'
     command: ({ argv }: { argv: string[] }) => {
       composeCalls.push(argv);
 
-      return Promise.resolve(succeed(outcome()));
+      return Promise.resolve(outcome());
     },
   } as unknown as Compose;
 
   // Admission/recovery queries are empty; only image inventory queries have results.
   const base = fake.docker.command;
   fake.docker.command = (argv: string[]) =>
-    argv[0] === 'ps' ? Promise.resolve(succeed(outcome())) : base(argv);
+    argv[0] === 'ps' ? Promise.resolve(outcome()) : base(argv);
 
   const context = {
     composeProject: own,
@@ -215,11 +215,9 @@ async function cacheBuild(name: string, value: string, reject = false) {
     command: (argv: string[]) => {
       calls.push(argv);
 
-      return Promise.resolve(
-        argv[0] === 'builder' && reject
-          ? fail('prune_failed')
-          : succeed(outcome({ exitCode: argv[0] === 'info' ? 1 : 0 })),
-      );
+      return argv[0] === 'builder' && reject
+        ? Promise.reject(new Rejection(['prune_failed']))
+        : Promise.resolve(outcome({ exitCode: argv[0] === 'info' ? 1 : 0 }));
     },
   } as unknown as Docker;
 
@@ -326,7 +324,7 @@ Deno.test('legacy images with a container in the compose project are kept', asyn
   const { command } = fake.docker;
   fake.docker.command = (argv: string[]) =>
     argv.includes('--filter')
-      ? Promise.resolve(succeed(outcome({ stdout: 'container-on-another-image' })))
+      ? Promise.resolve(outcome({ stdout: 'container-on-another-image' }))
       : command(argv);
 
   const result = await resultOf(() =>
@@ -390,10 +388,10 @@ Deno.test(
           started();
           await held;
 
-          return fail('operation_timeout');
+          throw new Rejection(['operation_timeout']);
         }
 
-        return succeed(outcome({ exitCode: argv[0] === 'info' ? 1 : 0 }));
+        return outcome({ exitCode: argv[0] === 'info' ? 1 : 0 });
       },
     } as unknown as Docker;
 
@@ -445,9 +443,7 @@ Deno.test('image inventory tolerates Docker images whose Config has no Labels ke
   const { command } = fake.docker;
   fake.docker.command = (argv: string[]) =>
     argv[1] === 'inspect' && argv[3].includes('.Config.Labels')
-      ? Promise.resolve(
-          succeed(outcome({ exitCode: 1, stderr: 'map has no entry for key Labels' })),
-        )
+      ? Promise.resolve(outcome({ exitCode: 1, stderr: 'map has no entry for key Labels' }))
       : command(argv);
 
   const result = await resultOf(() =>
@@ -486,9 +482,7 @@ Deno.test('truncated Docker inventory is refused before any tags are removed', a
   fake.docker.command = async (argv: string[]) => {
     const result = await command(argv);
 
-    return result.success && argv[1] === 'ls'
-      ? succeed({ ...result.data, truncated: true })
-      : result;
+    return argv[1] === 'ls' ? { ...result, truncated: true } : result;
   };
 
   const result = await resultOf(() =>

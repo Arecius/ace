@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { operation } from '@/core/operation.ts';
+import { operation, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
@@ -41,9 +41,8 @@ export function createList({ inspection, trace }: { inspection: DockerInspection
           folder: await canonical(path),
         });
 
-        const containers = await inspection.listByLabel(
-          'container',
-          `com.docker.compose.project=${composeProject}`,
+        const containers = await attempt(null, () =>
+          inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
         );
 
         let stack: WorkspaceEntry['stack'] = 'unknown';

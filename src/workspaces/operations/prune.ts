@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { operation, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
@@ -182,7 +182,7 @@ export function createPrune({
     kind: 'container' | 'network' | 'volume' | 'image',
     project: string,
   ): Promise<Map<string, Inspection[]>> {
-    const listed = unwrap(await inspection.listByLabel(kind, stackLabel));
+    const listed = await inspection.listByLabel(kind, stackLabel);
     const grouped = new Map<string, Inspection[]>();
 
     for (const object of listed) {
@@ -214,7 +214,7 @@ export function createPrune({
 
   async function removeAll(argv: string[], ids: string[]): Promise<void> {
     for (const id of ids) {
-      const removed = unwrap(await docker.command([...argv, id]));
+      const removed = await docker.command([...argv, id]);
 
       if (!processSucceeded(removed)) {
         rejectTool('docker', 'docker_remove_failed', removed);

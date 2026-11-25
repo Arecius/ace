@@ -1,4 +1,4 @@
-import { operation, reject, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectTool, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection, Inspection, Readiness } from '@/infrastructure/docker.ts';
@@ -119,11 +119,9 @@ async function refuseRunningStack({
   model: ComposeModel;
   runtime: string[];
 }): Promise<void> {
-  const owned = unwrap(
-    await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${context.composeProject}`,
-    ),
+  const owned = await inspection.listByLabel(
+    'container',
+    `com.docker.compose.project=${context.composeProject}`,
   );
 
   const oneShots = oneShotServices(model);
@@ -187,9 +185,8 @@ export function createUpCheck({
   async function validate({ context, services }: { context: DerivedContext; services: string[] }) {
     // Nothing of this workspace exists yet: there is nothing to find running, and Compose must
     // not read the project's files before `ace up` has set them up.
-    const owned = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${context.composeProject}`,
+    const owned = await attempt(null, () =>
+      inspection.listByLabel('container', `com.docker.compose.project=${context.composeProject}`),
     );
 
     if (!owned.success || owned.data.length === 0) {
@@ -377,8 +374,9 @@ export function createUp({
     const existing: ExistingResource[] = [];
 
     for (const resource of planned) {
-      const inspected = unwrap(
-        await docker.inspect(resource.kind as 'container' | 'volume' | 'network', resource.name),
+      const inspected = await docker.inspect(
+        resource.kind as 'container' | 'volume' | 'network',
+        resource.name,
       );
 
       if (inspected) {
@@ -397,7 +395,7 @@ export function createUp({
       findRunning,
     }: { retryAfterMs?: number; findRunning?: () => Promise<void> } = {},
   ): Promise<void> {
-    const result = unwrap(await compose.command({ invocation, argv, steps: argv[0] === 'up' }));
+    const result = await compose.command({ invocation, argv, steps: argv[0] === 'up' });
 
     if (processSucceeded(result)) {
       return;
@@ -413,7 +411,9 @@ export function createUp({
         setTimeout(resolve, retryAfterMs);
       });
 
-      const again = await compose.command({ invocation, argv, steps: argv[0] === 'up' });
+      const again = await attempt(null, () =>
+        compose.command({ invocation, argv, steps: argv[0] === 'up' }),
+      );
 
       if (again.success && processSucceeded(again.data)) {
         return;
@@ -448,8 +448,9 @@ export function createUp({
   }): Promise<ServiceReadiness[]> {
     const deadline = performance.now() + timeoutMs;
 
-    const owned = unwrap(
-      await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
+    const owned = await inspection.listByLabel(
+      'container',
+      `com.docker.compose.project=${composeProject}`,
     );
 
     const oneShots = oneShotServices(model);
@@ -464,14 +465,12 @@ export function createUp({
         return reject('container_missing');
       }
 
-      const ready = unwrap(
-        await inspection.waitForReady({
-          containerId: container.Id,
-          expectation: oneShots.has(service) ? 'oneshot' : 'daemon',
-          timeoutMs: Math.max(0, deadline - performance.now()),
-          pollIntervalMs,
-        }),
-      );
+      const ready = await inspection.waitForReady({
+        containerId: container.Id,
+        expectation: oneShots.has(service) ? 'oneshot' : 'daemon',
+        timeoutMs: Math.max(0, deadline - performance.now()),
+        pollIntervalMs,
+      });
 
       services.push({ service, containerId: container.Id, state: ready.state });
     }

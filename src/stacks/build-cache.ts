@@ -1,3 +1,4 @@
+import { attempt } from '@/core/operation.ts';
 import { join } from '@std/path';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -76,9 +77,11 @@ export async function pruneBuildCache(docker: Docker, dir: string, notice: Notic
     if (await claimMaintenance(dir, 'build-cache', hours)) {
       notice(`[build] cache prune: removing BuildKit entries unused for ${hours}h`);
 
-      const result = await docker.command(
-        ['builder', 'prune', '--filter', `until=${hours}h`, '-f'],
-        Date.now() + budgetMs,
+      const result = await attempt(null, () =>
+        docker.command(
+          ['builder', 'prune', '--filter', `until=${hours}h`, '-f'],
+          Date.now() + budgetMs,
+        ),
       );
 
       if (!result.success || !processSucceeded(result.data)) {

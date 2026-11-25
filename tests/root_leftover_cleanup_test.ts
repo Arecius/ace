@@ -638,10 +638,12 @@ Deno.test('nested bind mount blocks host deletion and Git worktree removal', asy
       'diagnostics must not enumerate mounted contents',
     );
 
-    const removed = await createGit({
-      runner,
-      signal: new AbortController().signal,
-    }).removeWorktree(project, folder, { force: true });
+    const removed = await resultOf(() =>
+      createGit({
+        runner,
+        signal: new AbortController().signal,
+      }).removeWorktree(project, folder, { force: true }),
+    );
 
     assertEquals(removed.success, false);
     assertEquals(requests, []);

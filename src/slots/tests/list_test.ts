@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { fail, Rejection } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { createSlots } from '@/slots/operations/list.ts';
@@ -9,7 +9,7 @@ const root = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
 // Docker that cannot say its cpus: the pool then has no capacity to report.
 const docker = {
-  command: () => Promise.resolve(fail('docker_unavailable')),
+  command: () => Promise.reject(new Rejection(['docker_unavailable'])),
 } as unknown as Docker;
 
 function tracing() {

@@ -1,5 +1,5 @@
 import { dirname, join, resolve } from '@std/path';
-import { operation, reject, unwrap } from '@/core/operation.ts';
+import { operation, reject, attempt } from '@/core/operation.ts';
 import { isSystemError } from '@/core/system-error.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
@@ -63,14 +63,12 @@ export function createEnsure({
 
         for (const { key, primaryPath, workspacePath } of repositories) {
           if (!(await lstat(join(workspacePath, '.git')))) {
-            unwrap(
-              await git.worktree({
-                primaryPath,
-                workspacePath,
-                branch: branches[key] ?? `${manifest.workspaces.branchPrefix}${name}`,
-                baseRef: manifest.repositories[key].baseRef ?? '',
-              }),
-            );
+            await git.worktree({
+              primaryPath,
+              workspacePath,
+              branch: branches[key] ?? `${manifest.workspaces.branchPrefix}${name}`,
+              baseRef: manifest.repositories[key].baseRef ?? '',
+            });
           }
 
           for (const file of manifest.repositories[key].environmentFiles) {
@@ -214,7 +212,7 @@ export function createEnsure({
     const worktrees: string[] = [];
 
     for (const { primaryPath, workspacePath } of repositories) {
-      const registered = await git.worktrees(primaryPath);
+      const registered = await attempt(null, () => git.worktrees(primaryPath));
 
       if (registered.success && registered.data.includes(workspacePath)) {
         worktrees.push(workspacePath);

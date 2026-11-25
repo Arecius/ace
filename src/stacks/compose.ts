@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { reject, unwrap } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { type ComposeInvocation, createComposeCommands } from '@/infrastructure/compose.ts';
 import { hostEnvironment, type ProcessRunner } from '@/infrastructure/process.ts';
@@ -59,7 +59,7 @@ export function createCompose({
       directory: project.root,
     };
 
-    const model = unwrap(await normalize(invocation));
+    const model = await normalize(invocation);
 
     const errors = await checkIsolation({
       manifest,

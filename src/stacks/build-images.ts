@@ -1,3 +1,4 @@
+import { attempt } from '@/core/operation.ts';
 import { join } from '@std/path';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -52,9 +53,11 @@ async function removeUnused(
 ): Promise<{ removed: number; finished: boolean; recent: Map<string, number> }> {
   const deadline = Date.now() + budgetMs;
 
-  const listed = await docker.command(
-    ['image', 'ls', '--no-trunc', '--format', '{{.ID}}\t{{.Tag}}', repository],
-    deadline,
+  const listed = await attempt(null, () =>
+    docker.command(
+      ['image', 'ls', '--no-trunc', '--format', '{{.ID}}\t{{.Tag}}', repository],
+      deadline,
+    ),
   );
 
   if (!listed.success || !processSucceeded(listed.data)) {
@@ -68,15 +71,17 @@ async function removeUnused(
   let removed = 0;
 
   for (let index = 0; index < ids.length; index += batchSize) {
-    const inspected = await docker.command(
-      [
-        'image',
-        'inspect',
-        '--format',
-        '{{.Id}}\t{{json .RepoTags}}\t{{json .Metadata.LastTagTime}}\t{{.Created}}\t{{json (index .Config "Labels")}}',
-        ...ids.slice(index, index + batchSize),
-      ],
-      deadline,
+    const inspected = await attempt(null, () =>
+      docker.command(
+        [
+          'image',
+          'inspect',
+          '--format',
+          '{{.Id}}\t{{json .RepoTags}}\t{{json .Metadata.LastTagTime}}\t{{.Created}}\t{{json (index .Config "Labels")}}',
+          ...ids.slice(index, index + batchSize),
+        ],
+        deadline,
+      ),
     );
 
     if (!inspected.success) {
@@ -96,7 +101,9 @@ async function removeUnused(
 
     for (const { tags } of builds.filter((build) => unused(build, repository, before))) {
       // Without --force Docker refuses an image a container uses, running or stopped.
-      const untagged = await docker.command(['image', 'rm', ...tags], deadline);
+      const untagged = await attempt(null, () =>
+        docker.command(['image', 'rm', ...tags], deadline),
+      );
 
       if (!untagged.success) {
         return { removed, finished: false, recent };
@@ -164,13 +171,15 @@ export async function pruneBuildImages(
 
 // What an image holds, apart from its id and dates: null when there is no such image.
 export async function imageContent(docker: Docker, name: string): Promise<string | null> {
-  const inspected = await docker.command([
-    'image',
-    'inspect',
-    '--format',
-    '{{json .RootFS.Layers}}\t{{json .Config}}',
-    name,
-  ]);
+  const inspected = await attempt(null, () =>
+    docker.command([
+      'image',
+      'inspect',
+      '--format',
+      '{{json .RootFS.Layers}}\t{{json .Config}}',
+      name,
+    ]),
+  );
 
   return inspected.success && processSucceeded(inspected.data)
     ? inspected.data.stdout.trim() || null

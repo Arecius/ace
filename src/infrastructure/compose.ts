@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
+import { reject, rejectTool, unwrap } from '@/core/operation.ts';
 import { ComposeSchema, type ComposeModel } from '@/infrastructure/compose-model.ts';
 import type { Trace } from './trace.ts';
 import {
@@ -89,65 +89,63 @@ export function createComposeCommands({
     // Compose's lines on standard error (`Container … Started`) go out as `compose_step` events
     // while it runs, for a command whose output is otherwise only read at its end.
     steps?: boolean;
-  }): Promise<OperationResult<ProcessOutcome>> {
-    const result = await runDocker(runner, {
-      argv: [...invocation.prefix, ...argv],
-      cwd: invocation.directory,
-      env: invocation.environment,
-      stdin,
-      output,
-      timeoutMs,
-      signal: until ? AbortSignal.any([signal, until]) : signal,
-      ...(linePrefix === undefined ? {} : { linePrefix }),
-      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
-      ...(onInterrupt === undefined ? {} : { onInterrupt }),
-      ...(captureBytes === undefined ? {} : { captureBytes }),
-      ...(steps ? { onOutput: stepEvents() } : {}),
-    });
+  }): Promise<ProcessOutcome> {
+    const outcome = unwrap(
+      await runDocker(runner, {
+        argv: [...invocation.prefix, ...argv],
+        cwd: invocation.directory,
+        env: invocation.environment,
+        stdin,
+        output,
+        timeoutMs,
+        signal: until ? AbortSignal.any([signal, until]) : signal,
+        ...(linePrefix === undefined ? {} : { linePrefix }),
+        ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
+        ...(onInterrupt === undefined ? {} : { onInterrupt }),
+        ...(captureBytes === undefined ? {} : { captureBytes }),
+        ...(steps ? { onOutput: stepEvents() } : {}),
+      }),
+    );
 
-    if (!result.success) {
-      return result;
+    if (outcome.cancelled) {
+      reject('operation_cancelled');
     }
 
-    if (result.data.cancelled) {
-      return fail('operation_cancelled');
+    if (outcome.timedOut) {
+      reject('operation_timeout');
     }
 
-    if (result.data.timedOut) {
-      return fail('operation_timeout');
-    }
-
-    return result;
+    return outcome;
   }
 
-  async function normalize(invocation: Omit<ComposeInvocation, 'model'>) {
-    const result = await command({
+  async function normalize(invocation: Omit<ComposeInvocation, 'model'>): Promise<ComposeModel> {
+    const outcome = await command({
       invocation,
       argv: ['config', '--format', 'json'],
       captureBytes: DockerReadCaptureBytes,
     });
 
-    if (!result.success) {
-      return result;
+    if (outcome.truncated) {
+      reject('compose_output_invalid');
     }
 
-    if (result.data.truncated) {
-      return fail('compose_output_invalid');
+    if (!processSucceeded(outcome)) {
+      // Written here, not as a field of the rejection: callers that carry on after this refusal
+      // (the doctor, a plan) never hand it to the command line, which still reads the key.
+      report.childExitCode = outcome.exitCode;
+
+      rejectTool('docker compose', 'compose_failed', outcome);
     }
 
-    if (!processSucceeded(result.data)) {
-      report.childExitCode = result.data.exitCode;
-
-      return toolFailure('docker compose', 'compose_failed', result.data);
-    }
+    let parsed;
 
     try {
-      const parsed = ComposeSchema.safeParse(JSON.parse(result.data.stdout));
-
-      return parsed.success ? succeed(parsed.data) : fail('compose_output_invalid');
+      parsed = ComposeSchema.safeParse(JSON.parse(outcome.stdout));
     } catch {
-      return fail('compose_output_invalid');
+      reject('compose_output_invalid');
     }
+
+    return parsed.success ? parsed.data : reject('compose_output_invalid');
   }
 
   return { command, normalize };

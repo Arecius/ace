@@ -1,5 +1,5 @@
 import { dirname, join } from '@std/path';
-import { type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed, unwrap } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { contextOf } from '@/stacks/tests/fakes.ts';
@@ -73,12 +73,15 @@ export function fakeGit(root: string, answers: Record<string, Answer> = {}) {
   const git = Object.fromEntries(
     Object.keys(defaults).map((method) => [
       method,
-      (...args: string[]) => {
+      // The answers are written as results; the fake gives what the real Git does with one: its
+      // data, or the same failure as a rejection.
+      // eslint-disable-next-line require-await -- a refusal must be a rejected promise
+      async (...args: string[]) => {
         const answer = answers[method] ?? succeed(defaults[method]);
 
         calls.push(method);
 
-        return Promise.resolve(typeof answer === 'function' ? answer(...args) : answer);
+        return unwrap(typeof answer === 'function' ? answer(...args) : answer);
       },
     ]),
   ) as unknown as Git;

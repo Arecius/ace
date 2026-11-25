@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { operation, reject, Rejection, unwrap } from '@/core/operation.ts';
+import { operation, reject, Rejection, unwrap, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { checkoutOf, originRejection, sourceFolder } from '@/deploys/checks.ts';
 import { type DeployResult, parseDeployTag, pushTagCommand } from '@/deploys/tags.ts';
@@ -85,7 +85,7 @@ export function createList({ git, trace }: { git: Git; trace: Trace }) {
       const fromHere = local.length ? await repositoriesOf(git, context, local) : [];
 
       for (const repository of fromHere) {
-        const tags = unwrap(await git.localDeployTags(repository));
+        const tags = await git.localDeployTags(repository);
         const entries = await entriesOf(git, repository, tags);
 
         merged.deploys.push(...entries.deploys.filter(inLocal));
@@ -134,7 +134,7 @@ export function createList({ git, trace }: { git: Git; trace: Trace }) {
 // What tells two origins apart. A relative URL means another place from each checkout, and a
 // checkout whose URL cannot be read stands for itself, so that reading its tags reports why.
 async function originOf(git: Git, checkout: string): Promise<string> {
-  const url = await git.originUrl(checkout);
+  const url = await attempt(null, () => git.originUrl(checkout));
 
   if (!url.success) {
     return checkout;
@@ -181,7 +181,7 @@ function createVersions(git: Git, repository: string) {
 
   return async (commit: string): Promise<string | null> => {
     if (!versions.has(commit)) {
-      const version = await git.describe(repository, commit);
+      const version = await attempt(null, () => git.describe(repository, commit));
 
       if (!version.success && version.errors[0] === 'operation_cancelled') {
         return unwrap(version);
@@ -201,7 +201,7 @@ async function readPending(
   repository: string,
   onOrigin: Map<string, string> | null,
 ): Promise<PendingEntry[]> {
-  const pending = unwrap(await git.pendingTags(repository));
+  const pending = await git.pendingTags(repository);
   const versionOf = createVersions(git, repository);
   const entries: PendingEntry[] = [];
 
@@ -209,7 +209,7 @@ async function readPending(
     const parsed = parseDeployTag(tag);
 
     if (onOrigin?.has(tag)) {
-      await git.dropPendingTag(repository, tag);
+      await attempt(null, () => git.dropPendingTag(repository, tag));
     } else if (parsed) {
       const version = await versionOf(commit);
       const push = pushTagCommand(repository, commit, tag);
@@ -222,7 +222,7 @@ async function readPending(
 }
 
 async function readRepository(git: Git, repository: string): Promise<DeployHistory> {
-  const read = await git.deployTags(repository);
+  const read = await attempt(null, () => git.deployTags(repository));
 
   if (!read.success && read.errors[0] !== 'operation_cancelled') {
     throw originRejection(read, 'deploy_history_unreachable');

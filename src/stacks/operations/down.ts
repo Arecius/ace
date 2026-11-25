@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
@@ -90,13 +90,11 @@ export function createDown({
         // The volumes there before, so the result can say which ones went.
         const before = volumes ? await presence(ownVolumes(context, model)) : null;
 
-        const removed = unwrap(
-          await compose.command({
-            invocation,
-            argv: volumes ? [...downArguments, '--volumes'] : downArguments,
-            steps: true,
-          }),
-        );
+        const removed = await compose.command({
+          invocation,
+          argv: volumes ? [...downArguments, '--volumes'] : downArguments,
+          steps: true,
+        });
 
         if (!processSucceeded(removed)) {
           return rejectTool('docker compose', 'compose_failed', removed, {
@@ -166,7 +164,7 @@ export function createDown({
     const absent: string[] = [];
 
     for (const name of names) {
-      (unwrap(await docker.inspect('volume', name)) ? present : absent).push(name);
+      ((await docker.inspect('volume', name)) ? present : absent).push(name);
     }
 
     return { present, absent };
@@ -180,14 +178,14 @@ export function createDown({
     for (const tag of new Set(tags)) {
       // Inspect by tag; never remove an ID or use --force. Docker atomically refuses the last
       // tag of an image a container still uses, and preserves all its other tags.
-      const listed = unwrap(await docker.command(['image', 'ls', '--quiet', tag]));
+      const listed = await docker.command(['image', 'ls', '--quiet', tag]);
 
       if (!processSucceeded(listed)) {
         rejectTool('docker', 'image_list_failed', listed);
       }
 
       if (listed.stdout.trim()) {
-        const removedImage = unwrap(await docker.command(['image', 'rm', tag]));
+        const removedImage = await docker.command(['image', 'rm', tag]);
 
         if (!processSucceeded(removedImage)) {
           rejectTool('docker', 'image_remove_failed', removedImage);

@@ -1,4 +1,4 @@
-import { rejectWith } from '@/core/operation.ts';
+import { rejectWith, attempt } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 
@@ -15,7 +15,7 @@ export async function removeStandins(
   const pending: string[] = [];
 
   async function removeOne(id: string): Promise<string | null> {
-    const inspected = await docker.inspect('container', id, deadline);
+    const inspected = await attempt(null, () => docker.inspect('container', id, deadline));
 
     if (!inspected.success) {
       return id;
@@ -36,7 +36,11 @@ export async function removeStandins(
       return id;
     }
 
-    const removed = await docker.command(['rm', '--force', container.Id], deadline);
+    const containerId = container.Id;
+
+    const removed = await attempt(null, () =>
+      docker.command(['rm', '--force', containerId], deadline),
+    );
 
     return removed.success && processSucceeded(removed.data)
       ? null
@@ -44,17 +48,19 @@ export async function removeStandins(
   }
 
   try {
-    const listed = await docker.command(
-      [
-        'ps',
-        '--all',
-        '--quiet',
-        '--filter',
-        `label=com.docker.compose.project=${project}`,
-        '--filter',
-        'label=dev.ace.standin=true',
-      ],
-      deadline,
+    const listed = await attempt(null, () =>
+      docker.command(
+        [
+          'ps',
+          '--all',
+          '--quiet',
+          '--filter',
+          `label=com.docker.compose.project=${project}`,
+          '--filter',
+          'label=dev.ace.standin=true',
+        ],
+        deadline,
+      ),
     );
 
     if (!listed.success || !processSucceeded(listed.data)) {

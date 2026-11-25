@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { pruneBuildImages } from '@/stacks/build-images.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -76,9 +76,9 @@ function fakeDocker(
           )
           .join('\n');
 
-        return Promise.resolve(
-          listFails ? fail('operation_timeout') : succeed(outcome({ stdout })),
-        );
+        return listFails
+          ? Promise.reject(new Rejection(['operation_timeout']))
+          : Promise.resolve(outcome({ stdout }));
       }
 
       if (argv[1] === 'inspect') {
@@ -96,20 +96,20 @@ function fakeDocker(
           )
           .join('\n');
 
-        return Promise.resolve(succeed(outcome({ stdout })));
+        return Promise.resolve(outcome({ stdout }));
       }
 
       if (refuse.includes(argv[2])) {
-        return Promise.resolve(succeed(outcome({ exitCode: 1, stderr: 'image is being used' })));
+        return Promise.resolve(outcome({ exitCode: 1, stderr: 'image is being used' }));
       }
 
       if (argv[2] === removeFails) {
-        return Promise.resolve(fail('operation_timeout'));
+        return Promise.reject(new Rejection(['operation_timeout']));
       }
 
       removed.push(argv.slice(2));
 
-      return Promise.resolve(succeed(outcome()));
+      return Promise.resolve(outcome());
     },
   } as unknown as Docker;
 
@@ -255,9 +255,7 @@ async function rebuild(name: string, contents: [string, string], force = false) 
     command: (argv: string[]) => {
       const content = argv[1] === 'inspect' ? contents[built ? 1 : 0] : '';
 
-      return Promise.resolve(
-        succeed(outcome({ stdout: content, exitCode: argv[0] === 'info' ? 1 : 0 })),
-      );
+      return Promise.resolve(outcome({ stdout: content, exitCode: argv[0] === 'info' ? 1 : 0 }));
     },
   } as unknown as Docker;
 

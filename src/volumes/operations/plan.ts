@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -133,9 +133,7 @@ export function createPlan({
   });
 
   async function inUse(volume: string): Promise<boolean> {
-    const listed = unwrap(
-      await docker.command(['ps', '--all', '--quiet', '--filter', `volume=${volume}`]),
-    );
+    const listed = await docker.command(['ps', '--all', '--quiet', '--filter', `volume=${volume}`]);
 
     if (!processSucceeded(listed)) {
       return rejectTool('docker', 'docker_inspect_failed', listed);
@@ -147,7 +145,7 @@ export function createPlan({
   // Only the ID is asked for: an image without labels breaks a template that reads them.
   async function imageExists(image: string): Promise<boolean> {
     return processSucceeded(
-      unwrap(await docker.command(['image', 'inspect', '--format', '{{.Id}}', image])),
+      await docker.command(['image', 'inspect', '--format', '{{.Id}}', image]),
     );
   }
 
@@ -172,7 +170,7 @@ export function createPlan({
   // Source volumes of the old project by key: Compose's labels first, then the `<project>_<key>`
   // name Compose gives a volume.
   async function sourceVolumes(from: string, keys: string[]): Promise<Record<string, string>> {
-    const labelled = unwrap(await inspection.listByLabel('volume', `${projectLabel}=${from}`));
+    const labelled = await inspection.listByLabel('volume', `${projectLabel}=${from}`);
     const found: Record<string, string> = {};
 
     for (const volume of labelled) {
@@ -184,7 +182,7 @@ export function createPlan({
     }
 
     for (const key of keys.filter((entry) => !found[entry])) {
-      const named = unwrap(await docker.inspect('volume', `${from}_${key}`));
+      const named = await docker.inspect('volume', `${from}_${key}`);
 
       if (named?.Name) {
         found[key] = named.Name;
@@ -216,7 +214,7 @@ export function createPlan({
       }
     }
 
-    const existing = unwrap(await docker.inspect('volume', target));
+    const existing = await docker.inspect('volume', target);
 
     if (existing) {
       const first = await runHelper(docker, {

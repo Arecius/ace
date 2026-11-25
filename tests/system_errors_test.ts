@@ -1,3 +1,4 @@
+import { Rejection } from '@/core/operation.ts';
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { isSystemError } from '@/core/system-error.ts';
@@ -113,7 +114,7 @@ Deno.test('resolving a workspace lets a defect through', async () => {
 
 Deno.test('listing the slots lets a defect in finding their folder through', async () => {
   const docker = {
-    command: () => Promise.resolve({ success: false, errors: ['docker_unavailable'] }),
+    command: () => Promise.reject(new Rejection(['docker_unavailable'])),
   } as unknown as Docker;
 
   const unreadable = createSlots({

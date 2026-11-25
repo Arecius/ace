@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
+import { succeed, Rejection } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 
@@ -62,11 +62,15 @@ export function fakeDocker({
     command(argv: string[]) {
       calls.push(argv.join(' '));
 
-      return Promise.resolve(
-        succeed({ stdout: '', stderr: '', exitCode: 0, truncated: false, ...answer(argv) }),
-      );
+      return Promise.resolve({
+        stdout: '',
+        stderr: '',
+        exitCode: 0,
+        truncated: false,
+        ...answer(argv),
+      });
     },
-    inspect: () => Promise.resolve(succeed(null)),
+    inspect: () => Promise.resolve(null),
   } as unknown as Docker;
 
   const inspection = {
@@ -75,7 +79,9 @@ export function fakeDocker({
 
       const objects = listed(kind, label);
 
-      return Promise.resolve(objects ? succeed(objects) : fail('docker_unavailable'));
+      return objects
+        ? Promise.resolve(objects)
+        : Promise.reject(new Rejection(['docker_unavailable']));
     },
   } as unknown as DockerInspection;
 

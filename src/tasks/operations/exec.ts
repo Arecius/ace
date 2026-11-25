@@ -1,4 +1,4 @@
-import { operation, reject, Rejection, unwrap } from '@/core/operation.ts';
+import { operation, reject, Rejection, unwrap, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import type { Compose } from '@/stacks/compose.ts';
@@ -53,24 +53,26 @@ export function createExec({
     async process(input: ExecInput): Promise<void> {
       const environment = environmentArguments(input.environment);
 
-      const result = await compose.command(
-        input.interactive
-          ? {
-              invocation: input.invocation,
-              argv: ['exec', ...environment, input.service, ...input.argv],
-              stdin: 'inherit',
-              output: 'inherit',
-              timeoutMs: null,
-            }
-          : {
-              invocation: input.invocation,
-              argv: ['exec', '-T', ...environment, input.service, ...input.argv],
-              stream: true,
-              stdin: input.stdin ?? 'closed',
-              timeoutMs: input.timeoutMs,
-              linePrefix: input.linePrefix,
-              until: input.until,
-            },
+      const result = await attempt(null, () =>
+        compose.command(
+          input.interactive
+            ? {
+                invocation: input.invocation,
+                argv: ['exec', ...environment, input.service, ...input.argv],
+                stdin: 'inherit',
+                output: 'inherit',
+                timeoutMs: null,
+              }
+            : {
+                invocation: input.invocation,
+                argv: ['exec', '-T', ...environment, input.service, ...input.argv],
+                stream: true,
+                stdin: input.stdin ?? 'closed',
+                timeoutMs: input.timeoutMs,
+                linePrefix: input.linePrefix,
+                until: input.until,
+              },
+        ),
       );
 
       // design.md §18.1: Ace stops its own exec client but cannot safely terminate what that
@@ -94,8 +96,9 @@ export function createExec({
 
   // The target is running when a container of the derived Compose project runs the service.
   async function validate({ composeProject, service }: ExecInput): Promise<void> {
-    const listed = unwrap(
-      await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
+    const listed = await inspection.listByLabel(
+      'container',
+      `com.docker.compose.project=${composeProject}`,
     );
 
     const running = listed.some(

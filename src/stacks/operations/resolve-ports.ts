@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { operation, reject, unwrap } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -189,9 +189,7 @@ export function createResolvePorts({
     return {
       containers:
         containers ??
-        unwrap(
-          await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
-        ),
+        (await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`)),
     };
   }
 }

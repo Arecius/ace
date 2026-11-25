@@ -1,5 +1,5 @@
 import { basename, dirname, join } from '@std/path';
-import { operation, reject, unwrap } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
@@ -79,7 +79,7 @@ export function createSetup({ trace, runner, signal }: Dependencies) {
 
           if (plan.repositories.includes(key)) {
             await Deno.mkdir(dirname(destination), { recursive: true });
-            unwrap(await git.clone({ remote: repository.remote!, destination }));
+            await git.clone({ remote: repository.remote!, destination });
 
             destination = await validateRepositoryPath({
               projectRoot: project.root,

@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -26,16 +26,14 @@ export function createStart({ compose, trace }: { compose: Compose; trace: Trace
     async process({ services }: StartInput, { invocation }): Promise<StartOutput> {
       // Foreground (stream) mode, no `-d`: stdin, stdout and stderr are inherited through the
       // ProcessRunner's `stream` output mode.
-      const result = unwrap(
-        await compose.command({
-          invocation,
-          argv: ['up', ...services],
-          stream: true,
-          stdin: 'inherit',
-          // Attached mode has no wall-clock deadline; it ends on child exit or cancellation.
-          timeoutMs: null,
-        }),
-      );
+      const result = await compose.command({
+        invocation,
+        argv: ['up', ...services],
+        stream: true,
+        stdin: 'inherit',
+        // Attached mode has no wall-clock deadline; it ends on child exit or cancellation.
+        timeoutMs: null,
+      });
 
       if (result.exitCode !== 0) {
         return rejectTool('docker compose', 'compose_failed', {

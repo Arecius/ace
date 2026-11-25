@@ -68,7 +68,7 @@ async function withFakeDocker(run: (docker: ReturnType<typeof createDocker>) => 
 
 Deno.test('docker reads return output past 64 KB whole', async () => {
   await withFakeDocker(async (docker) => {
-    const result = await docker.command(['inspect', 'big']);
+    const result = await resultOf(() => docker.command(['inspect', 'big']));
 
     assert(result.success, JSON.stringify(result));
     assertEquals(result.data.truncated, false);

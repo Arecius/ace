@@ -1,5 +1,5 @@
 import { join, relative, SEPARATOR } from '@std/path';
-import { operation, Rejection } from '@/core/operation.ts';
+import { attempt, operation, Rejection, unwrap } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
@@ -96,17 +96,19 @@ export function createDoctor({
     const tools = {
       docker: await tool(() => docker.command(['version', '--format', '{{.Server.Version}}'])),
       compose: await tool(() => docker.command(['compose', 'version', '--short'])),
-      git: await tool(() =>
-        runner.run({
-          executable: 'git',
-          argv: ['--version'],
-          cwd: directory,
-          env: {},
-          stdin: 'closed',
-          output: 'capture',
-          timeoutMs: 10000,
-          signal,
-        }),
+      git: await tool(async () =>
+        unwrap(
+          await runner.run({
+            executable: 'git',
+            argv: ['--version'],
+            cwd: directory,
+            env: {},
+            stdin: 'closed',
+            output: 'capture',
+            timeoutMs: 10000,
+            signal,
+          }),
+        ),
       ),
     };
 
@@ -175,7 +177,10 @@ export function createDoctor({
     // no longer holds a valid marker. Compose records the directory on every container it starts.
     const orphans: Project['orphans'] = [];
     const valid = new Set(named);
-    const containers = await inspection.listByLabel('container', workingDirectoryLabel);
+
+    const containers = await attempt(null, () =>
+      inspection.listByLabel('container', workingDirectoryLabel),
+    );
 
     if (containers.success) {
       const counts = new Map<string, number>();
@@ -196,9 +201,8 @@ export function createDoctor({
 
       for (const [composeProject, count] of [...counts].sort()) {
         // `down` leaves a stack's volumes; they are listed by the same Compose project label.
-        const owned = await inspection.listByLabel(
-          'volume',
-          `com.docker.compose.project=${composeProject}`,
+        const owned = await attempt(null, () =>
+          inspection.listByLabel('volume', `com.docker.compose.project=${composeProject}`),
         );
 
         const volumes = (owned.success ? owned.data : []).flatMap((volume) =>
@@ -244,13 +248,9 @@ export function createDoctor({
 
     const leftovers = new Map<string, string[]>();
 
-    const candidates = await docker.command([
-      'volume',
-      'ls',
-      '--quiet',
-      '--filter',
-      'label=com.docker.compose.project',
-    ]);
+    const candidates = await attempt(null, () =>
+      docker.command(['volume', 'ls', '--quiet', '--filter', 'label=com.docker.compose.project']),
+    );
 
     const names =
       candidates.success && processSucceeded(candidates.data)
@@ -261,7 +261,7 @@ export function createDoctor({
         : [];
 
     for (const name of names) {
-      const inspected = await docker.inspect('volume', name);
+      const inspected = await attempt(null, () => docker.inspect('volume', name));
 
       const stack = inspected.success
         ? inspected.data?.Labels?.['com.docker.compose.project']
@@ -304,15 +304,21 @@ export function createDoctor({
   }
 
   async function tool(run: () => ReturnType<Docker['command']>): Promise<Tool> {
-    const result = await run();
+    let outcome;
 
-    if (!result.success) {
-      return { available: false, version: null, message: result.errors[0] };
+    try {
+      outcome = await run();
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+
+      return { available: false, version: null, message: error.errors[0] };
     }
 
-    return processSucceeded(result.data)
-      ? { available: true, version: result.data.stdout.trim(), message: null }
-      : { available: false, version: null, message: result.data.stderr.trim() };
+    return processSucceeded(outcome)
+      ? { available: true, version: outcome.stdout.trim(), message: null }
+      : { available: false, version: null, message: outcome.stderr.trim() };
   }
 }
 

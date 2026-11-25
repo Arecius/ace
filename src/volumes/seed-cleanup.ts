@@ -1,4 +1,4 @@
-import { rejectTool, unwrap } from '@/core/operation.ts';
+import { rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { baseLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
@@ -33,7 +33,7 @@ export async function releaseSeeds(
   const removed: string[] = [];
 
   for (const volume of [...ownUppers, ...unusedBases]) {
-    const gone = unwrap(await docker.command(['volume', 'rm', volume.name]));
+    const gone = await docker.command(['volume', 'rm', volume.name]);
 
     if (processSucceeded(gone)) {
       removed.push(volume.name);
@@ -44,16 +44,14 @@ export async function releaseSeeds(
 }
 
 async function seedVolumes(docker: Docker): Promise<SeedVolume[]> {
-  const listed = unwrap(
-    await docker.command([
-      'volume',
-      'ls',
-      '--filter',
-      `label=${roleLabel}`,
-      '--format',
-      `{{.Name}}\t{{.Label "${roleLabel}"}}\t{{.Label "${baseLabel}"}}\t{{.Label "${stackLabel}"}}\t{{.Label "com.docker.compose.project"}}`,
-    ]),
-  );
+  const listed = await docker.command([
+    'volume',
+    'ls',
+    '--filter',
+    `label=${roleLabel}`,
+    '--format',
+    `{{.Name}}\t{{.Label "${roleLabel}"}}\t{{.Label "${baseLabel}"}}\t{{.Label "${stackLabel}"}}\t{{.Label "com.docker.compose.project"}}`,
+  ]);
 
   if (!processSucceeded(listed)) {
     return rejectTool('docker', 'docker_inspect_failed', listed);

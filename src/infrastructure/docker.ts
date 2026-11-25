@@ -1,11 +1,5 @@
 import { z } from 'zod';
-import {
-  fail,
-  failWithDetails,
-  type OperationResult,
-  succeed,
-  toolFailure,
-} from '@/core/operation.ts';
+import { reject, rejectTool, unwrap } from '@/core/operation.ts';
 import {
   DockerReadCaptureBytes,
   hostEnvironment,
@@ -15,6 +9,7 @@ import {
   type ProcessOutcome,
 } from './process.ts';
 import { createChunkedDecoder } from './http-chunks.ts';
+import { rejectWithOutput } from './rejection.ts';
 
 const InspectionSchema = z.array(
   z
@@ -60,9 +55,18 @@ const inspectTemplates = {
 
 export type Inspection = z.infer<typeof InspectionSchema>[number];
 
+// What a JSON text holds; undefined when it is not JSON, which no schema here accepts.
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 // Output Ace cannot read keeps what Docker said, so the user can see what it printed.
-function unreadable(output: ProcessOutcome) {
-  return failWithDetails(
+function unreadable(output: ProcessOutcome): never {
+  return rejectWithOutput(
     'docker_output_invalid',
     { stderr: output.stderr, exitCode: output.exitCode },
     'docker',
@@ -272,14 +276,11 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
     };
   }
 
-  async function command(
-    argv: string[],
-    deadline?: number,
-  ): Promise<OperationResult<ProcessOutcome>> {
+  async function command(argv: string[], deadline?: number): Promise<ProcessOutcome> {
     const remaining = deadline === undefined ? 30000 : deadline - Date.now();
 
     if (remaining <= 0) {
-      return fail('operation_timeout');
+      reject('operation_timeout');
     }
 
     const controller = new AbortController();
@@ -289,16 +290,17 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
 
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const expired = new Promise<OperationResult<ProcessOutcome>>((done) => {
+    // Null when the deadline came before Docker answered.
+    const expired = new Promise<null>((done) => {
       if (deadline !== undefined) {
         timer = setTimeout(() => {
           controller.abort();
-          done(fail('operation_timeout'));
+          done(null);
         }, remaining);
       }
     });
 
-    let result: OperationResult<ProcessOutcome>;
+    let result: Awaited<ReturnType<typeof runDocker>> | null;
 
     try {
       result = await Promise.race([
@@ -321,60 +323,52 @@ export function createDocker({ runner, signal }: { runner: ProcessRunner; signal
     if (deadline !== undefined && Date.now() >= deadline) {
       controller.abort();
 
-      return fail('operation_timeout');
+      reject('operation_timeout');
     }
 
-    if (!result.success) {
-      return result;
+    if (result === null) {
+      reject('operation_timeout');
     }
 
-    if (result.data.cancelled) {
-      return fail('operation_cancelled');
+    const outcome = unwrap(result);
+
+    if (outcome.cancelled) {
+      reject('operation_cancelled');
     }
 
-    if (result.data.timedOut) {
-      return fail('operation_timeout');
+    if (outcome.timedOut) {
+      reject('operation_timeout');
     }
 
-    return result.data.truncated ? unreadable(result.data) : result;
+    return outcome.truncated ? unreadable(outcome) : outcome;
   }
 
   async function inspect(
     kind: 'container' | 'volume' | 'network' | 'image',
     id: string,
     deadline?: number,
-  ): Promise<OperationResult<Inspection | null>> {
-    const result = await command(
+  ): Promise<Inspection | null> {
+    const outcome = await command(
       [kind, 'inspect', '--format', inspectTemplates[kind], id],
       deadline,
     );
 
-    if (!result.success) {
-      return result;
-    }
-
-    if (!processSucceeded(result.data)) {
+    if (!processSucceeded(outcome)) {
       const missing =
         /no such (object|container|volume|network|image)|((?:object|container|volume|network|image) .+ not found)/i.test(
-          result.data.stderr,
+          outcome.stderr,
         );
 
       if (missing) {
-        return succeed(null);
+        return null;
       }
 
-      return toolFailure('docker', 'docker_inspect_failed', result.data);
+      rejectTool('docker', 'docker_inspect_failed', outcome);
     }
 
-    try {
-      const parsed = InspectionSchema.safeParse(JSON.parse(result.data.stdout));
+    const parsed = InspectionSchema.safeParse(parseJson(outcome.stdout));
 
-      return parsed.success && parsed.data.length === 1
-        ? succeed(parsed.data[0])
-        : unreadable(result.data);
-    } catch {
-      return unreadable(result.data);
-    }
+    return parsed.success && parsed.data.length === 1 ? parsed.data[0] : unreadable(outcome);
   }
 
   return { command, inspect, watchCreates };
@@ -390,28 +384,20 @@ const CapacitySchema = z.strictObject({
 export type EngineCapacity = z.infer<typeof CapacitySchema>;
 
 // The CPUs and memory of the Docker engine (its VM's on macOS), which is what shards share.
-export async function engineCapacity(docker: Docker): Promise<OperationResult<EngineCapacity>> {
-  const result = await docker.command([
+export async function engineCapacity(docker: Docker): Promise<EngineCapacity> {
+  const outcome = await docker.command([
     'info',
     '--format',
     '{"cpus":{{json .NCPU}},"memoryBytes":{{json .MemTotal}}}',
   ]);
 
-  if (!result.success) {
-    return result;
+  if (!processSucceeded(outcome)) {
+    rejectTool('docker', 'docker_info_failed', outcome);
   }
 
-  if (!processSucceeded(result.data)) {
-    return toolFailure('docker', 'docker_info_failed', result.data);
-  }
+  const parsed = CapacitySchema.safeParse(parseJson(outcome.stdout));
 
-  try {
-    const parsed = CapacitySchema.safeParse(JSON.parse(result.data.stdout));
-
-    return parsed.success ? succeed(parsed.data) : unreadable(result.data);
-  } catch {
-    return unreadable(result.data);
-  }
+  return parsed.success ? parsed.data : unreadable(outcome);
 }
 
 export type Readiness = { state: 'ready' | 'unverified' | 'exited'; exitCode: number | null };
@@ -467,7 +453,7 @@ export function createDockerInspection({
   async function listByLabel(
     kind: 'container' | 'volume' | 'network' | 'image',
     label: string,
-  ): Promise<OperationResult<Inspection[]>> {
+  ): Promise<Inspection[]> {
     const listArgv: Record<typeof kind, string[]> = {
       container: ['ps', '--all', '--quiet', '--filter', `label=${label}`],
       volume: ['volume', 'ls', '--quiet', '--filter', `label=${label}`],
@@ -477,18 +463,14 @@ export function createDockerInspection({
 
     const listed = await docker.command(listArgv[kind]);
 
-    if (!listed.success) {
-      return listed;
-    }
-
-    if (!processSucceeded(listed.data)) {
-      return toolFailure('docker', 'docker_inspect_failed', listed.data);
+    if (!processSucceeded(listed)) {
+      rejectTool('docker', 'docker_inspect_failed', listed);
     }
 
     // An image with several tags is listed once per tag.
     const ids = [
       ...new Set(
-        listed.data.stdout
+        listed.stdout
           .split('\n')
           .map((line) => line.trim())
           .filter(Boolean),
@@ -500,16 +482,12 @@ export function createDockerInspection({
     for (const id of ids) {
       const inspected = await docker.inspect(kind, id);
 
-      if (!inspected.success) {
-        return inspected;
-      }
-
-      if (inspected.data) {
-        inspections.push(inspected.data);
+      if (inspected) {
+        inspections.push(inspected);
       }
     }
 
-    return succeed(inspections);
+    return inspections;
   }
 
   async function waitForReady({
@@ -522,41 +500,37 @@ export function createDockerInspection({
     expectation: 'daemon' | 'oneshot';
     timeoutMs?: number;
     pollIntervalMs?: number;
-  }): Promise<OperationResult<Readiness>> {
+  }): Promise<Readiness> {
     const deadline = performance.now() + timeoutMs;
 
     // eslint-disable-next-line no-constant-condition -- bounded by the deadline check below
     while (true) {
       if (signal.aborted) {
-        return fail('operation_cancelled');
+        reject('operation_cancelled');
       }
 
       const inspected = await docker.inspect('container', containerId);
 
-      if (!inspected.success) {
-        return inspected;
-      }
-
-      if (inspected.data) {
-        const status = classify(inspected.data);
+      if (inspected) {
+        const status = classify(inspected);
 
         if (status.health === 'healthy') {
-          return succeed({ state: 'ready', exitCode: status.exitCode });
+          return { state: 'ready', exitCode: status.exitCode };
         }
 
         if (status.health === 'unhealthy') {
-          return fail('readiness_unhealthy');
+          reject('readiness_unhealthy');
         }
 
         if (status.health === 'none') {
           if (expectation === 'oneshot' && !status.running) {
             return status.exitCode === 0
-              ? succeed({ state: 'exited', exitCode: status.exitCode })
-              : fail('task_failed');
+              ? { state: 'exited', exitCode: status.exitCode }
+              : reject('task_failed');
           }
 
           if (expectation === 'daemon' && status.running) {
-            return succeed({ state: 'unverified', exitCode: status.exitCode });
+            return { state: 'unverified', exitCode: status.exitCode };
           }
         }
       }
@@ -564,13 +538,13 @@ export function createDockerInspection({
       const remaining = deadline - performance.now();
 
       if (remaining <= 0) {
-        return fail('readiness_timeout');
+        reject('readiness_timeout');
       }
 
       await delay(Math.min(pollIntervalMs, remaining), signal);
 
       if (performance.now() >= deadline) {
-        return fail('readiness_timeout');
+        reject('readiness_timeout');
       }
     }
   }

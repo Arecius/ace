@@ -1,4 +1,4 @@
-import { operation, reject, unwrap } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
@@ -68,8 +68,9 @@ export function createDerive({
       const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } =
         selected;
 
-      const containers = unwrap(
-        await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
+      const containers = await inspection.listByLabel(
+        'container',
+        `com.docker.compose.project=${composeProject}`,
       );
 
       const running = runningVariant(containers, await readVariant(workspaceRoot, composeProject));

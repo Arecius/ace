@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { Rejection, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
@@ -18,9 +18,7 @@ function stopping({ exitCode = 0, refusal = null as string | null } = {}) {
     command: ({ argv }: { argv: string[] }) => {
       commands.push(argv);
 
-      return Promise.resolve(
-        succeed({ exitCode, stdout: '', stderr: exitCode ? 'no such container' : '' }),
-      );
+      return Promise.resolve({ exitCode, stdout: '', stderr: exitCode ? 'no such container' : '' });
     },
   } as unknown as Compose;
 

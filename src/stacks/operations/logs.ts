@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import type { Compose } from '@/stacks/compose.ts';
@@ -39,14 +39,12 @@ export function createLogs({ compose, trace }: { compose: Compose; trace: Trace 
         ...(service ? [service] : []),
       ];
 
-      const result = unwrap(
-        await compose.command({
-          invocation,
-          argv,
-          stream: true,
-          timeoutMs: follow ? followTimeoutMs : finiteTimeoutMs,
-        }),
-      );
+      const result = await compose.command({
+        invocation,
+        argv,
+        stream: true,
+        timeoutMs: follow ? followTimeoutMs : finiteTimeoutMs,
+      });
 
       if (!processSucceeded(result)) {
         return rejectTool('docker compose', 'compose_failed', result, {

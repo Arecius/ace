@@ -1,4 +1,4 @@
-import { operation, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -24,9 +24,11 @@ export function createStop({ compose, trace }: { compose: Compose; trace: Trace 
     validate,
 
     async process({ services }: StopInput, { invocation, declared }) {
-      const stopped = unwrap(
-        await compose.command({ invocation, argv: ['stop', ...services], steps: true }),
-      );
+      const stopped = await compose.command({
+        invocation,
+        argv: ['stop', ...services],
+        steps: true,
+      });
 
       if (!processSucceeded(stopped)) {
         return rejectTool('docker compose', 'compose_failed', stopped, {

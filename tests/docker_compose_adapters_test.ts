@@ -268,10 +268,12 @@ Deno.test('compose command surfaces cancellation and timeout as specific identif
       trace: t,
     });
 
-    const result = await compose.command({
-      invocation: { prefix: ['compose'], environment: {}, directory: project.root },
-      argv: ['config', '--format', 'json'],
-    });
+    const result = await resultOf(() =>
+      compose.command({
+        invocation: { prefix: ['compose'], environment: {}, directory: project.root },
+        argv: ['config', '--format', 'json'],
+      }),
+    );
 
     assertEquals(result, fail(identifier));
   }
@@ -391,7 +393,7 @@ Deno.test('inspecting an image without labels reads them as null', async () => {
 
   const { signal } = new AbortController();
   const docker = createDocker({ runner, signal });
-  const result = await docker.inspect('image', 'alpine:3');
+  const result = await resultOf(() => docker.inspect('image', 'alpine:3'));
 
   assert(result.success);
   assertEquals(result.data, { Id: 'sha256:abc', RepoTags: ['alpine:3'], Config: { Labels: null } });
@@ -446,7 +448,7 @@ Deno.test('listByLabel inspects each identifier returned by the filtered listing
   const { signal } = new AbortController();
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
-  const result = await inspection.listByLabel('container', 'dev.ace.managed=true');
+  const result = await resultOf(() => inspection.listByLabel('container', 'dev.ace.managed=true'));
 
   assert(result.success);
   assertEquals(
@@ -479,12 +481,14 @@ Deno.test('a healthy container reports ready', async () => {
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
 
-  const result = await inspection.waitForReady({
-    containerId: 'container-fixture',
-    expectation: 'daemon',
-    timeoutMs: 1000,
-    pollIntervalMs: 10,
-  });
+  const result = await resultOf(() =>
+    inspection.waitForReady({
+      containerId: 'container-fixture',
+      expectation: 'daemon',
+      timeoutMs: 1000,
+      pollIntervalMs: 10,
+    }),
+  );
 
   assertEquals(result, succeed({ state: 'ready' as const, exitCode: 0 }));
 });
@@ -498,12 +502,14 @@ Deno.test(
     const docker = createDocker({ runner, signal });
     const inspection = createDockerInspection({ docker, signal });
 
-    const result = await inspection.waitForReady({
-      containerId: 'container-fixture',
-      expectation: 'daemon',
-      timeoutMs: 1000,
-      pollIntervalMs: 10,
-    });
+    const result = await resultOf(() =>
+      inspection.waitForReady({
+        containerId: 'container-fixture',
+        expectation: 'daemon',
+        timeoutMs: 1000,
+        pollIntervalMs: 10,
+      }),
+    );
 
     assertEquals(result, succeed({ state: 'unverified' as const, exitCode: 0 }));
   },
@@ -518,12 +524,14 @@ Deno.test('an unhealthy container fails with a specific identifier', async () =>
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
 
-  const result = await inspection.waitForReady({
-    containerId: 'container-fixture',
-    expectation: 'daemon',
-    timeoutMs: 1000,
-    pollIntervalMs: 10,
-  });
+  const result = await resultOf(() =>
+    inspection.waitForReady({
+      containerId: 'container-fixture',
+      expectation: 'daemon',
+      timeoutMs: 1000,
+      pollIntervalMs: 10,
+    }),
+  );
 
   assertEquals(result, fail('readiness_unhealthy'));
 });
@@ -535,12 +543,14 @@ Deno.test('a required one-shot exiting zero reports exited', async () => {
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
 
-  const result = await inspection.waitForReady({
-    containerId: 'container-fixture',
-    expectation: 'oneshot',
-    timeoutMs: 1000,
-    pollIntervalMs: 10,
-  });
+  const result = await resultOf(() =>
+    inspection.waitForReady({
+      containerId: 'container-fixture',
+      expectation: 'oneshot',
+      timeoutMs: 1000,
+      pollIntervalMs: 10,
+    }),
+  );
 
   assertEquals(result, succeed({ state: 'exited' as const, exitCode: 0 }));
 });
@@ -552,12 +562,14 @@ Deno.test('a required one-shot exiting nonzero reports task_failed', async () =>
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
 
-  const result = await inspection.waitForReady({
-    containerId: 'container-fixture',
-    expectation: 'oneshot',
-    timeoutMs: 1000,
-    pollIntervalMs: 10,
-  });
+  const result = await resultOf(() =>
+    inspection.waitForReady({
+      containerId: 'container-fixture',
+      expectation: 'oneshot',
+      timeoutMs: 1000,
+      pollIntervalMs: 10,
+    }),
+  );
 
   assertEquals(result, fail('task_failed'));
 });
@@ -577,12 +589,14 @@ Deno.test(
     const docker = createDocker({ runner, signal });
     const inspection = createDockerInspection({ docker, signal });
 
-    const result = await inspection.waitForReady({
-      containerId: 'container-fixture',
-      expectation: 'daemon',
-      timeoutMs: 60,
-      pollIntervalMs: 10,
-    });
+    const result = await resultOf(() =>
+      inspection.waitForReady({
+        containerId: 'container-fixture',
+        expectation: 'daemon',
+        timeoutMs: 60,
+        pollIntervalMs: 10,
+      }),
+    );
 
     assertEquals(result, fail('readiness_timeout'));
     assert(calls > 1, `expected multiple polls, got ${calls}`);
@@ -603,12 +617,14 @@ Deno.test(
     const docker = createDocker({ runner, signal });
     const inspection = createDockerInspection({ docker, signal });
 
-    const result = await inspection.waitForReady({
-      containerId: 'container-fixture',
-      expectation: 'daemon',
-      timeoutMs: 1000,
-      pollIntervalMs: 10,
-    });
+    const result = await resultOf(() =>
+      inspection.waitForReady({
+        containerId: 'container-fixture',
+        expectation: 'daemon',
+        timeoutMs: 1000,
+        pollIntervalMs: 10,
+      }),
+    );
 
     assertEquals(result, fail('operation_cancelled'));
     assertEquals(requests.length, 0);
@@ -630,7 +646,7 @@ Deno.test(
     const { signal } = new AbortController();
     const docker = createDocker({ runner, signal });
 
-    const result = await docker.inspect('network', 'ace-nonexistent-xyz');
+    const result = await resultOf(() => docker.inspect('network', 'ace-nonexistent-xyz'));
 
     assert(result.success);
     assertEquals(result.data, null);
@@ -648,7 +664,7 @@ Deno.test('inspect treats a missing volume as missing (no such volume)', async (
   const { signal } = new AbortController();
   const docker = createDocker({ runner, signal });
 
-  const result = await docker.inspect('volume', 'ace-nonexistent-xyz');
+  const result = await resultOf(() => docker.inspect('volume', 'ace-nonexistent-xyz'));
 
   assert(result.success);
   assertEquals(result.data, null);
@@ -665,7 +681,7 @@ Deno.test('inspect treats a missing container as missing (No such container)', a
   const { signal } = new AbortController();
   const docker = createDocker({ runner, signal });
 
-  const result = await docker.inspect('container', 'ace-nonexistent-xyz');
+  const result = await resultOf(() => docker.inspect('container', 'ace-nonexistent-xyz'));
 
   assert(result.success);
   assertEquals(result.data, null);
@@ -679,7 +695,7 @@ Deno.test('inspect rejects unrelated daemon errors with docker_inspect_failed', 
   const { signal } = new AbortController();
   const docker = createDocker({ runner, signal });
 
-  const result = await docker.inspect('network', 'ace-some-network');
+  const result = await resultOf(() => docker.inspect('network', 'ace-some-network'));
 
   assertEquals(result, {
     success: false,
@@ -712,7 +728,7 @@ Deno.test('docker inspection rejects parseable truncated JSON', async () => {
 
   const docker = createDocker({ runner, signal: new AbortController().signal });
 
-  assertEquals(await docker.inspect('container', 'abcdef123456'), {
+  assertEquals(await resultOf(() => docker.inspect('container', 'abcdef123456')), {
     success: false,
     errors: ['docker_output_invalid'],
     details: { stderr: '', exitCode: 0, truncated: false, tool: 'docker' },

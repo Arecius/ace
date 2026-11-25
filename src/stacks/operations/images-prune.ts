@@ -1,4 +1,4 @@
-import { operation, reject, unwrap } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -214,7 +214,7 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
           } else {
             if (!dryRun) {
               for (const tag of targets) {
-                const untagged = unwrap(await docker.command(['image', 'rm', tag]));
+                const untagged = await docker.command(['image', 'rm', tag]);
 
                 if (!processSucceeded(untagged)) {
                   return reject('image_remove_failed');
@@ -245,7 +245,7 @@ export function createImagesPrune({ docker, trace }: { docker: Docker; trace: Tr
 
   // The lines Docker printed, whole.
   async function read(argv: string[]): Promise<string[]> {
-    const result = unwrap(await docker.command(argv));
+    const result = await docker.command(argv);
 
     return processSucceeded(result) && !result.truncated
       ? lines(result.stdout)

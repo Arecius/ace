@@ -1,4 +1,4 @@
-import { operation, reject, Rejection, rejectTool, unwrap } from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectTool, attempt } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -231,20 +231,18 @@ export function createSeed({
   }
 
   async function exists(volume: string): Promise<boolean> {
-    return unwrap(await docker.inspect('volume', volume)) !== null;
+    return (await docker.inspect('volume', volume)) !== null;
   }
 
   async function holders(volume: string): Promise<Holder[]> {
-    const listed = unwrap(
-      await docker.command([
-        'ps',
-        '--all',
-        '--filter',
-        `volume=${volume}`,
-        '--format',
-        '{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.oneoff"}}',
-      ]),
-    );
+    const listed = await docker.command([
+      'ps',
+      '--all',
+      '--filter',
+      `volume=${volume}`,
+      '--format',
+      '{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.oneoff"}}',
+    ]);
 
     if (!processSucceeded(listed)) {
       return rejectTool('docker', 'docker_inspect_failed', listed);
@@ -262,7 +260,7 @@ export function createSeed({
 
   async function imageExists(image: string): Promise<boolean> {
     return processSucceeded(
-      unwrap(await docker.command(['image', 'inspect', '--format', '{{.Id}}', image])),
+      await docker.command(['image', 'inspect', '--format', '{{.Id}}', image]),
     );
   }
 
@@ -319,7 +317,7 @@ export function createSeed({
 
       throw error;
     } finally {
-      await docker.command(['volume', 'rm', scratch]);
+      await attempt(null, () => docker.command(['volume', 'rm', scratch]));
     }
   }
 
@@ -444,9 +442,13 @@ export function createSeed({
   }
 
   async function mountpoint(volume: string): Promise<string> {
-    const inspected = unwrap(
-      await docker.command(['volume', 'inspect', '--format', '{{.Mountpoint}}', volume]),
-    );
+    const inspected = await docker.command([
+      'volume',
+      'inspect',
+      '--format',
+      '{{.Mountpoint}}',
+      volume,
+    ]);
 
     const path = inspected.stdout.trim();
 
@@ -456,7 +458,7 @@ export function createSeed({
   }
 
   async function createVolume(name: string, options: string[]): Promise<void> {
-    const created = unwrap(await docker.command(['volume', 'create', ...options, name]));
+    const created = await docker.command(['volume', 'create', ...options, name]);
 
     if (!processSucceeded(created)) {
       rejectTool('docker', 'volume_copy_failed', created);
@@ -465,7 +467,7 @@ export function createSeed({
 
   async function removeVolumes(names: string[]) {
     for (const name of names) {
-      await docker.command(['volume', 'rm', name]);
+      await attempt(null, () => docker.command(['volume', 'rm', name]));
     }
   }
 
@@ -531,7 +533,7 @@ export function createSeed({
       return;
     }
 
-    const stopped = unwrap(await docker.command(['stop', ...ids]));
+    const stopped = await docker.command(['stop', ...ids]);
 
     if (!processSucceeded(stopped)) {
       rejectTool('docker', 'volume_seed_source_stop_failed', stopped);
@@ -543,7 +545,7 @@ export function createSeed({
       return true;
     }
 
-    const started = await restartDocker.command(['start', ...ids]);
+    const started = await attempt(null, () => restartDocker.command(['start', ...ids]));
 
     return started.success && processSucceeded(started.data);
   }
