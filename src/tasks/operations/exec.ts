@@ -5,10 +5,15 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { type ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
-type ExecInput = {
-  invocation: Omit<ComposeInvocation, 'model'>;
-  composeProject: string;
+type Invocation = Omit<ComposeInvocation, 'model'>;
+
+// Where the command runs: a Compose invocation already prepared (a task's), or the workspace,
+// which is prepared here and must declare the service.
+type Target = { invocation: Invocation; composeProject: string } | { context: DerivedContext };
+
+type ExecInput = Target & {
   service: string;
   argv: string[];
   environment: Record<string, string>;
@@ -30,11 +35,13 @@ const interruptions = ['operation_timeout', 'operation_cancelled'];
  * Tasks.Exec: runs a command inside the running container of a service.
  *
  * @returns Nothing.
+ * @error `service_unknown`: given a workspace, its Compose model has no such service.
  * @error `target_not_running`: no container of the Compose project runs the service.
  * @error `task_failed`: the command exited with an error; its exit code goes in the field
  *   `childExitCode`.
  * @error `operation_timeout`, `operation_cancelled`: the exec was ended; the field `limitations`
  *   says that what it started inside the container was not.
+ * @error Given a workspace, what Compose refuses while preparing it passes through.
  */
 export function createExec({
   compose,
@@ -50,21 +57,21 @@ export function createExec({
     trace,
     validate,
 
-    async process(input: ExecInput): Promise<void> {
+    async process(input: ExecInput, { invocation }): Promise<void> {
       const environment = environmentArguments(input.environment);
 
       const result = await attempt(null, () =>
         compose.command(
           input.interactive
             ? {
-                invocation: input.invocation,
+                invocation,
                 argv: ['exec', ...environment, input.service, ...input.argv],
                 stdin: 'inherit',
                 output: 'inherit',
                 timeoutMs: null,
               }
             : {
-                invocation: input.invocation,
+                invocation,
                 argv: ['exec', '-T', ...environment, input.service, ...input.argv],
                 stream: true,
                 stdin: input.stdin ?? 'closed',
@@ -95,7 +102,10 @@ export function createExec({
   });
 
   // The target is running when a container of the derived Compose project runs the service.
-  async function validate({ composeProject, service }: ExecInput): Promise<void> {
+  async function validate(input: ExecInput): Promise<{ invocation: Invocation }> {
+    const { service } = input;
+    const { invocation, composeProject } = await prepared(input);
+
     const listed = await inspection.listByLabel(
       'container',
       `com.docker.compose.project=${composeProject}`,
@@ -110,5 +120,24 @@ export function createExec({
     if (!running) {
       reject('target_not_running');
     }
+
+    return { invocation };
+  }
+
+  async function prepared(
+    input: ExecInput,
+  ): Promise<{ invocation: Invocation; composeProject: string }> {
+    if ('invocation' in input) {
+      return input;
+    }
+
+    const { context, service } = input;
+    const { model, ...invocation } = await compose.prepare({ context });
+
+    if (!model.services[service]) {
+      return reject('service_unknown');
+    }
+
+    return { invocation, composeProject: context.composeProject };
   }
 }

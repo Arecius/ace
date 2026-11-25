@@ -11,7 +11,7 @@ import { createRestart } from '@/stacks/operations/restart.ts';
 import { createStart as createStackStart } from '@/stacks/operations/start.ts';
 import { createStatus } from '@/stacks/operations/status.ts';
 import { createStop } from '@/stacks/operations/stop.ts';
-import { describeVariant, sameVariant, type StackVariant } from '@/stacks/variants.ts';
+import type { StackVariant } from '@/stacks/variants.ts';
 import { createDerive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
@@ -44,16 +44,15 @@ export function requestedVariant(input: Arguments): StackVariant | undefined {
   return { name: input.variant ?? null, set: input.sets };
 }
 
-// A variant asked for that differs from the one the stack's containers carry. Only `ace up` may
-// change it (`changeVariant`); other commands would render the stack differently from what runs.
-export async function deriveContext({
+// The context a command works on. Only `ace up` may change the variant of a running stack; it
+// derives in `Workspaces.Up`.
+export function deriveContext({
   input,
   cwd,
   trace,
   runner,
   signal,
   probe,
-  changeVariant = false,
 }: {
   input: Arguments;
   cwd: string;
@@ -61,34 +60,19 @@ export async function deriveContext({
   runner: ProcessRunner;
   signal: AbortSignal;
   probe?: Probe;
-  changeVariant?: boolean;
 }): Promise<OperationResult<DerivedContext>> {
   const inspection = createDockerInspection({
     docker: createDocker({ runner, signal }),
     signal,
   });
 
-  const derived = await attempt(trace, () =>
+  return attempt(trace, () =>
     createDerive({ inspection, probe, trace }).execute({
       directory: cwd,
       workspace: input.workspace,
       variant: requestedVariant(input),
     }),
   );
-
-  if (!derived.success || changeVariant) {
-    return derived;
-  }
-
-  const { variant, runningVariant } = derived.data;
-
-  if (runningVariant && !sameVariant(variant, runningVariant)) {
-    return fail(
-      `variant_mismatch:${describeVariant(runningVariant, { values: false })}:${describeVariant(variant, { values: false })}`,
-    );
-  }
-
-  return derived;
 }
 
 // Whether the operands fit the stack action; checked before anything is derived or run.

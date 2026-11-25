@@ -6,9 +6,11 @@ import { endpointVariableName } from '@/projects/validation.ts';
 import { resolveVariables } from '@/projects/variables.ts';
 import { endpointUrlVariables } from '@/stacks/endpoint-urls.ts';
 import {
+  describeVariant,
   noVariant,
   readVariant,
   runningVariant,
+  sameVariant,
   type StackVariant,
   variantVariables,
 } from '@/stacks/variants.ts';
@@ -18,6 +20,9 @@ import { createSelect, type SelectInput } from '@/projects/operations/select.ts'
 type DeriveInput = SelectInput & {
   // The variant asked for with --variant/--set; absent means the one the stack runs, or none.
   variant?: StackVariant;
+  // Only bringing the stack up may change its variant: any other command asking for a variant
+  // that differs from the running one would render the stack differently from what runs.
+  changeVariant?: boolean;
 };
 
 // Everything a stack operation needs, derived from the directory, ace.yaml, Git and Docker.
@@ -46,6 +51,8 @@ export type DerivedContext = {
  * @error `variant_unknown`: ace.yaml does not declare the variant asked for.
  * @error `endpoint_unavailable`: an endpoint's port has no host port.
  * @error `endpoint_invalid`: two endpoints give the same variable name.
+ * @error `variant_mismatch:<running>:<asked>`: the variant asked for is not the one the stack
+ *   runs, and the caller may not change it.
  */
 export function createDerive({
   inspection,
@@ -64,7 +71,10 @@ export function createDerive({
     trace,
     validate,
 
-    async process({ variant: asked }: DeriveInput, selected): Promise<DerivedContext> {
+    async process(
+      { variant: asked, changeVariant = false }: DeriveInput,
+      selected,
+    ): Promise<DerivedContext> {
       const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } =
         selected;
 
@@ -95,6 +105,13 @@ export function createDerive({
           ),
         },
       );
+
+      // Known only once Docker said what runs, and refused after everything else, as before.
+      if (!changeVariant && running && !sameVariant(variant, running)) {
+        return reject(
+          `variant_mismatch:${describeVariant(running, { values: false })}:${describeVariant(variant, { values: false })}`,
+        );
+      }
 
       return {
         project,

@@ -1,8 +1,8 @@
-import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
-import { createEnsure } from '@/workspaces/operations/ensure.ts';
+import { createCreate } from '@/workspaces/operations/create.ts';
 import { createList } from '@/workspaces/operations/list.ts';
 import { createRemove } from '@/workspaces/operations/remove.ts';
 import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
@@ -62,37 +62,13 @@ export async function createWorkspace({
     return refuseArguments(trace, problem);
   }
 
-  // `default` is the project's own checkout, never a named workspace.
-  if (name === 'default') {
-    return fail('workspace_default_protected');
-  }
-
-  const Select = createSelect({ trace });
-  const existing = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
-
-  if (existing.success) {
-    return succeed({ name, workspaceRoot: existing.data.workspaceRoot, created: false });
-  }
-
-  if (!existing.errors.includes('workspace_not_found')) {
-    return existing;
-  }
-
-  const project = await attempt(trace, () => Select.execute({ directory: cwd }));
-
-  if (!project.success) {
-    return project;
-  }
-
-  const ensured = await attempt(trace, () =>
-    createEnsure({ runner, signal, trace }).execute({
-      context: project.data,
+  return attempt(trace, () =>
+    createCreate({ runner, signal, trace }).execute({
+      directory: cwd,
       name,
       branches: input.branches,
     }),
   );
-
-  return ensured.success ? succeed({ name, ...ensured.data, created: true }) : ensured;
 }
 
 export async function listWorkspaces({
@@ -144,16 +120,17 @@ export async function removeWorkspace({
     return refuseArguments(trace, problem);
   }
 
-  if (name !== 'default' && !input.yes && !input.force) {
+  let confirmed = input.yes === true || input.force === true;
+
+  // `default` is never removed, whatever the answer: there is nothing to ask.
+  if (name !== 'default' && !confirmed) {
     const answer = await question(`Remove workspace ${name}? [y/N]: `);
 
     if (!answer.success) {
       return answer;
     }
 
-    if (!answer.data) {
-      return fail('confirmation_required');
-    }
+    confirmed = answer.data === true;
   }
 
   const docker = createDocker({ runner, signal });
@@ -168,6 +145,7 @@ export async function removeWorkspace({
     }).execute({
       directory: cwd,
       name,
+      confirmed,
       // `-v`/`--volumes` is Docker's name for it.
       deleteData: input['delete-data'] === true || input.volumes === true,
       discardSource: input['discard-source'] === true,
@@ -212,15 +190,20 @@ export async function pruneWorkspaces({
   });
 
   const request = { directory: cwd, volumes: input.volumes === true, images: input.all === true };
-  const listed = await attempt(trace, () => Prune.execute({ ...request, apply: false }));
+
+  const listed = await attempt(trace, () =>
+    Prune.execute({ ...request, apply: false, confirmed: false }),
+  );
 
   if (!listed.success || !listed.data.stacks.length) {
     return listed;
   }
 
+  let confirmed = input.force === true;
+
   // Asked on the terminal, as `docker system prune` does; -f answers yes. A script without -f gets
   // `confirmation_required` and the listing in the report.
-  if (!input.force) {
+  if (!confirmed) {
     const answer = await question(
       `Ace will remove:\n${pruneListing(listed.data.stacks)}Are you sure you want to continue? [y/N]: `,
     );
@@ -229,14 +212,8 @@ export async function pruneWorkspaces({
       return answer;
     }
 
-    if (!answer.data) {
-      const { report } = trace;
-
-      report.prune = listed.data.stacks;
-
-      return fail('confirmation_required');
-    }
+    confirmed = answer.data === true;
   }
 
-  return attempt(trace, () => Prune.execute({ ...request, apply: true }));
+  return attempt(trace, () => Prune.execute({ ...request, apply: true, confirmed }));
 }

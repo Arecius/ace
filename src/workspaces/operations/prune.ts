@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { operation, Rejection, rejectTool } from '@/core/operation.ts';
+import { operation, Rejection, rejectTool, rejectWith } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
@@ -17,6 +17,8 @@ type PruneInput = {
   images: boolean;
   // False lists what would go and removes nothing.
   apply: boolean;
+  // The user saw the listing and said yes; removing anything needs it.
+  confirmed: boolean;
 };
 
 export type PrunedStack = {
@@ -47,6 +49,8 @@ const directoryLabel = 'com.docker.compose.project.working_dir';
  * A refusal of the project selection or of Docker's listings passes through.
  *
  * @returns The stacks that go, or with `apply` the ones that went.
+ * @error `confirmation_required`: there are stacks to remove and `confirmed` was not given; the
+ *   field `prune` lists them.
  * @error `docker_remove_failed`: Docker refused to remove an object of a stack.
  */
 export function createPrune({
@@ -65,9 +69,7 @@ export function createPrune({
     trace,
     validate,
 
-    async process({ volumes, images, apply }: PruneInput, { project, own }) {
-      const stacks = await unusedStacks({ project, own, volumes, images });
-
+    async process({ volumes, apply }: PruneInput, { project, stacks }) {
       if (apply) {
         for (const stack of stacks) {
           await remove(stack);
@@ -83,10 +85,17 @@ export function createPrune({
     },
   });
 
-  async function validate({ directory }: PruneInput) {
+  async function validate({ directory, volumes, images, apply, confirmed }: PruneInput) {
     const { manifest, projectRoot } = await Select.execute({ directory });
+    const project = manifest.project.id;
+    const own = await ownStacks({ manifest, projectRoot });
+    const stacks = await unusedStacks({ project, own, volumes, images });
 
-    return { project: manifest.project.id, own: await ownStacks({ manifest, projectRoot }) };
+    if (apply && stacks.length && !confirmed) {
+      return rejectWith('confirmation_required', { prune: stacks });
+    }
+
+    return { project, stacks };
   }
 
   // This checkout's default workspace and its named ones: never pruned.

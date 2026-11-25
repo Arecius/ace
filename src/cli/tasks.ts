@@ -1,4 +1,4 @@
-import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -111,24 +111,11 @@ export async function runExec(
 ): Promise<OperationResult<unknown>> {
   const [, service] = input.command;
   const compose = createCompose({ runner, signal, trace });
-  const prepared = await attempt(trace, () => compose.prepare({ context }));
-
-  if (!prepared.success) {
-    return prepared;
-  }
-
-  const { model, ...invocation } = prepared.data;
-
-  if (!model.services[service]) {
-    return fail('service_unknown');
-  }
-
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
   const result = await attempt(trace, () =>
     createExec({ compose, inspection, trace }).execute({
-      invocation,
-      composeProject: context.composeProject,
+      context,
       service,
       argv: input.forwarded,
       environment: {},

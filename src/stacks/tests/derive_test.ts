@@ -121,3 +121,44 @@ Deno.test('Workspaces.Derive passes on the refusal of the selection', async () =
   assertEquals(rejection.errors, ['project_required']);
   assertEquals(events.at(-1), 'Workspaces.Derive rejected');
 });
+
+Deno.test(
+  'Workspaces.Derive rejects a variant other than the running one unless it may change it',
+  () =>
+    withProject(async (primary) => {
+      const { Derive, events } = deriving();
+      const variant = { name: 'debug', set: { EXTRA: '1' } };
+
+      const rejection = await assertRejects(
+        () => Derive.execute({ directory: primary, variant }),
+        Rejection,
+      );
+
+      assertEquals(rejection.errors, ['variant_mismatch:none:debug, EXTRA']);
+      assertEquals(rejection.fields, {});
+
+      // The last refusal of all: the ports were resolved first.
+      assertEquals(events.slice(-3), [
+        'Stacks.ResolvePorts started',
+        'Stacks.ResolvePorts completed',
+        'Workspaces.Derive rejected',
+      ]);
+
+      const changing = await deriving().Derive.execute({
+        directory: primary,
+        variant,
+        changeVariant: true,
+      });
+
+      assertEquals(changing.variant, variant);
+      assertEquals(changing.runningVariant, { name: null, set: {} });
+
+      // Asking for the variant that runs, or for none, is never a mismatch.
+      const same = await deriving().Derive.execute({
+        directory: primary,
+        variant: { name: null, set: {} },
+      });
+
+      assertEquals(same.variant, { name: null, set: {} });
+    }),
+);

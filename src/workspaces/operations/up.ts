@@ -182,11 +182,18 @@ export function createUp({
     }
 
     const named = workspace !== undefined && workspace !== 'default';
-    const asked = { directory, workspace, variant };
+    const asked = { directory, workspace, variant, changeVariant: true };
     const context = named ? await derivedIfExists(asked) : await Derive.execute(asked);
 
     if (!context) {
-      return { project: await Derive.execute({ directory, workspace: undefined, variant }) };
+      return {
+        project: await Derive.execute({
+          directory,
+          workspace: undefined,
+          variant,
+          changeVariant: true,
+        }),
+      };
     }
 
     located({ context, created: false });
@@ -216,7 +223,7 @@ export function createUp({
     await Ensure.execute({ context: selected.project, name: workspace as string, branches });
 
     const reached = {
-      context: await Derive.execute({ directory, workspace, variant }),
+      context: await Derive.execute({ directory, workspace, variant, changeVariant: true }),
       created: true,
     };
 

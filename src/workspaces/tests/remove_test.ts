@@ -38,7 +38,13 @@ function removing(
     trace,
   });
 
-  const input = { directory, name: 'feature', deleteData: false, discardSource: false };
+  const input = {
+    directory,
+    name: 'feature',
+    confirmed: true,
+    deleteData: false,
+    discardSource: false,
+  };
 
   return {
     remove: (given: Partial<typeof input> = {}) => Remove.execute({ ...input, ...given }),
@@ -199,4 +205,26 @@ Deno.test('Workspaces.Remove says what is left when the folder cannot be removed
     },
     { prefix: 'workspaces,' },
   ),
+);
+
+Deno.test('Workspaces.Remove rejects a removal nobody said yes to, before it reads anything', () =>
+  withProject(async ({ primary, feature }) => {
+    const { refusal, calls, events } = removing(primary);
+    const rejection = await refusal({ confirmed: false });
+
+    assertEquals(rejection.errors, ['confirmation_required']);
+    assertEquals(rejection.fields, {});
+    assertEquals(events, ['Workspaces.Remove started', 'Workspaces.Remove rejected']);
+    assertEquals(calls, []);
+    assertEquals(await present(feature), true);
+
+    // A workspace that does not exist is only found out after the yes, and `default` before it.
+    assertEquals((await refusal({ name: 'ghost', confirmed: false })).errors, [
+      'confirmation_required',
+    ]);
+
+    assertEquals((await refusal({ name: 'default', confirmed: false })).errors, [
+      'workspace_default_protected',
+    ]);
+  }),
 );

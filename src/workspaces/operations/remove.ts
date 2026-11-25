@@ -18,6 +18,8 @@ import { removeDisposableFolder } from '@/stacks/lib/root-cleanup.ts';
 type RemoveInput = {
   directory: string;
   name: string;
+  // The user said yes to the removal.
+  confirmed: boolean;
   deleteData: boolean;
   discardSource: boolean;
 };
@@ -45,6 +47,7 @@ const composeProjectLabel = 'com.docker.compose.project';
  *
  * @returns What was removed, and the branches its worktrees left behind.
  * @error `workspace_default_protected`: `default` is the project's own checkout.
+ * @error `confirmation_required`: `confirmed` was not given.
  * @error `workspace_not_found`: the project has no workspace of that name.
  * @error `workspace_root_invalid`: the workspace's folder is the project's, or holds it.
  * @error `data_deletion_not_authorized`: a volume holds data and `deleteData` was not given.
@@ -165,9 +168,15 @@ export function createRemove({
   });
 
   // Everything that can refuse before the first removal, and what the removal needs.
-  async function validate({ directory, name, deleteData, discardSource }: RemoveInput) {
+  async function validate(input: RemoveInput) {
+    const { directory, name, confirmed, deleteData, discardSource } = input;
+
     if (name === 'default') {
       return reject('workspace_default_protected');
+    }
+
+    if (!confirmed) {
+      return reject('confirmation_required');
     }
 
     const project = await Select.execute({ directory });

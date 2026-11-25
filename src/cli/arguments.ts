@@ -368,3 +368,247 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     yes,
   });
 }
+
+// What a command needs first, when it was given nothing after its name.
+export const missingFirst: Record<string, string> = {
+  deploy: 'The environment to deploy to is missing.',
+  exec: 'The service to run the command in is missing.',
+  workspace: 'The workspace action is missing: use create, list, path, remove or prune.',
+  plan: 'What to plan is missing: use up, task, deploy or ops.',
+  skill: 'The skill action is missing: use install.',
+  volume: 'The volume action is missing: use import.',
+};
+
+// What is wrong with the command line before any command reads it, or null. The checks run in
+// this order and the first one that applies is the problem reported. `known` holds the commands
+// that exist and `stack` those that act on a stack and take no action word.
+export function commandProblem(
+  input: Arguments,
+  { known, stack }: { known: Set<string>; stack: string[] },
+): string | null {
+  const [command, action, ...operands] = input.command;
+
+  const planningTask = command === 'plan' && action === 'task';
+  const planningUp = command === 'plan' && action === 'up';
+  const planningDeploy = command === 'plan' && action === 'deploy';
+  const planningOps = command === 'plan' && action === 'ops';
+  const deploying = command === 'deploy';
+  const listingDeploys = command === 'deploys';
+  const opsing = command === 'ops';
+  const runningTask = command === 'run' && action !== undefined;
+  const listingActions = command === 'run' && action === undefined;
+  const executing = command === 'exec';
+  const composing = command === 'compose';
+  const creating = command === 'workspace' && action === 'create';
+  const opening = command === 'open';
+  // `ace stop`, `down`, `status` and `logs`: the stack commands, each a top-level command.
+  const stacking = stack.includes(command);
+  const readingLogs = command === 'logs';
+  const removing = command === 'workspace' && action === 'remove';
+  const diagnosing = command === 'doctor';
+  const upping = command === 'up';
+  const restarting = command === 'restart';
+  const starting = command === 'start';
+  const installingSkill = command === 'skill' && action === 'install';
+  const listingSlots = command === 'slots';
+  const pruningImages = command === 'images' && action === 'prune';
+  const importingVolumes = command === 'volume' && action === 'import';
+
+  const creationOptions =
+    input.root ||
+    input.services.length ||
+    Object.keys(input.branches).length ||
+    input.profiles.length;
+
+  if (creationOptions && !creating && !upping) {
+    const [given] = [
+      input.root && '--root',
+      input.services.length && '--services',
+      Object.keys(input.branches).length && '--branch',
+      input.profiles.length && '--profile',
+    ].filter(Boolean);
+
+    return `${given} does not go with ${command}.`;
+  }
+
+  const forwarding =
+    planningTask ||
+    planningDeploy ||
+    planningOps ||
+    runningTask ||
+    executing ||
+    composing ||
+    deploying ||
+    (opsing && operands.length === 1);
+
+  const standalone =
+    composing ||
+    stacking ||
+    opening ||
+    diagnosing ||
+    upping ||
+    restarting ||
+    starting ||
+    installingSkill ||
+    listingSlots ||
+    listingDeploys ||
+    opsing;
+
+  if (!known.has(command) || command === 'project') {
+    return `Unknown command ${command}.`;
+  }
+
+  if (input.forwarded.length && !forwarding) {
+    return `${command} takes no arguments after --.`;
+  }
+
+  if (!action && !standalone && !listingActions) {
+    return missingFirst[command] ?? `${command} needs more arguments.`;
+  }
+
+  // Only these workspace actions exist.
+  const workspaceActions = ['create', 'list', 'path', 'remove', 'prune'];
+  const pruning = command === 'workspace' && action === 'prune';
+
+  if (command === 'images' && !pruningImages) {
+    return `Unknown images action ${action}: use prune.`;
+  }
+
+  if (command === 'volume' && !importingVolumes) {
+    return `Unknown volume action ${action}: use import.`;
+  }
+
+  if (importingVolumes && operands.length) {
+    return `Unexpected argument ${operands[0]}.`;
+  }
+
+  if ((input.from || Object.keys(input.volumeMap).length || input.move) && !importingVolumes) {
+    return '--from, --map and --move only go with volume import.';
+  }
+
+  if (pruningImages && operands.length) {
+    return `Unexpected argument ${operands[0]}.`;
+  }
+
+  if (command === 'workspace' && !workspaceActions.includes(action)) {
+    return `Unknown workspace action ${action}: use create, list, path, remove or prune.`;
+  }
+
+  if (input.version) {
+    return '--version goes alone: ace --version.';
+  }
+
+  if (input.detach && !upping) {
+    return '--detach only goes with up, which always runs detached.';
+  }
+
+  if (input.rmi && command !== 'down') {
+    return '--rmi only goes with down.';
+  }
+
+  if (input.legacy && !pruningImages) {
+    return '--legacy only goes with images prune.';
+  }
+
+  if (input['dry-run'] && !pruningImages && !importingVolumes) {
+    return '--dry-run only goes with images prune and volume import.';
+  }
+
+  if (input.force && !upping && command !== 'down' && !pruning && !removing && !importingVolumes) {
+    return '--force only goes with up, down, workspace remove, workspace prune and volume import.';
+  }
+
+  if (input.seedStrategy && !upping) {
+    return '--seed-strategy only goes with up.';
+  }
+
+  if (input.all && !pruning) {
+    return '--all only goes with workspace prune.';
+  }
+
+  if (input.volumes && command !== 'down' && !pruning && !removing) {
+    return '--volumes only goes with down, workspace remove and workspace prune.';
+  }
+
+  // The removal flags belong to `workspace remove` alone.
+  if ((input['delete-data'] || input['discard-source']) && !removing) {
+    const flag = input['delete-data'] ? '--delete-data' : '--discard-source';
+
+    return `${flag} only goes with workspace remove.`;
+  }
+
+  if (composing && !input.forwarded.length) {
+    return 'The Compose command is missing, for example: ace compose ps.';
+  }
+
+  // A global option there (-p, -f, --project-directory) would point Compose at another stack.
+  if (composing && input.forwarded[0].startsWith('-')) {
+    return "Compose's own options before the command (such as -p or -f) cannot be given: Ace sets them for this workspace.";
+  }
+
+  if (composing && input.json) {
+    return "ace compose prints Compose's own output: drop --json.";
+  }
+
+  if (executing && operands.length !== 0) {
+    return `Unexpected argument ${operands[0]}: the command goes after --.`;
+  }
+
+  if (executing && !input.forwarded.length) {
+    return 'The command to run is missing after --.';
+  }
+
+  if (input.print && !opening) {
+    return '--print only goes with open.';
+  }
+
+  if ((input.follow || input.tail !== undefined) && !readingLogs) {
+    return `${input.follow ? '--follow' : '--tail'} only goes with logs.`;
+  }
+
+  if (input.shards !== undefined && !runningTask) {
+    return '--shards only goes with run <task>.';
+  }
+
+  if (input['no-wait'] && !runningTask) {
+    return '--no-wait only goes with run <task>.';
+  }
+
+  if (input.build && command !== 'up') {
+    return '--build only goes with up.';
+  }
+
+  const variantFlag = input.variant !== undefined ? '--variant' : '--set';
+
+  if (
+    (input.variant !== undefined || Object.keys(input.sets).length) &&
+    !['up', 'run', 'exec'].includes(command) &&
+    !planningUp &&
+    !planningTask
+  ) {
+    return `${variantFlag} only goes with up, run, exec or plan.`;
+  }
+
+  if ((diagnosing || listingSlots) && action !== undefined) {
+    return `Unexpected argument ${action}.`;
+  }
+
+  if (command === 'plan' && !planningUp && !planningTask && !planningDeploy && !planningOps) {
+    return `Unknown plan ${action}: use up, task, deploy or ops.`;
+  }
+
+  // The skill roots belong to the user, not to a project or workspace.
+  if (command === 'skill' && !installingSkill) {
+    return `Unknown skill action ${action}: use install.`;
+  }
+
+  if (command === 'skill' && operands.length !== 0) {
+    return `Unexpected argument ${operands[0]}.`;
+  }
+
+  if (command === 'skill' && input.workspace) {
+    return 'skill install takes no -w: the skill is installed for you, not a workspace.';
+  }
+
+  return null;
+}

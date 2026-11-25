@@ -45,7 +45,7 @@ function pruning(
   const { trace, events } = tracing();
   const { docker, inspection, calls } = fakeDocker({ listed: (kind) => objects[kind], ...answer });
   const Prune = createPrune({ docker, inspection, trace });
-  const input = { directory, volumes: false, images: false, apply: false };
+  const input = { directory, volumes: false, images: false, apply: false, confirmed: true };
 
   return {
     prune: (given: Partial<typeof input> = {}) => Prune.execute({ ...input, ...given }),
@@ -139,5 +139,49 @@ Deno.test('Workspaces.Prune stops at the object Docker refuses to remove', () =>
 
     assertEquals(calls, [...listings, 'rm --force gone-web-1', 'network rm gone_default']);
     assertEquals(events.at(-1), 'Workspaces.Prune rejected');
+  }),
+);
+
+Deno.test('Workspaces.Prune removes nothing without a yes, and says what it would remove', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const { prune, calls, events } = pruning(primary, await holdings(feature, root));
+
+    const rejection = await assertRejects(
+      () => prune({ apply: true, confirmed: false }),
+      Rejection,
+    );
+
+    assertEquals(rejection.errors, ['confirmation_required']);
+
+    assertEquals(rejection.fields, {
+      prune: [
+        {
+          composeProject: gone,
+          folder: join(root, 'nowhere'),
+          containers: ['gone-web-1'],
+          networks: ['gone_default'],
+          volumes: [],
+          images: [],
+        },
+        {
+          composeProject: left,
+          folder: null,
+          containers: [],
+          networks: ['left_default'],
+          volumes: [],
+          images: [],
+        },
+      ],
+    });
+
+    assertEquals(calls, listings);
+    assertEquals(events.at(-1), 'Workspaces.Prune rejected');
+
+    // Listing needs no yes, and neither does a project with nothing to remove.
+    assertEquals((await prune({ confirmed: false })).stacks.length, 2);
+
+    const clean = pruning(primary, { container: [], network: [], volume: [] });
+
+    assertEquals(await clean.prune({ apply: true, confirmed: false }), { stacks: [] });
   }),
 );

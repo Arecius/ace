@@ -2,6 +2,7 @@
 const layers = [
   'core',
   'infrastructure',
+  'skills',
   'projects',
   'slots',
   'volumes',
