@@ -13,8 +13,12 @@ type ImportInput = PlanInput & {
 export type ImportOutput = ImportPlan & {
   applied: boolean;
   copied: string[];
+  // Targets an earlier import had already copied, left as they are.
+  skipped: string[];
   // Sources deleted after their copy checked out (--move).
   removed: string[];
+  // Sources Docker refused to delete (--move); their copies are in place.
+  notRemoved: string[];
 };
 
 // Copies the volumes of a Compose project that ran before Ace into the workspace's own, one at a
@@ -42,7 +46,15 @@ export function createImport({
     }
 
     const plan = planned.data;
-    const result = { ...plan, applied: false, copied: [] as string[], removed: [] as string[] };
+
+    const result = {
+      ...plan,
+      applied: false,
+      copied: [] as string[],
+      skipped: [] as string[],
+      removed: [] as string[],
+      notRemoved: [] as string[],
+    };
 
     if (!input.apply) {
       return succeed(result);
@@ -55,7 +67,9 @@ export function createImport({
     }
 
     for (const volume of plan.volumes) {
-      if (volume.source && volume.image) {
+      if (volume.source && volume.image && volume.imported) {
+        result.skipped.push(volume.target);
+      } else if (volume.source && volume.image) {
         const copied = await Copy.execute({
           composeProject: input.composeProject,
           key: volume.key,
@@ -71,14 +85,13 @@ export function createImport({
         }
 
         result.copied.push(volume.target);
+      }
 
-        if (input.move) {
-          const removed = await docker.command(['volume', 'rm', volume.source]);
+      if (input.move && volume.source && volume.image) {
+        const removed = await docker.command(['volume', 'rm', volume.source]);
+        const gone = removed.success && processSucceeded(removed.data);
 
-          if (removed.success && processSucceeded(removed.data)) {
-            result.removed.push(volume.source);
-          }
-        }
+        (gone ? result.removed : result.notRemoved).push(volume.source);
       }
     }
 

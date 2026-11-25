@@ -3,7 +3,13 @@ import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { ComposeModel } from '@/stacks/plan.ts';
-import { firstEntryScript, runHelper, sizeScript } from '@/volumes/helper.ts';
+import {
+  copyDeadlineMs,
+  firstEntryScript,
+  listingScript,
+  runHelper,
+  sizeScript,
+} from '@/volumes/helper.ts';
 
 export type PlanInput = {
   // The workspace's Compose project, whose volumes receive the data.
@@ -24,6 +30,8 @@ export type VolumePlan = {
   // The image of the service that mounts the volume; the copy runs in it.
   image: string | null;
   usedKb: number | null;
+  // The target already holds a copy that checks out against the source: an earlier import made it.
+  imported: boolean;
   // Why this volume cannot be copied, as an error identifier; null when it can.
   problem: string | null;
 };
@@ -109,6 +117,32 @@ export function createPlan({
     return succeed(processSucceeded(inspected.data));
   }
 
+  // Whether both volumes list the same entries, by the check a copy passes before it is kept.
+  async function sameListing(
+    source: string,
+    target: string,
+    image: string,
+  ): Promise<OperationResult<boolean>> {
+    const listings: string[] = [];
+
+    for (const volume of [source, target]) {
+      const listed = await runHelper(docker, {
+        image,
+        mounts: [`${volume}:/v:ro`],
+        script: listingScript,
+        deadlineMs: copyDeadlineMs,
+      });
+
+      if (!listed.success) {
+        return listed;
+      }
+
+      listings.push(listed.data.trim());
+    }
+
+    return succeed(listings[0] !== '' && listings[0] === listings[1]);
+  }
+
   // Source volumes of the old project by key: Compose's labels first, then the `<project>_<key>`
   // name Compose gives a volume.
   async function sourceVolumes(
@@ -152,7 +186,7 @@ export function createPlan({
     source: string | null,
     image: string | null,
   ): Promise<OperationResult<VolumePlan & { freeKb: number | null }>> {
-    const entry = { key, target, source, image, usedKb: null, freeKb: null };
+    const entry = { key, target, source, image, usedKb: null, freeKb: null, imported: false };
 
     if (!source) {
       return succeed({ ...entry, problem: 'volume_source_missing' });
@@ -198,7 +232,17 @@ export function createPlan({
       }
 
       if (first.data.trim()) {
-        return succeed({ ...entry, problem: 'volume_not_empty' });
+        const same = await sameListing(source, target, image);
+
+        if (!same.success) {
+          return same;
+        }
+
+        return succeed(
+          same.data
+            ? { ...entry, imported: true, problem: null }
+            : { ...entry, problem: 'volume_not_empty' },
+        );
       }
     }
 

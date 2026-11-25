@@ -19,6 +19,8 @@ type FakeOptions = {
   users?: Record<string, string[]>;
   freeKb?: number;
   corrupt?: boolean;
+  // Volumes Docker refuses to delete.
+  undeletable?: string[];
   noTools?: boolean;
 };
 
@@ -112,6 +114,10 @@ function fakeDocker(options: FakeOptions = {}) {
       }
 
       if (argv[0] === 'volume' && argv[1] === 'rm') {
+        if (options.undeletable?.includes(argv.at(-1) as string)) {
+          return Promise.resolve(done('', 1));
+        }
+
         volumes.delete(argv.at(-1) as string);
 
         return Promise.resolve(done());
@@ -280,6 +286,61 @@ Deno.test('volume import refuses before copying anything', async () => {
   const Import = createImport({ docker: fake.docker, inspection: fake.inspection, trace: trace() });
 
   assertEquals((await Import.execute({ ...request, move: true, apply: true })).success, true);
+});
+
+Deno.test('an import that stopped halfway is finished by running it again', async () => {
+  const imported = {
+    labels: { 'com.docker.compose.project': target, 'com.docker.compose.volume': 'pgdata' },
+    files: 'restored-dump',
+    sizeKb: 4000,
+  };
+
+  const halfway = fakeDocker({ volumes: { ...oldStack, [`${target}_pgdata`]: imported } });
+
+  const Import = createImport({
+    docker: halfway.docker,
+    inspection: halfway.inspection,
+    trace: trace(),
+  });
+
+  const result = await Import.execute({ ...request, apply: true });
+
+  assertEquals(result.success && result.data.problems, []);
+  assertEquals(result.success && result.data.skipped, [`${target}_pgdata`]);
+  assertEquals(result.success && result.data.copied, [`${target}_redisdata`]);
+  assertEquals(result.success && result.data.neededKb, 1100);
+  assertEquals(halfway.volumes.get(`${target}_pgdata`), imported);
+  assertEquals(halfway.volumes.get(`${target}_redisdata`)?.files, 'rdb');
+  assertEquals(
+    halfway.calls.filter((argv) => argv[1] === 'create').map((argv) => argv.at(-1)),
+    [`${target}_redisdata`],
+  );
+
+  // Run again with --move: the copy that is already there checks out, so its source goes too.
+  const moving = fakeDocker({ volumes: { ...oldStack, [`${target}_pgdata`]: imported } });
+
+  const Move = createImport({
+    docker: moving.docker,
+    inspection: moving.inspection,
+    trace: trace(),
+  });
+
+  const moved = await Move.execute({ ...request, move: true, apply: true });
+
+  assertEquals(moved.success && moved.data.removed, ['cru_pgdata', 'cru_redisdata']);
+  assertEquals(moving.volumes.has('cru_pgdata'), false);
+  assertEquals(moving.volumes.get(`${target}_pgdata`), imported);
+});
+
+Deno.test('volume import --move says which sources it could not delete', async () => {
+  const fake = fakeDocker({ volumes: oldStack, undeletable: ['cru_pgdata'] });
+  const Import = createImport({ docker: fake.docker, inspection: fake.inspection, trace: trace() });
+  const result = await Import.execute({ ...request, move: true, apply: true });
+
+  assertEquals(result.success && result.data.copied, [`${target}_pgdata`, `${target}_redisdata`]);
+  assertEquals(result.success && result.data.removed, ['cru_redisdata']);
+  assertEquals(result.success && result.data.notRemoved, ['cru_pgdata']);
+  assertEquals(fake.volumes.get('cru_pgdata')?.files, 'restored-dump');
 });
 
 Deno.test('an empty workspace volume is replaced; a copy that differs is deleted', async () => {

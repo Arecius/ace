@@ -200,7 +200,7 @@ const messages: Record<string, string> = {
   volume_in_use:
     'A container uses a source or target volume. Stop both stacks (ace down, and docker compose down for the old one), then retry.',
   volume_not_empty:
-    "The workspace's volume already holds data; Ace never overwrites it. Remove it with ace down --volumes if that data can go, then retry.",
+    "The workspace's volume already holds data that is not a copy of the old volume; Ace never overwrites it. Remove it with ace down --volumes if that data can go, then retry.",
   disk_space_insufficient:
     'Docker lacks free disk for the copy (needed and free sizes are in the plan). Free space, or use --move so only the largest volume is copied at once.',
   volume_copy_tool_missing:

@@ -740,7 +740,7 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function volumesImported(): string[] {
-    const { volumes, unmatched, applied, copied, removed, problems, neededKb, freeKb } =
+    const { volumes, unmatched, applied, copied, removed, notRemoved, problems, neededKb, freeKb } =
       data as unknown as ImportOutput;
 
     const megabytes = (kb: number | null) => (kb === null ? '' : `${Math.ceil(kb / 1024)} MB`);
@@ -750,8 +750,16 @@ function createViews(envelope: Envelope, style: Style) {
         return style.good('moved');
       }
 
+      if (notRemoved.includes(volume.source ?? '')) {
+        return style.pending('copied, old volume not deleted');
+      }
+
       if (copied.includes(volume.target)) {
         return style.good('copied');
+      }
+
+      if (volume.imported) {
+        return style.dim('already copied');
       }
 
       if (volume.problem) {
