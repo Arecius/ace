@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from '@std/path';
 import type { Manifest } from '@/projects/schemas.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 type GitBind = { type: 'bind'; source: string; target: string; read_only: true };
 

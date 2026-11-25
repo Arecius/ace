@@ -11,9 +11,9 @@ import {
 } from '@/tasks/run-owner.ts';
 import { builtImageName } from '@/stacks/shared-builds.ts';
 import { removeStandins } from '@/stacks/standins.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
 type DownInput = { context: DerivedContext; force?: boolean; volumes?: boolean; rmi?: 'local' };

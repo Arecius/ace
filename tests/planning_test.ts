@@ -1,7 +1,8 @@
 import { assertEquals } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
-import { ComposeSchema, plan } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/plan.ts';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 
 function manifest(values: Record<string, unknown>) {
   return ManifestSchema.parse({

@@ -18,11 +18,10 @@ const layers = [
 // Today's imports against that order: `<folder> > <folder it imports>` and the files it takes.
 // Nothing is added here; each move of the plan deletes the lines it makes unnecessary.
 const wrongWay = {
-  'infrastructure > stacks': ['plan.ts', 'variants.ts'],
+  'infrastructure > stacks': ['variants.ts'],
   'infrastructure > tasks': ['run-owner.ts'],
   'infrastructure > workspaces': ['git-mounts.ts', 'operations/derive.ts'],
   'infrastructure > diagnostics': ['isolation.ts'],
-  'volumes > stacks': ['plan.ts'],
   'volumes > workspaces': ['compose-name.ts'],
   'stacks > tasks': ['operations/run.ts', 'run-owner.ts', 'slot-pool.ts'],
   'stacks > workspaces': ['compose-name.ts', 'marker.ts', 'operations/derive.ts'],

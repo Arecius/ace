@@ -8,11 +8,12 @@ import {
   type ExistingResource,
   type PlannedResource,
 } from '@/stacks/ownership.ts';
-import { type ComposeModel, type Plan, plan } from '@/stacks/plan.ts';
+import { type Plan, plan } from '@/stacks/plan.ts';
 import { type BuildResult, type SharedBuilds } from '@/stacks/shared-builds.ts';
 import { createRun } from '@/tasks/operations/run.ts';
 import { sameVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 type UpInput = {
   context: DerivedContext;

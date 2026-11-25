@@ -11,10 +11,10 @@ import {
 } from '@/infrastructure/process.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import { readHolders } from '@/tasks/slot-pool.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 import { runAce, testRoot } from './helpers/derived-project.ts';
 import { fakeStack } from './helpers/fake-docker.ts';

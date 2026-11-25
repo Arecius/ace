@@ -1,6 +1,5 @@
 import { assertEquals } from '@std/assert';
 import {} from '@/projects/schemas.ts';
-import {} from '@/stacks/plan.ts';
 import { checkNameConflicts, generateOperationLabels } from '@/stacks/ownership.ts';
 
 // ── Ownership Labels (section 16.3) ───────────────────────────────

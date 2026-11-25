@@ -8,8 +8,9 @@ import {
   hostEnvironment,
   processSucceeded,
 } from '@/infrastructure/process.ts';
-import { ComposeSchema, plan } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/plan.ts';
 import { succeed } from '@/core/operation.ts';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 
 const manifest = ManifestSchema.parse({
   schemaVersion: 1,

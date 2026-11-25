@@ -5,7 +5,6 @@ import type { Git } from '@/infrastructure/git.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { pruneBuildCache } from '@/stacks/build-cache.ts';
 import { imageContent, pruneBuildImages } from '@/stacks/build-images.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import {
   acquireSlots,
   answerConnections,
@@ -18,6 +17,7 @@ import {
   withFileMutex,
 } from '@/tasks/slot-pool.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 // Shared images are keyed by the resolved build settings, Dockerfile and the local context as
 // Docker sees it: working files, modes, directories and symlink text, filtered by Docker's ignore

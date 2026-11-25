@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { ComposeSchema } from '@/stacks/plan.ts';
 import { planTask } from '@/tasks/plan.ts';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 
 Deno.test('task plan preserves argv and separates target from startup prerequisites', () => {
   const manifest = ManifestSchema.parse({

@@ -7,9 +7,9 @@ import { createDocker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
-import { ComposeSchema } from '@/stacks/plan.ts';
 import { planTask } from '@/tasks/plan.ts';
 import { shardLimitOverride, writeShardLimits } from '@/tasks/shard-limits.ts';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { fakeStack, outcome } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derived-project.ts';
 

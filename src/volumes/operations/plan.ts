@@ -2,7 +2,6 @@ import { fail, type OperationResult, succeed, toolFailure } from '@/core/operati
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import {
   copyDeadlineMs,
   firstEntryScript,
@@ -10,6 +9,7 @@ import {
   runHelper,
   sizeScript,
 } from '@/volumes/helper.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 export type PlanInput = {
   // The workspace's Compose project, whose volumes receive the data.

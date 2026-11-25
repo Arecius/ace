@@ -4,9 +4,9 @@ import { fail, succeed } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { pruneBuildImages } from '@/stacks/build-images.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
 

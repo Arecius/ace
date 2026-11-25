@@ -9,8 +9,8 @@ import type { Trace } from '@/infrastructure/trace.ts';
 import { createDown } from '@/stacks/operations/down.ts';
 import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
 import { createSharedBuilds } from '@/stacks/shared-builds.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
 

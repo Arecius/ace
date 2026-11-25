@@ -3,7 +3,6 @@ import { fail, succeed } from '@/core/operation.ts';
 import type { Docker, Inspection } from '@/infrastructure/docker.ts';
 import type { Trace } from '@/infrastructure/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { ComposeSchema } from '@/stacks/plan.ts';
 import {
   copyScript,
   listingScript,
@@ -14,6 +13,7 @@ import {
 import { createSeed } from '@/volumes/operations/seed.ts';
 import { releaseSeeds } from '@/volumes/seed-cleanup.ts';
 import { join } from '@std/path';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
 import { createProject, envelope, manifestText, runAce } from './helpers/derived-project.ts';
 

@@ -1,7 +1,8 @@
 import { assertEquals } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
-import { ComposeSchema, plan } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/plan.ts';
+import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 
 Deno.test('manifest validation rejects unselected task and repository cycles', () => {
   const manifest = ManifestSchema.parse({

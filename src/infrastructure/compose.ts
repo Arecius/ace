@@ -1,10 +1,10 @@
 import { resolve } from '@std/path';
 import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
-import { ComposeSchema, type ComposeModel } from '@/stacks/plan.ts';
 import { checkIsolation } from '@/diagnostics/isolation.ts';
 import type { DerivedContext } from '@/workspaces/operations/derive.ts';
 import { writeGitMounts } from '@/workspaces/git-mounts.ts';
 import { writeVariant } from '@/stacks/variants.ts';
+import { ComposeSchema, type ComposeModel } from '@/infrastructure/compose-model.ts';
 import type { Trace } from './trace.ts';
 import {
   DockerReadCaptureBytes,

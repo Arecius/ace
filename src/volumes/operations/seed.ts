@@ -3,10 +3,10 @@ import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import type { ComposeModel } from '@/stacks/plan.ts';
 import { listingScript, reflinkProbeScript, runHelper, sizeScript } from '@/volumes/helper.ts';
 import { createCopy } from '@/volumes/operations/copy.ts';
 import { imageFor } from '@/volumes/operations/plan.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 export type SeedStrategy = 'reflink' | 'overlay' | 'copy';
 

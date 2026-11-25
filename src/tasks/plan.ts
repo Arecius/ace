@@ -1,7 +1,8 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
-import { plan, type ComposeModel } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/plan.ts';
 import { closure } from '@/core/graph.ts';
+import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 export type PlannedTask = {
   id: string;
