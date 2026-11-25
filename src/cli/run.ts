@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, failureOf, type OperationResult, Rejection, succeed } from '@/core/operation.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { createSelect, type DerivedContext } from '@/workspaces/operations/derive.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -479,7 +479,11 @@ export async function runCli({
     const permissionDenied =
       error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied;
 
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (error instanceof Rejection) {
+      // A rejection no layer below answered for: it is the result of the command.
+      Object.assign(envelope.report, error.fields);
+      envelope.result = failureOf(error);
+    } else if (error instanceof DOMException && error.name === 'AbortError') {
       envelope.result = fail('operation_cancelled');
     } else {
       envelope.result = fail(permissionDenied ? 'permission_required' : 'internal_error');

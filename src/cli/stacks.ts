@@ -1,4 +1,4 @@
-import { fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
+import { attempt, fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
 import { createCompose } from '@/infrastructure/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
@@ -113,7 +113,9 @@ export function runStack({
   const inspection = createDockerInspection({ docker, signal });
 
   if (action === 'stop') {
-    return createStop({ compose, trace }).execute({ context, services: operands });
+    return attempt(trace, () =>
+      createStop({ compose, trace }).execute({ context, services: operands }),
+    );
   }
 
   if (action === 'down') {
