@@ -6,7 +6,7 @@ import { createProject, envelope, fixtureProjectName, runAce } from './helpers/d
 // The keys of the report of `ace run`, `ace up` and `ace down`, in the order they are written: a
 // program reading --json sees the same report whoever writes it.
 
-const composeProject = await fixtureProjectName('task');
+const composeProject = await fixtureProjectName('order');
 
 const tasks = [
   'tasks: {',
@@ -26,7 +26,7 @@ const web = {
 const reportOf = (stdout: string) =>
   (JSON.parse(stdout) as { report: Record<string, unknown> }).report;
 
-const fixture = () => createProject('task', [tasks]);
+const fixture = () => createProject('order', [tasks]);
 
 Deno.test('ace run --json: the report of a run that went through, in order', async () => {
   const { project } = await fixture();
@@ -182,7 +182,7 @@ Deno.test('ace run --json: the report of a cleanup that could not finish', async
 
 // The fake engine cannot say its CPUs, so the shard run is refused before any shard starts.
 Deno.test('ace run --json: the report of a shard run refused before it starts', async () => {
-  const { project } = await createProject('task', [
+  const { project } = await createProject('order', [
     'tasks: { suite: { service: web, argv: [suite], parallel: { shards: 2 } } }',
   ]);
 
@@ -210,7 +210,7 @@ const startupTasks = [
 ];
 
 Deno.test('ace up --json: the report with startup tasks, in order', async () => {
-  const { project } = await createProject('taskup', startupTasks);
+  const { project } = await createProject('orderup', startupTasks);
 
   const { code, stdout } = await runAce({
     args: ['up', '--json'],
@@ -237,7 +237,7 @@ Deno.test('ace up --json: the report with startup tasks, in order', async () => 
 });
 
 Deno.test('ace up --json: the report of a failing startup task, in order', async () => {
-  const { project } = await createProject('taskup', startupTasks);
+  const { project } = await createProject('orderup', startupTasks);
 
   const { code, stdout } = await runAce({
     args: ['up', '--json'],
