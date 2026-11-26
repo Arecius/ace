@@ -7,7 +7,7 @@ import type { Manifest } from '@/projects/schemas.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { Arguments } from '../arguments.ts';
 import type { renderDeployHistory } from '../human.ts';
 import type { Envelope } from '../output.ts';

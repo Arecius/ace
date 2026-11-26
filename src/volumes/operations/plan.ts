@@ -8,7 +8,7 @@ import {
   runHelper,
   sizeScript,
 } from '@/volumes/helper.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
 export type PlanInput = {
   docker: Docker;

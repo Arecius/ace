@@ -8,12 +8,12 @@ import {
   liveTaskRuns,
   recoverTaskRuns,
   withRunAdmission,
-} from '@/stacks/run-owner.ts';
-import { builtImageName } from '@/stacks/lib/build-names.ts';
+} from '@/stacks/runOwner.ts';
+import { builtImageName } from '@/stacks/lib/buildNames.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
 type DownInput = {

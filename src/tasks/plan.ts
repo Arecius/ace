@@ -2,7 +2,7 @@ import { reject } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
 import { plan } from '@/stacks/plan.ts';
 import { closure } from '@/core/graph.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
 export type PlannedTask = {
   id: string;

@@ -1,5 +1,5 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { isSystemError, onSystemError } from '@/core/system-error.ts';
+import { isSystemError, onSystemError } from '@/core/systemError.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import { hostCapacity, readHolders, type SlotAmount, type SlotHolder } from '@/slots/pool.ts';
 

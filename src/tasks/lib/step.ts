@@ -2,7 +2,7 @@
 // container, with the limits its task declares.
 import { resolve } from '@std/path';
 import { reject } from '@/core/operation.ts';
-import { onSystemError } from '@/core/system-error.ts';
+import { onSystemError } from '@/core/systemError.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
 import { loadEnvironmentFiles, resolveTaskEnvironment } from '@/tasks/lib/environment.ts';
@@ -12,9 +12,9 @@ import {
   type PlannedTask,
   type RunState,
   type StepOptions,
-} from '@/tasks/lib/run-state.ts';
-import { runContainer } from '@/tasks/lib/step-container.ts';
-import { writeShardLimits } from '@/tasks/shard-limits.ts';
+} from '@/tasks/lib/runState.ts';
+import { runContainer } from '@/tasks/lib/stepContainer.ts';
+import { writeShardLimits } from '@/tasks/shardLimits.ts';
 
 // design.md §15.2: task files are relative to the task repository, inferred only when exactly
 // one repository maps to the task service, otherwise to the manifest directory.

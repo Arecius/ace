@@ -1,11 +1,11 @@
 import { dirname, join } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
-import { isSystemError } from '@/core/system-error.ts';
+import { isSystemError } from '@/core/systemError.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
-import { composeProjectName } from '@/projects/compose-name.ts';
-import { workspaceDefinitionDirectory } from '@/projects/definition-files.ts';
+import { composeProjectName } from '@/projects/composeName.ts';
+import { workspaceDefinitionDirectory } from '@/projects/definitionFiles.ts';
 import { readWorkspaceMarker, type WorkspaceMarker } from '@/projects/marker.ts';
 
 type ResolveInput = { directory: string };

@@ -1,10 +1,10 @@
 import { succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
-import { PlanSetup } from '@/projects/operations/plan-setup.ts';
+import { PlanSetup } from '@/projects/operations/planSetup.ts';
 import { createCompose } from '@/stacks/compose.ts';
-import { ComposeCommand } from '@/stacks/operations/compose-command.ts';
-import { PruneImages } from '@/stacks/operations/prune-images.ts';
+import { ComposeCommand } from '@/stacks/operations/composeCommand.ts';
+import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { Plan } from '@/stacks/operations/plan.ts';
 import {
   runOpen,

@@ -1,5 +1,5 @@
 import { operation, Rejection, type RejectionError } from '@/core/operation.ts';
-import { inspectTask, summaryOf, type TaskInput } from '@/deploys/lib/ops-checks.ts';
+import { inspectTask, summaryOf, type TaskInput } from '@/deploys/lib/opsChecks.ts';
 
 // `canAsk`: this invocation has a terminal to put the question on.
 type PlanInput = TaskInput & { yes: boolean; canAsk: boolean };

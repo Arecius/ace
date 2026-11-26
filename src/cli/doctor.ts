@@ -5,7 +5,7 @@ import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Doctor, type DoctorOutput } from '@/diagnostics/operations/doctor.ts';
-import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 
 // `ace doctor [--json]`: reads the current directory's project, when there is one.
 export async function runDoctor({

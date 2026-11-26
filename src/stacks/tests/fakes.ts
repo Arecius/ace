@@ -1,6 +1,6 @@
 import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import type { ComposeModel } from '@/infrastructure/compose-model.ts';
+import type { ComposeModel } from '@/infrastructure/composeModel.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Compose } from '@/stacks/compose.ts';

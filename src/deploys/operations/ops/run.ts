@@ -6,7 +6,7 @@ import {
   processSucceeded,
   unusableRecordFolder,
 } from '@/infrastructure/process.ts';
-import { inspectTask, type TaskInput } from '@/deploys/lib/ops-checks.ts';
+import { inspectTask, type TaskInput } from '@/deploys/lib/opsChecks.ts';
 
 // `foreground`: the task takes Ace's place as the terminal's foreground job and writes to the
 // terminal itself. Otherwise it runs in a session of its own and its output passes through Ace.

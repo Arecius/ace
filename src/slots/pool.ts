@@ -1,13 +1,13 @@
 import { join } from '@std/path';
 import { reject, type RejectionError } from '@/core/operation.ts';
-import { onSystemError } from '@/core/system-error.ts';
+import { onSystemError } from '@/core/systemError.ts';
 import {
   answerConnections,
   fitsSocketPath,
   isListening,
   pause,
   withFileMutex,
-} from '@/infrastructure/local-sockets.ts';
+} from '@/infrastructure/localSockets.ts';
 
 // A socket cannot bind a path this long: the pool, or a lock kept beside it, cannot be used there.
 export const socketPathTooLong: RejectionError = {

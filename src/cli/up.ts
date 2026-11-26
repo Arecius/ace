@@ -7,7 +7,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { SeededVolume } from '@/volumes/operations/seed.ts';
 import {
   type AlreadyRunning,

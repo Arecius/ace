@@ -3,15 +3,15 @@ import { operation, type RejectionError, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/compose-name.ts';
+import { composeProjectName } from '@/projects/composeName.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { type HelpWarning, helpWarnings } from '@/deploys/lib/ops-checks.ts';
+import { type HelpWarning, helpWarnings } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
-import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { newestCreation, stackOwner } from '@/workspaces/stack-owner.ts';
+import { newestCreation, stackOwner } from '@/workspaces/stackOwner.ts';
 
 export type DoctorInput = {
   docker: Docker;

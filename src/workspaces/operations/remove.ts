@@ -3,16 +3,16 @@ import { operation, reject, rejectTool, Rejection } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
-import { definitionCopies } from '@/projects/definition-files.ts';
+import { definitionCopies } from '@/projects/definitionFiles.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { remainingPaths } from '@/infrastructure/root-cleanup.ts';
+import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/marker.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { removeDisposableFolder } from '@/stacks/lib/root-cleanup.ts';
+import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
 
 type RemoveInput = {
   docker: Docker;

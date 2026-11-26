@@ -3,7 +3,7 @@ import { type OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { PlanSetup } from '@/projects/operations/plan-setup.ts';
+import { PlanSetup } from '@/projects/operations/planSetup.ts';
 import { Setup } from '@/projects/operations/setup.ts';
 import { Load } from '@/projects/operations/load.ts';
 import { resultOf } from './result.ts';

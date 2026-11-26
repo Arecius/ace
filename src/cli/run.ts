@@ -2,7 +2,7 @@ import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { failureOf } from '@/cli/attempt.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { Notice } from '@/core/notice.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
 import { commandProblem, parseArguments } from './arguments.ts';

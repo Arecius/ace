@@ -1,12 +1,12 @@
 import { dirname, join, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { isSystemError } from '@/core/system-error.ts';
+import { isSystemError } from '@/core/systemError.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical, containedPath } from '@/infrastructure/paths.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
-import { definitionCopies } from '@/projects/definition-files.ts';
+import { definitionCopies } from '@/projects/definitionFiles.ts';
 import { readWorkspaceMarker, WorkspaceMarkerSchema, workspacesRoot } from '@/projects/marker.ts';
 
 export type EnsureInput = {

@@ -4,13 +4,13 @@ import { type Docker, type DockerInspection } from '@/infrastructure/docker.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import { planTask } from '@/tasks/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
-import { claimDeadlineMs } from '@/tasks/lib/name-claim.ts';
-import { sweep } from '@/tasks/lib/owned-containers.ts';
-import { notStarted, runShards } from '@/tasks/lib/shard-run.ts';
+import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
+import { sweep } from '@/tasks/lib/ownedContainers.ts';
+import { notStarted, runShards } from '@/tasks/lib/shardRun.ts';
 import { runTask } from '@/tasks/lib/step.ts';
 import { startPrerequisites } from '@/tasks/lib/prerequisites.ts';
-import { holdSlots } from '@/tasks/lib/slot-hold.ts';
-import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/run-owner.ts';
+import { holdSlots } from '@/tasks/lib/slotHold.ts';
+import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/runOwner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
@@ -25,7 +25,7 @@ import {
   type ShardHost,
   type StepEnd,
   withNotes,
-} from '@/tasks/lib/run-state.ts';
+} from '@/tasks/lib/runState.ts';
 
 export { addNotes };
 

@@ -12,7 +12,7 @@ import {
 } from '@/volumes/helper.ts';
 import { Copy } from '@/volumes/operations/copy.ts';
 import { imageFor } from '@/volumes/operations/plan.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
 export type SeedStrategy = 'reflink' | 'overlay' | 'copy';
 

@@ -1,7 +1,7 @@
 import type { Manifest } from '@/projects/schemas.ts';
 import { resolve } from '@std/path';
 import { contains, canonical } from '@/infrastructure/paths.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
 // Reports what would break isolation between workspaces; it changes nothing.
 export async function checkIsolation({

@@ -12,8 +12,8 @@ import {
   processSucceeded,
   repairWorktreePermissions,
 } from '@/infrastructure/process.ts';
-import { cleanupMounts, remainingPaths } from '@/infrastructure/root-cleanup.ts';
-import { removeDisposableFolder } from '@/stacks/lib/root-cleanup.ts';
+import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
+import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
 
 export type DeployInput = InspectInput & {
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.

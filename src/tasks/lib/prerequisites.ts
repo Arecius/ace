@@ -7,7 +7,7 @@ import { tryCompose } from '@/stacks/compose.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Build, type BuildResult } from '@/stacks/operations/build.ts';
-import type { Invocation, RunState } from '@/tasks/lib/run-state.ts';
+import type { Invocation, RunState } from '@/tasks/lib/runState.ts';
 import type { TaskPlan } from '@/tasks/plan.ts';
 
 async function runCompose(state: RunState, invocation: Invocation, argv: string[]): Promise<void> {

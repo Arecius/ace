@@ -2,7 +2,7 @@ import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { baseLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
-import { hasComposeNameShape } from '@/projects/compose-name.ts';
+import { hasComposeNameShape } from '@/projects/composeName.ts';
 
 type ReleaseInput = { docker: Docker; projectId: string; composeProject?: string };
 

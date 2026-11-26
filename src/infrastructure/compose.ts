@@ -1,5 +1,5 @@
 import { reject, rejectTool } from '@/core/operation.ts';
-import { ComposeSchema, type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { ComposeSchema, type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { currentTrace } from '@/core/trace.ts';
 import {
   DockerReadCaptureBytes,

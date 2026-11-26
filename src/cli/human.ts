@@ -4,11 +4,11 @@ import type { RejectionError } from '@/core/operation.ts';
 import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
-import type { HelpWarning } from '@/deploys/lib/ops-checks.ts';
+import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
 import type { SlotsOutput } from '@/slots/operations/list.ts';
-import type { PruneImagesOutput } from '@/stacks/operations/prune-images.ts';
+import type { PruneImagesOutput } from '@/stacks/operations/pruneImages.ts';
 import type { PruneOutput } from '@/workspaces/operations/prune.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.

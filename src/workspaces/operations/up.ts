@@ -9,7 +9,7 @@ import { slotPoolDir } from '@/slots/pool.ts';
 import { Seed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
-import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import {
   Up as StackUp,
   UpCheck,
@@ -18,7 +18,7 @@ import {
 } from '@/stacks/operations/up.ts';
 import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
-import { newRunCounters } from '@/tasks/lib/run-state.ts';
+import { newRunCounters } from '@/tasks/lib/runState.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
 

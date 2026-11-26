@@ -3,7 +3,7 @@ import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
 import { resolveVariables } from '@/projects/variables.ts';
-import { endpointUrlVariables } from '@/stacks/endpoint-urls.ts';
+import { endpointUrlVariables } from '@/stacks/endpointUrls.ts';
 import {
   describeVariant,
   noVariant,
@@ -13,7 +13,7 @@ import {
   type StackVariant,
   variantVariables,
 } from '@/stacks/variants.ts';
-import { type Probe, ResolvePorts } from '@/stacks/operations/resolve-ports.ts';
+import { type Probe, ResolvePorts } from '@/stacks/operations/resolvePorts.ts';
 import { Select, type SelectInput } from '@/projects/operations/select.ts';
 
 type DeriveInput = SelectInput & {

@@ -3,11 +3,11 @@ import { operation, Rejection, rejectTool, rejectWith } from '@/core/operation.t
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { composeProjectName, hasComposeNameShape } from '@/projects/compose-name.ts';
+import { composeProjectName, hasComposeNameShape } from '@/projects/composeName.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { newestCreation, stackOwner } from '@/workspaces/stack-owner.ts';
+import { newestCreation, stackOwner } from '@/workspaces/stackOwner.ts';
 
 type PruneInput = {
   docker: Docker;

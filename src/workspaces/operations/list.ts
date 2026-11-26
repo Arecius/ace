@@ -2,7 +2,7 @@ import { join } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/compose-name.ts';
+import { composeProjectName } from '@/projects/composeName.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import { Select } from '@/projects/operations/select.ts';
 

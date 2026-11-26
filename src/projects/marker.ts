@@ -2,7 +2,7 @@ import { isAbsolute, join, resolve } from '@std/path';
 import { z } from 'zod';
 import { canonical } from '@/infrastructure/paths.ts';
 import { reject, Rejection } from '@/core/operation.ts';
-import { isSystemError } from '@/core/system-error.ts';
+import { isSystemError } from '@/core/systemError.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The marker of a named workspace: it names the project and workspace itself, so nothing else is

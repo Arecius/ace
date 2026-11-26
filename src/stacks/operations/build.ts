@@ -8,8 +8,8 @@ import {
   tryCommand,
 } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { pruneBuildCache } from '@/stacks/build-cache.ts';
-import { imageContent, pruneBuildImages } from '@/stacks/build-images.ts';
+import { pruneBuildCache } from '@/stacks/buildCache.ts';
+import { imageContent, pruneBuildImages } from '@/stacks/buildImages.ts';
 import {
   acquireSlots,
   askOwner,
@@ -19,15 +19,15 @@ import {
   socketPathTooLong,
 } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
-import { hashLength, inputHash } from '@/stacks/lib/build-inputs.ts';
-import { buildCacheRepository, builtImageName } from '@/stacks/lib/build-names.ts';
+import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { hashLength, inputHash } from '@/stacks/lib/buildInputs.ts';
+import { buildCacheRepository, builtImageName } from '@/stacks/lib/buildNames.ts';
 import {
   answerConnections,
   fitsSocketPath,
   pause,
   withFileMutex,
-} from '@/infrastructure/local-sockets.ts';
+} from '@/infrastructure/localSockets.ts';
 
 export type BuildResult = {
   service: string;

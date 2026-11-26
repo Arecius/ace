@@ -33,7 +33,7 @@ cd "$_here"
 # shellcheck disable=SC2086
 exec "$_deno" test \
   $_parallel \
-  --preload=tests/helpers/test-root.ts \
+  --preload=tests/helpers/testRoot.ts \
   --allow-read \
   "--allow-write=$ACE_TEST_ROOT" \
   --allow-env \

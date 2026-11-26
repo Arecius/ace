@@ -1,7 +1,7 @@
 import { reject } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { closure } from '@/core/graph.ts';
-import type { ComposeModel } from '@/infrastructure/compose-model.ts';
+import type { ComposeModel } from '@/infrastructure/composeModel.ts';
 
 export type Plan = {
   roots: string[];

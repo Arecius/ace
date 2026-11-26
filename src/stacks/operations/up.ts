@@ -11,7 +11,7 @@ import { type Plan, plan } from '@/stacks/plan.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import { sameVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/infrastructure/compose-model.ts';
+import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { type ComposeInvocation } from '@/infrastructure/compose.ts';
 
 type UpInput = {

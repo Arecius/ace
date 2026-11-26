@@ -8,7 +8,7 @@ import {
 } from './process.ts';
 
 import { rejectWithOutput } from './rejection.ts';
-import { cleanupMounts } from './root-cleanup.ts';
+import { cleanupMounts } from './rootCleanup.ts';
 
 export type GitRepository = {
   primaryPath: string;

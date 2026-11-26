@@ -8,7 +8,7 @@ import {
   type ProcessRunner,
   type ProcessOutcome,
 } from './process.ts';
-import { createChunkedDecoder } from './http-chunks.ts';
+import { createChunkedDecoder } from './httpChunks.ts';
 import { rejectWithOutput } from './rejection.ts';
 
 const InspectionSchema = z.array(

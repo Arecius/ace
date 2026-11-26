@@ -6,7 +6,7 @@ import {
   type ProcessOutcome,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
-import { writeGitMounts } from '@/stacks/lib/git-mounts.ts';
+import { writeGitMounts } from '@/stacks/lib/gitMounts.ts';
 import { checkIsolation } from '@/stacks/lib/isolation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { writeVariant } from '@/stacks/variants.ts';

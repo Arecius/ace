@@ -7,7 +7,7 @@ import type { Trace } from '@/core/trace.ts';
 import { Down } from '@/stacks/operations/down.ts';
 import { Logs } from '@/stacks/operations/logs.ts';
 import { Open, resolveOpener } from '@/stacks/operations/open.ts';
-import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Restart } from '@/stacks/operations/restart.ts';
 import { Start as StackStart } from '@/stacks/operations/start.ts';
 import { Status } from '@/stacks/operations/status.ts';

@@ -13,11 +13,11 @@ import {
   type ShardHost,
   type StepEnd,
   type StepOptions,
-} from '@/tasks/lib/run-state.ts';
-import { waitNotice } from '@/tasks/lib/slot-notices.ts';
+} from '@/tasks/lib/runState.ts';
+import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import { runTask } from '@/tasks/lib/step.ts';
 import type { TaskPlan } from '@/tasks/plan.ts';
-import { writeShardLimits } from '@/tasks/shard-limits.ts';
+import { writeShardLimits } from '@/tasks/shardLimits.ts';
 import type { chooseShards, ShardResult } from '@/tasks/shards.ts';
 
 // What one shard takes from its run: the same for every shard of the run.
