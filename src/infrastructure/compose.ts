@@ -1,14 +1,8 @@
-import { resolve } from '@std/path';
-import { fail, type OperationResult, succeed, toolFailure } from '@/core/operation.ts';
-import { ComposeSchema, type ComposeModel } from '@/stacks/plan.ts';
-import { checkIsolation } from '@/diagnostics/isolation.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
-import { writeGitMounts } from '@/workspaces/git-mounts.ts';
-import { writeVariant } from '@/stacks/variants.ts';
-import type { Trace } from './trace.ts';
+import { reject, rejectTool } from '@/core/operation.ts';
+import { ComposeSchema, type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { currentTrace } from '@/core/trace.ts';
 import {
   DockerReadCaptureBytes,
-  hostEnvironment,
   runDocker,
   type ProcessOutcome,
   type ProcessRunner,
@@ -22,17 +16,14 @@ export type ComposeInvocation = {
   model: ComposeModel;
 };
 
-export function createCompose({
+// Runs Compose for an invocation somebody else built: the command itself and the rendered model.
+export function createComposeCommands({
   runner,
   signal,
-  trace,
 }: {
   runner: ProcessRunner;
   signal: AbortSignal;
-  trace: Trace;
 }) {
-  const { report } = trace;
-
   function stepEvents(): (bytes: Uint8Array, source: 'stdout' | 'stderr') => void {
     const decoder = new TextDecoder();
     let pending = '';
@@ -47,6 +38,8 @@ export function createCompose({
       pending = lines.pop()!;
 
       for (const line of lines.filter((text) => text.trim())) {
+        const trace = currentTrace();
+
         trace.emit({
           timestamp: new Date().toISOString(),
           level: 'info',
@@ -94,8 +87,8 @@ export function createCompose({
     // Compose's lines on standard error (`Container … Started`) go out as `compose_step` events
     // while it runs, for a command whose output is otherwise only read at its end.
     steps?: boolean;
-  }): Promise<OperationResult<ProcessOutcome>> {
-    const result = await runDocker(runner, {
+  }): Promise<ProcessOutcome> {
+    const outcome = await runDocker(runner, {
       argv: [...invocation.prefix, ...argv],
       cwd: invocation.directory,
       env: invocation.environment,
@@ -110,136 +103,44 @@ export function createCompose({
       ...(steps ? { onOutput: stepEvents() } : {}),
     });
 
-    if (!result.success) {
-      return result;
+    if (outcome.cancelled) {
+      reject('operation_cancelled');
     }
 
-    if (result.data.cancelled) {
-      return fail('operation_cancelled');
+    if (outcome.timedOut) {
+      reject('operation_timeout');
     }
 
-    if (result.data.timedOut) {
-      return fail('operation_timeout');
-    }
-
-    return result;
+    return outcome;
   }
 
-  async function normalize(invocation: Omit<ComposeInvocation, 'model'>) {
-    const result = await command({
+  async function normalize(invocation: Omit<ComposeInvocation, 'model'>): Promise<ComposeModel> {
+    const outcome = await command({
       invocation,
       argv: ['config', '--format', 'json'],
       captureBytes: DockerReadCaptureBytes,
     });
 
-    if (!result.success) {
-      return result;
+    if (outcome.truncated) {
+      reject('compose_output_invalid');
     }
 
-    if (result.data.truncated) {
-      return fail('compose_output_invalid');
+    if (!processSucceeded(outcome)) {
+      rejectTool('docker compose', 'compose_failed', outcome, {
+        childExitCode: outcome.exitCode,
+      });
     }
 
-    if (!processSucceeded(result.data)) {
-      report.childExitCode = result.data.exitCode;
-
-      return toolFailure('docker compose', 'compose_failed', result.data);
-    }
+    let parsed;
 
     try {
-      const parsed = ComposeSchema.safeParse(JSON.parse(result.data.stdout));
-
-      return parsed.success ? succeed(parsed.data) : fail('compose_output_invalid');
+      parsed = ComposeSchema.safeParse(JSON.parse(outcome.stdout));
     } catch {
-      return fail('compose_output_invalid');
+      reject('compose_output_invalid');
     }
+
+    return parsed.success ? parsed.data : reject('compose_output_invalid');
   }
 
-  // Argv and environment come from ace.yaml and the derived context. The only files written are a
-  // named workspace's Git mounts, which Ace adds after checking the project's own model, and the
-  // variant the stack is rendered with.
-  async function prepare({
-    context,
-  }: {
-    context: DerivedContext;
-  }): Promise<OperationResult<ComposeInvocation>> {
-    const { project, manifest, composeProject } = context;
-    const definitionDirectory = project.directory;
-
-    // A workspace made before its definition was complete (or edited since) must say which file
-    // is missing rather than hand Compose a path that does not exist.
-    const [missing] = project.unresolvedDefinitions ?? [];
-
-    if (missing) {
-      return fail(`definition_missing:${missing}`);
-    }
-
-    const prefix = ['compose'];
-
-    for (const file of manifest.compose.files) {
-      prefix.push('-f', resolve(definitionDirectory, file));
-    }
-
-    for (const file of manifest.compose.environmentFiles) {
-      prefix.push('--env-file', resolve(definitionDirectory, file));
-    }
-
-    prefix.push('--project-directory', project.root, '--project-name', composeProject);
-
-    for (const profile of manifest.compose.profiles) {
-      prefix.push('--profile', profile);
-    }
-
-    const invocation = {
-      prefix,
-      environment: { ...hostEnvironment(), ...context.environment },
-      directory: project.root,
-    };
-
-    const normalized = await normalize(invocation);
-
-    if (!normalized.success) {
-      return normalized;
-    }
-
-    const errors = await checkIsolation({
-      manifest,
-      projectRoot: project.root,
-      composeProject,
-      model: normalized.data,
-      reservations: context.ports.map(({ key, port }) => ({ key, port, host: '127.0.0.1' })),
-    });
-
-    if (errors.length) {
-      return fail(...errors);
-    }
-
-    // Worktrees need their common Git directory; any checkout may also use external objects.
-    const gitMounts = await writeGitMounts({
-      manifest,
-      projectRoot: project.root,
-      workspaceRoot: context.workspaceRoot,
-      model: normalized.data,
-      alternatesOnly: context.workspaceName === 'default',
-    });
-
-    if (gitMounts) {
-      const files = prefix.lastIndexOf('-f') + 2;
-
-      prefix.splice(files, 0, '-f', gitMounts);
-    }
-
-    // Every later command renders the stack with the variant it was brought up with.
-    await writeVariant({
-      workspaceRoot: context.workspaceRoot,
-      composeProject,
-      variant: context.variant,
-    });
-
-    return succeed({ ...invocation, model: normalized.data });
-  }
-
-  return { prepare, command };
+  return { command, normalize };
 }
-
-export type Compose = ReturnType<typeof createCompose>;

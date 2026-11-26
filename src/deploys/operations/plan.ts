@@ -1,8 +1,6 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { type Check, inspect, type InspectInput } from '@/deploys/checks.ts';
+import { operation, Rejection } from '@/core/operation.ts';
+import { type Check, type InspectInput, Validate } from '@/deploys/operations/validate.ts';
 import { tagPrefix } from '@/deploys/tags.ts';
-import type { Git } from '@/infrastructure/git.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 
 type DeployPlan = {
   environment: string;
@@ -24,60 +22,66 @@ type DeployPlan = {
   changes: string[];
 };
 
-// Runs the checks of `ace deploy` as of the last fetch: no fetch, no worktree, no script, no push.
-export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
-  const { report } = trace;
+/**
+ * Deploys.Plan: runs the checks of `ace deploy` as of the last fetch: no fetch, no worktree, no
+ * script, no push.
+ *
+ * @returns What a deploy would run and from which commit, with every check and its outcome.
+ * @error Every check that failed, in the order of the checks, with the plan in the field `plan`:
+ *   `deploy_environment_unknown`, `deploy_repository_missing`, `deploy_tree_dirty`,
+ *   `deploy_ref_invalid`, `deploy_ref_unresolved`, `deploy_ref_ambiguous`, `deploy_branch_differs`,
+ *   `deploy_commit_unpublished`, `deploy_folder_missing` (`folder`), `deploy_script_missing`
+ *   (`script`), `deploy_script_not_executable` (`script`), `deploy_environment_file_missing` (`file`),
+ *   `deploy_environment_file_malformed` (`file`), `deploy_environment_file_unreadable` (`file`),
+ *   `deploy_environment_refused` (`variable`), `deploy_environment_value_refused` (`variable`).
+ * @error What Git refuses passes through.
+ */
 
-  return operation<InspectInput, DeployPlan>(
-    'Deploys.Plan',
-    trace,
-    async (input): Promise<OperationResult<DeployPlan>> => {
-      const inspected = await inspect({ git, input, fetching: false });
+export const Plan = operation({
+  name: 'Deploys.Plan',
+  validate,
+  process: (_input: InspectInput, plan) => plan,
+});
 
-      if (!inspected.success) {
-        return inspected;
-      }
+async function validate(input: InspectInput): Promise<DeployPlan> {
+  const inspection = await Validate.execute({ ...input, fetching: false });
 
-      const {
-        checks,
-        changes,
-        commit,
-        version,
-        repository,
-        command,
-        environmentFiles,
-        timeoutSeconds,
-      } = inspected.data;
+  const {
+    checks,
+    changes,
+    commit,
+    version,
+    repository,
+    command,
+    environmentFiles,
+    timeoutSeconds,
+  } = inspection;
 
-      const errors = checks.flatMap(({ error }) => (error ? [error] : []));
+  const errors = checks.flatMap(({ error }) => (error ? [error] : []));
 
-      const plan: DeployPlan = {
-        environment: input.environment,
-        ref: input.ref,
-        commit,
-        version,
-        repository,
-        command,
-        environmentFiles,
-        environmentVariables: Object.keys(inspected.data.values).sort(),
-        timeoutSeconds,
-        tagPrefix: tagPrefix(input.environment),
-        tags: Object.hasOwn(input.context.manifest.deploy, input.environment)
-          ? input.context.manifest.deploy[input.environment].tags
-          : 'push',
-        fetched: false,
-        ready: errors.length === 0,
-        checks,
-        changes,
-      };
+  const plan: DeployPlan = {
+    environment: input.environment,
+    ref: input.ref,
+    commit,
+    version,
+    repository,
+    command,
+    environmentFiles,
+    environmentVariables: Object.keys(inspection.values).sort(),
+    timeoutSeconds,
+    tagPrefix: tagPrefix(input.environment),
+    tags: Object.hasOwn(input.context.manifest.deploy, input.environment)
+      ? input.context.manifest.deploy[input.environment].tags
+      : 'push',
+    fetched: false,
+    ready: errors.length === 0,
+    checks,
+    changes,
+  };
 
-      if (errors.length) {
-        report.plan = plan;
+  if (errors.length) {
+    throw new Rejection(errors, { fields: { plan } });
+  }
 
-        return fail(...errors);
-      }
-
-      return succeed(plan);
-    },
-  );
+  return plan;
 }

@@ -1,11 +1,13 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, type OperationResult } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { type ProcessRunner, terminalGroups } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
-import { createPlan } from '@/ops/operations/plan.ts';
-import { type Confirm, createRun } from '@/ops/operations/run.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { Trace } from '@/core/trace.ts';
+import { Plan } from '@/deploys/operations/ops/plan.ts';
+import { Run } from '@/deploys/operations/ops/run.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import type { Arguments } from './arguments.ts';
 import { untilHangup } from './deploys.ts';
+import { createQuestion } from './question.ts';
 
 type OpsCommand = {
   input: Arguments;
@@ -16,50 +18,6 @@ type OpsCommand = {
   environment: string;
   task: string;
 };
-
-// The shell reads a byte at a time up to the end of the line, so the script's stdin keeps the rest,
-// and Ctrl-C ends the read as it does anything else in the foreground.
-const readLine = 'IFS= read -r answer && printf %s "$answer"';
-
-// A terminal can answer; a program cannot, so with no terminal, or with --json, the task is refused.
-const canAsk = (input: Arguments) => !input.json && Deno.stdin.isTerminal();
-
-function questionOn(
-  { input, runner, signal }: Pick<OpsCommand, 'input' | 'runner' | 'signal'>,
-  ask: (question: string) => void,
-): Confirm {
-  return async (question) => {
-    if (!canAsk(input)) {
-      return fail('ops_confirmation_required');
-    }
-
-    ask(question);
-
-    const read = await runner.run({
-      executable: '/bin/sh',
-      argv: ['-c', readLine],
-      cwd: '/',
-      env: { PATH: '/usr/bin:/bin' },
-      stdin: 'inherit',
-      output: 'capture',
-      timeoutMs: null,
-      signal,
-    });
-
-    if (!read.success) {
-      return read;
-    }
-
-    // Ctrl-C reaches this shell too, and it can end before Ace has seen the signal itself.
-    if (read.data.cancelled || read.data.signal || read.data.exitCode === 130) {
-      return fail('operation_cancelled');
-    }
-
-    const answer = read.data.stdout.trim().toLowerCase();
-
-    return succeed(answer === 'y' || answer === 'yes');
-  };
-}
 
 // Whether stdin is the terminal and Ace is its foreground job. Not when Ace was started in the
 // background, or under `setsid`: a shell taking the terminal then would stop, or find none.
@@ -92,9 +50,11 @@ export async function runOps({
   task,
   ask,
   holdsTerminal,
+  inputIsTerminal,
 }: OpsCommand & {
   ask: (question: string) => void;
   holdsTerminal: () => Promise<boolean>;
+  inputIsTerminal: () => boolean;
 }): Promise<OperationResult<unknown>> {
   // The task takes the terminal only when both streams are the terminal and it writes them itself.
   // Output that passes through Ace keeps Ace in the foreground, because with `stty tostop` it would
@@ -102,21 +62,54 @@ export async function runOps({
   const relays = input.json || !Deno.stdout.isTerminal() || !Deno.stderr.isTerminal();
   const foreground = !relays && (await holdsTerminal());
 
-  return untilHangup(signal, (cancelled) =>
-    createRun({
-      runner,
-      signal: cancelled,
-      trace,
-      confirm: questionOn({ input, runner, signal: cancelled }, ask),
-    }).execute({
-      context,
-      environment,
-      task,
-      forwarded: input.forwarded,
-      yes: input.yes === true,
-      foreground,
-    }),
-  );
+  return untilHangup(signal, async (cancelled) => {
+    const run = async (confirmed: boolean) => {
+      const ran = await attempt(trace, () =>
+        Run.execute({
+          runner,
+          signal: cancelled,
+          context,
+          environment,
+          task,
+          forwarded: input.forwarded,
+          confirmed,
+          foreground,
+        }),
+      );
+
+      // The exit code of a task that succeeded is in the report too, as that of one that failed.
+      if (ran.success) {
+        const { report } = trace;
+
+        report.childExitCode = ran.data.exitCode;
+      }
+
+      return ran;
+    };
+
+    // The operation never asks: it refuses a task that changes things until the run is confirmed,
+    // after every other refusal. Only then is the person asked, and the task run.
+    const refused = await run(input.yes === true);
+
+    if (refused.success || refused.errors[0].id !== 'ops_confirmation_required') {
+      return refused;
+    }
+
+    const question = createQuestion({ input, inputIsTerminal, ask, runner, signal: cancelled });
+    const answer = await question(`Run ${task} on ${environment}? [y/N] `);
+
+    if (!answer.success) {
+      return answer;
+    }
+
+    // A terminal can answer; a program cannot, so with no terminal, or with --json, the refusal
+    // stands.
+    if (answer.data === null) {
+      return refused;
+    }
+
+    return answer.data ? run(true) : fail('ops_declined');
+  });
 }
 
 export function planOps({
@@ -125,13 +118,18 @@ export function planOps({
   trace,
   environment,
   task,
-}: Omit<OpsCommand, 'runner' | 'signal'>): Promise<OperationResult<unknown>> {
-  return createPlan({ trace }).execute({
-    context,
-    environment,
-    task,
-    forwarded: input.forwarded,
-    yes: input.yes === true,
-    canAsk: canAsk(input),
-  });
+  inputIsTerminal,
+}: Omit<OpsCommand, 'runner' | 'signal'> & {
+  inputIsTerminal: () => boolean;
+}): Promise<OperationResult<unknown>> {
+  return attempt(trace, () =>
+    Plan.execute({
+      context,
+      environment,
+      task,
+      forwarded: input.forwarded,
+      yes: input.yes === true,
+      canAsk: !input.json && inputIsTerminal(),
+    }),
+  );
 }

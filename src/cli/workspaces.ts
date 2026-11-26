@@ -1,13 +1,16 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
-import { createSelect } from '@/workspaces/operations/derive.ts';
-import { createEnsure } from '@/workspaces/operations/ensure.ts';
-import { createList } from '@/workspaces/operations/list.ts';
-import { createRemove } from '@/workspaces/operations/remove.ts';
-import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import type { Trace } from '@/core/trace.ts';
+import { Create } from '@/workspaces/operations/create.ts';
+import { List } from '@/workspaces/operations/list.ts';
+import { Remove } from '@/workspaces/operations/remove.ts';
+import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import { Select } from '@/projects/operations/select.ts';
 import type { Arguments } from './arguments.ts';
+import type { Question } from './question.ts';
 import { refuseArguments } from './refusal.ts';
 
 type WorkspaceCommand = {
@@ -61,35 +64,14 @@ export async function createWorkspace({
     return refuseArguments(trace, problem);
   }
 
-  // `default` is the project's own checkout, never a named workspace.
-  if (name === 'default') {
-    return fail('workspace_default_protected');
-  }
-
-  const Select = createSelect({ trace });
-  const existing = await Select.execute({ directory: cwd, workspace: name });
-
-  if (existing.success) {
-    return succeed({ name, workspaceRoot: existing.data.workspaceRoot, created: false });
-  }
-
-  if (!existing.errors.includes('workspace_not_found')) {
-    return existing;
-  }
-
-  const project = await Select.execute({ directory: cwd });
-
-  if (!project.success) {
-    return project;
-  }
-
-  const ensured = await createEnsure({ runner, signal, trace }).execute({
-    context: project.data,
-    name,
-    branches: input.branches,
-  });
-
-  return ensured.success ? succeed({ name, ...ensured.data, created: true }) : ensured;
+  return attempt(trace, () =>
+    Create.execute({
+      git: createGit({ runner, signal }),
+      directory: cwd,
+      name,
+      branches: input.branches,
+    }),
+  );
 }
 
 export async function listWorkspaces({
@@ -100,7 +82,7 @@ export async function listWorkspaces({
 }: WorkspaceCommand): Promise<OperationResult<unknown>> {
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
-  return createList({ inspection, trace }).execute({ directory: cwd });
+  return attempt(trace, () => List.execute({ inspection, directory: cwd }));
 }
 
 export async function workspacePath({
@@ -114,45 +96,20 @@ export async function workspacePath({
     return refuseArguments(trace, nameProblem(name, extra));
   }
 
-  const selected = await createSelect({ trace }).execute({ directory: cwd, workspace: name });
+  const selected = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
 
   return selected.success ? succeed(selected.data.workspaceRoot) : selected;
 }
 
 // --yes (or Docker's -f) acknowledges the removal; otherwise only a terminal can confirm it.
-function confirmed(input: Arguments, name: string): boolean {
-  if (input.yes || input.force) {
-    return true;
-  }
-
-  try {
-    if (input.json || !Deno.stdin.isTerminal()) {
-      return false;
-    }
-
-    Deno.stderr.writeSync(new TextEncoder().encode(`Remove workspace ${name}? [y/N]: `));
-
-    const buffer = new Uint8Array(32);
-    const read = Deno.stdin.readSync(buffer);
-
-    const answer = new TextDecoder()
-      .decode(buffer.subarray(0, read ?? 0))
-      .trim()
-      .toLowerCase();
-
-    return answer === 'y' || answer === 'yes';
-  } catch {
-    return false;
-  }
-}
-
-export function removeWorkspace({
+export async function removeWorkspace({
   input,
   cwd,
   trace,
   runner,
   signal,
-}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  question,
+}: WorkspaceCommand & { question: Question }): Promise<OperationResult<unknown>> {
   const [, , name, ...extra] = input.command;
 
   // Removal never infers its target: the name is a required positional, as for create.
@@ -161,75 +118,98 @@ export function removeWorkspace({
       ? 'workspace remove takes the name as an argument, not -w.'
       : nameProblem(name, extra);
 
-    return Promise.resolve(refuseArguments(trace, problem));
+    return refuseArguments(trace, problem);
   }
 
-  if (name !== 'default' && !confirmed(input, name)) {
-    return Promise.resolve(fail('confirmation_required'));
+  let confirmed = input.yes === true || input.force === true;
+
+  // `default` is never removed, whatever the answer: there is nothing to ask.
+  if (name !== 'default' && !confirmed) {
+    // A workspace that does not exist is said before the question, not after the yes.
+    const found = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
+
+    if (!found.success) {
+      return found;
+    }
+
+    const answer = await question(`Remove workspace ${name}? [y/N]: `);
+
+    if (!answer.success) {
+      return answer;
+    }
+
+    confirmed = answer.data === true;
   }
 
   const docker = createDocker({ runner, signal });
 
-  return createRemove({
-    docker,
-    inspection: createDockerInspection({ docker, signal }),
-    runner,
-    signal,
-    trace,
-  }).execute({
-    directory: cwd,
-    name,
-    // `-v`/`--volumes` is Docker's name for it.
-    deleteData: input['delete-data'] === true || input.volumes === true,
-    discardSource: input['discard-source'] === true,
-  });
+  return attempt(trace, () =>
+    Remove.execute({
+      docker,
+      inspection: createDockerInspection({ docker, signal }),
+      runner,
+      git: createGit({ runner, signal }),
+      directory: cwd,
+      name,
+      confirmed,
+      // `-v`/`--volumes` is Docker's name for it.
+      deleteData: input['delete-data'] === true || input.volumes === true,
+      discardSource: input['discard-source'] === true,
+    }),
+  );
 }
 
-// What prune would remove, one line per stack, for the question.
-function pruneListing(stacks: PrunedStack[]): string {
-  return stacks
-    .map(({ composeProject, folder, containers, networks, volumes, images }) => {
-      const parts = [
-        containers.length ? `${containers.length} container(s)` : '',
-        networks.length ? `${networks.length} network(s)` : '',
-        volumes.length ? `volumes ${volumes.join(', ')}` : '',
-        images.length ? `images ${images.join(', ')}` : '',
-      ].filter(Boolean);
-
-      return `  ${composeProject} (${folder ?? 'no folder recorded'}): ${parts.join(', ')}\n`;
-    })
-    .join('');
+function pruneParts({ containers, networks, volumes, images }: PrunedStack): string {
+  return [
+    containers.length ? `${containers.length} container(s)` : '',
+    networks.length ? `${networks.length} network(s)` : '',
+    volumes.length ? `volumes ${volumes.join(', ')}` : '',
+    images.length ? `images ${images.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
-// Asks on the terminal, as `docker system prune` does; -f answers yes. A script without -f gets
-// `confirmation_required` and the listing in the report.
-function pruneConfirmed(input: Arguments, stacks: PrunedStack[]): boolean {
-  if (input.force) {
-    return true;
+// What prune would remove, for the question: the leftovers, then, apart, the stacks Ace cannot
+// tell whose they are, each with what was measured, and the stacks left out for holding only
+// volumes.
+function pruneListing({ stacks, onlyVolumes = [] }: PruneOutput): string {
+  const leftovers = stacks.filter(({ owner }) => owner === 'leftover');
+  const unknown = stacks.filter(({ owner }) => owner === 'unknown');
+  let text = '';
+
+  if (leftovers.length) {
+    text += 'Ace will remove:\n';
+
+    for (const stack of leftovers) {
+      text += `  ${stack.composeProject} (${stack.folder ?? 'no folder recorded'}): ${pruneParts(stack)}\n`;
+    }
   }
 
-  try {
-    if (input.json || !Deno.stdin.isTerminal()) {
-      return false;
+  if (unknown.length) {
+    text += `${leftovers.length ? 'And' : 'Ace will remove'}, from stacks with no container:\n`;
+
+    for (const stack of unknown) {
+      const made = stack.measured
+        ? `created ${stack.measured.slice(0, 10)}, newest of its volumes and networks`
+        : 'Docker gave no creation date';
+
+      text += `  ${stack.composeProject} (${made}): ${pruneParts(stack)}\n`;
+
+      if (stack.keptVolumes?.length) {
+        text += `    volumes ${stack.keptVolumes.join(', ')} stay; --volumes removes them\n`;
+      }
     }
 
-    const encoder = new TextEncoder();
-
-    Deno.stderr.writeSync(encoder.encode(`Ace will remove:\n${pruneListing(stacks)}`));
-    Deno.stderr.writeSync(encoder.encode('Are you sure you want to continue? [y/N]: '));
-
-    const buffer = new Uint8Array(32);
-    const read = Deno.stdin.readSync(buffer);
-
-    const answer = new TextDecoder()
-      .decode(buffer.subarray(0, read ?? 0))
-      .trim()
-      .toLowerCase();
-
-    return answer === 'y' || answer === 'yes';
-  } catch {
-    return false;
+    text +=
+      'Ace cannot tell which checkout made these (for example another clone of this project), and what they hold goes with them.\n';
   }
+
+  for (const { composeProject, volumes } of onlyVolumes) {
+    text += `Only volumes, left alone: ${composeProject} (${volumes.join(', ')}); use --volumes.\n`;
+  }
+
+  return text;
 }
 
 export async function pruneWorkspaces({
@@ -238,33 +218,47 @@ export async function pruneWorkspaces({
   trace,
   runner,
   signal,
-}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  question,
+}: WorkspaceCommand & { question: Question }): Promise<OperationResult<unknown>> {
   if (input.workspace) {
     return refuseArguments(trace, 'workspace prune covers every workspace: drop -w.');
   }
 
   const docker = createDocker({ runner, signal });
 
-  const Prune = createPrune({
+  const request = {
     docker,
     inspection: createDockerInspection({ docker, signal }),
-    trace,
-  });
+    directory: cwd,
+    volumes: input.volumes === true,
+    images: input.all === true,
+  };
 
-  const request = { directory: cwd, volumes: input.volumes === true, images: input.all === true };
-  const listed = await Prune.execute({ ...request, apply: false });
+  const listed = await attempt(trace, () =>
+    Prune.execute({ ...request, apply: false, confirmed: false }),
+  );
 
   if (!listed.success || !listed.data.stacks.length) {
     return listed;
   }
 
-  if (!pruneConfirmed(input, listed.data.stacks)) {
-    const { report } = trace;
+  let confirmed = input.force === true;
 
-    report.prune = listed.data.stacks;
+  // Asked on the terminal, as `docker system prune` does; -f answers yes. A script without -f gets
+  // `confirmation_required` and the listing in the report.
+  if (!confirmed) {
+    const answer = await question(
+      `${pruneListing(listed.data)}Are you sure you want to continue? [y/N]: `,
+    );
 
-    return fail('confirmation_required');
+    if (!answer.success) {
+      return answer;
+    }
+
+    confirmed = answer.data === true;
   }
 
-  return Prune.execute({ ...request, apply: true });
+  return attempt(trace, () =>
+    Prune.execute({ ...request, apply: true, confirmed, shown: listed.data.stacks }),
+  );
 }

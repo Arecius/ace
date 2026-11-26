@@ -1,34 +1,32 @@
-import { fail, toolFailure, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
+import type { Compose } from '@/stacks/compose.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type StartInput = {
+  compose: Compose;
   context: DerivedContext;
   services: string[];
 };
 
 type StartOutput = { exitCode: number | null };
 
-export function createStart({ compose, trace }: { compose: Compose; trace: Trace }) {
-  return operation<StartInput, StartOutput>('Stacks.Start', trace, async (input) => {
-    const { context, services } = input;
-    const prepared = await compose.prepare({ context });
+/**
+ * Stacks.Start: runs `compose up` attached to the terminal for the named services, or for all.
+ *
+ * @returns The exit code of Compose, always 0.
+ * @error `service_unknown`: a named service is not in the Compose model.
+ * @error `compose_failed`: Compose ended with another exit code, which goes in the field
+ *   `childExitCode`.
+ */
+export const Start = operation({
+  name: 'Stacks.Start',
+  validate,
 
-    if (!prepared.success) {
-      return prepared;
-    }
-
-    const declared = Object.keys(prepared.data.model.services);
-
-    if (services.length && services.some((service) => !declared.includes(service))) {
-      return fail('service_unknown');
-    }
-
-    // Run `compose up` in foreground (stream) mode — no `-d`.
-    // stdin/stdout/stderr are inherited through the ProcessRunner's `stream` output mode.
+  async process({ compose, services }: StartInput, { invocation }): Promise<StartOutput> {
+    // Foreground (stream) mode, no `-d`: stdin, stdout and stderr are inherited through the
+    // ProcessRunner's `stream` output mode.
     const result = await compose.command({
-      invocation: prepared.data,
+      invocation,
       argv: ['up', ...services],
       stream: true,
       stdin: 'inherit',
@@ -36,22 +34,26 @@ export function createStart({ compose, trace }: { compose: Compose; trace: Trace
       timeoutMs: null,
     });
 
-    if (!result.success) {
-      return result;
+    if (result.exitCode !== 0) {
+      return rejectTool(
+        'docker compose',
+        'compose_failed',
+        { stderr: result.stderr, exitCode: result.exitCode },
+        { childExitCode: result.exitCode },
+      );
     }
 
-    // Propagate the exact child exit code.
-    const { exitCode } = result.data;
+    return { exitCode: 0 };
+  },
+});
 
-    if (exitCode !== 0) {
-      return toolFailure('docker compose', 'compose_failed', {
-        stderr: result.data.stderr,
-        exitCode: result.data.exitCode,
-      });
-    }
+async function validate({ compose, context, services }: StartInput) {
+  const invocation = await compose.prepare({ context });
+  const declared = Object.keys(invocation.model.services);
 
-    return succeed({ exitCode: 0 });
-  });
+  if (services.some((service) => !declared.includes(service))) {
+    return reject('service_unknown');
+  }
+
+  return { invocation };
 }
-
-type Compose = ReturnType<typeof createCompose>;

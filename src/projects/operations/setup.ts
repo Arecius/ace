@@ -1,73 +1,148 @@
 import { basename, dirname, join } from '@std/path';
-import { fail, type Operation, type OperationResult, succeed } from '@/core/operation.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
+import { onSystemError } from '@/core/systemError.ts';
+import { currentTrace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import type { Project } from '@/projects/schemas.ts';
-import { createPlanSetup, type SetupPlan, validateRepositoryPath } from './plan-setup.ts';
+import { PlanSetup, fileFailure, type SetupPlan, validateRepositoryPath } from './planSetup.ts';
 
 type SetupInput = {
+  runner: ProcessRunner;
+  signal: AbortSignal;
   project: Project;
 };
 
-type SetupResult = {
-  plan: SetupPlan;
+// The repositories cloned and the environment files copied.
+export type SetupInventory = {
   cloned: string[];
   environmentFiles: string[];
 };
 
-type Dependencies = {
-  trace: Trace;
-  runner: ProcessRunner;
-  signal: AbortSignal;
-};
+type SetupResult = SetupInventory & { plan: SetupPlan };
 
-function fileFailure(error: unknown): string {
-  return error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'source_missing';
-}
+/**
+ * Projects.Setup: clones the repositories that are missing and copies the environment files that
+ * do not exist yet. A refusal halfway carries what it cloned and copied so far in the field
+ * `setup`.
+ *
+ * @returns The plan it followed, the repositories cloned and the environment files copied.
+ * @error `repository_path_invalid`: a repository's path leaves the project.
+ * @error `source_missing`: a repository has no remote or Git could not clone it, or an environment
+ *   file's source is not there.
+ * @error `source_path_invalid`: an environment file's source is not a plain file inside its
+ *   repository, or its destination leaves the repository.
+ * @error `permission_required`: a path cannot be read or written.
+ * @error `setup_file_failed`: the system refused a file operation in any other way.
+ * @error `operation_cancelled`: the run was cancelled.
+ */
+export const Setup = operation({
+  name: 'Projects.Setup',
+  validate,
 
-async function validateEnvironmentSource({
-  repositoryRoot,
-  source,
-}: {
-  repositoryRoot: string;
-  source: string;
-}): Promise<OperationResult<string>> {
-  try {
-    const information = await Deno.lstat(source);
+  async process({ project, runner, signal }: SetupInput, plan): Promise<SetupResult> {
+    const trace = currentTrace();
+    const git = createGit({ runner, signal });
 
-    if (information.isSymlink || !information.isFile) {
-      return fail('source_path_invalid');
+    trace.emit({
+      timestamp: new Date().toISOString(),
+      level: 'info',
+      event: 'planned',
+      invocationId: trace.invocationId,
+      correlationId: trace.invocationId,
+      transactionId: null,
+      operation: 'Projects.Setup',
+      projectId: trace.projectId,
+      workspaceId: trace.workspaceId,
+      context: { plan },
+    });
+
+    const cloned: string[] = [];
+    const environmentFiles: string[] = [];
+    const plannedEnvironmentFiles = new Set(plan.environmentFiles);
+
+    try {
+      for (const [key, repository] of Object.entries(project.manifest.repositories).sort(
+        ([left], [right]) => left.localeCompare(right),
+      )) {
+        let destination = await validateRepositoryPath({
+          projectRoot: project.root,
+          repositoryPath: repository.path,
+        });
+
+        if (plan.repositories.includes(key)) {
+          await Deno.mkdir(dirname(destination), { recursive: true });
+          await git.clone({ remote: repository.remote!, destination });
+
+          destination = await validateRepositoryPath({
+            projectRoot: project.root,
+            repositoryPath: repository.path,
+          });
+
+          cloned.push(key);
+        }
+
+        rejectWhenCancelled(signal);
+
+        for (const file of repository.environmentFiles) {
+          const source = join(destination, file.source);
+          const target = join(destination, file.destination);
+
+          if (plannedEnvironmentFiles.has(target)) {
+            rejectWhenCancelled(signal);
+
+            const copied = await copyEnvironment({
+              repositoryRoot: destination,
+              source,
+              destination: target,
+              signal,
+            });
+
+            if (copied) {
+              environmentFiles.push(target);
+            }
+          }
+        }
+      }
+
+      // A copy that finished as cancellation arrived stays in the inventory.
+      rejectWhenCancelled(signal);
+
+      return { plan, cloned, environmentFiles };
+    } catch (error) {
+      return rejectWithInventory(error, { cloned, environmentFiles });
     }
+  },
+});
 
-    const path = await containedPath(repositoryRoot, source);
+function validate({ project }: SetupInput): Promise<SetupPlan> {
+  return PlanSetup.execute({ project });
+}
 
-    return path && contains(await canonical(repositoryRoot), path)
-      ? succeed(path)
-      : fail('source_path_invalid');
-  } catch (error) {
-    return fail(fileFailure(error));
+function rejectWhenCancelled(signal: AbortSignal): void {
+  if (signal.aborted) {
+    reject('operation_cancelled');
   }
 }
 
-async function validateDestinationParent({
-  repositoryRoot,
-  destination,
-}: {
-  repositoryRoot: string;
-  destination: string;
-}): Promise<OperationResult<string>> {
-  try {
-    const root = await canonical(repositoryRoot);
-    const parent = await containedPath(root, dirname(destination));
-
-    return parent && contains(root, parent) ? succeed(parent) : fail('source_path_invalid');
-  } catch (error) {
-    return fail(fileFailure(error));
+// The refusal that stopped the setup, with what was done before it; a defect goes on as it is.
+function rejectWithInventory(error: unknown, setup: SetupInventory): never {
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    throw new Rejection(['operation_cancelled'], { fields: { setup } });
   }
+
+  if (!(error instanceof Rejection)) {
+    throw error;
+  }
+
+  throw new Rejection(error.errors, {
+    fields: { setup, ...error.fields },
+    details: error.details,
+  });
 }
 
+// Whether the file was copied; false when the destination already exists.
 async function copyEnvironment({
   repositoryRoot,
   source,
@@ -78,61 +153,29 @@ async function copyEnvironment({
   source: string;
   destination: string;
   signal: AbortSignal;
-}): Promise<OperationResult<boolean>> {
+}): Promise<boolean> {
   const validatedSource = await validateEnvironmentSource({ repositoryRoot, source });
-
-  if (!validatedSource.success) {
-    return validatedSource;
-  }
-
   const validatedParent = await validateDestinationParent({ repositoryRoot, destination });
-
-  if (!validatedParent.success) {
-    return validatedParent;
-  }
-
-  let input: Deno.FsFile;
-
-  try {
-    input = await Deno.open(validatedSource.data, { read: true });
-
-    if (!(await input.stat()).isFile) {
-      input.close();
-
-      return fail('source_path_invalid');
-    }
-  } catch (error) {
-    return fail(fileFailure(error));
-  }
+  const input = await openSource(validatedSource);
 
   try {
     if (signal.aborted) {
-      return fail('operation_cancelled');
+      return reject('operation_cancelled');
     }
 
-    await Deno.mkdir(validatedParent.data, { recursive: true });
+    await Deno.mkdir(validatedParent, { recursive: true });
 
     const createdParent = await validateDestinationParent({ repositoryRoot, destination });
-
-    if (!createdParent.success) {
-      return createdParent;
-    }
-
-    const target = join(createdParent.data, basename(destination));
-    let output: Deno.FsFile;
+    const target = join(createdParent, basename(destination));
 
     if (signal.aborted) {
-      return fail('operation_cancelled');
+      return reject('operation_cancelled');
     }
 
-    try {
-      output = await Deno.open(target, { createNew: true, write: true, mode: 0o600 });
-    } catch (error) {
-      if (error instanceof Deno.errors.AlreadyExists) {
-        return succeed(false);
-      }
+    const output = await createTarget(target);
 
-      return fail(fileFailure(error));
+    if (!output) {
+      return false;
     }
 
     try {
@@ -154,135 +197,107 @@ async function copyEnvironment({
       }
     } catch (error) {
       output.close();
-      await Deno.remove(target);
+      // The reason the copy failed is what the user needs, not that its leftover stayed.
+      await Deno.remove(target).catch(onSystemError(undefined));
 
       return error instanceof DOMException && error.name === 'AbortError'
-        ? fail('operation_cancelled')
-        : fail(fileFailure(error));
+        ? reject('operation_cancelled')
+        : reject(fileFailure(error));
     }
 
     output.close();
 
-    return succeed(true);
+    return true;
   } finally {
     input.close();
   }
 }
 
-export function createSetup({
-  trace,
-  runner,
-  signal,
-}: Dependencies): Operation<SetupInput, SetupResult> {
-  const git = createGit({ runner, signal });
-  const planSetup = createPlanSetup({ trace });
-  const { report } = trace;
+async function validateEnvironmentSource(input: {
+  repositoryRoot: string;
+  source: string;
+}): Promise<string> {
+  const path = await containedSource(input).catch((error) => reject(fileFailure(error)));
 
-  return operation('Projects.Setup', trace, async ({ project }) => {
-    const planned = await planSetup.execute({ project });
+  return path ?? reject('source_path_invalid');
+}
 
-    if (!planned.success) {
-      return planned;
+// The real path of a plain file inside the repository, or `null` when it is anything else.
+async function containedSource({
+  repositoryRoot,
+  source,
+}: {
+  repositoryRoot: string;
+  source: string;
+}): Promise<string | null> {
+  const information = await Deno.lstat(source);
+
+  if (information.isSymlink || !information.isFile) {
+    return null;
+  }
+
+  const path = await containedPath(repositoryRoot, source);
+
+  return path && contains(await canonical(repositoryRoot), path) ? path : null;
+}
+
+async function validateDestinationParent({
+  repositoryRoot,
+  destination,
+}: {
+  repositoryRoot: string;
+  destination: string;
+}): Promise<string> {
+  let root: string;
+  let parent: string | null;
+
+  try {
+    root = await canonical(repositoryRoot);
+    parent = await containedPath(root, dirname(destination));
+  } catch (error) {
+    return reject(fileFailure(error));
+  }
+
+  return parent && contains(root, parent) ? parent : reject('source_path_invalid');
+}
+
+async function openSource(path: string): Promise<Deno.FsFile> {
+  let input: Deno.FsFile;
+
+  try {
+    input = await Deno.open(path, { read: true });
+  } catch (error) {
+    return reject(fileFailure(error));
+  }
+
+  let plainFile: boolean;
+
+  try {
+    plainFile = (await input.stat()).isFile;
+  } catch (error) {
+    input.close();
+
+    return reject(fileFailure(error));
+  }
+
+  if (!plainFile) {
+    input.close();
+
+    return reject('source_path_invalid');
+  }
+
+  return input;
+}
+
+// The new file, or `null` when one is already there.
+async function createTarget(target: string): Promise<Deno.FsFile | null> {
+  try {
+    return await Deno.open(target, { createNew: true, write: true, mode: 0o600 });
+  } catch (error) {
+    if (error instanceof Deno.errors.AlreadyExists) {
+      return null;
     }
 
-    trace.emit({
-      timestamp: new Date().toISOString(),
-      level: 'info',
-      event: 'planned',
-      invocationId: trace.invocationId,
-      correlationId: trace.invocationId,
-      transactionId: null,
-      operation: 'Projects.Setup',
-      projectId: trace.projectId,
-      workspaceId: trace.workspaceId,
-      context: { plan: planned.data },
-    });
-
-    const cloned: string[] = [];
-    const environmentFiles: string[] = [];
-    const plannedEnvironmentFiles = new Set(planned.data.environmentFiles);
-
-    report.setup = { cloned, environmentFiles };
-
-    try {
-      for (const [key, repository] of Object.entries(project.manifest.repositories).sort(
-        ([left], [right]) => left.localeCompare(right),
-      )) {
-        const repositoryPath = await validateRepositoryPath({
-          projectRoot: project.root,
-          repositoryPath: repository.path,
-        });
-
-        if (!repositoryPath.success) {
-          return repositoryPath;
-        }
-
-        let destination = repositoryPath.data;
-
-        if (planned.data.repositories.includes(key)) {
-          await Deno.mkdir(dirname(destination), { recursive: true });
-          const created = await git.clone({ remote: repository.remote!, destination });
-
-          if (!created.success) {
-            return created;
-          }
-
-          const clonedPath = await validateRepositoryPath({
-            projectRoot: project.root,
-            repositoryPath: repository.path,
-          });
-
-          if (!clonedPath.success) {
-            return clonedPath;
-          }
-
-          destination = clonedPath.data;
-          cloned.push(key);
-        }
-
-        if (signal.aborted) {
-          return fail('operation_cancelled');
-        }
-
-        for (const file of repository.environmentFiles) {
-          const source = join(destination, file.source);
-          const target = join(destination, file.destination);
-
-          if (plannedEnvironmentFiles.has(target)) {
-            if (signal.aborted) {
-              return fail('operation_cancelled');
-            }
-
-            const copied = await copyEnvironment({
-              repositoryRoot: destination,
-              source,
-              destination: target,
-              signal,
-            });
-
-            if (!copied.success) {
-              return copied;
-            }
-
-            if (copied.data) {
-              environmentFiles.push(target);
-            }
-          }
-        }
-      }
-
-      // A copy that finished as cancellation arrived stays in the report inventory.
-      if (signal.aborted) {
-        return fail('operation_cancelled');
-      }
-
-      return succeed({ plan: planned.data, cloned, environmentFiles });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        return fail('operation_cancelled');
-      }
-
-      throw error;
-    }
-  });
+    return reject(fileFailure(error));
+  }
 }

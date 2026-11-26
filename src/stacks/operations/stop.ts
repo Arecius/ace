@@ -1,49 +1,50 @@
-import { fail, toolFailure, succeed } from '@/core/operation.ts';
-import type { Compose } from '@/infrastructure/compose.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type StopInput = {
+  compose: Compose;
   context: DerivedContext;
+  // The services to stop; none means all.
   services: string[];
 };
 
-type StopOutput = { services: string[] };
+/**
+ * Stacks.Stop: stops the containers of the named services, or of all, and keeps them.
+ *
+ * @returns The services stopped.
+ * @error `service_unknown`: a named service is not in the Compose model.
+ * @error `compose_failed`: Compose refused; its exit code goes in the field `childExitCode`.
+ */
+export const Stop = operation({
+  name: 'Stacks.Stop',
+  validate,
 
-export function createStop({ compose, trace }: { compose: Compose; trace: Trace }) {
-  const { report } = trace;
-
-  return operation<StopInput, StopOutput>('Stacks.Stop', trace, async (input) => {
-    const { context, services } = input;
-    const prepared = await compose.prepare({ context });
-
-    if (!prepared.success) {
-      return prepared;
-    }
-
-    const declared = Object.keys(prepared.data.model.services);
-
-    if (services.some((service) => !declared.includes(service))) {
-      return fail('service_unknown');
-    }
-
+  async process({ compose, services }: StopInput, { invocation, declared }) {
     const stopped = await compose.command({
-      invocation: prepared.data,
+      invocation,
       argv: ['stop', ...services],
       steps: true,
     });
 
-    if (!stopped.success) {
-      return stopped;
+    if (!processSucceeded(stopped)) {
+      return rejectTool('docker compose', 'compose_failed', stopped, {
+        childExitCode: stopped.exitCode,
+      });
     }
 
-    if (!processSucceeded(stopped.data)) {
-      report.childExitCode = stopped.data.exitCode;
+    return { services: services.length ? services : declared };
+  },
+});
 
-      return toolFailure('docker compose', 'compose_failed', stopped.data);
-    }
+async function validate({ compose, context, services }: StopInput) {
+  const invocation = await compose.prepare({ context });
+  const declared = Object.keys(invocation.model.services);
 
-    return succeed({ services: services.length ? services : declared });
-  });
+  if (services.some((service) => !declared.includes(service))) {
+    return reject('service_unknown');
+  }
+
+  return { invocation, declared };
 }

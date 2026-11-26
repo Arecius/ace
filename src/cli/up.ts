@@ -1,36 +1,27 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { type OperationResult, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
-import { createSetup } from '@/projects/operations/setup.ts';
-import { createSharedBuilds } from '@/stacks/shared-builds.ts';
-import { slotPoolDir } from '@/tasks/slot-pool.ts';
-import {
-  createUp as createStackUp,
-  createUpCheck,
-  variantChanged,
-  type ServiceReadiness,
-} from '@/stacks/operations/up.ts';
-import { createEnsure } from '@/workspaces/operations/ensure.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { createCompose } from '@/stacks/compose.ts';
+import type { Trace } from '@/core/trace.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { SeededVolume } from '@/volumes/operations/seed.ts';
+import {
+  type AlreadyRunning,
+  branchProblem,
+  type Reached,
+  type Started,
+  type UpNotes,
+  Up,
+} from '@/workspaces/operations/up.ts';
 import type { Arguments } from './arguments.ts';
-import { deriveContext, type Probe } from './stacks.ts';
+import { requestedVariant } from './stacks.ts';
 import { refuseArguments } from './refusal.ts';
-import { seedVolumes } from './volumes.ts';
-
-type UpResult = {
-  created: boolean;
-  workspaceName: string;
-  projectId: string;
-  // Each started service with its container and readiness: ready, unverified (no healthcheck) or
-  // exited (a one-shot that finished).
-  services: ServiceReadiness[];
-  // Volumes copied from another workspace before the stack first started.
-  seeded: SeededVolume[];
-};
+import type { Question } from './question.ts';
+import { askedToContinue } from './volumes.ts';
 
 type UpDependencies = {
   input: Arguments;
@@ -42,30 +33,24 @@ type UpDependencies = {
   // Called as soon as the context is known so the envelope can name the project and workspace.
   onContext: (context: DerivedContext) => void;
   // A line of what Ace is doing, for a person: an image reused or built.
-  notice?: (line: string) => void;
+  notice?: NoticeSink;
+  // Asks before a seed that stops another workspace's service; nobody to ask when omitted.
+  question?: Question;
 };
 
-// Creation-only options: they pick how a new workspace is made, so an existing one rejects them.
-const branchProblem = '--branch only goes with up -w <name> when it creates that workspace.';
-
-function hasCreationOnlyOptions(input: Arguments): boolean {
-  return Object.keys(input.branches).length > 0;
-}
-
-// `ace up [-w <name>] [service ...]`: derives the workspace from the directory (creating a
-// named one when it does not exist yet), then starts the default services or the named ones.
+// `ace up [-w <name>] [service ...]`: brings up the workspace of the directory or the named one
+// (created when it does not exist yet), with the default services or the named ones.
 export async function runUp({
   input,
   cwd,
   trace,
   runner,
-  signal: callerSignal,
+  signal,
   probe,
   onContext,
   notice = () => {},
-}: UpDependencies): Promise<OperationResult<UpResult>> {
-  const cancellation = new AbortController();
-  const signal = AbortSignal.any([callerSignal, cancellation.signal]);
+  question = () => Promise.resolve(succeed(null)),
+}: UpDependencies): Promise<OperationResult<Started | AlreadyRunning>> {
   const named = input.workspace !== undefined && input.workspace !== 'default';
 
   // A named workspace lives under the workspaces root, found from the project, not from --root;
@@ -76,134 +61,108 @@ export async function runUp({
     return refuseArguments(trace, `${flag} does not go with up.`);
   }
 
-  if (!named && hasCreationOnlyOptions(input)) {
+  if (!named && Object.keys(input.branches).length > 0) {
     return refuseArguments(trace, branchProblem);
   }
 
-  const dependencies = { cwd, trace, runner, signal, probe, changeVariant: true };
-  let derived = await deriveContext({ input, ...dependencies });
-  let created = false;
+  const cancellation = new AbortController();
+  let reached: Reached | undefined;
 
-  if (!derived.success && named && derived.errors.includes('workspace_not_found')) {
-    const project = await deriveContext({
-      input: { ...input, workspace: undefined },
-      ...dependencies,
-    });
+  const upSignal = AbortSignal.any([signal, cancellation.signal]);
+  const docker = createDocker({ runner, signal: upSignal });
 
-    if (!project.success) {
-      return project;
-    }
-
-    const ensured = await createEnsure({ runner, signal, trace }).execute({
-      context: project.data,
-      name: input.workspace as string,
-      branches: input.branches,
-    });
-
-    if (!ensured.success) {
-      return ensured;
-    }
-
-    created = true;
-    derived = await deriveContext({ input, ...dependencies });
-  }
-
-  if (!derived.success) {
-    return derived;
-  }
-
-  const context = derived.data;
-  onContext(context);
-
-  if (!created && hasCreationOnlyOptions(input)) {
-    return refuseArguments(trace, branchProblem);
-  }
-
-  const docker = createDocker({ runner, signal });
-  const compose = createCompose({ runner, signal, trace });
-  const inspection = createDockerInspection({ docker, signal });
-
-  // A stack that is already running has nothing to set up or start: say so before touching anything.
-  // --build still builds, and Compose then recreates what the new images changed; another variant
-  // re-renders the stack, and Compose recreates what it changed.
-  if (!created && !input.build && !variantChanged(context)) {
-    const running = await createUpCheck({ compose, inspection, trace }).execute({
-      context,
-      services: input.services,
-    });
-
-    if (!running.success) {
-      return running;
-    }
-  }
-
-  // Clone what is missing and copy the env files that do not exist yet, before Compose reads them.
-  const setup = await createSetup({ trace, runner, signal }).execute({
-    project: context.project,
-  });
-
-  if (!setup.success) {
-    return setup;
-  }
-
-  // Volumes ace.yaml seeds from another workspace, copied before Compose first creates them empty.
-  const seeded = await seedVolumes({
-    input,
-    context,
-    trace,
+  const request = {
     runner,
-    signal,
-    notice,
-    modelOf: async () => {
-      const prepared = await compose.prepare({ context });
-
-      return prepared.success ? succeed(prepared.data.model) : prepared;
-    },
-    composeProjectOf: async (workspace) => {
-      const source = await deriveContext({
-        input: { ...input, workspace, variant: undefined, sets: {} },
-        ...dependencies,
-        changeVariant: false,
-      });
-
-      if (!source.success) {
-        return source.errors.includes('workspace_not_found') ? succeed(null) : source;
-      }
-
-      return succeed(source.data.composeProject);
-    },
-  });
-
-  if (!seeded.success) {
-    return seeded;
-  }
-
-  const started = await createStackUp({
-    cancel: () => cancellation.abort(),
-    compose,
+    signal: upSignal,
+    git: createGit({ runner, signal: upSignal }),
     docker,
-    inspection,
-    // Startup task cleanup must still run after the caller's signal aborts the task.
-    cleanupDocker: createDocker({ runner, signal: new AbortController().signal }),
-    sharedBuilds: createSharedBuilds({
-      docker,
-      git: createGit({ runner, signal }),
-      slotsDir: () => slotPoolDir(),
-      notice,
-      signal,
-    }),
-    trace,
-  }).execute({ context, services: input.services, build: input.build ?? false });
+    lastingDocker: createDocker({ runner, signal: new AbortController().signal }),
+    compose: createCompose({ runner, signal: upSignal }),
+    inspection: createDockerInspection({ docker, signal: upSignal }),
+    cancel: () => cancellation.abort(),
+    probe,
+    notice,
+    located: (workspace: Reached) => {
+      reached = workspace;
+      onContext(workspace.context);
+    },
+    directory: cwd,
+    workspace: input.workspace,
+    variant: requestedVariant(input),
+    branches: input.branches,
+    services: input.services,
+    build: input.build ?? false,
+    seedStrategy: input.seedStrategy,
+    confirmSeedCopy: input.force === true,
+  };
 
-  if (!started.success) {
-    return started;
+  const refused = noted(trace, await attempt(trace, () => Up.execute(request)));
+
+  if (refused.success || refused.errors[0].id !== 'volume_seed_confirmation_required') {
+    return refused;
   }
 
-  return succeed({
-    created,
-    workspaceName: context.workspaceName,
-    projectId: context.manifest.project.id,
-    services: started.data.services,
-    seeded: seeded.data,
-  });
+  const confirmed = await askedToContinue(
+    input,
+    question,
+    'Seeding needs a full copy, and Ace stops the service of the workspace it copies from ' +
+      'until the copy is done (minutes for a large volume).\n',
+  );
+
+  if (!confirmed.success) {
+    return confirmed;
+  }
+
+  if (!confirmed.data) {
+    return refused;
+  }
+
+  // The refused call seeded some volumes first; the second one skips those, so they are added to
+  // its answer and leave the report, where the refusal put them.
+  const { report } = trace;
+  const earlier = (report.seeded as SeededVolume[] | undefined) ?? [];
+
+  delete report.seeded;
+
+  const done = noted(
+    trace,
+    await attempt(trace, () => Up.execute({ ...request, confirmSeedCopy: true, resume: reached })),
+  );
+
+  if (done.success && 'seeded' in done.data) {
+    return succeed({ ...done.data, seeded: [...earlier, ...done.data.seeded] });
+  }
+
+  return done;
+}
+
+// The keys of the report an `up` fills, in the order they are written.
+const noteKeys: (keyof UpNotes)[] = [
+  'childExitCode',
+  'setup',
+  'builds',
+  'readinessUnverified',
+  'startupTasks',
+];
+
+// The notes of an `up` that went through go to the report; what is left is the command's result.
+function noted(
+  trace: Trace,
+  result: OperationResult<(Started | AlreadyRunning) & UpNotes>,
+): OperationResult<Started | AlreadyRunning> {
+  if (!result.success) {
+    return result;
+  }
+
+  const data = { ...result.data };
+  const { report } = trace;
+
+  for (const key of noteKeys) {
+    if (key in data) {
+      report[key] = data[key];
+      delete data[key];
+    }
+  }
+
+  return succeed(data);
 }

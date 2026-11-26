@@ -1,4 +1,4 @@
-import { type OperationResult, succeed, toolFailure, fail } from '@/core/operation.ts';
+import { reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 
@@ -12,6 +12,7 @@ const unavailableExit = 75;
 // with no network: the image is one the stack already uses, so nothing is pulled. Exit 127 means
 // the image lacks a tool the script needs; a script's own `unavailable` exit code gives
 // `volume_reflink_unavailable`, for a probe whose failure only means another strategy is needed.
+// Returns what the script printed.
 export async function runHelper(
   docker: Docker,
   {
@@ -20,7 +21,7 @@ export async function runHelper(
     script,
     deadlineMs = 60000,
   }: { image: string; mounts: string[]; script: string; deadlineMs?: number },
-): Promise<OperationResult<string>> {
+): Promise<string> {
   const result = await docker.command(
     [
       'run',
@@ -39,23 +40,51 @@ export async function runHelper(
     Date.now() + deadlineMs,
   );
 
-  if (!result.success) {
-    return result;
+  if (result.exitCode === 127) {
+    return reject('volume_copy_tool_missing');
   }
 
-  if (result.data.exitCode === 127) {
-    return fail('volume_copy_tool_missing');
+  if (result.exitCode === unavailableExit) {
+    return reject('volume_reflink_unavailable');
   }
 
-  if (result.data.exitCode === unavailableExit) {
-    return fail('volume_reflink_unavailable');
+  if (!processSucceeded(result)) {
+    return rejectTool('docker', 'volume_copy_failed', result);
   }
 
-  if (!processSucceeded(result.data)) {
-    return toolFailure('docker', 'volume_copy_failed', result.data);
+  return result.stdout;
+}
+
+// Both values, read one after the other; the second is read even when the first is refused, and
+// the first refusal is the one raised.
+export async function readBoth<T>(
+  first: () => Promise<T>,
+  second: () => Promise<T>,
+): Promise<[T, T]> {
+  let refusal: Rejection | null = null;
+
+  const read = async (value: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await value();
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+
+      refusal ??= error;
+
+      return undefined;
+    }
+  };
+
+  const one = await read(first);
+  const other = await read(second);
+
+  if (refusal) {
+    throw refusal;
   }
 
-  return succeed(result.data.stdout);
+  return [one as T, other as T];
 }
 
 // Kilobytes the volume at /v holds, then kilobytes free on the filesystem it lives on.

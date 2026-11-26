@@ -25,6 +25,9 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
   replaces the shared image; it also rebuilds a stack that is already running.
 - **Not shared:** a build folder outside Git, a remote build context, or `additional_contexts`. Those
   build every time, as before.
+- **In `--json`:** each build is reported as `{ service, outcome, seconds }`. `ace up` puts the
+  stack's builds under `builds` in the report and the builds of a startup task's run under
+  `taskBuilds`; `ace run` gives `taskBuilds` in its data.
 ## Removing images
 
 - `ace images prune --dry-run` lists every image with its decision, reason and size without

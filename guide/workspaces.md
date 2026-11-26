@@ -129,7 +129,7 @@ pipe) it removes nothing and fails with `confirmation_required` (exit 2): pass `
 
 ```console
 $ ace workspace remove other
-confirmation_required: ace workspace remove asks you to confirm and there is no terminal to ask on. Pass --yes to confirm it.
+confirmation_required: ace workspace remove and ace workspace prune ask you to confirm, and there is no terminal to ask on. Pass -f to confirm (workspace remove also takes --yes).
 ```
 
 The refusals for data volumes (`data_deletion_not_authorized`, exit 2) and for unsaved work
@@ -150,18 +150,21 @@ ace workspace prune -a          # also removes the images Compose built for them
 Like `docker system prune`, for this project's stacks only, from any checkout of it (a clone
 elsewhere, a deleted named workspace):
 
-- a stack whose containers ran from a folder that no longer exists loses its containers and
-  networks, and with `--volumes` its volumes;
-- a stack with no container left (only networks, or volumes) that is not a workspace of this checkout
-  loses its networks, and with `--volumes` its volumes. Nothing records where such a stack ran, so a
-  checkout elsewhere that is only `down` looks the same: read the list before you answer.
+- a stack whose containers ran from a workspace folder of this checkout that no longer exists
+  (under `../<project id>-workspaces` or your `workspaces.root`) loses its containers and networks,
+  and with `--volumes` its volumes;
+- a stack with no container left (networks, volumes or images) is listed apart, as unknown, with
+  the newest date Docker gives for its volumes and networks. Nothing on it says which checkout made
+  it (it may be another clone of the project), so read the list before you answer: what it holds
+  goes with it. Without `--volumes` its networks go and its volumes stay, and the output says so; a
+  stack with only volumes is named ("only volumes; use --volumes"), not listed. In `--json` each
+  entry of the list carries `owner: "leftover"` or `"unknown"` and, for unknown, `measured`.
 - with `-a` (`--all`, as in `docker system prune -a`), both also lose the images Compose built for
-  them, and a stack of which only built images are left is removed too. Images carry the stack's
-  name but no folder, so the same caution holds; a removed image costs a rebuild, not data. An image
-  a container still uses stays, as Docker refuses to remove it.
+  them. A removed image costs a rebuild, not data. An image a container still uses stays, as Docker
+  refuses to remove it.
 
-This checkout's own workspaces are never touched, nor a stack whose folder is still there, nor an
-external volume. Another project whose id starts with this one's can have names of the same shape
+This checkout's own workspaces are never touched, nor a stack with containers running from
+elsewhere or one of another project, nor an external volume. Another project whose id starts with this one's can have names of the same shape
 (`ace-shop-…` and `ace-shop-api-…`); the list shows each stack's name. Without `-f`, a script or
 `--json` gets `confirmation_required` (exit 2) with the list in `report.prune`; `--json -f` lists
 what was removed in `stacks`.

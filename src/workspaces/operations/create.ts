@@ -1,0 +1,81 @@
+import { operation, reject, Rejection, rejectWith } from '@/core/operation.ts';
+import type { Git } from '@/infrastructure/git.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import { Select } from '@/projects/operations/select.ts';
+import { Ensure } from '@/workspaces/operations/ensure.ts';
+
+type CreateInput = {
+  git: Git;
+  // Where the command was run; the project is found from it.
+  directory: string;
+  name: string;
+  // Branch per repository key; the default is `<branchPrefix><name>`.
+  branches: Record<string, string>;
+};
+
+export type CreatedWorkspace = { name: string; workspaceRoot: string; created: boolean };
+
+// What the validation found: the workspace that already exists, or the project to create it in.
+type Found = { existing: ResolveOutput } | { project: ResolveOutput };
+
+/**
+ * Workspaces.Create: makes the named workspace of the project without starting it. An existing
+ * workspace is left exactly as it is.
+ *
+ * @returns The name and the folder of the workspace, and whether this call created it.
+ * @error `arguments_invalid`: branches were given for a workspace that already exists.
+ * @error `workspace_default_protected`: `default` is the project's own checkout, never a named
+ *   workspace.
+ * @error Those of `Projects.Select` other than `workspace_not_found`, and those of
+ *   `Workspaces.Ensure`, pass through.
+ */
+
+export const Create = operation({
+  name: 'Workspaces.Create',
+  validate,
+
+  async process({ git, name, branches }: CreateInput, found): Promise<CreatedWorkspace> {
+    if ('existing' in found) {
+      return { name, workspaceRoot: found.existing.workspaceRoot, created: false };
+    }
+
+    const ensured = await Ensure.execute({ git, context: found.project, name, branches });
+
+    return { name, ...ensured, created: true };
+  },
+});
+
+async function validate({ directory, name, branches }: CreateInput): Promise<Found> {
+  if (name === 'default') {
+    return reject('workspace_default_protected');
+  }
+
+  const existing = await selectedIfExists(directory, name);
+
+  if (existing) {
+    if (Object.keys(branches).length > 0) {
+      return rejectWith('arguments_invalid', {
+        arguments: {
+          problem: '--branch only goes with workspace create when it creates that workspace.',
+          usage: null,
+        },
+      });
+    }
+
+    return { existing };
+  }
+
+  return { project: await Select.execute({ directory }) };
+}
+
+async function selectedIfExists(directory: string, name: string): Promise<ResolveOutput | null> {
+  try {
+    return await Select.execute({ directory, workspace: name });
+  } catch (error) {
+    if (error instanceof Rejection && error.errors.some(({ id }) => id === 'workspace_not_found')) {
+      return null;
+    }
+
+    throw error;
+  }
+}

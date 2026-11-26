@@ -5,7 +5,7 @@ import type { Style } from './style.ts';
 // anything else is written, and never drawn while a program holds the terminal.
 
 const labels: Record<string, string> = {
-  'Workspaces.Derive': 'Reading the project',
+  'Stacks.Derive': 'Reading the project',
   'Workspaces.Ensure': 'Creating the workspace',
   'Workspaces.Create': 'Creating the workspace',
   'Workspaces.List': 'Reading the workspaces',

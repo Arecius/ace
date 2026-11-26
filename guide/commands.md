@@ -18,7 +18,7 @@
 | `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks. Also `ls`.         |
 | `ace workspace path <name>`                                                | Print a workspace's folder.                                                               |
 | `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace. Also `rm`, with `-v` for `--delete-data` and `-f` for `--yes`.  |
-| `ace workspace prune [--volumes] [-a] [-f]`                                | Remove this project's stacks whose folder is gone; `--volumes` deletes their volumes, `-a` their built images. |
+| `ace workspace prune [--volumes] [-a] [-f]`                                | Remove this project's stacks whose folder is gone, and those with no container whose owner Ace cannot tell (listed apart); `--volumes` deletes their volumes, `-a` their built images. |
 | `ace plan up [service ...] [--json]`                                       | Show what `ace up` would clone, copy and start, with the ports.                           |
 | `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]` | Run the project's deploy script for that published commit.                                |
@@ -48,6 +48,28 @@ only its own, the project's `variables` and the running stack's variant; set one
 
 `--quiet` works on every command. `--json` prints one envelope (`schemaVersion`, `invocationId`,
 `operation`, `projectId`, `workspace`, `result`, `report`) instead of readable output.
+
+### Errors in `--json`
+
+The envelope's `schemaVersion` is `2`. When a command fails, `result.errors` is a list of objects.
+Each has an `id`, the identifier, and may have more fields that say what the error is about:
+
+```json
+{ "success": false, "errors": [{ "id": "service_unknown" }] }
+{ "success": false, "errors": [{ "id": "stack_task_running", "task": "test" }] }
+{ "success": false, "errors": [{ "id": "variant_mismatch", "running": "none", "asked": "debug" }] }
+```
+
+A script reads `errors[].id` and the named fields; it never splits a string. The same objects appear
+wherever the data names an error: the `errors` of a shard, `checks[].error` of `ace plan deploy`,
+`wouldRefuse` of `ace plan ops`, `problem` and `problems` of `ace volume import`, and the `rejected`
+events on standard error. In `ace doctor`, a workspace's `isolation` is the word `"ok"` or a list of
+these objects, and a tool's `message` is the tool's own text or one of these objects.
+
+Version 1 printed each error as one string: `"service_unknown"`, `"stack_task_running:test"`. Check
+`schemaVersion` if a script must read both.
+
+What a person reads without `--json` did not change, and neither did the exit codes.
 
 ## Output
 

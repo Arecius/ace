@@ -1,48 +1,55 @@
-import { fail, succeed } from '@/core/operation.ts';
-import type { Compose } from '@/infrastructure/compose.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { operation, reject } from '@/core/operation.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import { plan } from '@/stacks/plan.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type PlanInput = {
+  compose: Compose;
   context: DerivedContext;
   services: string[];
 };
 
-// What `ace up` would start for the derived workspace, with the ports it resolved.
-export function createPlan({ compose, trace }: { compose: Compose; trace: Trace }) {
-  return operation('Stacks.Plan', trace, async ({ context, services }: PlanInput) => {
-    const { manifest, project } = context;
-    const roots = services.length ? services : manifest.defaults.services;
+/**
+ * Stacks.Plan: what `ace up` would start for the derived workspace, with the ports it resolved.
+ *
+ * @returns The roots, the services and builds they need, the repositories and the ports; with
+ *   Compose files missing, only the roots, the ports and the files as `unresolved`.
+ * @error `arguments_invalid`: `all` was named together with services.
+ */
+export const Plan = operation({
+  name: 'Stacks.Plan',
+  validate,
 
-    if (roots.includes('all') && roots.length > 1) {
-      return fail('arguments_invalid');
-    }
-
-    const selectedRoots = roots[0] === 'all' ? manifest.defaults.services : roots;
+  async process({ compose, context }: PlanInput, { roots }) {
+    const { manifest, project, ports } = context;
 
     if (project.unresolvedDefinitions?.length) {
-      return succeed({
-        roots: selectedRoots,
+      return {
+        roots,
         runtime: [],
         builds: [],
         repositories: [],
-        ports: context.ports,
-        unresolved: project.unresolvedDefinitions.map((path) => ({
+        ports,
+        unresolved: project.unresolvedDefinitions.map((file) => ({
           id: 'definition_missing',
-          path,
+          file,
         })),
-      });
+      };
     }
 
-    const prepared = await compose.prepare({ context });
+    const { model } = await compose.prepare({ context });
 
-    if (!prepared.success) {
-      return prepared;
-    }
+    return { ...plan(manifest, model, roots), ports };
+  },
+});
 
-    const planned = plan(manifest, prepared.data.model, selectedRoots);
+function validate({ context, services }: PlanInput) {
+  const { defaults } = context.manifest;
+  const roots = services.length ? services : defaults.services;
 
-    return planned.success ? succeed({ ...planned.data, ports: context.ports }) : planned;
-  });
+  if (roots.includes('all') && roots.length > 1) {
+    return reject('arguments_invalid');
+  }
+
+  return { roots: roots[0] === 'all' ? defaults.services : roots };
 }

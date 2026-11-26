@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "eslint src tests --ext .ts --max-warnings 0",
+    "lint": "eslint src tests checks --ext .ts --max-warnings 0",
     "lint:fix": "npm run lint -- --fix",
     "format": "npm run lint:fix",
-    "format:check": "prettier --check 'src/**/*.ts' 'tests/**/*.ts'"
+    "format:check": "prettier --check 'src/**/*.ts' 'tests/**/*.ts' 'checks/**/*.ts'"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "8.42.0",

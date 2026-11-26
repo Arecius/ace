@@ -1,13 +1,15 @@
 import type { ImportOutput } from '@/volumes/operations/import.ts';
 import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
+import type { RejectionError } from '@/core/operation.ts';
 import type { Envelope } from '@/cli/output.ts';
 import { plainStyle, type Style, visibleLength } from '@/cli/style.ts';
 import { shellQuote } from '@/infrastructure/process.ts';
-import type { HelpWarning } from '@/ops/checks.ts';
+import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
-import type { SlotsOutput } from '@/tasks/operations/slots.ts';
-import type { ImagesPruneOutput } from '@/stacks/operations/images-prune.ts';
+import type { SlotsOutput } from '@/slots/operations/list.ts';
+import type { PruneImagesOutput } from '@/stacks/operations/pruneImages.ts';
+import type { PruneOutput } from '@/workspaces/operations/prune.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -17,11 +19,14 @@ type Data = Record<string, unknown>;
 type Service = { service: string; state: string; exitCode?: number | null };
 
 type Doctor = {
-  tools: Record<string, { available: boolean; version: string | null; message: string | null }>;
+  tools: Record<
+    string,
+    { available: boolean; version: string | null; message: string | RejectionError | null }
+  >;
   project: null | {
     id: string | null;
-    manifest: { valid: boolean; error: string | null };
-    workspaces: { name: string; path: string; isolation: 'ok' | string[] }[];
+    manifest: { valid: boolean; error: RejectionError | null };
+    workspaces: { name: string; path: string; isolation: 'ok' | RejectionError[] }[];
     orphans: {
       composeProject: string;
       containers: number;
@@ -29,13 +34,14 @@ type Doctor = {
       volumes: string[];
       deleteDataCommand: string | null;
     }[];
-    leftoverVolumes: {
+    ownerUnknown: {
       composeProject: string;
       volumes: string[];
-      deleteDataCommand: string;
-      note: string;
+      networks: string[];
+      measured: string | null;
     }[];
-    invalidMarkers: { folder: string; error: string }[];
+    invalidMarkers: { folder: string; error: RejectionError }[];
+    workspacesRefusal?: RejectionError;
     helpWarnings: HelpWarning[];
     parallelTasks: { task: string; parallel: Parallel }[];
   };
@@ -52,7 +58,7 @@ export type DeployPlan = {
   timeoutSeconds: number | null;
   tagPrefix: string;
   tags?: 'push' | 'local' | 'off';
-  checks: { name: string; error: string | null; note?: string }[];
+  checks: { name: string; error: RejectionError | null; note?: string }[];
   changes: string[];
 };
 
@@ -66,8 +72,20 @@ export type OpsPlan = {
   environmentVariables: string[];
   timeoutSeconds: number;
   asks: boolean;
-  wouldRefuse: string | null;
+  wouldRefuse: RejectionError | null;
 };
+
+// An error as a person reads it in a line of a report: its identifier, then what it is about.
+// Free text is said as it is.
+function errorText(error: string | RejectionError | null): string {
+  if (error === null || typeof error === 'string') {
+    return error ?? '';
+  }
+
+  const { id, ...parameters } = error;
+
+  return [id, ...Object.values(parameters)].join(':');
+}
 
 // Columns padded to the widest cell as the terminal shows it; each row starts with two spaces.
 function table(rows: string[][]): string[] {
@@ -136,7 +154,7 @@ function shardFailure({ result, exitCode, errors }: ShardResult): string {
     return `exit ${exitCode}`;
   }
 
-  return errors.includes('operation_timeout') ? 'timed out' : 'failed';
+  return errors.some(({ id }) => id === 'operation_timeout') ? 'timed out' : 'failed';
 }
 
 // A row per shard, then `test failed: shard 4/6 (exit 1). 1m07s total`.
@@ -259,7 +277,7 @@ export function renderOpsPlan(plan: OpsPlan, style: Style): string[] {
   const asking = plan.asks ? 'asks first' : 'does not ask';
 
   const confirmation = plan.wouldRefuse
-    ? `would be refused: ${plan.wouldRefuse}, pass --yes`
+    ? `would be refused: ${plan.wouldRefuse.id}, pass --yes`
     : asking;
 
   return [
@@ -553,6 +571,12 @@ function createViews(envelope: Envelope, style: Style) {
       lines.push(`Deleted volumes: ${list(volumes)}`);
     }
 
+    const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
+
+    if (notRemoved.length) {
+      lines.push(`${style.pending('Volumes not removed:')} ${list(notRemoved)}`);
+    }
+
     for (const { repository, branch } of branches) {
       lines.push(`Kept branch ${style.bold(branch)} in ${repository}.`);
     }
@@ -561,28 +585,49 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function pruned(): string[] {
-    const stacks = data.stacks as {
-      composeProject: string;
-      containers: string[];
-      networks: string[];
-      volumes: string[];
-      images: string[];
-    }[];
+    const { stacks, skipped = [], onlyVolumes = [] } = data as unknown as PruneOutput;
 
-    if (!stacks.length) {
+    if (!stacks.length && !skipped.length && !onlyVolumes.length) {
       return ['Nothing to prune.'];
     }
 
-    return stacks.map(({ composeProject, containers, networks, volumes, images }) => {
-      const parts = [
-        containers.length ? `${containers.length} container(s)` : '',
-        networks.length ? `${networks.length} network(s)` : '',
-        volumes.length ? `volumes ${list(volumes)}` : '',
-        images.length ? `images ${list(images)}` : '',
-      ].filter(Boolean);
+    const notes = skipped.map(
+      (composeProject) =>
+        `${style.pending('Left alone, it changed since the listing:')} ${composeProject}`,
+    );
 
-      return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;
-    });
+    const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
+
+    const removed = stacks.flatMap(
+      ({ composeProject, containers, networks, volumes, keptVolumes = [], images }) => {
+        const parts = [
+          containers.length ? `${containers.length} container(s)` : '',
+          networks.length ? `${networks.length} network(s)` : '',
+          volumes.length ? `volumes ${list(volumes)}` : '',
+          images.length ? `images ${list(images)}` : '',
+        ].filter(Boolean);
+
+        return [
+          `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`,
+          ...(keptVolumes.length
+            ? [`  Kept volumes ${list(keptVolumes)}; ace workspace prune --volumes removes them.`]
+            : []),
+        ];
+      },
+    );
+
+    return [
+      ...(stacks.length ? [] : ['Nothing to prune.']),
+      ...removed,
+      ...onlyVolumes.map(
+        ({ composeProject, volumes }) =>
+          `${style.pending('Only volumes, kept:')} ${composeProject} (${list(volumes)}); use --volumes to remove them.`,
+      ),
+      ...notes,
+      ...(notRemoved.length
+        ? [`${style.pending('Volumes not removed:')} ${list(notRemoved)}`]
+        : []),
+    ];
   }
 
   function down(): string[] {
@@ -594,6 +639,12 @@ function createViews(envelope: Envelope, style: Style) {
 
     if (deleted.length) {
       lines.push(`Deleted volumes: ${style.dim(list(deleted))}`);
+    }
+
+    const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
+
+    if (notRemoved.length) {
+      lines.push(`${style.pending('Volumes not removed:')} ${list(notRemoved)}`);
     }
 
     if (preserved.length) {
@@ -617,7 +668,7 @@ function createViews(envelope: Envelope, style: Style) {
           name,
           tool.available
             ? style.good(tool.version?.replace(/^git version /, '') ?? 'available')
-            : style.bad(`missing: ${tool.message ?? ''}`.trim()),
+            : style.bad(`missing: ${errorText(tool.message)}`.trim()),
         ]),
       ),
     ];
@@ -628,7 +679,7 @@ function createViews(envelope: Envelope, style: Style) {
 
     const manifest = project.manifest.valid
       ? style.good('valid')
-      : style.bad(`invalid: ${project.manifest.error}`);
+      : style.bad(`invalid: ${errorText(project.manifest.error)}`);
 
     lines.push(style.bold(`Project ${project.id ?? '(unknown)'}`), `  ace.yaml: ${manifest}`);
 
@@ -638,7 +689,7 @@ function createViews(envelope: Envelope, style: Style) {
         ...table(
           project.workspaces.map(({ name, isolation, path }) => [
             name,
-            isolation === 'ok' ? style.good('ok') : style.bad(isolation.join(', ')),
+            isolation === 'ok' ? style.good('ok') : style.bad(isolation.map(errorText).join(', ')),
             style.dim(path),
           ]),
         ),
@@ -662,13 +713,25 @@ function createViews(envelope: Envelope, style: Style) {
       }
     }
 
-    for (const leftover of project.leftoverVolumes) {
-      const heading = style.pending('Leftover volumes of');
+    for (const stack of project.ownerUnknown) {
+      const heading = style.pending('Stack whose owner is unknown:');
+
+      const held = [
+        stack.volumes.length ? `volumes ${list(stack.volumes)}` : '',
+        stack.networks.length ? `networks ${list(stack.networks)}` : '',
+      ].filter(Boolean);
 
       lines.push(
-        `${heading} ${leftover.composeProject}: ${list(leftover.volumes)}`,
-        `  ${style.dim(leftover.note)}`,
-        `  delete their data: ${style.bad(leftover.deleteDataCommand)}`,
+        `${heading} ${stack.composeProject} (${held.join(', ')})`,
+        `  ${style.dim(
+          stack.measured
+            ? `Created on ${stack.measured.slice(0, 10)} (newest of these) and no container uses it. Ace cannot tell whose it is.`
+            : 'Docker gave no creation date, and no container uses it. Ace cannot tell whose it is.',
+        )}`,
+      );
+
+      lines.push(
+        `  remove it with: ${style.action(`ace workspace prune${stack.volumes.length ? ' --volumes' : ''}`)}`,
       );
     }
 
@@ -681,8 +744,16 @@ function createViews(envelope: Envelope, style: Style) {
       );
     }
 
+    if (project.workspacesRefusal) {
+      lines.push(
+        `${style.bad('Workspaces could not be listed:')} ${errorText(project.workspacesRefusal)}; stacks without a workspace were not looked for`,
+      );
+    }
+
     for (const marker of project.invalidMarkers) {
-      lines.push(`${style.bad('Bad workspace marker')} in ${marker.folder}: ${marker.error}`);
+      lines.push(
+        `${style.bad('Bad workspace marker')} in ${marker.folder}: ${errorText(marker.error)}`,
+      );
     }
 
     for (const { environment, task, script, problem } of project.helpWarnings) {
@@ -726,7 +797,7 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function imagesPruned(): string[] {
-    const { removed, freedBytes, dryRun, decisions } = data as unknown as ImagesPruneOutput;
+    const { removed, freedBytes, dryRun, decisions } = data as unknown as PruneImagesOutput;
 
     return [
       dryRun
@@ -740,8 +811,18 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function volumesImported(): string[] {
-    const { volumes, unmatched, applied, copied, removed, problems, neededKb, freeKb } =
-      data as unknown as ImportOutput;
+    const {
+      volumes,
+      unmatched,
+      applied,
+      copied,
+      removed,
+      notRemoved,
+      keptSources,
+      problems,
+      neededKb,
+      freeKb,
+    } = data as unknown as ImportOutput;
 
     const megabytes = (kb: number | null) => (kb === null ? '' : `${Math.ceil(kb / 1024)} MB`);
 
@@ -750,12 +831,24 @@ function createViews(envelope: Envelope, style: Style) {
         return style.good('moved');
       }
 
+      if (notRemoved.includes(volume.source ?? '')) {
+        return style.pending('copied, old volume not deleted');
+      }
+
+      if (keptSources.includes(volume.source ?? '')) {
+        return style.pending('already copied, old volume kept (not checked by this run)');
+      }
+
       if (copied.includes(volume.target)) {
         return style.good('copied');
       }
 
+      if (volume.imported) {
+        return style.dim('already copied');
+      }
+
       if (volume.problem) {
-        return style.bad(volume.problem);
+        return style.bad(errorText(volume.problem));
       }
 
       return applied ? '' : style.dim('would copy');
@@ -774,7 +867,9 @@ function createViews(envelope: Envelope, style: Style) {
       ),
       ...(unmatched.length ? [style.dim(`Not taken by any volume: ${unmatched.join(', ')}`)] : []),
       ...(applied ? [] : [style.dim(`Needs ${megabytes(neededKb)}, free ${megabytes(freeKb)}.`)]),
-      ...(!applied && problems.length ? [style.bad(`Refused: ${problems.join(', ')}`)] : []),
+      ...(!applied && problems.length
+        ? [style.bad(`Refused: ${problems.map(errorText).join(', ')}`)]
+        : []),
     ];
   }
 
@@ -807,7 +902,7 @@ function createViews(envelope: Envelope, style: Style) {
   // Commands whose own output is the result (task, exec, logs, a foreground start) print nothing
   // more on success, so their output can be piped as is.
   const views: Record<string, () => string[]> = {
-    'CLI.Up': up,
+    'Workspaces.Up': up,
     'Stacks.Status': () => {
       const variant = data.variant as StackVariant | undefined;
 
@@ -849,7 +944,7 @@ function createViews(envelope: Envelope, style: Style) {
     'Diagnostics.Doctor': doctor,
     'Skills.Install': skill,
     'Slots.List': slots,
-    'Images.Prune': imagesPruned,
+    'Stacks.PruneImages': imagesPruned,
     'Volumes.Import': volumesImported,
   };
 

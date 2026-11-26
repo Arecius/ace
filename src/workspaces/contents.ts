@@ -1,6 +1,6 @@
 import { join, relative } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
-import type { CopiedFile } from '@/workspaces/definition-files.ts';
+import type { CopiedFile } from '@/projects/definitionFiles.ts';
 
 async function sameBytes(left: string, right: string): Promise<boolean> {
   try {

@@ -1,12 +1,14 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { type OperationResult, succeed } from '@/core/operation.ts';
-import { createDeploy } from '@/deploys/operations/deploy.ts';
-import { createList, type DeployHistory } from '@/deploys/operations/list.ts';
-import { createPlan } from '@/deploys/operations/plan.ts';
-import { createStatus } from '@/deploys/operations/status.ts';
+import { attempt } from '@/cli/attempt.ts';
+import { Deploy } from '@/deploys/operations/deploy.ts';
+import { type DeployHistory, List } from '@/deploys/operations/list.ts';
+import { Plan } from '@/deploys/operations/plan.ts';
+import { Status } from '@/deploys/operations/status.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { Trace } from '@/core/trace.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type DeployCommand = {
   context: ResolveOutput;
@@ -52,25 +54,47 @@ export function runDeploy({
 }: DeployTarget & {
   abandon: AbortSignal;
   now: () => Date;
-  notice: (line: string) => void;
+  notice: NoticeSink;
 }): Promise<OperationResult<unknown>> {
-  return untilHangup(signal, (cancelled) => {
+  return untilHangup(signal, async (cancelled) => {
     const git = createGit({ runner, signal: cancelled });
     // Cleanup must still run after the caller's signal aborts the deploy.
     const cleanupGit = createGit({ runner, signal: new AbortController().signal });
     // So must the tag push, until the caller gives that up too.
     const tagGit = createGit({ runner, signal: abandon });
 
-    return createDeploy({
-      git,
-      cleanupGit,
-      tagGit,
-      runner,
-      signal: cancelled,
-      trace,
-      now,
-      notice,
-    }).execute({ context, environment, ref, forwarded });
+    const deployed = await attempt(trace, () =>
+      Deploy.execute({
+        git,
+        cleanupGit,
+        tagGit,
+        runner,
+        signal: cancelled,
+        now,
+        notice,
+        context,
+        environment,
+        ref,
+        forwarded,
+      }),
+    );
+
+    if (!deployed.success) {
+      return deployed;
+    }
+
+    // The report of a deploy that went through holds what that of a refused one does: the exit
+    // code, the deploy and what the cleanup left. The result is the deploy alone.
+    const { cleanup, ...deploy } = deployed.data;
+
+    Object.assign(trace.report, {
+      childExitCode: deploy.exitCode,
+      deploy,
+      cleanupRemaining: cleanup.remaining,
+      cleanupHelperComplete: cleanup.helperComplete,
+    });
+
+    return succeed(deploy);
   });
 }
 
@@ -83,12 +107,15 @@ export function planDeploy({
   ref,
   forwarded,
 }: DeployTarget): Promise<OperationResult<unknown>> {
-  return createPlan({ git: createGit({ runner, signal }), trace }).execute({
-    context,
-    environment,
-    ref,
-    forwarded,
-  });
+  return attempt(trace, () =>
+    Plan.execute({
+      git: createGit({ runner, signal }),
+      context,
+      environment,
+      ref,
+      forwarded,
+    }),
+  );
 }
 
 // The history, then the environment's status script. The history is handed to `show` first when a
@@ -108,7 +135,8 @@ export function listDeploys({
 }): Promise<OperationResult<unknown>> {
   return untilHangup(signal, async (cancelled) => {
     const git = createGit({ runner, signal: cancelled });
-    const history = await createList({ git, trace }).execute({ context, environment });
+
+    const history = await attempt(trace, () => List.execute({ git, context, environment }));
 
     if (!history.success) {
       return history;
@@ -122,11 +150,15 @@ export function listDeploys({
 
     show(history.data);
 
-    const ran = await createStatus({ runner, signal: cancelled, trace }).execute({
-      context,
-      environment,
-      status,
-    });
+    const ran = await attempt(trace, () =>
+      Status.execute({
+        runner,
+        signal: cancelled,
+        context,
+        environment,
+        status,
+      }),
+    );
 
     if (!ran.success) {
       return ran;

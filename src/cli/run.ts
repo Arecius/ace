@@ -1,50 +1,26 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, Rejection, succeed } from '@/core/operation.ts';
+import { failureOf } from '@/cli/attempt.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
-import { createSelect, type DerivedContext } from '@/workspaces/operations/derive.ts';
-import type { Manifest } from '@/projects/schemas.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
-import { createPlan } from '@/stacks/operations/plan.ts';
-import { createPlan as createTaskPlan } from '@/tasks/operations/plan.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
-import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
-import { createDeployHelp, createOpsHelp } from '@/ops/operations/help.ts';
-import { createList as createOpsList } from '@/ops/operations/list.ts';
-import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
-import { createSlots } from '@/tasks/operations/slots.ts';
-import { createImagesPrune } from '@/stacks/operations/images-prune.ts';
-import { slotPoolDir } from '@/tasks/slot-pool.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
+import type { Notice } from '@/core/notice.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
-import {
-  createWorkspace,
-  listWorkspaces,
-  pruneWorkspaces,
-  removeWorkspace,
-  workspacePath,
-} from './workspaces.ts';
-import {
-  deriveContext,
-  type Probe,
-  runOpen,
-  runRestart,
-  runStack,
-  runStart,
-  stackArgumentsValid,
-  stackOperations,
-} from './stacks.ts';
-import { runUp } from './up.ts';
-import { listDeploys, planDeploy, runDeploy } from './deploys.ts';
-import { foregroundOnTerminal, planOps, runOps } from './ops.ts';
-import { runExec, runTask } from './tasks.ts';
-import { runDoctor } from './doctor.ts';
-import { runSkillInstall } from './skill.ts';
-import { type Arguments, parseArguments } from './arguments.ts';
-import { refuseArguments } from './refusal.ts';
-import { importVolumes } from './volumes.ts';
+import { commandProblem, parseArguments } from './arguments.ts';
+import { type CallOptions, createCall, type Handler, type Outcome } from './commands/call.ts';
+import { deployCommand, helpCommand, opsCommand } from './commands/deploys.ts';
+import { doctorCommand, skillCommand } from './commands/misc.ts';
+import { planCommand } from './commands/plan.ts';
+import { composeCommand, imagesCommand, stackCommand } from './commands/stacks.ts';
+import { slotsCommand, taskCommand } from './commands/tasks.ts';
+import { volumeCommand } from './commands/volumes.ts';
+import { workspaceCommand } from './commands/workspaces.ts';
 import { renderDeployHistory } from './human.ts';
+import { foregroundOnTerminal } from './ops.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
 import { createPresenter, formatProgress } from './present.ts';
+import { stackOperations } from './stacks.ts';
 import { createStyle, plainStyle, type Style } from './style.ts';
+import { renderNotice } from './notices.ts';
 import { createWorking, idleWorking } from './working.ts';
 
 type RunOptions = {
@@ -235,30 +211,6 @@ function usageOf([command, action]: string[]): string | null {
   return usage ? `ace ${usage}` : null;
 }
 
-// As `docker compose up` on a running stack: nothing to do is a success. The operation still
-// refuses, so nothing is set up or started; only the command's answer changes.
-function alreadyUpIsSuccess(result: OperationResult<unknown>): OperationResult<unknown> {
-  const [error] = result.errors;
-
-  if (result.success || result.errors.length !== 1 || !error.startsWith('stack_already_running:')) {
-    return result;
-  }
-
-  const [, workspace, services] = error.split(':');
-
-  return succeed({ alreadyRunning: true, workspace, services: services.split(',') });
-}
-
-// What a command needs first, when it was given nothing after its name.
-const missingFirst: Record<string, string> = {
-  deploy: 'The environment to deploy to is missing.',
-  exec: 'The service to run the command in is missing.',
-  workspace: 'The workspace action is missing: use create, list, path, remove or prune.',
-  plan: 'What to plan is missing: use up, task, deploy or ops.',
-  skill: 'The skill action is missing: use install.',
-  volume: 'The volume action is missing: use import.',
-};
-
 // Commands whose output belongs to a program of the project.
 const programOutputCommands = new Set(['run', 'exec', 'logs', 'start', 'ops', 'deploy', 'compose']);
 
@@ -310,7 +262,7 @@ export async function runCli({
   const invocationId = crypto.randomUUID();
 
   const envelope: Envelope = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     invocationId,
     projectId: null,
     workspace: null,
@@ -452,33 +404,39 @@ export async function runCli({
 
     Object.assign(
       envelope,
-      await dispatch({
-        input,
-        cwd,
-        trace,
-        runner,
-        signal,
-        abandon,
-        probe,
-        now,
-        cleanupTimeoutMs,
-        showHistory,
-        warn,
-        ask,
-        notice: (line: string) => {
-          if (!input.json) {
-            stderr(`${line}\n`);
-          }
-        },
-        holdsTerminal,
-        inputIsTerminal,
-      }),
+      await runWithTrace(trace, () =>
+        dispatch({
+          input,
+          cwd,
+          trace,
+          runner,
+          signal,
+          abandon,
+          probe,
+          now,
+          cleanupTimeoutMs,
+          showHistory,
+          warn,
+          ask,
+          notice: (notice: Notice) => {
+            if (!input.json) {
+              stderr(`${renderNotice(notice)}\n`);
+            }
+          },
+          holdsTerminal,
+          inputIsTerminal,
+        }),
+      ),
     );
   } catch (error) {
     const permissionDenied =
       error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied;
 
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (error instanceof Rejection) {
+      // A rejection no layer below answered for: it is the result of the command.
+      Object.assign(envelope.report, error.fields);
+      envelope.result = failureOf(error);
+    } else if (error instanceof DOMException && error.name === 'AbortError') {
       envelope.result = fail('operation_cancelled');
     } else {
       envelope.result = fail(permissionDenied ? 'permission_required' : 'internal_error');
@@ -489,7 +447,10 @@ export async function runCli({
   }
 
   // Every refused command line, wherever it was refused, shows how the command goes.
-  if (!envelope.result.success && envelope.result.errors.includes('arguments_invalid')) {
+  if (
+    !envelope.result.success &&
+    envelope.result.errors.some(({ id }) => id === 'arguments_invalid')
+  ) {
     const { problem } = (envelope.report.arguments ?? {}) as { problem?: string };
 
     envelope.report.arguments = {
@@ -512,752 +473,49 @@ export async function runCli({
   return exitCode(envelope.result);
 }
 
-type DispatchOptions = {
-  input: Arguments;
-  cwd: string;
-  trace: Trace;
-  runner: ProcessRunner;
-  signal: AbortSignal;
-  abandon: AbortSignal;
-  probe?: Probe;
-  now: () => Date;
-  cleanupTimeoutMs?: number;
-  showHistory: (history: Parameters<typeof renderDeployHistory>[0]) => void;
-  warn: (warning: string) => void;
-  ask: (question: string) => void;
-  // A line of what Ace is doing, for a person; --json carries the same in its result.
-  notice: (line: string) => void;
-  holdsTerminal: () => Promise<boolean>;
-  inputIsTerminal: () => boolean;
+const knownCommands = new Set([...usages.map((usage) => usage.split(' ')[0]), 'help']);
+
+const handlers: Record<string, Handler> = {
+  deploy: deployCommand,
+  deploys: deployCommand,
+  ops: opsCommand,
+  help: helpCommand,
+  compose: composeCommand,
+  up: stackCommand,
+  stop: stackCommand,
+  down: stackCommand,
+  status: stackCommand,
+  logs: stackCommand,
+  open: stackCommand,
+  restart: stackCommand,
+  start: stackCommand,
+  run: taskCommand,
+  exec: taskCommand,
+  skill: skillCommand,
+  slots: slotsCommand,
+  volume: volumeCommand,
+  images: imagesCommand,
+  doctor: doctorCommand,
+  workspace: workspaceCommand,
+  plan: planCommand,
 };
 
-async function dispatch({
-  input,
-  cwd,
-  trace,
-  runner,
-  signal,
-  abandon,
-  probe,
-  now,
-  cleanupTimeoutMs,
-  showHistory,
-  warn,
-  ask,
-  notice,
-  holdsTerminal,
-  inputIsTerminal,
-}: DispatchOptions): Promise<Pick<Envelope, 'operation' | 'result' | 'projectId' | 'workspace'>> {
-  let operationName = 'CLI.Execute';
-  let projectId: string | null = null;
-  let workspaceName: string | null = null;
+// Refuses a command line that does not fit, then hands it to the command it names.
+async function dispatch(options: CallOptions): Promise<Outcome> {
+  const call = createCall(options);
 
-  function complete(result: OperationResult<unknown>) {
-    return {
-      operation: operationName,
-      result,
-      projectId,
-      workspace: workspaceName,
-    };
+  const problem = commandProblem(options.input, {
+    known: knownCommands,
+    stack: Object.keys(stackOperations),
+  });
+
+  if (problem !== null) {
+    return call.refuse(problem);
   }
 
-  const [command, action, ...operands] = input.command;
-
-  function refuse(problem: string) {
-    return complete(refuseArguments(trace, problem));
+  if (!Object.hasOwn(handlers, call.command)) {
+    return call.refuse(`Unknown command ${call.command}.`);
   }
 
-  const knownCommands = new Set([...usages.map((usage) => usage.split(' ')[0]), 'help']);
-
-  const planningTask = command === 'plan' && action === 'task';
-  const planningUp = command === 'plan' && action === 'up';
-  const planningDeploy = command === 'plan' && action === 'deploy';
-  const planningOps = command === 'plan' && action === 'ops';
-  const deploying = command === 'deploy';
-  const listingDeploys = command === 'deploys';
-  const opsing = command === 'ops';
-  const helping = command === 'help';
-  const runningTask = command === 'run' && action !== undefined;
-  const listingActions = command === 'run' && action === undefined;
-  const executing = command === 'exec';
-  const composing = command === 'compose';
-  const creating = command === 'workspace' && action === 'create';
-  const opening = command === 'open';
-  // `ace stop`, `down`, `status` and `logs`: the stack commands, each a top-level command.
-  const stacking = Object.hasOwn(stackOperations, command);
-  const readingLogs = command === 'logs';
-  const removing = command === 'workspace' && action === 'remove';
-  const diagnosing = command === 'doctor';
-  const upping = command === 'up';
-  const restarting = command === 'restart';
-  const starting = command === 'start';
-  const installingSkill = command === 'skill' && action === 'install';
-  const listingSlots = command === 'slots';
-  const pruningImages = command === 'images' && action === 'prune';
-  const importingVolumes = command === 'volume' && action === 'import';
-
-  const creationOptions =
-    input.root ||
-    input.services.length ||
-    Object.keys(input.branches).length ||
-    input.profiles.length;
-
-  if (creationOptions && !creating && !upping) {
-    const [given] = [
-      input.root && '--root',
-      input.services.length && '--services',
-      Object.keys(input.branches).length && '--branch',
-      input.profiles.length && '--profile',
-    ].filter(Boolean);
-
-    return refuse(`${given} does not go with ${command}.`);
-  }
-
-  const forwarding =
-    planningTask ||
-    planningDeploy ||
-    planningOps ||
-    runningTask ||
-    executing ||
-    composing ||
-    deploying ||
-    (opsing && operands.length === 1);
-
-  const standalone =
-    composing ||
-    stacking ||
-    opening ||
-    diagnosing ||
-    upping ||
-    restarting ||
-    starting ||
-    installingSkill ||
-    listingSlots ||
-    listingDeploys ||
-    opsing;
-
-  if (!knownCommands.has(command) || command === 'project') {
-    return refuse(`Unknown command ${command}.`);
-  }
-
-  if (input.forwarded.length && !forwarding) {
-    return refuse(`${command} takes no arguments after --.`);
-  }
-
-  if (!action && !standalone && !listingActions) {
-    return refuse(missingFirst[command] ?? `${command} needs more arguments.`);
-  }
-
-  // Only these workspace actions exist.
-  const workspaceActions = ['create', 'list', 'path', 'remove', 'prune'];
-  const pruning = command === 'workspace' && action === 'prune';
-
-  if (command === 'images' && !pruningImages) {
-    return refuse(`Unknown images action ${action}: use prune.`);
-  }
-
-  if (command === 'volume' && !importingVolumes) {
-    return refuse(`Unknown volume action ${action}: use import.`);
-  }
-
-  if (importingVolumes && operands.length) {
-    return refuse(`Unexpected argument ${operands[0]}.`);
-  }
-
-  if ((input.from || Object.keys(input.volumeMap).length || input.move) && !importingVolumes) {
-    return refuse('--from, --map and --move only go with volume import.');
-  }
-
-  if (pruningImages && operands.length) {
-    return refuse(`Unexpected argument ${operands[0]}.`);
-  }
-
-  if (command === 'workspace' && !workspaceActions.includes(action)) {
-    return refuse(`Unknown workspace action ${action}: use create, list, path, remove or prune.`);
-  }
-
-  if (input.version) {
-    return refuse('--version goes alone: ace --version.');
-  }
-
-  if (input.detach && !upping) {
-    return refuse('--detach only goes with up, which always runs detached.');
-  }
-
-  if (input.rmi && command !== 'down') {
-    return refuse('--rmi only goes with down.');
-  }
-
-  if (input.legacy && !pruningImages) {
-    return refuse('--legacy only goes with images prune.');
-  }
-
-  if (input['dry-run'] && !pruningImages && !importingVolumes) {
-    return refuse('--dry-run only goes with images prune and volume import.');
-  }
-
-  if (input.force && !upping && command !== 'down' && !pruning && !removing && !importingVolumes) {
-    return refuse(
-      '--force only goes with up, down, workspace remove, workspace prune and volume import.',
-    );
-  }
-
-  if (input.seedStrategy && !upping) {
-    return refuse('--seed-strategy only goes with up.');
-  }
-
-  if (input.all && !pruning) {
-    return refuse('--all only goes with workspace prune.');
-  }
-
-  if (input.volumes && command !== 'down' && !pruning && !removing) {
-    return refuse('--volumes only goes with down, workspace remove and workspace prune.');
-  }
-
-  // The removal flags belong to `workspace remove` alone.
-  if ((input['delete-data'] || input['discard-source']) && !removing) {
-    const flag = input['delete-data'] ? '--delete-data' : '--discard-source';
-
-    return refuse(`${flag} only goes with workspace remove.`);
-  }
-
-  if (composing && !input.forwarded.length) {
-    return refuse('The Compose command is missing, for example: ace compose ps.');
-  }
-
-  // A global option there (-p, -f, --project-directory) would point Compose at another stack.
-  if (composing && input.forwarded[0].startsWith('-')) {
-    return refuse(
-      "Compose's own options before the command (such as -p or -f) cannot be given: Ace sets them for this workspace.",
-    );
-  }
-
-  if (composing && input.json) {
-    return refuse("ace compose prints Compose's own output: drop --json.");
-  }
-
-  if (executing && operands.length !== 0) {
-    return refuse(`Unexpected argument ${operands[0]}: the command goes after --.`);
-  }
-
-  if (executing && !input.forwarded.length) {
-    return refuse('The command to run is missing after --.');
-  }
-
-  if (input.print && !opening) {
-    return refuse('--print only goes with open.');
-  }
-
-  if ((input.follow || input.tail !== undefined) && !readingLogs) {
-    return refuse(`${input.follow ? '--follow' : '--tail'} only goes with logs.`);
-  }
-
-  if (input.shards !== undefined && !runningTask) {
-    return refuse('--shards only goes with run <task>.');
-  }
-
-  if (input['no-wait'] && !runningTask) {
-    return refuse('--no-wait only goes with run <task>.');
-  }
-
-  if (input.build && command !== 'up') {
-    return refuse('--build only goes with up.');
-  }
-
-  const variantFlag = input.variant !== undefined ? '--variant' : '--set';
-
-  if (
-    (input.variant !== undefined || Object.keys(input.sets).length) &&
-    !['up', 'run', 'exec'].includes(command) &&
-    !planningUp &&
-    !planningTask
-  ) {
-    return refuse(`${variantFlag} only goes with up, run, exec or plan.`);
-  }
-
-  if ((diagnosing || listingSlots) && action !== undefined) {
-    return refuse(`Unexpected argument ${action}.`);
-  }
-
-  if (command === 'plan' && !planningUp && !planningTask && !planningDeploy && !planningOps) {
-    return refuse(`Unknown plan ${action}: use up, task, deploy or ops.`);
-  }
-
-  // The skill roots belong to the user, not to a project or workspace.
-  if (command === 'skill' && !installingSkill) {
-    return refuse(`Unknown skill action ${action}: use install.`);
-  }
-
-  if (command === 'skill' && operands.length !== 0) {
-    return refuse(`Unexpected argument ${operands[0]}.`);
-  }
-
-  if (command === 'skill' && input.workspace) {
-    return refuse('skill install takes no -w: the skill is installed for you, not a workspace.');
-  }
-
-  // A deploy is of the project's checkout, whichever workspace it is run from.
-  if (planningDeploy || deploying || listingDeploys) {
-    const [environment, ref, ...rest] = planningDeploy ? operands : input.command.slice(1);
-
-    if (input.workspace) {
-      return refuse(`${command} always uses the project's own checkout: drop -w.`);
-    }
-
-    const extra = listingDeploys ? [ref, ...rest].filter(Boolean) : rest;
-
-    if (extra.length) {
-      return refuse(`Unexpected argument ${extra[0]}.`);
-    }
-
-    if (!listingDeploys && !environment) {
-      return refuse(missingFirst.deploy);
-    }
-
-    if (!listingDeploys && !ref) {
-      return refuse('The version or branch to deploy is missing.');
-    }
-
-    operationName = {
-      plan: 'Deploys.Plan',
-      deploy: 'Deploys.Run',
-      deploys: 'Deploys.List',
-    }[command] as string;
-
-    const selected = await createSelect({ trace }).execute({
-      directory: cwd,
-      workspace: 'default',
-    });
-
-    if (!selected.success) {
-      return complete(selected);
-    }
-
-    projectId = selected.data.manifest.project.id;
-    workspaceName = selected.data.workspaceName;
-
-    const deployCommand = {
-      context: selected.data,
-      trace: { ...trace, projectId },
-      runner,
-      signal,
-    };
-
-    if (listingDeploys) {
-      return complete(
-        await listDeploys({ ...deployCommand, environment, show: showHistory, warn }),
-      );
-    }
-
-    const target = { ...deployCommand, environment, ref, forwarded: input.forwarded };
-
-    return complete(
-      await (deploying ? runDeploy({ ...target, abandon, now, notice }) : planDeploy(target)),
-    );
-  }
-
-  // Ops run from the project's checkout, whichever workspace they are started in, and read what a
-  // run would read.
-  if (planningOps || opsing) {
-    const [environment, task, ...rest] = planningOps ? operands : input.command.slice(1);
-
-    if (input.workspace) {
-      return refuse(`${command} always uses the project's own checkout: drop -w.`);
-    }
-
-    if (rest.length) {
-      return refuse(`Unexpected argument ${rest[0]}.`);
-    }
-
-    if (planningOps && !task) {
-      return refuse('The task to plan is missing.');
-    }
-
-    if (planningOps) {
-      operationName = 'Ops.Plan';
-    } else {
-      operationName = task ? 'Ops.Run' : 'Ops.List';
-    }
-
-    const selected = await createSelect({ trace }).execute({
-      directory: cwd,
-      workspace: 'default',
-    });
-
-    if (!selected.success) {
-      return complete(selected);
-    }
-
-    projectId = selected.data.manifest.project.id;
-    workspaceName = selected.data.workspaceName;
-
-    const context = selected.data;
-    const opsTrace = { ...trace, projectId };
-
-    if (!task) {
-      return complete(await createOpsList({ trace: opsTrace }).execute({ context, environment }));
-    }
-
-    const target = { input, context, trace: opsTrace, environment, task };
-
-    return complete(
-      await (planningOps
-        ? planOps(target)
-        : runOps({ ...target, runner, signal, ask, holdsTerminal })),
-    );
-  }
-
-  // `ace help` reads the checkout the command is run in, which needs nothing but the files.
-  if (helping) {
-    const [environment, task] = operands;
-
-    operationName = task ? 'Ops.Help' : 'Deploys.Help';
-
-    const selected = await createSelect({ trace }).execute({
-      directory: cwd,
-      workspace: input.workspace,
-    });
-
-    if (!selected.success) {
-      return complete(selected);
-    }
-
-    projectId = selected.data.manifest.project.id;
-    workspaceName = selected.data.workspaceName;
-
-    const helpInput = { context: selected.data, environment };
-    const helpTrace = { ...trace, projectId };
-
-    return complete(
-      await (task
-        ? createOpsHelp({ trace: helpTrace }).execute({ ...helpInput, task })
-        : createDeployHelp({ trace: helpTrace }).execute(helpInput)),
-    );
-  }
-
-  if (composing) {
-    operationName = 'Stacks.Compose';
-
-    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
-
-    if (!derived.success) {
-      return complete(derived);
-    }
-
-    projectId = derived.data.manifest.project.id;
-    workspaceName = derived.data.workspaceName;
-
-    return complete(
-      await createComposeCommand({
-        compose: createCompose({ runner, signal, trace }),
-        trace,
-      }).execute({ context: derived.data, argv: input.forwarded }),
-    );
-  }
-
-  // The stack commands run on a context derived from the directory.
-  if (upping || stacking || opening || restarting || starting) {
-    const stackOperands = input.command.slice(1);
-
-    if (stacking && !stackArgumentsValid(command, stackOperands)) {
-      return refuse(
-        command === 'logs'
-          ? `logs takes one service at most, but got ${stackOperands[1]} too.`
-          : `${command} takes no service names, but got ${stackOperands[0]}.`,
-      );
-    }
-
-    if (opening && operands.length) {
-      return refuse(`Unexpected argument ${operands[0]}.`);
-    }
-
-    const onContext = (derived: DerivedContext) => {
-      projectId = derived.manifest.project.id;
-      workspaceName = derived.workspaceName;
-    };
-
-    if (upping) {
-      operationName = 'CLI.Up';
-
-      // `ace up [service ...]`: operands after the command are services to start.
-      const positional = action === undefined ? [] : [action, ...operands];
-
-      const started = await runUp({
-        input: { ...input, services: [...input.services, ...positional] },
-        cwd,
-        trace,
-        runner,
-        signal,
-        probe,
-        onContext,
-        notice,
-      });
-
-      return complete(alreadyUpIsSuccess(started));
-    }
-
-    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
-
-    if (!derived.success) {
-      return complete(derived);
-    }
-
-    const { data: context } = derived;
-    onContext(context);
-
-    const stack = {
-      input,
-      context,
-      trace: { ...trace, projectId: context.manifest.project.id },
-      runner,
-      signal,
-    };
-
-    if (stacking) {
-      operationName = stackOperations[command];
-
-      return complete(await runStack(stack));
-    }
-
-    if (opening) {
-      operationName = 'Stacks.Open';
-
-      return complete(await runOpen(stack));
-    }
-
-    if (restarting) {
-      operationName = 'Stacks.Restart';
-
-      return complete(await runRestart(stack));
-    }
-
-    // `ace start [service ...]` runs attached to the terminal.
-    operationName = 'Stacks.Start';
-
-    return complete(await runStart(stack));
-  }
-
-  // Tasks and their plans also run on the derived context.
-  const planningTaskNow = planningTask && operands.length === 1;
-
-  if (planningTaskNow || runningTask || executing || listingActions) {
-    const onSelected = (selected: { manifest: Manifest; workspaceName: string }) => {
-      projectId = selected.manifest.project.id;
-      workspaceName = selected.workspaceName;
-    };
-
-    // Reading the manifest needs no Docker: listing actions only selects the workspace.
-    if (listingActions) {
-      operationName = 'Tasks.List';
-
-      const selected = await createSelect({ trace }).execute({
-        directory: cwd,
-        workspace: input.workspace,
-      });
-
-      if (!selected.success) {
-        return complete(selected);
-      }
-
-      onSelected(selected.data);
-
-      const actions = Object.entries(selected.data.manifest.tasks)
-        .map(([name, { mode, interactive, script }]) => ({
-          name,
-          mode,
-          interactive,
-          ...(script === undefined ? {} : { script }),
-        }))
-        .sort((left, right) => (left.name < right.name ? -1 : 1));
-
-      return complete(succeed(actions));
-    }
-
-    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
-
-    if (!derived.success) {
-      return complete(derived);
-    }
-
-    const { data: context } = derived;
-    onSelected(context);
-
-    const taskCommand = {
-      input,
-      context,
-      trace: { ...trace, projectId: context.manifest.project.id },
-      runner,
-      signal,
-    };
-
-    if (planningTaskNow) {
-      operationName = 'Tasks.Plan';
-
-      return complete(
-        await createTaskPlan({
-          compose: createCompose({ runner, signal, trace }),
-          trace: taskCommand.trace,
-        }).execute({ context, task: operands[0], forwarded: input.forwarded }),
-      );
-    }
-
-    if (executing) {
-      operationName = 'Tasks.Exec';
-
-      return complete(
-        await runExec({ ...taskCommand, input: taskCommand.input }, { inputIsTerminal }),
-      );
-    }
-
-    operationName = 'Tasks.Run';
-
-    return complete(
-      await runTask({ ...taskCommand, task: action as string, abandon, notice, cleanupTimeoutMs }),
-    );
-  }
-
-  if (installingSkill) {
-    operationName = 'Skills.Install';
-
-    return complete(
-      await runSkillInstall({
-        home: Deno.env.get('HOME'),
-        codexHome: Deno.env.get('CODEX_HOME'),
-      }),
-    );
-  }
-
-  // The pool belongs to the user, not to a project or workspace.
-  if (listingSlots) {
-    operationName = 'Slots.List';
-
-    if (input.workspace) {
-      return refuse('slots takes no -w: the slots are shared by every project and workspace.');
-    }
-
-    return complete(
-      await createSlots({
-        docker: createDocker({ runner, signal }),
-        slotsDir: () => slotPoolDir(),
-        trace,
-      }).execute(undefined),
-    );
-  }
-
-  // The images belong to the project; every workspace of it shares them.
-  if (importingVolumes) {
-    operationName = 'Volumes.Import';
-
-    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
-
-    if (!derived.success) {
-      return complete(derived);
-    }
-
-    projectId = derived.data.manifest.project.id;
-    workspaceName = derived.data.workspaceName;
-
-    return complete(await importVolumes({ input, context: derived.data, trace, runner, signal }));
-  }
-
-  if (pruningImages) {
-    operationName = 'Images.Prune';
-
-    if (input.workspace) {
-      return refuse(
-        'images prune takes no -w: the images are shared by every workspace of the project.',
-      );
-    }
-
-    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
-
-    if (!derived.success) {
-      return complete(derived);
-    }
-
-    projectId = derived.data.manifest.project.id;
-
-    return complete(
-      await createImagesPrune({ docker: createDocker({ runner, signal }), trace }).execute({
-        projectId,
-        composeProject: derived.data.composeProject,
-        legacy: input.legacy,
-        dryRun: input['dry-run'],
-      }),
-    );
-  }
-
-  if (diagnosing) {
-    operationName = 'Diagnostics.Doctor';
-
-    return complete(await runDoctor({ cwd, trace, runner, signal, probe }));
-  }
-
-  if (command === 'workspace') {
-    const workspaceCommand = { input, cwd, trace, runner, signal };
-    operationName = `Workspaces.${action[0].toUpperCase()}${action.slice(1)}`;
-
-    if (creating) {
-      workspaceName = operands[0] ?? null;
-
-      return complete(await createWorkspace(workspaceCommand));
-    }
-
-    if (pruning) {
-      return complete(
-        operands.length
-          ? refuse(`Unexpected argument ${operands[0]}.`).result
-          : await pruneWorkspaces(workspaceCommand),
-      );
-    }
-
-    if (removing) {
-      workspaceName = operands[0] ?? null;
-
-      return complete(await removeWorkspace(workspaceCommand));
-    }
-
-    if (action === 'path') {
-      workspaceName = operands[0] ?? null;
-
-      return complete(await workspacePath(workspaceCommand));
-    }
-
-    return complete(
-      operands.length
-        ? refuse(`Unexpected argument ${operands[0]}.`).result
-        : await listWorkspaces(workspaceCommand),
-    );
-  }
-
-  if (planningUp) {
-    operationName = 'Stacks.Plan';
-
-    const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
-
-    if (!derived.success) {
-      return complete(derived);
-    }
-
-    projectId = derived.data.manifest.project.id;
-    workspaceName = derived.data.workspaceName;
-
-    const planned = await createPlan({
-      compose: createCompose({ runner, signal, trace }),
-      trace,
-    }).execute({ context: derived.data, services: operands });
-
-    if (!planned.success) {
-      return complete(planned);
-    }
-
-    // What `ace up` would clone and copy before Compose reads the files.
-    const setup = await createPlanSetup({ trace }).execute({
-      project: derived.data.project,
-    });
-
-    return complete(setup.success ? succeed({ ...planned.data, setup: setup.data }) : setup);
-  }
-
-  return refuse(`Unknown command ${command}.`);
+  return handlers[call.command](call);
 }

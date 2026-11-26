@@ -4,6 +4,9 @@
 
 - Errors name the identifier, which tool refused (`git`, `docker`, `docker compose`) and the tool's
   own message. Read that message first.
+- With `--json`, each error is an object: `{ "id": "stack_task_running", "task": "test" }`. Read
+  `result.errors[].id`. Version 1 of the envelope printed the string `"stack_task_running:test"`;
+  see [Errors in `--json`](commands.md#errors-in---json).
 - Exit codes: `0` success; `2` the command or the project files are invalid; `3` something else
   refused (a workspace is dirty, a port is taken...); `4` Docker, Compose or a program could not
   run; `5` a task, deploy or ops script failed; `6` cleanup did not finish; `7` a deploy ran but its tag
@@ -17,6 +20,7 @@
   refused either; both succeeded.)
 - `ace doctor` is read-only. Inside a project it reports: the Docker, Compose and Git versions; the
   manifest; for each workspace whether its Compose model passes Ace's checks; stacks whose workspace
-  folder is gone, with their volumes and the commands that remove them; volumes left behind by
-  stacks that are gone (`leftoverVolumes`); and workspace folders whose marker is unreadable or
+  folder is gone, with their volumes and the commands that remove them; stacks with no container
+  whose owner Ace cannot tell (`ownerUnknown`, with the date of its newest volume or network and a
+  pointer to `ace workspace prune`, which lists it and removes it when you say yes); and workspace folders whose marker is unreadable or
   names another workspace. Outside a project it reports only the tools.

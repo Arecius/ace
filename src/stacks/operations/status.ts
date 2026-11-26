@@ -1,10 +1,9 @@
-import { succeed } from '@/core/operation.ts';
+import { operation } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { noVariant, type StackVariant } from '@/stacks/variants.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
-type StatusInput = { context: DerivedContext };
+type StatusInput = { inspection: DockerInspection; context: DerivedContext };
 
 type RuntimeState =
   | 'absent'
@@ -45,27 +44,22 @@ function serviceOf(container: Inspection): string | undefined {
   return container.Config?.Labels?.['com.docker.compose.service'];
 }
 
-export function createStatus({
-  inspection,
-  trace,
-}: {
-  inspection: DockerInspection;
-  trace: Trace;
-}) {
-  return operation<StatusInput, StatusOutput>('Stacks.Status', trace, async (input) => {
-    const { context } = input;
+/**
+ * Stacks.Status: the state of every default service and of every service that has a container.
+ *
+ * @returns The variant the stack's containers carry and one entry per service.
+ */
+export const Status = operation({
+  name: 'Stacks.Status',
 
+  async process({ inspection, context }: StatusInput): Promise<StatusOutput> {
     // A container belongs to the workspace when its Compose project label is the derived name.
     const owned = await inspection.listByLabel(
       'container',
       `com.docker.compose.project=${context.composeProject}`,
     );
 
-    if (!owned.success) {
-      return owned;
-    }
-
-    const observed = owned.data.flatMap((container) => {
+    const observed = owned.flatMap((container) => {
       const service = serviceOf(container);
 
       return service ? [service] : [];
@@ -74,7 +68,7 @@ export function createStatus({
     const names = [...new Set([...context.manifest.defaults.services, ...observed])];
 
     const services = names.map((service): ServiceStatus => {
-      const container = owned.data.find((candidate) => serviceOf(candidate) === service);
+      const container = owned.find((candidate) => serviceOf(candidate) === service);
 
       if (!container) {
         return { service, containerId: null, state: 'absent', exitCode: null };
@@ -88,6 +82,6 @@ export function createStatus({
       };
     });
 
-    return succeed({ variant: input.context.runningVariant ?? noVariant, services });
-  });
-}
+    return { variant: context.runningVariant ?? noVariant, services };
+  },
+});

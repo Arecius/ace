@@ -1,14 +1,15 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import type { NoticeSink } from '@/core/notice.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import { createSharedBuilds } from '@/stacks/shared-builds.ts';
-import { createExec } from '@/tasks/operations/exec.ts';
-import { createRun } from '@/tasks/operations/run.ts';
-import { slotPoolDir } from '@/tasks/slot-pool.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { Trace } from '@/core/trace.ts';
+import { Exec } from '@/tasks/operations/exec.ts';
+import { newRunCounters } from '@/tasks/lib/runState.ts';
+import { addNotes, Run } from '@/tasks/operations/run.ts';
+import { slotPoolDir } from '@/slots/pool.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 
 type TaskCommand = {
@@ -29,7 +30,7 @@ function noWaitFromEnvironment(): boolean {
 // An ad-hoc exec is user-driven, so it gets the longest timeout a declared task may have.
 const execTimeoutMs = 86400 * 1000;
 
-export function runTask({
+export async function runTask({
   input,
   task,
   context,
@@ -44,11 +45,11 @@ export function runTask({
   cleanupTimeoutMs?: number;
   // Aborted by a second signal, which gives up the shard teardowns a cancel still runs.
   abandon: AbortSignal;
-  notice: (line: string) => void;
+  notice: NoticeSink;
 }): Promise<OperationResult<unknown>> {
   const cancellation = new AbortController();
   const ending = AbortSignal.any([signal, cancellation.signal]);
-  const compose = createCompose({ runner, signal: ending, trace });
+  const compose = createCompose({ runner, signal: ending });
 
   const inspection = createDockerInspection({
     docker: createDocker({ runner, signal: ending }),
@@ -57,7 +58,7 @@ export function runTask({
 
   // Cleanup must still run after the caller's signal aborts the task.
   const cleanupDocker = createDocker({ runner, signal: new AbortController().signal });
-  const teardownCompose = createCompose({ runner, signal: abandon, trace });
+  const teardownCompose = createCompose({ runner, signal: abandon });
 
   const teardownInspection = createDockerInspection({
     docker: createDocker({ runner, signal: abandon }),
@@ -74,31 +75,42 @@ export function runTask({
     notice,
   };
 
-  return createRun({
-    compose,
-    inspection,
-    cleanupDocker,
-    cleanupTimeoutMs,
-    teardownCompose,
-    teardownInspection,
-    shardHost,
-    builds: createSharedBuilds({
-      docker: createDocker({ runner, signal: ending }),
-      git: createGit({ runner, signal: ending }),
-      slotsDir: () => slotPoolDir(),
-      notice,
-      signal: ending,
+  const ran = await attempt(trace, () =>
+    Run.execute({
+      compose,
+      inspection,
+      cleanupDocker,
+      cleanupTimeoutMs,
+      teardownCompose,
+      teardownInspection,
+      shardHost,
+      builds: {
+        docker: createDocker({ runner, signal: ending }),
+        slotsDir: () => slotPoolDir(),
+        notice,
+        signal: ending,
+      },
+      cancel: () => cancellation.abort(),
+      runs: newRunCounters(),
+      context,
+      task,
+      forwarded: input.forwarded,
+      json: input.json,
+      shards: input.shards,
+      wait: !input['no-wait'] && !noWaitFromEnvironment(),
     }),
-    cancel: () => cancellation.abort(),
-    trace,
-  }).execute({
-    context,
-    task,
-    forwarded: input.forwarded,
-    json: input.json,
-    shards: input.shards,
-    wait: !input['no-wait'] && !noWaitFromEnvironment(),
-  });
+  );
+
+  if (!ran.success) {
+    return ran;
+  }
+
+  // The run's notes go to the report; what is left is the command's result.
+  const { notes, ...data } = ran.data;
+
+  addNotes(trace.report, notes);
+
+  return succeed(data);
 }
 
 export async function runExec(
@@ -106,30 +118,21 @@ export async function runExec(
   { inputIsTerminal }: { inputIsTerminal: () => boolean },
 ): Promise<OperationResult<unknown>> {
   const [, service] = input.command;
-  const compose = createCompose({ runner, signal, trace });
-  const prepared = await compose.prepare({ context });
-
-  if (!prepared.success) {
-    return prepared;
-  }
-
-  const { model, ...invocation } = prepared.data;
-
-  if (!model.services[service]) {
-    return fail('service_unknown');
-  }
-
+  const compose = createCompose({ runner, signal });
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
-  const result = await createExec({ compose, inspection, trace }).execute({
-    invocation,
-    composeProject: context.composeProject,
-    service,
-    argv: input.forwarded,
-    environment: {},
-    timeoutMs: execTimeoutMs,
-    stdin: inputIsTerminal() ? 'closed' : 'inherit',
-  });
+  const result = await attempt(trace, () =>
+    Exec.execute({
+      compose,
+      inspection,
+      context,
+      service,
+      argv: input.forwarded,
+      environment: {},
+      timeoutMs: execTimeoutMs,
+      stdin: inputIsTerminal() ? 'closed' : 'inherit',
+    }),
+  );
 
   return result.success ? succeed({ service }) : result;
 }

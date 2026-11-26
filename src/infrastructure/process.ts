@@ -1,5 +1,5 @@
 import { basename, resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 
 export type ProcessRequest = {
   executable: string;
@@ -55,7 +55,7 @@ export type ProcessOutcome = {
 };
 
 export interface ProcessRunner {
-  run(request: ProcessRequest): Promise<OperationResult<ProcessOutcome>>;
+  run(request: ProcessRequest): Promise<ProcessOutcome>;
 }
 
 // Every Docker adapter uses this boundary, including injected runners. The production runner
@@ -63,7 +63,7 @@ export interface ProcessRunner {
 export function runDocker(
   runner: ProcessRunner,
   request: Omit<ProcessRequest, 'executable' | 'parentBound' | 'group' | 'foreground'>,
-): Promise<OperationResult<ProcessOutcome>> {
+): Promise<ProcessOutcome> {
   return runner.run({ ...request, executable: 'docker', parentBound: true, group: true });
 }
 
@@ -93,7 +93,7 @@ export function repairWorktreePermissions(
   runner: ProcessRunner,
   repository: string,
   folder: string,
-): Promise<OperationResult<ProcessOutcome>> {
+): Promise<ProcessOutcome> {
   return runner.run({
     executable: '/bin/sh',
     argv: ['-c', 'chmod -R u+rwx "$0"', folder],
@@ -528,12 +528,17 @@ const supervisedStart = [
   'ace_grace=$3',
   'ace_lifetime=$4',
   'shift 4',
+  // The shell's own reports (a job's `child setpgid … Operation not permitted`, which macOS gives
+  // when the shell and the job set the group at the same moment, or a job's `Killed`) are printed
+  // on descriptor 2 before the job's redirections apply, so the program's standard error is kept on
+  // 3 for it. A terminal job keeps descriptor 2: bash reaches the terminal through it.
+  'if [ "$ace_mode" != terminal ]; then exec 3>&2 2>/dev/null; fi',
   'set -m',
   'case "$ace_mode" in',
-  '  bytes) { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" & ;;',
+  '  bytes) { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" 2>&3 3>&- & ;;',
   `  terminal) /bin/sh -c ${shellQuote(supervisedTerminal)} ace-terminal "$@" <"$ace_input" & ;;`,
-  '  native) "$@" <&0 & ;;',
-  '  *) "$@" </dev/null & ;;',
+  '  native) "$@" <&0 2>&3 3>&- & ;;',
+  '  *) "$@" </dev/null 2>&3 3>&- & ;;',
   'esac',
   'ace_child=$!',
   'ace_group=$(jobs -p)',
@@ -625,7 +630,7 @@ export function createProcessRunner({
       const sink = linePrefix === undefined ? baseSink : prefixLines(baseSink, linePrefix);
 
       if (signal.aborted) {
-        return succeed({
+        return {
           exitCode: null,
           signal: null,
           timedOut: false,
@@ -633,7 +638,7 @@ export function createProcessRunner({
           stdout: '',
           stderr: '',
           truncated: false,
-        });
+        };
       }
 
       // Lives as long as the shell: the group it holds is only of use to whoever started the job.
@@ -885,7 +890,7 @@ export function createProcessRunner({
 
           const [out, err] = await reading;
 
-          return succeed({
+          return {
             exitCode: status.signal ? null : status.code,
             signal: status.signal,
             timedOut,
@@ -893,7 +898,7 @@ export function createProcessRunner({
             stdout: out,
             stderr: err,
             truncated,
-          });
+          };
         } finally {
           await lifetime?.close().catch(() => undefined);
 
@@ -906,7 +911,7 @@ export function createProcessRunner({
           signal.removeEventListener('abort', abort);
         }
       } catch (error) {
-        return fail(
+        return reject(
           error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied
             ? 'permission_required'
             : 'process_unavailable',

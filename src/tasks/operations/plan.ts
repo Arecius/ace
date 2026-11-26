@@ -1,25 +1,32 @@
-import { succeed } from '@/core/operation.ts';
-import type { Compose } from '@/infrastructure/compose.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
+import { operation } from '@/core/operation.ts';
+import type { Compose } from '@/stacks/compose.ts';
 import { planTask } from '@/tasks/plan.ts';
-import type { DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type PlanInput = {
+  compose: Compose;
   context: DerivedContext;
   task: string;
   forwarded: string[];
 };
 
-export function createPlan({ compose, trace }: { compose: Compose; trace: Trace }) {
-  return operation('Tasks.Plan', trace, async ({ context, task, forwarded }: PlanInput) => {
-    const prepared = await compose.prepare({ context });
+/**
+ * Tasks.Plan: what running a task would do, without running it.
+ *
+ * @returns The tasks in order, the shard steps, the images to build and the services to start.
+ * @error `task_unknown`: the task, or one it depends on, is not in ace.yaml.
+ * @error `task_arguments_not_allowed`: arguments were given to a task that takes none.
+ * @error `dependency_cycle`, `reference_unknown`: the tasks' `dependsOn` do not form an order.
+ * @error What the Compose model or the stack's plan refuses passes through.
+ */
+export const Plan = operation({
+  name: 'Tasks.Plan',
+  validate,
+  process: (_input: PlanInput, planned) => planned,
+});
 
-    if (!prepared.success) {
-      return prepared;
-    }
+async function validate({ compose, context, task, forwarded }: PlanInput) {
+  const { model } = await compose.prepare({ context });
 
-    const planned = planTask(context.manifest, prepared.data.model, task, forwarded);
-
-    return planned.success ? succeed(planned.data) : planned;
-  });
+  return planTask(context.manifest, model, task, forwarded);
 }

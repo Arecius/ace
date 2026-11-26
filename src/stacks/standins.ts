@@ -1,25 +1,27 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import { rejectWith } from '@/core/operation.ts';
+import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 
 // A process can die after creating a name holder. Only these never-started, labelled containers
 // of the selected Compose project are recovered; ordinary task containers belong to their runs.
+// What could not be removed rejects with `cleanup_incomplete`; its fields add to the pending
+// cleanup the caller already holds (`earlier`).
 export async function removeStandins(
   docker: Docker,
   project: string,
-  report: Record<string, unknown>,
+  earlier: string[],
   deadline = Date.now() + 20000,
-): Promise<OperationResult<void>> {
+): Promise<void> {
   const pending: string[] = [];
 
   async function removeOne(id: string): Promise<string | null> {
-    const inspected = await docker.inspect('container', id, deadline);
+    const inspected = await tryInspect(docker, 'container', id, deadline);
 
-    if (!inspected.success) {
+    if (!inspected) {
       return id;
     }
 
-    const container = inspected.data;
+    const container = inspected.inspection;
     const labels = container?.Config?.Labels ?? {};
 
     if (
@@ -34,15 +36,16 @@ export async function removeStandins(
       return id;
     }
 
-    const removed = await docker.command(['rm', '--force', container.Id], deadline);
+    const containerId = container.Id;
 
-    return removed.success && processSucceeded(removed.data)
-      ? null
-      : (container.Name ?? container.Id);
+    const removed = await tryCommand(docker, ['rm', '--force', containerId], deadline);
+
+    return removed && processSucceeded(removed) ? null : (container.Name ?? container.Id);
   }
 
   try {
-    const listed = await docker.command(
+    const listed = await tryCommand(
+      docker,
       [
         'ps',
         '--all',
@@ -55,10 +58,10 @@ export async function removeStandins(
       deadline,
     );
 
-    if (!listed.success || !processSucceeded(listed.data)) {
+    if (!listed || !processSucceeded(listed)) {
       pending.push(`com.docker.compose.project=${project},dev.ace.standin=true`);
     } else {
-      for (const id of listed.data.stdout
+      for (const id of listed.stdout
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)) {
@@ -74,13 +77,9 @@ export async function removeStandins(
   }
 
   if (pending.length) {
-    Object.assign(report, {
+    rejectWith('cleanup_incomplete', {
       cleanupComplete: false,
-      cleanupPending: [...((report.cleanupPending as string[] | undefined) ?? []), ...pending],
+      cleanupPending: [...earlier, ...pending],
     });
-
-    return fail('cleanup_incomplete');
   }
-
-  return succeed(undefined);
 }

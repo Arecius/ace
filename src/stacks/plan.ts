@@ -1,77 +1,7 @@
-import { z } from 'zod';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { closure } from '@/workspaces/selection.ts';
-
-const volume = z
-  .object({
-    type: z.string(),
-    source: z.string().optional(),
-    target: z.string(),
-    read_only: z.boolean().optional(),
-  })
-  .passthrough();
-
-const resource = z
-  .object({
-    name: z.string().optional(),
-    external: z.boolean().optional(),
-    labels: z.record(z.string(), z.string()).optional(),
-  })
-  .passthrough();
-
-export const ComposeSchema = z
-  .object({
-    services: z.record(
-      z.string(),
-      z
-        .object({
-          image: z.string().optional(),
-          build: z
-            .union([
-              z.string(),
-              z
-                .object({
-                  context: z.string().optional(),
-                  labels: z.record(z.string(), z.string()).optional(),
-                })
-                .passthrough(),
-            ])
-            .optional(),
-          depends_on: z.union([z.array(z.string()), z.record(z.string(), z.unknown())]).optional(),
-          volumes: z.array(volume).optional(),
-          ports: z
-            .array(
-              z
-                .object({
-                  target: z.number(),
-                  published: z.union([z.string(), z.number()]).optional(),
-                  host_ip: z.string().optional(),
-                  protocol: z.string().optional(),
-                })
-                .passthrough(),
-            )
-            .optional(),
-          labels: z.record(z.string(), z.string()).optional(),
-          environment: z
-            .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
-            .optional(),
-          healthcheck: z.object({ disable: z.boolean().optional() }).passthrough().optional(),
-          profiles: z.array(z.string()).optional(),
-          container_name: z.string().optional(),
-          network_mode: z.string().optional(),
-          pid: z.string().optional(),
-          ipc: z.string().optional(),
-          volumes_from: z.unknown().optional(),
-        })
-        .passthrough(),
-    ),
-    volumes: z.record(z.string(), resource).default({}),
-    networks: z.record(z.string(), resource).default({}),
-  })
-  .passthrough();
-
-export type ComposeModel = z.infer<typeof ComposeSchema>;
+import { closure } from '@/core/graph.ts';
+import type { ComposeModel } from '@/infrastructure/composeModel.ts';
 
 export type Plan = {
   roots: string[];
@@ -115,7 +45,7 @@ function hasBuildOwnerCycle(manifest: Manifest): boolean {
 
   const result = closure(Object.keys(owners), owners);
 
-  return !result.success && result.errors.includes('dependency_cycle');
+  return !result.success && result.errors.some(({ id }) => id === 'dependency_cycle');
 }
 
 function validateComposeDependencies(model: ComposeModel): string | null {
@@ -125,7 +55,9 @@ function validateComposeDependencies(model: ComposeModel): string | null {
     return null;
   }
 
-  return dependencies.errors.includes('dependency_cycle') ? 'dependency_cycle' : 'service_unknown';
+  return dependencies.errors.some(({ id }) => id === 'dependency_cycle')
+    ? 'dependency_cycle'
+    : 'service_unknown';
 }
 
 function validateModelReferences(
@@ -213,38 +145,29 @@ function repositoryRoots(runtime: string[], buildSources: string[], manifest: Ma
   return [...new Set(sources)];
 }
 
-export function plan(
-  manifest: Manifest,
-  model: ComposeModel,
-  roots: string[],
-): OperationResult<Plan> {
+// The services or repositories a closure reaches; a cycle or an unknown reference is a rejection.
+function closureOf(roots: string[], graph: Record<string, string[]>): string[] {
+  const reached = closure(roots, graph);
+
+  return reached.success ? reached.data : reject(...reached.errors);
+}
+
+export function plan(manifest: Manifest, model: ComposeModel, roots: string[]): Plan {
   const modelError = validateModelReferences(manifest, model, roots);
 
   if (modelError) {
-    return fail(modelError);
+    return reject(modelError);
   }
 
-  const runtime = closure(roots, serviceDependencies(model));
+  const runtime = closureOf(roots, serviceDependencies(model));
+  const ownership = buildOwnership(runtime, manifest, model);
 
-  if (!runtime.success) {
-    return runtime;
-  }
-
-  const ownership = buildOwnership(runtime.data, manifest, model);
-
-  const repositories = closure(
-    repositoryRoots(runtime.data, ownership.sources, manifest),
+  const repositories = closureOf(
+    repositoryRoots(runtime, ownership.sources, manifest),
     Object.fromEntries(
       Object.entries(manifest.repositories).map(([key, repository]) => [key, repository.requires]),
     ),
   );
 
-  return repositories.success
-    ? succeed({
-        roots,
-        runtime: runtime.data,
-        builds: ownership.builds,
-        repositories: repositories.data,
-      })
-    : repositories;
+  return { roots, runtime, builds: ownership.builds, repositories };
 }

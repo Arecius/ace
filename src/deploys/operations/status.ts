@@ -1,17 +1,27 @@
 import { resolve } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
-import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/checks.ts';
+import { operation, reject, Rejection, type RejectionError } from '@/core/operation.ts';
+import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/lib/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
-type StatusInput = { context: ResolveOutput; environment: string; status: string };
+type StatusInput = {
+  runner: ProcessRunner;
+  signal: AbortSignal;
+  context: ResolveOutput;
+  environment: string;
+  status: string;
+};
 
 // A warning names a file or a variable, never a value.
 type DeployStatus = { exitCode: number | null; warning?: string };
 
 const timeoutSeconds = 60;
+
+// An error inside a warning sentence a person reads: its identifier, then what it is about.
+function named({ id, ...parameters }: RejectionError): string {
+  return [id, ...Object.values(parameters)].join(':');
+}
 
 const problems = {
   missing: 'does not exist in the checkout',
@@ -30,49 +40,55 @@ function warningOf({ exitCode, signal, timedOut }: ProcessOutcome): string | nul
   return exitCode ? `the status script exited with code ${exitCode}` : null;
 }
 
-// Runs the environment's status script from the primary checkout as it is now, with no worktree
-// and no clean-tree check. The history is already out by then, so nothing here is a failure but
-// the user's own cancel: whatever goes wrong is a warning.
-export function createStatus({
-  runner,
-  signal,
-  trace,
-}: {
-  runner: ProcessRunner;
-  signal: AbortSignal;
-  trace: Trace;
-}) {
-  return operation<StatusInput, DeployStatus>(
-    'Deploys.Status',
-    trace,
-    async ({ context, environment, status }) => {
-      const folder = sourceFolder(context, context.manifest.deploy[environment]);
-      const problem = await scriptProblem(resolve(folder, status));
+/**
+ * Deploys.Status: runs the environment's status script from the primary checkout as it is now,
+ * with no worktree and no clean-tree check. The history is already out by then, so nothing here is
+ * a failure but the user's own cancel: whatever goes wrong is a warning.
+ *
+ * @returns The script's exit code, null when it did not run, and a warning when something went
+ *   wrong.
+ * @error `operation_cancelled`: the user cancelled the script.
+ */
+export const Status = operation({
+  name: 'Deploys.Status',
 
-      if (problem) {
-        return succeed({ exitCode: null, warning: `${status} ${problems[problem]}` });
-      }
+  async process({
+    runner,
+    signal,
+    context,
+    environment,
+    status,
+  }: StatusInput): Promise<DeployStatus> {
+    const folder = sourceFolder(context, context.manifest.deploy[environment]);
+    const problem = await scriptProblem(resolve(folder, status));
 
-      const refused: string[] = [];
+    if (problem) {
+      return { exitCode: null, warning: `${status} ${problems[problem]}` };
+    }
 
-      const values = await readEnvironment(
-        folder,
-        context.manifest.deploy[environment].environmentFiles,
-        (_, error) => {
-          if (error) {
-            refused.push(error);
-          }
-        },
-      );
+    const refused: RejectionError[] = [];
 
-      if (refused.length) {
-        return succeed({
-          exitCode: null,
-          warning: `the status script did not run: ${refused.join(', ')}`,
-        });
-      }
+    const values = await readEnvironment(
+      folder,
+      context.manifest.deploy[environment].environmentFiles,
+      (_, error) => {
+        if (error) {
+          refused.push(error);
+        }
+      },
+    );
 
-      const outcome = await runner.run(
+    if (refused.length) {
+      return {
+        exitCode: null,
+        warning: `the status script did not run: ${refused.map(named).join(', ')}`,
+      };
+    }
+
+    let outcome: ProcessOutcome;
+
+    try {
+      outcome = await runner.run(
         checkoutRun({
           context,
           environment,
@@ -84,22 +100,24 @@ export function createStatus({
           signal,
         }),
       );
-
-      if (!outcome.success) {
-        return succeed({
-          exitCode: null,
-          warning: `the status script could not start: ${outcome.errors.join(', ')}`,
-        });
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
       }
 
-      if (outcome.data.cancelled) {
-        return fail('operation_cancelled');
-      }
+      return {
+        exitCode: null,
+        warning: `the status script could not start: ${error.errors.map(named).join(', ')}`,
+      };
+    }
 
-      const warning = warningOf(outcome.data);
-      const { exitCode } = outcome.data;
+    if (outcome.cancelled) {
+      return reject('operation_cancelled');
+    }
 
-      return succeed(warning ? { exitCode, warning } : { exitCode });
-    },
-  );
-}
+    const warning = warningOf(outcome);
+    const { exitCode } = outcome;
+
+    return warning ? { exitCode, warning } : { exitCode };
+  },
+});

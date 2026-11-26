@@ -80,24 +80,24 @@ output passes through Ace needs no such file.
   empty and `deleteDataCommand` is `null` when the stack has none). The same list comes from
   `docker volume ls --filter label=com.docker.compose.project=<composeProject>`.
 
-  Once the containers are gone the stack is no longer an orphan, but its volumes remain.
-  `ace doctor` then lists them in a section of their own, `leftoverVolumes`:
+  Once the containers are gone nothing says whose the stack is: Docker keeps no folder or project
+  id on a volume or network, only the Compose project name. `ace doctor` lists such a stack in
+  `ownerUnknown`, never as an orphan; `ace workspace prune` lists it apart from the leftovers and
+  removes it only when you confirm:
 
   ```json
-  "leftoverVolumes": [
+  "ownerUnknown": [
     {
       "composeProject": "ace-shop-orphan-5029c5b4",
-      "volumes": [
-        "ace-shop-orphan-5029c5b4_records"
-      ],
-      "deleteDataCommand": "docker volume rm ace-shop-orphan-5029c5b4_records",
-      "note": "Volumes named like this project's workspaces, with no stack and no workspace folder. A project whose id starts with this one's can have volumes named the same way: check them before deleting. The command deletes their data."
+      "volumes": ["ace-shop-orphan-5029c5b4_records"],
+      "networks": ["ace-shop-orphan-5029c5b4_default"],
+      "measured": "2026-10-26T12:00:00.000Z"
     }
   ],
   ```
 
-  Docker keeps no folder or project id on a volume, only the Compose project name, so Ace can only
-  go by the name: a project `shop-admin` can have volumes named like those of `shop`. Ace skips any
-  name that still has containers and any workspace of this project that exists (its data volumes
-  after `ace down` are never listed), but check the names before you run the command.
-  `deleteDataCommand` **deletes the data**.
+  `measured` is the newest creation time Docker gives among its volumes and networks; Docker keeps
+  no last-use time. Ace cannot tell the stack is unused or that it is yours (another clone of the
+  project may own it), so check the names first: `ace workspace prune` (with `--volumes` when it
+  holds volumes) shows what it would remove and asks; removing volumes **deletes their data**. The
+  old `leftoverVolumes` key stays and is always empty.

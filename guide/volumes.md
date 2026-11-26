@@ -53,5 +53,9 @@ ace volume import --from shop --move # -f to skip the question
 - `--move` deletes each old volume right after its copy checks out, so disk use grows by the
   largest volume only.
 - Refused before anything is copied: a container (running or stopped) uses a source or target
-  volume, the workspace's volume already holds data, the image is missing, or Docker lacks the disk.
+  volume, the workspace's volume holds data that is not a copy of the old volume, the image is
+  missing, or Docker lacks the disk.
+- An import that stopped halfway is finished by running it again: a volume whose copy is already
+  in place and checks out is left as it is, and with `--move` its old volume is deleted. An old
+  volume Docker refuses to delete is reported; its copy stays.
 - An `external` volume is not a substitute: every workspace would share it.

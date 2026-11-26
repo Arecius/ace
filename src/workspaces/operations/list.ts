@@ -1,13 +1,12 @@
 import { join } from '@std/path';
-import { succeed } from '@/core/operation.ts';
+import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
-import { composeProjectName } from '@/workspaces/compose-name.ts';
-import { createSelect } from '@/workspaces/operations/derive.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/workspaces/marker.ts';
+import { composeProjectName } from '@/projects/composeName.ts';
+import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { Select } from '@/projects/operations/select.ts';
 
-type ListInput = { directory: string };
+type ListInput = { inspection: DockerInspection; directory: string };
 
 export type WorkspaceEntry = {
   name: string;
@@ -16,32 +15,18 @@ export type WorkspaceEntry = {
   stack: 'running' | 'stopped' | 'none' | 'unknown';
 };
 
-// `default` plus the named workspaces found next to the project, each with what Docker holds.
-export function createList({ inspection, trace }: { inspection: DockerInspection; trace: Trace }) {
-  const Select = createSelect({ trace });
+/**
+ * Workspaces.List: `default` plus the named workspaces found next to the project, each with what
+ * Docker holds. It raises no identifier of its own: a refusal of the project selection, of the
+ * workspace listing or of a stack's name passes through.
+ *
+ * @returns One entry per workspace, `default` first.
+ */
+export const List = operation({
+  name: 'Workspaces.List',
+  validate,
 
-  return operation<ListInput, WorkspaceEntry[]>('Workspaces.List', trace, async (input) => {
-    const selected = await Select.execute({ directory: input.directory });
-
-    if (!selected.success) {
-      return selected;
-    }
-
-    const { manifest, projectRoot } = selected.data;
-    const named = await listNamedWorkspaces({ manifest, projectRoot });
-
-    if (!named.success) {
-      return named;
-    }
-
-    const folders = [
-      { name: 'default', path: projectRoot },
-      ...named.data.map((name) => ({
-        name,
-        path: join(workspacesRoot(manifest, projectRoot), name),
-      })),
-    ];
-
+  async process({ inspection }: ListInput, { manifest, folders }) {
     const entries: WorkspaceEntry[] = [];
 
     for (const { name, path } of folders) {
@@ -51,22 +36,15 @@ export function createList({ inspection, trace }: { inspection: DockerInspection
         folder: await canonical(path),
       });
 
-      if (!composeProject.success) {
-        return composeProject;
-      }
-
-      const containers = await inspection.listByLabel(
-        'container',
-        `com.docker.compose.project=${composeProject.data}`,
-      );
+      const containers = await containersOf(inspection, composeProject);
 
       let stack: WorkspaceEntry['stack'] = 'unknown';
 
-      if (containers.success) {
+      if (containers) {
         stack = 'none';
 
-        if (containers.data.length) {
-          stack = containers.data.some((container) => container.State?.Status === 'running')
+        if (containers.length) {
+          stack = containers.some((container) => container.State?.Status === 'running')
             ? 'running'
             : 'stopped';
         }
@@ -75,6 +53,34 @@ export function createList({ inspection, trace }: { inspection: DockerInspection
       entries.push({ name, path, stack });
     }
 
-    return succeed(entries);
-  });
+    return entries;
+  },
+});
+
+async function validate({ directory }: ListInput) {
+  const { manifest, projectRoot } = await Select.execute({ directory });
+  const named = await listNamedWorkspaces({ manifest, projectRoot });
+
+  const folders = [
+    { name: 'default', path: projectRoot },
+    ...named.map((name) => ({ name, path: join(workspacesRoot(manifest, projectRoot), name) })),
+  ];
+
+  return { manifest, folders };
+}
+
+// The containers of a stack; null when Docker could not be asked.
+async function containersOf(inspection: DockerInspection, composeProject: string) {
+  try {
+    return await inspection.listByLabel(
+      'container',
+      `com.docker.compose.project=${composeProject}`,
+    );
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return null;
+  }
 }

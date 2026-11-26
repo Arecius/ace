@@ -1,22 +1,21 @@
 import { fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
-import { createCompose } from '@/infrastructure/compose.ts';
+import { attempt } from '@/cli/attempt.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/infrastructure/trace.ts';
-import { createDown } from '@/stacks/operations/down.ts';
-import { createLogs } from '@/stacks/operations/logs.ts';
-import { createOpen, resolveOpener } from '@/stacks/operations/open.ts';
-import type { createResolvePorts } from '@/stacks/operations/resolve-ports.ts';
-import { createRestart } from '@/stacks/operations/restart.ts';
-import { createStart as createStackStart } from '@/stacks/operations/start.ts';
-import { createStatus } from '@/stacks/operations/status.ts';
-import { createStop } from '@/stacks/operations/stop.ts';
-import { describeVariant, sameVariant, type StackVariant } from '@/stacks/variants.ts';
-import { createDerive, type DerivedContext } from '@/workspaces/operations/derive.ts';
+import type { Trace } from '@/core/trace.ts';
+import { Down } from '@/stacks/operations/down.ts';
+import { Logs } from '@/stacks/operations/logs.ts';
+import { Open, resolveOpener } from '@/stacks/operations/open.ts';
+import type { Probe } from '@/stacks/operations/resolvePorts.ts';
+import { Restart } from '@/stacks/operations/restart.ts';
+import { Start as StackStart } from '@/stacks/operations/start.ts';
+import { Status } from '@/stacks/operations/status.ts';
+import { Stop } from '@/stacks/operations/stop.ts';
+import type { StackVariant } from '@/stacks/variants.ts';
+import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
-
-export type Probe = Parameters<typeof createResolvePorts>[0]['probe'];
 
 type StackCommand = {
   input: Arguments;
@@ -46,16 +45,15 @@ export function requestedVariant(input: Arguments): StackVariant | undefined {
   return { name: input.variant ?? null, set: input.sets };
 }
 
-// A variant asked for that differs from the one the stack's containers carry. Only `ace up` may
-// change it (`changeVariant`); other commands would render the stack differently from what runs.
-export async function deriveContext({
+// The context a command works on. Only `ace up` may change the variant of a running stack; it
+// derives in `Workspaces.Up`.
+export function deriveContext({
   input,
   cwd,
   trace,
   runner,
   signal,
   probe,
-  changeVariant = false,
 }: {
   input: Arguments;
   cwd: string;
@@ -63,32 +61,21 @@ export async function deriveContext({
   runner: ProcessRunner;
   signal: AbortSignal;
   probe?: Probe;
-  changeVariant?: boolean;
 }): Promise<OperationResult<DerivedContext>> {
   const inspection = createDockerInspection({
     docker: createDocker({ runner, signal }),
     signal,
   });
 
-  const derived = await createDerive({ inspection, probe, trace }).execute({
-    directory: cwd,
-    workspace: input.workspace,
-    variant: requestedVariant(input),
-  });
-
-  if (!derived.success || changeVariant) {
-    return derived;
-  }
-
-  const { variant, runningVariant } = derived.data;
-
-  if (runningVariant && !sameVariant(variant, runningVariant)) {
-    return fail(
-      `variant_mismatch:${describeVariant(runningVariant, { values: false })}:${describeVariant(variant, { values: false })}`,
-    );
-  }
-
-  return derived;
+  return attempt(trace, () =>
+    Derive.execute({
+      inspection,
+      probe,
+      directory: cwd,
+      workspace: input.workspace,
+      variant: requestedVariant(input),
+    }),
+  );
 }
 
 // Whether the operands fit the stack action; checked before anything is derived or run.
@@ -100,7 +87,7 @@ export function stackArgumentsValid(action: string, operands: string[]): boolean
   return action !== 'logs' || operands.length <= 1;
 }
 
-export function runStack({
+export async function runStack({
   input,
   context,
   trace,
@@ -108,37 +95,56 @@ export function runStack({
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
   const [action, ...operands] = input.command;
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
 
   if (action === 'stop') {
-    return createStop({ compose, trace }).execute({ context, services: operands });
+    return attempt(trace, () => Stop.execute({ compose, context, services: operands }));
   }
 
   if (action === 'down') {
-    return createDown({ compose, docker, trace }).execute({
-      context,
-      force: input.force,
-      volumes: input.volumes,
-      rmi: input.rmi,
-    });
+    const removed = await attempt(trace, () =>
+      Down.execute({
+        compose,
+        docker,
+        context,
+        force: input.force,
+        volumes: input.volumes,
+        rmi: input.rmi,
+      }),
+    );
+
+    // A missing persistent volume is a diagnostic of the report, beside the result that lists it.
+    if (removed.success && removed.data.missingVolumes.length) {
+      const { report } = trace;
+
+      report.diagnostics = removed.data.missingVolumes.map((volume) => ({
+        id: 'volume_missing',
+        volume,
+      }));
+    }
+
+    return removed;
   }
 
   if (action === 'status') {
-    return createStatus({ inspection, trace }).execute({ context });
+    return attempt(trace, () => Status.execute({ inspection, context }));
   }
 
   if (action === 'logs') {
-    return createLogs({ compose, trace }).execute({
-      context,
-      service: operands[0] ?? null,
-      follow: input.follow,
-      tail: input.tail ?? defaultLogTail,
-    });
+    return attempt(trace, () =>
+      Logs.execute({
+        compose,
+        context,
+        service: operands[0] ?? null,
+        follow: input.follow,
+        tail: input.tail ?? defaultLogTail,
+      }),
+    );
   }
 
-  return Promise.resolve(refuseArguments(trace, `Unknown command ${action}.`));
+  return refuseArguments(trace, `Unknown command ${action}.`);
 }
 
 export async function runOpen({
@@ -149,7 +155,10 @@ export async function runOpen({
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
   const [, endpoint] = input.command;
-  const resolved = await createOpen({ trace }).execute({ context, endpoint: endpoint ?? null });
+
+  const resolved = await attempt(trace, () =>
+    Open.execute({ context, endpoint: endpoint ?? null }),
+  );
 
   // --print only reports the URL; it never launches a browser.
   if (!resolved.success || input.print) {
@@ -163,16 +172,18 @@ export async function runOpen({
   }
 
   // The URL is the opener's only argument; no shell is involved.
-  const opened = await runner.run({
-    executable: opener.executable,
-    argv: [resolved.data.url],
-    cwd: context.projectRoot,
-    env: opener.env,
-    stdin: 'closed',
-    output: 'capture',
-    timeoutMs: 10000,
-    signal,
-  });
+  const opened = await attempt(null, () =>
+    runner.run({
+      executable: opener.executable,
+      argv: [resolved.data.url],
+      cwd: context.projectRoot,
+      env: opener.env,
+      stdin: 'closed',
+      output: 'capture',
+      timeoutMs: 10000,
+      signal,
+    }),
+  );
 
   // A spawn failure keeps the runner's own error (process_unavailable, permission_required).
   if (!opened.success) {
@@ -203,12 +214,15 @@ export function runRestart({
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
 
-  return createRestart({ compose, trace }).execute({
-    context,
-    services: [...input.command.slice(1), ...input.services],
-  });
+  return attempt(trace, () =>
+    Restart.execute({
+      compose,
+      context,
+      services: [...input.command.slice(1), ...input.services],
+    }),
+  );
 }
 
 export function runStart({
@@ -218,10 +232,13 @@ export function runStart({
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
 
-  return createStackStart({ compose, trace }).execute({
-    context,
-    services: [...input.command.slice(1), ...input.services],
-  });
+  return attempt(trace, () =>
+    StackStart.execute({
+      compose,
+      context,
+      services: [...input.command.slice(1), ...input.services],
+    }),
+  );
 }

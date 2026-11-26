@@ -1,12 +1,11 @@
 import { resolve } from '@std/path';
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
-import { checkoutOf, originFailure, sourceFolder } from '@/deploys/checks.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
+import { checkoutOf, originRejection, sourceFolder } from '@/deploys/lib/checks.ts';
 import { type DeployResult, parseDeployTag, pushTagCommand } from '@/deploys/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import { operation, type Trace } from '@/infrastructure/trace.ts';
-import type { ResolveOutput } from '@/workspaces/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
-type ListInput = { context: ResolveOutput; environment?: string };
+type ListInput = { git: Git; context: ResolveOutput; environment?: string };
 
 type DeployEntry = {
   startedAt: string;
@@ -28,16 +27,122 @@ export type DeployHistory = {
   pending: PendingEntry[];
 };
 
+const newestFirst = (left: DeployEntry, right: DeployEntry) =>
+  right.startedAt.localeCompare(left.startedAt);
+
+/**
+ * Deploys.List: the deploys of one environment, or of all. Origin is the history: every machine
+ * sees the same one, and local tags never count. The only local addition is the deploys whose tag
+ * push failed, shown apart, and still shown when origin cannot be reached, though that stays a
+ * failure.
+ *
+ * @returns The deploys and the pending ones, newest first, and how many tags could not be read.
+ * @error `deploy_environment_unknown`: the environment is not in ace.yaml.
+ * @error `deploy_repository_missing`: an environment's folder is no Git checkout.
+ * @error `deploy_history_unreachable`: origin's tags could not be read; what is pending here goes
+ *   in the field `pendingDeploys`.
+ * @error What Git refuses passes through.
+ */
+export const List = operation({
+  name: 'Deploys.List',
+  validate,
+
+  async process({ git, context, environment }: ListInput): Promise<DeployHistory> {
+    const environments = environment ? [environment] : Object.keys(context.manifest.deploy);
+
+    const withTags = (mode: string) =>
+      environments.filter((name) => context.manifest.deploy[name].tags === mode);
+
+    // `tags: push` reads origin, `tags: local` this checkout's tags, `tags: off` nothing. Origin
+    // also lists the environments ace.yaml no longer names, as it always has.
+    const pushed = withTags('push');
+    const local = withTags('local');
+
+    const notPushed = Object.keys(context.manifest.deploy).filter(
+      (name) => context.manifest.deploy[name].tags !== 'push',
+    );
+
+    const asked = (entry: DeployEntry) => !environment || entry.environment === environment;
+
+    const inPushed = (entry: DeployEntry) => asked(entry) && !notPushed.includes(entry.environment);
+
+    const inLocal = (entry: DeployEntry) => local.includes(entry.environment);
+    const merged: DeployHistory = { deploys: [], skipped: 0, pending: [] };
+    const fromOrigin = pushed.length ? await repositoriesOf(git, context, pushed) : [];
+
+    for (const repository of fromOrigin) {
+      const history = await publishedHistory(git, repository, fromOrigin, inPushed);
+
+      merged.deploys.push(...history.deploys.filter(inPushed));
+      merged.pending.push(...history.pending.filter(inPushed));
+      merged.skipped += history.skipped;
+    }
+
+    const fromHere = local.length ? await repositoriesOf(git, context, local) : [];
+
+    for (const repository of fromHere) {
+      const tags = await git.localDeployTags(repository);
+      const entries = await entriesOf(git, repository, tags);
+
+      merged.deploys.push(...entries.deploys.filter(inLocal));
+      merged.skipped += entries.skipped;
+    }
+
+    return {
+      deploys: merged.deploys.sort(newestFirst),
+      skipped: merged.skipped,
+      pending: merged.pending.sort(newestFirst),
+    };
+  },
+});
+
+function validate({ context, environment }: ListInput): void {
+  if (environment && !Object.hasOwn(context.manifest.deploy, environment)) {
+    reject('deploy_environment_unknown');
+  }
+}
+
+// One repository's history as origin has it. When origin cannot say, the rejection carries what
+// is pending in every repository asked.
+async function publishedHistory(
+  git: Git,
+  repository: string,
+  repositories: string[],
+  keep: (entry: DeployEntry) => boolean,
+): Promise<DeployHistory> {
+  try {
+    return await readRepository(git, repository);
+  } catch (error) {
+    if (!(error instanceof Rejection) || error.errors[0].id !== 'deploy_history_unreachable') {
+      throw error;
+    }
+
+    throw new Rejection(error.errors, {
+      fields: {
+        ...error.fields,
+        pendingDeploys: await pendingWithoutOrigin(git, repositories, keep),
+      },
+      details: error.details,
+    });
+  }
+}
+
 // What tells two origins apart. A relative URL means another place from each checkout, and a
 // checkout whose URL cannot be read stands for itself, so that reading its tags reports why.
 async function originOf(git: Git, checkout: string): Promise<string> {
-  const url = await git.originUrl(checkout);
+  let url: string;
 
-  if (!url.success) {
+  try {
+    url = await git.originUrl(checkout);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
     return checkout;
   }
 
-  return url.data.startsWith('.') ? resolve(checkout, url.data) : url.data;
+  return url.startsWith('.') ? resolve(checkout, url) : url;
 }
 
 // One checkout for each origin behind these environments: two of one origin read the same tags.
@@ -45,7 +150,7 @@ async function repositoriesOf(
   git: Git,
   context: ResolveOutput,
   environments: string[],
-): Promise<OperationResult<string[]>> {
+): Promise<string[]> {
   const repositories = new Map<string, string>();
 
   for (const environment of environments) {
@@ -57,40 +162,39 @@ async function repositoriesOf(
       Boolean(definition.repository),
     );
 
-    if (!root.success) {
-      return root;
+    if (root === null) {
+      return reject('deploy_repository_missing');
     }
 
-    if (root.data === null) {
-      return fail('deploy_repository_missing');
-    }
-
-    const origin = await originOf(git, root.data);
+    const origin = await originOf(git, root);
 
     if (!repositories.has(origin)) {
-      repositories.set(origin, root.data);
+      repositories.set(origin, root);
     }
   }
 
-  return succeed([...repositories.values()]);
+  return [...repositories.values()];
 }
 
-// The `git describe` version of each commit, asked once per commit.
-function createVersions(git: Git, repository: string) {
+// The `git describe` version of each commit, asked once per commit. Null for a commit Git cannot
+// describe; only a cancel is a rejection.
+function versionReader(git: Git, repository: string) {
   const versions = new Map<string, string | null>();
 
-  return async (commit: string): Promise<OperationResult<string | null>> => {
+  return async (commit: string): Promise<string | null> => {
     if (!versions.has(commit)) {
-      const version = await git.describe(repository, commit);
+      try {
+        versions.set(commit, await git.describe(repository, commit));
+      } catch (error) {
+        if (!(error instanceof Rejection) || error.errors[0].id === 'operation_cancelled') {
+          throw error;
+        }
 
-      if (!version.success && version.errors[0] === 'operation_cancelled') {
-        return version;
+        versions.set(commit, null);
       }
-
-      versions.set(commit, version.success ? version.data : null);
     }
 
-    return succeed(versions.get(commit) ?? null);
+    return versions.get(commit) ?? null;
   };
 }
 
@@ -100,58 +204,50 @@ async function readPending(
   git: Git,
   repository: string,
   onOrigin: Map<string, string> | null,
-): Promise<OperationResult<PendingEntry[]>> {
+): Promise<PendingEntry[]> {
   const pending = await git.pendingTags(repository);
-
-  if (!pending.success) {
-    return pending;
-  }
-
-  const versionOf = createVersions(git, repository);
+  const versionOf = versionReader(git, repository);
   const entries: PendingEntry[] = [];
 
-  for (const [tag, commit] of pending.data) {
+  for (const [tag, commit] of pending) {
     const parsed = parseDeployTag(tag);
 
     if (onOrigin?.has(tag)) {
-      await git.dropPendingTag(repository, tag);
+      try {
+        await git.dropPendingTag(repository, tag);
+      } catch (error) {
+        if (!(error instanceof Rejection)) {
+          throw error;
+        }
+      }
     } else if (parsed) {
       const version = await versionOf(commit);
-
-      if (!version.success) {
-        return version;
-      }
-
       const push = pushTagCommand(repository, commit, tag);
 
-      entries.push({ ...parsed, commit, version: version.data, tag, push });
+      entries.push({ ...parsed, commit, version, tag, push });
     }
   }
 
-  return succeed(entries);
+  return entries;
 }
 
-async function readRepository(
-  git: Git,
-  repository: string,
-): Promise<OperationResult<DeployHistory>> {
-  const tags = await git.deployTags(repository);
+async function readRepository(git: Git, repository: string): Promise<DeployHistory> {
+  let tags: Map<string, string>;
 
-  if (!tags.success) {
-    return tags.errors[0] === 'operation_cancelled'
-      ? tags
-      : originFailure(tags, 'deploy_history_unreachable');
+  try {
+    tags = await git.deployTags(repository);
+  } catch (error) {
+    if (!(error instanceof Rejection) || error.errors[0].id === 'operation_cancelled') {
+      throw error;
+    }
+
+    throw originRejection(error, 'deploy_history_unreachable');
   }
 
-  const pending = await readPending(git, repository, tags.data);
+  const pending = await readPending(git, repository, tags);
+  const entries = await entriesOf(git, repository, tags);
 
-  if (!pending.success) {
-    return pending;
-  }
-
-  const entries = await entriesOf(git, repository, tags.data);
-
-  return entries.success ? succeed({ ...entries.data, pending: pending.data }) : entries;
+  return { ...entries, pending };
 }
 
 // The deploys these tags name, with each commit's version; names Ace cannot read are counted.
@@ -159,127 +255,25 @@ async function entriesOf(
   git: Git,
   repository: string,
   tags: Map<string, string>,
-): Promise<OperationResult<{ deploys: DeployEntry[]; skipped: number }>> {
+): Promise<{ deploys: DeployEntry[]; skipped: number }> {
   const found: { deploys: DeployEntry[]; skipped: number } = { deploys: [], skipped: 0 };
-  const versionOf = createVersions(git, repository);
+  const versionOf = versionReader(git, repository);
 
   for (const [tag, commit] of tags) {
     const parsed = parseDeployTag(tag);
 
     if (parsed) {
-      const version = await versionOf(commit);
-
-      if (!version.success) {
-        return version;
-      }
-
-      found.deploys.push({ ...parsed, commit, version: version.data, tag });
+      found.deploys.push({ ...parsed, commit, version: await versionOf(commit), tag });
     } else {
       found.skipped += 1;
     }
   }
 
-  return succeed(found);
+  return found;
 }
 
-const newestFirst = (left: DeployEntry, right: DeployEntry) =>
-  right.startedAt.localeCompare(left.startedAt);
-
-// Origin is the history: every machine sees the same one, and local tags never count. The only
-// local addition is the deploys whose tag push failed, shown apart, and still shown when origin
-// cannot be reached, though that stays a failure.
-export function createList({ git, trace }: { git: Git; trace: Trace }) {
-  const { report } = trace;
-
-  return operation<ListInput, DeployHistory>(
-    'Deploys.List',
-    trace,
-    async ({ context, environment }) => {
-      if (environment && !Object.hasOwn(context.manifest.deploy, environment)) {
-        return fail('deploy_environment_unknown');
-      }
-
-      const environments = environment ? [environment] : Object.keys(context.manifest.deploy);
-
-      const withTags = (mode: string) =>
-        environments.filter((name) => context.manifest.deploy[name].tags === mode);
-
-      // `tags: push` reads origin, `tags: local` this checkout's tags, `tags: off` nothing. Origin
-      // also lists the environments ace.yaml no longer names, as it always has.
-      const pushed = withTags('push');
-      const local = withTags('local');
-
-      const notPushed = Object.keys(context.manifest.deploy).filter(
-        (name) => context.manifest.deploy[name].tags !== 'push',
-      );
-
-      const asked = (entry: DeployEntry) => !environment || entry.environment === environment;
-
-      const inPushed = (entry: DeployEntry) =>
-        asked(entry) && !notPushed.includes(entry.environment);
-
-      const inLocal = (entry: DeployEntry) => local.includes(entry.environment);
-      const merged: DeployHistory = { deploys: [], skipped: 0, pending: [] };
-
-      const fromOrigin = pushed.length
-        ? await repositoriesOf(git, context, pushed)
-        : succeed<string[]>([]);
-
-      if (!fromOrigin.success) {
-        return fromOrigin;
-      }
-
-      for (const repository of fromOrigin.data) {
-        const history = await readRepository(git, repository);
-
-        if (!history.success) {
-          if (history.errors[0] === 'deploy_history_unreachable') {
-            report.pendingDeploys = await pendingWithoutOrigin(git, fromOrigin.data, inPushed);
-          }
-
-          return history;
-        }
-
-        merged.deploys.push(...history.data.deploys.filter(inPushed));
-        merged.pending.push(...history.data.pending.filter(inPushed));
-        merged.skipped += history.data.skipped;
-      }
-
-      const fromHere = local.length
-        ? await repositoriesOf(git, context, local)
-        : succeed<string[]>([]);
-
-      if (!fromHere.success) {
-        return fromHere;
-      }
-
-      for (const repository of fromHere.data) {
-        const tags = await git.localDeployTags(repository);
-
-        if (!tags.success) {
-          return tags;
-        }
-
-        const entries = await entriesOf(git, repository, tags.data);
-
-        if (!entries.success) {
-          return entries;
-        }
-
-        merged.deploys.push(...entries.data.deploys.filter(inLocal));
-        merged.skipped += entries.data.skipped;
-      }
-
-      return succeed({
-        deploys: merged.deploys.sort(newestFirst),
-        skipped: merged.skipped,
-        pending: merged.pending.sort(newestFirst),
-      });
-    },
-  );
-}
-
-// What is recorded here when origin cannot say what it has: nothing is dropped.
+// What is recorded here when origin cannot say what it has: nothing is dropped. A repository whose
+// record cannot be read adds nothing.
 async function pendingWithoutOrigin(
   git: Git,
   repositories: string[],
@@ -288,10 +282,12 @@ async function pendingWithoutOrigin(
   const entries: PendingEntry[] = [];
 
   for (const repository of repositories) {
-    const pending = await readPending(git, repository, null);
-
-    if (pending.success) {
-      entries.push(...pending.data.filter(keep));
+    try {
+      entries.push(...(await readPending(git, repository, null)).filter(keep));
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
     }
   }
 
