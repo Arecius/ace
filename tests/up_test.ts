@@ -528,11 +528,64 @@ Deno.test(
 
     assertEquals(code, 0, stdout);
     assertEquals(runs.length, 2);
-    assertEquals(operations[1], operations[0]);
+    // Each task's run has a label of its own: the invocation, then the run's place in the `up`.
+    const invocation = operations[0].slice(0, -'-1'.length);
+    assertEquals(operations, [`${invocation}-1`, `${invocation}-2`]);
     assertEquals(names, [
       `${startupProject}-web-${operations[0]}-1`,
-      `${startupProject}-web-${operations[0]}-2`,
+      `${startupProject}-web-${operations[1]}-2`,
     ]);
+  },
+);
+
+// A container the first task left behind carries that task's label: the second task's look for its
+// own containers, and the sweep after it failed, leave it alone.
+Deno.test(
+  "a failing startup task removes only its own containers, not one an earlier task's run left",
+  async () => {
+    const { project } = await createProject('taskup', startupTasks);
+    const left = `${startupProject}-web-left`;
+    const operations: string[] = [];
+
+    const stack = fakeStack({
+      onRun: ({ operation }, containers) => {
+        operations.push(operation);
+
+        if (operations.length === 2) {
+          containers.set(left, {
+            name: left,
+            project: startupProject,
+            service: 'web',
+            status: 'exited',
+            hostPorts: {},
+            labels: { 'dev.ace.operation': operations[0], 'dev.ace.task': 'migrate' },
+          });
+        }
+      },
+    });
+
+    const runner = {
+      run: async (request: ProcessRequest) => {
+        const result = await stack.runner.run(request);
+        const tail = request.argv[0] === 'compose' ? composeTail(request.argv) : [];
+
+        return tail[0] === 'run' && tail.at(-1) === 'seed' ? { ...result, exitCode: 7 } : result;
+      },
+    };
+
+    const { code, stdout } = await runAce({ args: ['up', '--json'], cwd: project, runner });
+
+    assertEquals(code, 5, stdout);
+    assertEquals(envelope(stdout).result.errors, [{ id: 'task_failed' }]);
+    assertEquals(
+      stack.requests.filter(({ argv }) => argv[0] === 'rm').map(({ argv }) => argv),
+      [
+        ['rm', '--force', 'standin-1'],
+        ['rm', '--force', 'standin-2'],
+      ],
+    );
+
+    assertEquals(stack.containers.get(left)?.labels?.['dev.ace.task'], 'migrate');
   },
 );
 

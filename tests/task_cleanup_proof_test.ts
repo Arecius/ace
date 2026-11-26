@@ -1000,6 +1000,100 @@ cleanTest(
   },
 );
 
+// Before each run of an invocation had a label of its own, the label was the invocation alone.
+for (const command of ['run', 'down']) {
+  cleanTest(
+    `${command} recovers the containers an earlier Ace left with the invocation alone as their label`,
+    async () => {
+      const cwd = await project(`old-label-${command}`);
+      const stack = fakeStack();
+      const root = await Deno.makeTempDir({ dir: testRoot });
+      const deadPath = join(root, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
+      const dead = Deno.listen({ transport: 'unix', path: deadPath });
+      dead.close();
+      const previous = Deno.env.get('ACE_SLOTS_DIR');
+      Deno.env.set('ACE_SLOTS_DIR', root);
+      const invocation = '6f2b1c3e-0a4d-4e5f-8a7b-9c0d1e2f3a4b';
+      let planted = false;
+
+      const runner: ProcessRunner = {
+        async run(request) {
+          const result = await stack.runner.run(request);
+
+          if (composeTail(request.argv)[0] === 'config' && !planted) {
+            planted = true;
+            const own = request.argv[request.argv.indexOf('--project-name') + 1];
+
+            for (const [name, status, labels] of [
+              [
+                'app-old-step',
+                'running',
+                {
+                  'dev.ace.operation': invocation,
+                  'dev.ace.owner': deadPath,
+                  'dev.ace.task': 'test',
+                },
+              ],
+              [
+                'app-old-holder',
+                'created',
+                { 'dev.ace.operation': invocation, 'dev.ace.standin': 'true' },
+              ],
+            ] as const) {
+              stack.containers.set(name, {
+                name,
+                project: own,
+                labels,
+                service: '',
+                status,
+                hostPorts: {},
+              });
+            }
+          }
+
+          return result;
+        },
+      };
+
+      try {
+        const result = await runAce({
+          args: command === 'run' ? ['run', 'test', '--json'] : ['down', '--force', '--json'],
+          cwd,
+          runner,
+        });
+
+        assertEquals(result.code, 0, result.stdout);
+        assertEquals(
+          removals(stack.requests),
+          command === 'run'
+            ? [
+                ['rm', '--force', 'cid-app-old-holder'],
+                ['rm', '--force', 'cid-app-old-step'],
+                ['rm', '--force', 'standin-1'],
+              ]
+            : [
+                ['rm', '--force', 'cid-app-old-holder'],
+                ['rm', '--force', 'cid-app-old-step'],
+              ],
+        );
+
+        assertEquals(
+          [...stack.containers.keys()].filter((name) => name.startsWith('app-old-')),
+          [],
+        );
+      } finally {
+        if (previous === undefined) {
+          Deno.env.delete('ACE_SLOTS_DIR');
+        } else {
+          Deno.env.set('ACE_SLOTS_DIR', previous);
+        }
+
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}
+
 cleanTest(
   'a name claim whose answer was lost does not remove a replacement with no stand-in label',
   async () => {

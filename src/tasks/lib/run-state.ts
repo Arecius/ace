@@ -47,6 +47,8 @@ export type RunState = {
   builds?: Build;
   // Kept as it was given: the host is resolved where it is used.
   shardHost?: ShardHost;
+  // The label value of the run's containers: the invocation and the run's place among the runs
+  // of its factory, so the startup tasks of one `ace up` never find each other's containers.
   operationId: string;
   // What the run did on the way, in the order it happened: the caller puts it in the report.
   notes: RunNotes;
@@ -59,10 +61,12 @@ export type RunState = {
   cleanupDeadlines: Map<string, number>;
   // Step containers started so far, which tells apart the names of a run's steps.
   names: { next: number };
+  // Runs started so far by the factory, which tells apart their labels.
+  runs: { next: number };
 };
 
 // What every run of one factory shares; the rest of the state is made for each run.
-export type RunShared = Pick<RunState, 'live' | 'lasting' | 'names' | 'cleanupDeadlines'>;
+export type RunShared = Pick<RunState, 'live' | 'lasting' | 'names' | 'runs' | 'cleanupDeadlines'>;
 
 export function createRunShared({
   compose,
@@ -91,7 +95,13 @@ export function createRunShared({
       }
     : live;
 
-  return { live, lasting, names: { next: 0 }, cleanupDeadlines: new Map<string, number>() };
+  return {
+    live,
+    lasting,
+    names: { next: 0 },
+    runs: { next: 0 },
+    cleanupDeadlines: new Map<string, number>(),
+  };
 }
 
 export function createRunState(
@@ -113,13 +123,16 @@ export function createRunState(
   shared: RunShared,
   task: string,
 ): RunState {
+  const { runs } = shared;
+  runs.next += 1;
+
   return {
     compose,
     cleanupDocker,
     cleanupTimeoutMs,
     builds,
     shardHost,
-    operationId: trace.invocationId,
+    operationId: `${trace.invocationId}-${runs.next}`,
     notes: {},
     task,
     owner: undefined,
