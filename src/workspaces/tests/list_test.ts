@@ -77,3 +77,37 @@ Deno.test('Workspaces.List passes on the refusal of a directory outside any proj
     await Deno.remove(directory, { recursive: true });
   }
 });
+
+Deno.test(
+  'Workspaces.List does not answer an empty list for a missing path met inside its scan',
+  () =>
+    withProject(async ({ primary, workspaces }) => {
+      await Deno.mkdir(join(workspaces, 'ghost', '.ace'), { recursive: true });
+
+      await Deno.writeTextFile(
+        join(workspaces, 'ghost', '.ace', 'workspace.json'),
+        markerOf('/ghost-primary/shop', 'ghost'),
+      );
+
+      // Only the project's own folder resolves: the ghost's primary root and its parents do not.
+      const { realPath } = Deno;
+
+      Deno.realPath = ((path: string | URL) =>
+        String(path).startsWith(primary)
+          ? realPath(path)
+          : Promise.reject(new Deno.errors.NotFound('stubbed'))) as typeof Deno.realPath;
+
+      try {
+        const { inspection } = fakeDocker();
+
+        const rejection = await assertRejects(
+          () => createList({ inspection, trace: tracing().trace }).execute({ directory: primary }),
+          Rejection,
+        );
+
+        assertEquals(rejection.errors, [{ id: 'workspace_marker_invalid' }]);
+      } finally {
+        Deno.realPath = realPath;
+      }
+    }),
+);

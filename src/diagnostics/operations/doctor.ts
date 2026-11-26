@@ -53,6 +53,9 @@ export type DoctorOutput = {
       note: string;
     }[];
     invalidMarkers: { folder: string; error: RejectionError }[];
+    // Why the named workspaces could not be listed; absent when they could. Orphans are not
+    // looked for then: every workspace would look like one.
+    workspacesRefusal?: RejectionError;
     // Scripts with no help, for a person to add it. They never fail the check.
     helpWarnings: HelpWarning[];
     // Tasks that run as shards, with their parallel block as the manifest resolves it.
@@ -157,7 +160,7 @@ export function createDoctor({
     try {
       const primaryRoot = await canonical(projectRoot);
 
-      for await (const entry of Deno.readDir(root)) {
+      for await (const entry of listed instanceof Rejection ? [] : Deno.readDir(root)) {
         if (entry.isDirectory) {
           const folder = join(root, entry.name);
           const marker = await refusalOr(() => readWorkspaceMarker(folder));
@@ -189,7 +192,7 @@ export function createDoctor({
       inspection.listByLabel('container', workingDirectoryLabel),
     );
 
-    if (containers.success) {
+    if (containers.success && !(listed instanceof Rejection)) {
       const counts = new Map<string, number>();
 
       for (const container of containers.data) {
@@ -303,6 +306,7 @@ export function createDoctor({
         orphans,
         leftoverVolumes,
         invalidMarkers,
+        ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
         helpWarnings: await helpWarnings(selected),
         parallelTasks: Object.entries(manifest.tasks).flatMap(([task, { parallel }]) =>
           parallel ? [{ task, parallel }] : [],

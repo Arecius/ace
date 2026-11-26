@@ -77,6 +77,12 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
       'Unknown workspace action rename: use create, list, path, remove or prune.',
       null,
     ],
+    [['plan', 'task'], 'The task to plan is missing.', 'ace plan task <task>'],
+    [
+      ['plan', 'task', 'test', 'extra'],
+      'plan task takes one task, but got test, extra.',
+      'ace plan task <task>',
+    ],
     [['frobnicate'], 'Unknown command frobnicate.', null],
     [['frobnicate', 'now'], 'Unknown command frobnicate.', null],
   ];

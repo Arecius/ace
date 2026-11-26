@@ -4,6 +4,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
+import type { SeededVolume } from '@/volumes/operations/seed.ts';
 import {
   type AlreadyRunning,
   branchProblem,
@@ -108,10 +109,23 @@ export async function runUp({
     return refused;
   }
 
-  return noted(
+  // The refused call seeded some volumes first; the second one skips those, so they are added to
+  // its answer and leave the report, where the refusal put them.
+  const { report } = trace;
+  const earlier = (report.seeded as SeededVolume[] | undefined) ?? [];
+
+  delete report.seeded;
+
+  const done = noted(
     trace,
     await attempt(trace, () => Up.execute({ ...request, confirmSeedCopy: true, resume: reached })),
   );
+
+  if (done.success && 'seeded' in done.data) {
+    return succeed({ ...done.data, seeded: [...earlier, ...done.data.seeded] });
+  }
+
+  return done;
 }
 
 // The keys of the report an `up` fills, in the order they are written.

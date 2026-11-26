@@ -3,11 +3,19 @@ import { deployCommand, opsCommand } from './deploys.ts';
 import { planUpCommand } from './stacks.ts';
 import { taskCommand } from './tasks.ts';
 
-// `ace plan task <task>` takes exactly the task; any other count of words is not a plan Ace knows.
+// `ace plan task <task>` takes exactly the task.
 function planTaskCommand(call: Call): Outcome | Promise<Outcome> {
-  return call.operands.length === 1
-    ? taskCommand(call)
-    : call.refuse(`Unknown command ${call.command}.`);
+  const { operands } = call;
+
+  if (operands.length === 1) {
+    return taskCommand(call);
+  }
+
+  return call.refuse(
+    operands.length
+      ? `plan task takes one task, but got ${operands.join(', ')}.`
+      : 'The task to plan is missing.',
+  );
 }
 
 const plans: Record<string, Handler> = {

@@ -110,3 +110,26 @@ Deno.test('Workspaces.Create passes on the rejections of the selection and of En
     );
   }),
 );
+
+Deno.test('Workspaces.Create rejects a branch for a workspace that already exists', () =>
+  withProject(async ({ primary, feature }) => {
+    const { Create } = creating();
+    const marker = await Deno.readTextFile(join(feature, '.ace', 'workspace.json'));
+
+    const rejection = await assertRejects(
+      () => Create.execute({ directory: primary, name: 'feature', branches: { web: 'topic' } }),
+      Rejection,
+    );
+
+    assertEquals(rejection.errors, [{ id: 'arguments_invalid' }]);
+
+    assertEquals(rejection.fields, {
+      arguments: {
+        problem: '--branch only goes with workspace create when it creates that workspace.',
+        usage: null,
+      },
+    });
+
+    assertEquals(await Deno.readTextFile(join(feature, '.ace', 'workspace.json')), marker);
+  }),
+);

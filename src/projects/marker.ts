@@ -73,7 +73,7 @@ export async function listNamedWorkspaces({
   try {
     const primaryRoot = await canonical(projectRoot);
 
-    for await (const entry of Deno.readDir(root)) {
+    for (const entry of await entriesOf(root)) {
       const marker = entry.isDirectory ? await usableMarker(join(root, entry.name)) : null;
 
       // A folder without a usable marker, or one that belongs to another project or checkout, or
@@ -87,10 +87,28 @@ export async function listNamedWorkspaces({
       }
     }
   } catch (error) {
-    return error instanceof Deno.errors.NotFound ? [] : reject(boundaryFailure(error));
+    return reject(boundaryFailure(error));
   }
 
   return names.sort();
+}
+
+// The entries of a folder; none when the folder is not there, the only missing thing that is no
+// refusal.
+async function entriesOf(folder: string): Promise<Deno.DirEntry[]> {
+  const entries: Deno.DirEntry[] = [];
+
+  try {
+    for await (const entry of Deno.readDir(folder)) {
+      entries.push(entry);
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) {
+      throw error;
+    }
+  }
+
+  return entries;
 }
 
 // The marker of a folder, or `null` when it has none or the one it has cannot be used.

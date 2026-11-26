@@ -215,7 +215,7 @@ Deno.test('stack_start_conflict and confirmation_required are refusals with plai
 
   assertEquals(
     render(fail('confirmation_required')),
-    'confirmation_required: ace workspace remove asks you to confirm and there is no terminal to ask on. Pass --yes to confirm it.\n',
+    'confirmation_required: ace workspace remove and ace workspace prune ask you to confirm, and there is no terminal to ask on. Pass -f to confirm (workspace remove also takes --yes).\n',
   );
 });
 

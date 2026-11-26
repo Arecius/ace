@@ -129,7 +129,7 @@ pipe) it removes nothing and fails with `confirmation_required` (exit 2): pass `
 
 ```console
 $ ace workspace remove other
-confirmation_required: ace workspace remove asks you to confirm and there is no terminal to ask on. Pass --yes to confirm it.
+confirmation_required: ace workspace remove and ace workspace prune ask you to confirm, and there is no terminal to ask on. Pass -f to confirm (workspace remove also takes --yes).
 ```
 
 The refusals for data volumes (`data_deletion_not_authorized`, exit 2) and for unsaved work

@@ -221,3 +221,101 @@ Deno.test('Projects.Setup rejects a cancelled run before it copies anything', ()
     );
   }),
 );
+
+Deno.test('Projects.Setup names a file the system could not use apart from a missing source', () =>
+  withWeb(async (root) => {
+    // `config` is a file where the destination needs a folder.
+    await Deno.mkdir(join(root, 'web', 'config'), { recursive: true });
+    await Deno.remove(join(root, 'web', 'config'));
+    await Deno.writeTextFile(join(root, 'web', 'config'), 'not a folder\n');
+
+    const project = projectOf(root, {
+      web: {
+        path: 'web',
+        environmentFiles: [{ source: '.env.example', destination: 'config/sub/.env' }],
+      },
+    });
+
+    assertEquals(
+      (await assertRejects(() => setting().Setup.execute({ project }), Rejection)).errors,
+      [{ id: 'setup_file_failed' }],
+    );
+  }),
+);
+
+// Runs `run` with `Deno.open` answering the source file (opened to read) through `wrap`.
+async function withSourceOpened(
+  wrap: (file: Deno.FsFile) => unknown,
+  run: () => Promise<void>,
+): Promise<void> {
+  const { open } = Deno;
+
+  Deno.open = (async (path: string | URL, options?: Deno.OpenOptions) => {
+    const file = await open(path, options);
+
+    return options?.read && !options.write ? wrap(file) : file;
+  }) as typeof Deno.open;
+
+  try {
+    await run();
+  } finally {
+    Deno.open = open;
+  }
+}
+
+Deno.test('Projects.Setup closes the source file when it cannot be examined', () =>
+  withWeb(async (_root, project) => {
+    let closed = 0;
+
+    await withSourceOpened(
+      (file) => ({
+        stat: () => Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })),
+        close: () => {
+          closed += 1;
+          file.close();
+        },
+      }),
+      async () => {
+        const rejection = await assertRejects(
+          () => setting().Setup.execute({ project }),
+          Rejection,
+        );
+
+        assertEquals(rejection.errors, [{ id: 'setup_file_failed' }]);
+      },
+    );
+
+    assertEquals(closed, 1);
+  }),
+);
+
+Deno.test('Projects.Setup keeps the reason of a failed copy when the partial file stays', () =>
+  withWeb(async (root, project) => {
+    const { remove } = Deno;
+
+    Deno.remove = (() =>
+      Promise.reject(new Deno.errors.PermissionDenied('cannot remove'))) as typeof Deno.remove;
+
+    try {
+      await withSourceOpened(
+        (file) => ({
+          stat: () => file.stat(),
+          read: () => Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })),
+          close: () => file.close(),
+        }),
+        async () => {
+          const rejection = await assertRejects(
+            () => setting().Setup.execute({ project }),
+            Rejection,
+          );
+
+          assertEquals(rejection.errors, [{ id: 'setup_file_failed' }]);
+        },
+      );
+    } finally {
+      Deno.remove = remove;
+    }
+
+    await Deno.remove(join(root, 'web', 'config', '.env'));
+  }),
+);

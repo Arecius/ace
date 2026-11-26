@@ -1,6 +1,7 @@
 import { resolve } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
+import { isSystemError } from '@/core/system-error.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { Project } from '@/projects/schemas.ts';
 
@@ -24,6 +25,7 @@ type PlanSetupDependencies = {
  * @error `repository_path_invalid`: a repository's path leaves the project.
  * @error `source_missing`: a repository is absent and has no remote, or a path cannot be looked at.
  * @error `permission_required`: a path cannot be read.
+ * @error `setup_file_failed`: the system refused a file operation in any other way.
  */
 export function createPlanSetup({ trace }: PlanSetupDependencies) {
   return operation({
@@ -108,6 +110,19 @@ async function missing(path: string): Promise<boolean> {
   }
 }
 
-function fileFailure(error: unknown): string {
-  return error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'source_missing';
+// What a refused file operation of the setup is called; a defect (not a system error) goes on.
+export function fileFailure(error: unknown): string {
+  if (error instanceof Deno.errors.PermissionDenied) {
+    return 'permission_required';
+  }
+
+  if (error instanceof Deno.errors.NotFound) {
+    return 'source_missing';
+  }
+
+  if (!isSystemError(error)) {
+    throw error;
+  }
+
+  return 'setup_file_failed';
 }

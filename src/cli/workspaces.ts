@@ -124,6 +124,15 @@ export async function removeWorkspace({
 
   // `default` is never removed, whatever the answer: there is nothing to ask.
   if (name !== 'default' && !confirmed) {
+    // A workspace that does not exist is said before the question, not after the yes.
+    const found = await attempt(trace, () =>
+      createSelect({ trace }).execute({ directory: cwd, workspace: name }),
+    );
+
+    if (!found.success) {
+      return found;
+    }
+
     const answer = await question(`Remove workspace ${name}? [y/N]: `);
 
     if (!answer.success) {
@@ -215,5 +224,7 @@ export async function pruneWorkspaces({
     confirmed = answer.data === true;
   }
 
-  return attempt(trace, () => Prune.execute({ ...request, apply: true, confirmed }));
+  return attempt(trace, () =>
+    Prune.execute({ ...request, apply: true, confirmed, shown: listed.data.stacks }),
+  );
 }

@@ -4,7 +4,7 @@ import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { createPrune } from '@/workspaces/operations/prune.ts';
+import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { fakeDocker, named, withProject } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -45,7 +45,15 @@ function pruning(
   const { trace, events } = tracing();
   const { docker, inspection, calls } = fakeDocker({ listed: (kind) => objects[kind], ...answer });
   const Prune = createPrune({ docker, inspection, trace });
-  const input = { directory, volumes: false, images: false, apply: false, confirmed: true };
+
+  const input = {
+    directory,
+    volumes: false,
+    images: false,
+    apply: false,
+    confirmed: true,
+    shown: undefined as PrunedStack[] | undefined,
+  };
 
   return {
     prune: (given: Partial<typeof input> = {}) => Prune.execute({ ...input, ...given }),
@@ -183,5 +191,56 @@ Deno.test('Workspaces.Prune removes nothing without a yes, and says what it woul
     const clean = pruning(primary, { container: [], network: [], volume: [] });
 
     assertEquals(await clean.prune({ apply: true, confirmed: false }), { stacks: [] });
+  }),
+);
+
+Deno.test('Workspaces.Prune applies the stacks that were shown and skips those that changed', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const objects = await holdings(feature, root);
+    const { prune, calls } = pruning(primary, objects);
+
+    const { stacks: shown } = await prune({ volumes: true });
+
+    assertEquals(
+      shown.map(({ composeProject }) => composeProject),
+      [gone, left],
+    );
+
+    // Since the listing: `gone` vanished, `left` came back to life in a folder that exists, and
+    // a new stack appeared that nobody was shown.
+    const fresh = 'ace-shop-fresh-44444444';
+
+    objects.container = [
+      ...objects.container.filter((object) => object.Config?.Labels?.[stackLabel] !== gone),
+      of(left, '/left-web-1', { [directoryLabel]: feature }),
+    ];
+
+    objects.network = [...objects.network, of(fresh, 'fresh_default')];
+
+    const applied = await prune({ volumes: true, apply: true, shown });
+
+    assertEquals(applied.stacks, []);
+    assertEquals((applied as { skipped?: string[] }).skipped, [gone, left]);
+    assertEquals(
+      calls.filter((call) => !call.startsWith('list ') && !call.startsWith('volume ls')),
+      [],
+    );
+
+    // The unchanged part of a shown listing is removed, and the new stack is left alone.
+    objects.container = objects.container.filter(
+      (object) => object.Config?.Labels?.[stackLabel] !== left,
+    );
+
+    const { stacks } = await prune({ volumes: true, apply: true, shown });
+
+    assertEquals(
+      stacks.map(({ composeProject }) => composeProject),
+      [left],
+    );
+
+    assertEquals(
+      calls.filter((call) => call.includes('fresh')),
+      [],
+    );
   }),
 );

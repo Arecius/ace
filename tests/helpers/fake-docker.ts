@@ -67,6 +67,8 @@ export type FakeStackOptions = {
   services?: string[];
   // Port published by a service, by service name; the default is `web` on ACE_PORT_WEB.
   published?: Record<string, { variable: string; target: number }>;
+  // Volumes the model declares, all mounted by `store`; the default is `records`.
+  volumes?: string[];
   // Bind mount sources by service, for models that mount host folders.
   binds?: Record<string, string[]>;
   // Compose verb that exits with the given code and stderr; `times` limits how many calls fail,
@@ -188,7 +190,14 @@ export function fakeStack(options: FakeStackOptions = {}) {
       : { image: serviceImage };
 
     if (!published[name]) {
-      return { ...base, volumes: [{ type: 'volume', source: 'records', target: '/data' }] };
+      return {
+        ...base,
+        volumes: (options.volumes ?? ['records']).map((source) => ({
+          type: 'volume',
+          source,
+          target: source === 'records' ? '/data' : `/${source}`,
+        })),
+      };
     }
 
     return {
@@ -209,7 +218,9 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
     return {
       services: Object.fromEntries(declared.map((name) => [name, serviceModel(name, env)])),
-      volumes: { records: { name: `${project}_records` } },
+      volumes: Object.fromEntries(
+        (options.volumes ?? ['records']).map((key) => [key, { name: `${project}_${key}` }]),
+      ),
       networks: { default: { name: `${project}_default` } },
     };
   }

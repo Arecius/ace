@@ -2,7 +2,7 @@ import { join } from '@std/path';
 import { operation, Rejection, rejectTool, rejectWith } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { canonical } from '@/infrastructure/paths.ts';
+import { canonical, pathExists } from '@/infrastructure/paths.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { composeProjectName, hasComposeNameShape } from '@/projects/compose-name.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
@@ -19,6 +19,9 @@ type PruneInput = {
   apply: boolean;
   // The user saw the listing and said yes; removing anything needs it.
   confirmed: boolean;
+  // With `apply`: the stacks the user was shown. Only these go, and only while each is as shown;
+  // without it, whatever is unused when the call runs.
+  shown?: PrunedStack[];
 };
 
 export type PrunedStack = {
@@ -32,7 +35,9 @@ export type PrunedStack = {
   images: string[];
 };
 
-export type PruneOutput = { stacks: PrunedStack[] };
+// `skipped` names the shown stacks that changed since, or went, and were left alone; absent when
+// none.
+export type PruneOutput = { stacks: PrunedStack[]; skipped?: string[] };
 
 const stackLabel = 'com.docker.compose.project';
 const directoryLabel = 'com.docker.compose.project.working_dir';
@@ -70,7 +75,7 @@ export function createPrune({
     trace,
     validate,
 
-    async process({ volumes, apply }: PruneInput, { project, stacks }) {
+    async process({ volumes, apply }: PruneInput, { project, stacks, skipped }) {
       if (apply) {
         for (const stack of stacks) {
           await remove(stack);
@@ -82,21 +87,51 @@ export function createPrune({
         }
       }
 
-      return { stacks };
+      return skipped.length ? { stacks, skipped } : { stacks };
     },
   });
 
-  async function validate({ directory, volumes, images, apply, confirmed }: PruneInput) {
+  async function validate({ directory, volumes, images, apply, confirmed, shown }: PruneInput) {
     const { manifest, projectRoot } = await Select.execute({ directory });
     const project = manifest.project.id;
     const own = await ownStacks({ manifest, projectRoot });
-    const stacks = await unusedStacks({ project, own, volumes, images });
+    const unused = await unusedStacks({ project, own, volumes, images });
+
+    const { stacks, skipped } =
+      apply && shown ? onlyShown(shown, unused) : { stacks: unused, skipped: [] };
 
     if (apply && stacks.length && !confirmed) {
       return rejectWith('confirmation_required', { prune: stacks });
     }
 
-    return { project, stacks };
+    return { project, stacks, skipped };
+  }
+
+  // What the user was shown, as long as each stack is still unused in the same way; a stack that
+  // went, or that now has containers where it had none (or the reverse), is left alone. Objects
+  // that appeared in a shown stack since are not removed, those that went are not asked for.
+  function onlyShown(shown: PrunedStack[], unused: PrunedStack[]) {
+    const stacks: PrunedStack[] = [];
+    const skipped: string[] = [];
+    const still = (ids: string[], current: string[]) => ids.filter((id) => current.includes(id));
+
+    for (const stack of shown) {
+      const now = unused.find(({ composeProject }) => composeProject === stack.composeProject);
+
+      if (!now || now.folder !== stack.folder) {
+        skipped.push(stack.composeProject);
+      } else {
+        stacks.push({
+          ...stack,
+          containers: still(stack.containers, now.containers),
+          networks: still(stack.networks, now.networks),
+          volumes: still(stack.volumes, now.volumes),
+          images: still(stack.images, now.images),
+        });
+      }
+    }
+
+    return { stacks, skipped };
   }
 
   // This checkout's default workspace and its named ones: never pruned.
@@ -170,7 +205,7 @@ export function createPrune({
 
       // A stack with containers stays while its folder is there. One without containers is only
       // networks, or volumes when they were asked for: what is left of a stack.
-      const unused = running.length ? folder !== null && !(await exists(folder)) : true;
+      const unused = running.length ? folder !== null && !(await pathExists(folder)) : true;
 
       if (!own.has(composeProject) && unused) {
         stacks.push({
@@ -239,18 +274,4 @@ function identity(object: Inspection): string {
 
 function imageNames(object: Inspection): string[] {
   return object.RepoTags?.length ? object.RepoTags : [object.Id ?? ''];
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await Deno.stat(path);
-
-    return true;
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return false;
-    }
-
-    throw error;
-  }
 }

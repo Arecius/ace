@@ -772,3 +772,31 @@ Deno.test('workspace remove asks on the streams it was given and obeys the answe
   assertEquals(removed.code, 0, removed.stderr);
   assertEquals(await Deno.stat(kept.workspace).catch(() => null), null);
 });
+
+Deno.test('workspace remove of a workspace that does not exist asks nothing', async () => {
+  const { project } = await withWorkspace();
+  const asked: string[] = [];
+
+  const runner: ProcessRunner = {
+    run: (request: ProcessRequest) => {
+      if (request.executable === '/bin/sh' && request.argv.at(-1)?.includes('read -r answer')) {
+        asked.push('read');
+
+        return Promise.resolve(outcome({ stdout: 'y\n' }));
+      }
+
+      return fakeStack().runner.run(request);
+    },
+  };
+
+  const { code, stderr } = await runAce({
+    args: ['workspace', 'remove', 'nope'],
+    cwd: project,
+    runner,
+    inputIsTerminal: true,
+  });
+
+  assertEquals(code, 3);
+  assertEquals(stderr.includes('Remove workspace nope? [y/N]: '), false);
+  assertEquals(asked, []);
+});

@@ -1,11 +1,17 @@
 import { basename, dirname, join } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
+import { onSystemError } from '@/core/system-error.ts';
 import type { Trace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Project } from '@/projects/schemas.ts';
-import { createPlanSetup, type SetupPlan, validateRepositoryPath } from './plan-setup.ts';
+import {
+  createPlanSetup,
+  fileFailure,
+  type SetupPlan,
+  validateRepositoryPath,
+} from './plan-setup.ts';
 
 type SetupInput = {
   project: Project;
@@ -37,6 +43,7 @@ type Dependencies = {
  * @error `source_path_invalid`: an environment file's source is not a plain file inside its
  *   repository, or its destination leaves the repository.
  * @error `permission_required`: a path cannot be read or written.
+ * @error `setup_file_failed`: the system refused a file operation in any other way.
  * @error `operation_cancelled`: the run was cancelled.
  */
 export function createSetup({ trace, runner, signal }: Dependencies) {
@@ -202,7 +209,8 @@ async function copyEnvironment({
       }
     } catch (error) {
       output.close();
-      await Deno.remove(target);
+      // The reason the copy failed is what the user needs, not that its leftover stayed.
+      await Deno.remove(target).catch(onSystemError(undefined));
 
       return error instanceof DOMException && error.name === 'AbortError'
         ? reject('operation_cancelled')
@@ -267,12 +275,20 @@ async function validateDestinationParent({
 
 async function openSource(path: string): Promise<Deno.FsFile> {
   let input: Deno.FsFile;
-  let plainFile: boolean;
 
   try {
     input = await Deno.open(path, { read: true });
+  } catch (error) {
+    return reject(fileFailure(error));
+  }
+
+  let plainFile: boolean;
+
+  try {
     plainFile = (await input.stat()).isFile;
   } catch (error) {
+    input.close();
+
     return reject(fileFailure(error));
   }
 
@@ -296,8 +312,4 @@ async function createTarget(target: string): Promise<Deno.FsFile | null> {
 
     return reject(fileFailure(error));
   }
-}
-
-function fileFailure(error: unknown): string {
-  return error instanceof Deno.errors.PermissionDenied ? 'permission_required' : 'source_missing';
 }

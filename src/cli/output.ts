@@ -159,7 +159,7 @@ const messages: Record<string, string> = {
   data_deletion_not_authorized:
     'The workspace has data volumes. Pass --delete-data to delete them with the workspace.',
   confirmation_required:
-    'ace workspace remove asks you to confirm and there is no terminal to ask on. Pass --yes to confirm it.',
+    'ace workspace remove and ace workspace prune ask you to confirm, and there is no terminal to ask on. Pass -f to confirm (workspace remove also takes --yes).',
   interactive_json_not_allowed:
     'Interactive execution cannot share output with a JSON channel; drop --json.',
   volume_unknown: 'A declared volume is absent from the effective Compose model.',
@@ -188,6 +188,8 @@ const messages: Record<string, string> = {
   repository_unknown: 'A referenced repository is not declared in the manifest.',
   source_path_invalid: 'The source path does not exist within the workspace.',
   source_missing: 'A required source checkout is missing from the workspace.',
+  setup_file_failed:
+    'The system refused a file Ace needed for the setup (a full disk, a folder where a file is expected). Check the space and the paths.',
   workspace_mode_unsupported:
     'workspaces.mode directory cannot be used together with repositories.',
   workspace_default_protected:

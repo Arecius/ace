@@ -159,3 +159,25 @@ Deno.test('Diagnostics.Doctor gives the exit code of a Compose that refused, and
     assertEquals(Object.keys(sound), ['tools', 'project']);
   }),
 );
+
+Deno.test('Diagnostics.Doctor carries a refused workspace listing and names no orphans then', () =>
+  withProject(async ({ primary, workspaces, feature }) => {
+    const running = named('/feature-web-1', {
+      [stackLabel]: 'ace-shop-feature-22222222',
+      [directoryLabel]: feature,
+    });
+
+    await Deno.chmod(workspaces, 0o000);
+
+    const { Doctor } = diagnosing({ objects: { container: [running] } });
+    const { project } = await Doctor.execute({ directory: primary });
+
+    assertEquals(project?.workspacesRefusal, { id: 'permission_required' });
+    assertEquals(project?.orphans, []);
+    assertEquals(project?.invalidMarkers, []);
+    assertEquals(
+      project?.workspaces.map(({ name }) => name),
+      ['default'],
+    );
+  }),
+);

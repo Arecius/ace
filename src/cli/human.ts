@@ -40,6 +40,7 @@ type Doctor = {
       note: string;
     }[];
     invalidMarkers: { folder: string; error: RejectionError }[];
+    workspacesRefusal?: RejectionError;
     helpWarnings: HelpWarning[];
     parallelTasks: { task: string; parallel: Parallel }[];
   };
@@ -585,20 +586,30 @@ function createViews(envelope: Envelope, style: Style) {
       images: string[];
     }[];
 
-    if (!stacks.length) {
+    const skipped = (data.skipped as string[] | undefined) ?? [];
+
+    if (!stacks.length && !skipped.length) {
       return ['Nothing to prune.'];
     }
 
-    return stacks.map(({ composeProject, containers, networks, volumes, images }) => {
-      const parts = [
-        containers.length ? `${containers.length} container(s)` : '',
-        networks.length ? `${networks.length} network(s)` : '',
-        volumes.length ? `volumes ${list(volumes)}` : '',
-        images.length ? `images ${list(images)}` : '',
-      ].filter(Boolean);
+    const notes = skipped.map(
+      (composeProject) =>
+        `${style.pending('Left alone, it changed since the listing:')} ${composeProject}`,
+    );
 
-      return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;
-    });
+    return [
+      ...stacks.map(({ composeProject, containers, networks, volumes, images }) => {
+        const parts = [
+          containers.length ? `${containers.length} container(s)` : '',
+          networks.length ? `${networks.length} network(s)` : '',
+          volumes.length ? `volumes ${list(volumes)}` : '',
+          images.length ? `images ${list(images)}` : '',
+        ].filter(Boolean);
+
+        return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;
+      }),
+      ...notes,
+    ];
   }
 
   function down(): string[] {
@@ -694,6 +705,12 @@ function createViews(envelope: Envelope, style: Style) {
         ...table(
           project.parallelTasks.map(({ task, parallel }) => [task, describeParallel(parallel)]),
         ),
+      );
+    }
+
+    if (project.workspacesRefusal) {
+      lines.push(
+        `${style.bad('Workspaces could not be listed:')} ${errorText(project.workspacesRefusal)}; stacks without a workspace were not looked for`,
       );
     }
 

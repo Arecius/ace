@@ -329,7 +329,7 @@ export function createUp({
       return [];
     }
 
-    const { model } = await compose.prepare({ context });
+    const { model } = await compose.prepare({ context, saveVariant: false });
     const sources: Record<string, string> = {};
 
     for (const name of names) {

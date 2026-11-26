@@ -2,6 +2,10 @@ import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { sizeScript } from '@/volumes/helper.ts';
+import { succeed } from '@/core/operation.ts';
+import type { Trace } from '@/core/trace.ts';
+import { parseArguments } from '@/cli/arguments.ts';
+import { runUp } from '@/cli/up.ts';
 import { composeTail, fakeStack, outcome, serviceImage } from './helpers/fake-docker.ts';
 import {
   createProject,
@@ -17,18 +21,35 @@ const question =
 
 // A project whose volume `records` is seeded from the workspace `default`, which has it and
 // whose service `store` (container `store-1`) is running. `answer` is what the terminal gives.
-async function seeding(name: string, answer = '') {
+// With `withCache`, a second volume `cache`, seeded first and held by no service, is seeded before
+// the question comes up. With `withVariant`, the manifest declares the variant `online`.
+async function seeding(name: string, answer = '', { withCache = false, withVariant = false } = {}) {
   const { base, project } = await createProject(name);
   const source = `${await fixtureProjectName(name)}_records`;
   const target = `${await fixtureProjectName(name, 'feature')}_records`;
+  const cacheSource = `${await fixtureProjectName(name)}_cache`;
+
+  const seed = 'purpose: development, seed: default';
 
   await Deno.writeTextFile(
     join(project, 'ace.yaml'),
-    manifestText().replace('purpose: development', 'purpose: development, seed: default'),
+    manifestText(
+      withVariant ? ['variants: { online: { variables: { SHOP_OFFLINE: "false" } } }'] : [],
+    ).replace(
+      'resources: { volumes: { records: { scope: workspace, persistent: true, purpose: development } } }',
+      `resources: { volumes: { ${
+        withCache ? `cache: { scope: workspace, persistent: true, ${seed} }, ` : ''
+      }records: { scope: workspace, persistent: true, ${seed} } } }`,
+    ),
   );
 
   const stack = fakeStack({
-    objects: { [`volume:${source}`]: {}, [`image:${serviceImage}`]: {} },
+    volumes: withCache ? ['cache', 'records'] : ['records'],
+    objects: {
+      [`volume:${source}`]: {},
+      ...(withCache ? { [`volume:${cacheSource}`]: {} } : {}),
+      [`image:${serviceImage}`]: {},
+    },
   });
 
   // Docker's part in a seed, which the stack fake does not play.
@@ -86,7 +107,7 @@ async function seeding(name: string, answer = '') {
       inputIsTerminal,
     });
 
-  return { base, up, stack, pauses, started, source, target };
+  return { base, up, stack, pauses, started, source, target, cacheSource, runner, project };
 }
 
 function reportOf(stdout: string): Record<string, unknown> {
@@ -176,3 +197,81 @@ Deno.test(
     assertEquals(forced.started(), 1);
   },
 );
+
+Deno.test(
+  'a yes to the seed question reports every volume seeded, those before it too',
+  async () => {
+    const { runner, project, source, target, cacheSource } = await seeding('up-seed-two', '', {
+      withCache: true,
+    });
+
+    const feature = await fixtureProjectName('up-seed-two', 'feature');
+    const parsed = parseArguments(['up', '-w', 'feature', '--seed-strategy', 'copy']);
+
+    assertEquals(parsed.success, true);
+
+    if (!parsed.success) {
+      return;
+    }
+
+    const report: Record<string, unknown> = {};
+
+    const trace: Trace = {
+      invocationId: 'invocation-1',
+      projectId: null,
+      workspaceId: null,
+      report,
+      emit: () => {},
+    };
+
+    const asked: string[] = [];
+
+    const result = await runUp({
+      input: parsed.data,
+      cwd: project,
+      trace,
+      runner,
+      signal: new AbortController().signal,
+      onContext: () => {},
+      question: (text) => {
+        asked.push(text);
+
+        return Promise.resolve(succeed(true));
+      },
+    });
+
+    assertEquals(asked, [question]);
+    assertEquals(result.success ? [] : result.errors, []);
+
+    const data = result.success ? (result.data as { seeded: unknown }) : null;
+
+    assertEquals(data?.seeded, [
+      {
+        key: 'cache',
+        target: `${feature}_cache`,
+        from: 'default',
+        source: cacheSource,
+        strategy: 'copy',
+        paused: [],
+      },
+      ...seeded(source, target),
+    ]);
+
+    // The refused first call's list does not stay behind in the report next to the result's.
+    assertEquals('seeded' in report, false);
+  },
+);
+
+Deno.test('a declined seed question does not save the variant that was asked for', async () => {
+  const { up, base } = await seeding('up-seed-variant', 'n\n', { withVariant: true });
+  const { code } = await up(['--variant', 'online']);
+
+  assertEquals(code, 2);
+
+  assertEquals(
+    await Deno.stat(join(base, 'shop-workspaces', 'feature', '.ace', 'variant.json')).catch(
+      (error) => error.name,
+    ),
+    'NotFound',
+  );
+});

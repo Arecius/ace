@@ -1,4 +1,4 @@
-import { operation, reject, Rejection } from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
@@ -23,6 +23,7 @@ type Found = { existing: ResolveOutput } | { project: ResolveOutput };
  * workspace is left exactly as it is.
  *
  * @returns The name and the folder of the workspace, and whether this call created it.
+ * @error `arguments_invalid`: branches were given for a workspace that already exists.
  * @error `workspace_default_protected`: `default` is the project's own checkout, never a named
  *   workspace.
  * @error Those of `Projects.Select` other than `workspace_not_found`, and those of
@@ -56,7 +57,7 @@ export function createCreate({
     },
   });
 
-  async function validate({ directory, name }: CreateInput): Promise<Found> {
+  async function validate({ directory, name, branches }: CreateInput): Promise<Found> {
     if (name === 'default') {
       return reject('workspace_default_protected');
     }
@@ -64,6 +65,15 @@ export function createCreate({
     const existing = await selectedIfExists(directory, name);
 
     if (existing) {
+      if (Object.keys(branches).length > 0) {
+        return rejectWith('arguments_invalid', {
+          arguments: {
+            problem: '--branch only goes with workspace create when it creates that workspace.',
+            usage: null,
+          },
+        });
+      }
+
       return { existing };
     }
 

@@ -25,7 +25,15 @@ export function createCompose({
   // named workspace's Git mounts, which Ace adds after checking the project's own model, and the
   // variant the stack is rendered with. Rejects with `definition_missing` (`file`), what Compose
   // refused of the model, or the identifiers of the isolation check.
-  async function prepare({ context }: { context: DerivedContext }): Promise<ComposeInvocation> {
+  async function prepare({
+    context,
+    saveVariant = true,
+  }: {
+    context: DerivedContext;
+    // False for a look at the model that goes before the stack is brought up, which must not
+    // leave a variant that was never started.
+    saveVariant?: boolean;
+  }): Promise<ComposeInvocation> {
     const { project, manifest, composeProject } = context;
     const definitionDirectory = project.directory;
 
@@ -89,11 +97,13 @@ export function createCompose({
     }
 
     // Every later command renders the stack with the variant it was brought up with.
-    await writeVariant({
-      workspaceRoot: context.workspaceRoot,
-      composeProject,
-      variant: context.variant,
-    });
+    if (saveVariant) {
+      await writeVariant({
+        workspaceRoot: context.workspaceRoot,
+        composeProject,
+        variant: context.variant,
+      });
+    }
 
     return { ...invocation, model };
   }
