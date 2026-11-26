@@ -17,7 +17,7 @@ function validate({ project, workspace }: { project: string; workspace: string }
   return errors;
 }
 
-function slug(value: string): string {
+export function slug(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '-')

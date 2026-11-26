@@ -636,6 +636,7 @@ Deno.test('doctor reports tools, workspace isolation, orphan stacks and bad mark
         },
       ],
       leftoverVolumes: [],
+      ownerUnknown: [],
       invalidMarkers: [
         {
           folder: join(base, 'shop-workspaces', 'broken'),

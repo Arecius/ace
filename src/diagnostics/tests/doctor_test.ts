@@ -29,6 +29,7 @@ function diagnosing({
     compose,
     runner: fakeRunner('git version 2.47.0\n').runner,
     signal: new AbortController().signal,
+    now: () => new Date('2026-11-25T12:00:00.000Z'),
     trace,
   });
 
@@ -64,6 +65,7 @@ Deno.test('Diagnostics.Doctor reports a manifest it cannot read instead of faili
           workspaces: [],
           orphans: [],
           leftoverVolumes: [],
+          ownerUnknown: [],
           invalidMarkers: [],
           helpWarnings: [],
           parallelTasks: [],

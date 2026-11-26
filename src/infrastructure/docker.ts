@@ -17,6 +17,9 @@ const InspectionSchema = z.array(
       Id: z.string().optional(),
       Name: z.string().optional(),
       Labels: z.record(z.string(), z.string()).nullable().optional(),
+      // When Docker made a volume (`CreatedAt`) or a network (`Created`).
+      CreatedAt: z.string().optional(),
+      Created: z.string().optional(),
       RepoTags: z.array(z.string()).nullable().optional(),
       Config: z
         .object({
@@ -44,8 +47,9 @@ const inspectTemplates = {
     '"HostConfig":{"PortBindings":{{json .HostConfig.PortBindings}}},' +
     '"State":{"Status":{{json .State.Status}},"ExitCode":{{json .State.ExitCode}}' +
     '{{with index .State "Health"}},"Health":{"Status":{{json .Status}}}{{end}}}}]',
-  network: '[{"Id":{{json .Id}},"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
-  volume: '[{"Name":{{json .Name}},"Labels":{{json .Labels}}}]',
+  network:
+    '[{"Id":{{json .Id}},"Name":{{json .Name}},"Labels":{{json .Labels}},"Created":{{json .Created}}}]',
+  volume: '[{"Name":{{json .Name}},"Labels":{{json .Labels}},"CreatedAt":{{json .CreatedAt}}}]',
   // Docker leaves `Labels` out of an image without any, and `.Config.Labels` then fails the whole
   // template; `index` reads a missing key as null.
   image:

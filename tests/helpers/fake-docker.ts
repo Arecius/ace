@@ -67,6 +67,9 @@ export type FakeStackOptions = {
   services?: string[];
   // Port published by a service, by service name; the default is `web` on ACE_PORT_WEB.
   published?: Record<string, { variable: string; target: number }>;
+  // When Docker made an object, by `kind:name` as in `objects`: a volume's `CreatedAt`, a network's
+  // `Created`.
+  created?: Record<string, string>;
   // Volumes the model declares, all mounted by `store`; the default is `records`.
   volumes?: string[];
   // Bind mount sources by service, for models that mount host folders.
@@ -569,7 +572,17 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
       if (labels) {
         return outcome({
-          stdout: JSON.stringify([shapes[kind]?.() ?? { Name: id, Labels: labels }]),
+          stdout: JSON.stringify([
+            shapes[kind]?.() ?? {
+              Name: id,
+              Labels: labels,
+              ...(options.created?.[`${kind}:${id}`]
+                ? {
+                    [kind === 'volume' ? 'CreatedAt' : 'Created']: options.created[`${kind}:${id}`],
+                  }
+                : {}),
+            },
+          ]),
         });
       }
 

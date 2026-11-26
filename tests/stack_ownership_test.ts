@@ -8,7 +8,7 @@ const directoryLabel = 'com.docker.compose.project.working_dir';
 
 // Set to false once the ownership design is decided and built; until then these three describe
 // what must hold and are skipped so the suite stays green.
-const built = false;
+const built = true;
 
 const container = (project: string, folder: string) => ({
   name: `${project}-web-1`,

@@ -150,18 +150,18 @@ ace workspace prune -a          # also removes the images Compose built for them
 Like `docker system prune`, for this project's stacks only, from any checkout of it (a clone
 elsewhere, a deleted named workspace):
 
-- a stack whose containers ran from a folder that no longer exists loses its containers and
-  networks, and with `--volumes` its volumes;
-- a stack with no container left (only networks, or volumes) that is not a workspace of this checkout
-  loses its networks, and with `--volumes` its volumes. Nothing records where such a stack ran, so a
-  checkout elsewhere that is only `down` looks the same: read the list before you answer.
+- a stack whose containers ran from a workspace folder of this checkout that no longer exists
+  (under `../<project id>-workspaces` or your `workspaces.root`) loses its containers and networks,
+  and with `--volumes` its volumes;
+- a stack with no container left (only networks, or volumes) is never removed: nothing on it says
+  which project or checkout it belongs to, so `ace doctor` lists it under `ownerUnknown` and leaves
+  the decision to you.
 - with `-a` (`--all`, as in `docker system prune -a`), both also lose the images Compose built for
-  them, and a stack of which only built images are left is removed too. Images carry the stack's
-  name but no folder, so the same caution holds; a removed image costs a rebuild, not data. An image
-  a container still uses stays, as Docker refuses to remove it.
+  them. A removed image costs a rebuild, not data. An image a container still uses stays, as Docker
+  refuses to remove it.
 
-This checkout's own workspaces are never touched, nor a stack whose folder is still there, nor an
-external volume. Another project whose id starts with this one's can have names of the same shape
+This checkout's own workspaces are never touched, nor a stack whose folder is still there or is
+another checkout's or project's, nor an external volume. Another project whose id starts with this one's can have names of the same shape
 (`ace-shop-…` and `ace-shop-api-…`); the list shows each stack's name. Without `-f`, a script or
 `--json` gets `confirmation_required` (exit 2) with the list in `report.prune`; `--json -f` lists
 what was removed in `stacks`.

@@ -33,11 +33,13 @@ type Doctor = {
       volumes: string[];
       deleteDataCommand: string | null;
     }[];
-    leftoverVolumes: {
+    ownerUnknown: {
       composeProject: string;
       volumes: string[];
-      deleteDataCommand: string;
-      note: string;
+      networks: string[];
+      measured: string | null;
+      suggested: boolean;
+      command: string | null;
     }[];
     invalidMarkers: { folder: string; error: RejectionError }[];
     workspacesRefusal?: RejectionError;
@@ -708,14 +710,28 @@ function createViews(envelope: Envelope, style: Style) {
       }
     }
 
-    for (const leftover of project.leftoverVolumes) {
-      const heading = style.pending('Leftover volumes of');
+    for (const stack of project.ownerUnknown) {
+      const heading = style.pending('Stack whose owner is unknown:');
+
+      const held = [
+        stack.volumes.length ? `volumes ${list(stack.volumes)}` : '',
+        stack.networks.length ? `networks ${list(stack.networks)}` : '',
+      ].filter(Boolean);
 
       lines.push(
-        `${heading} ${leftover.composeProject}: ${list(leftover.volumes)}`,
-        `  ${style.dim(leftover.note)}`,
-        `  delete their data: ${style.bad(leftover.deleteDataCommand)}`,
+        `${heading} ${stack.composeProject} (${held.join(', ')})`,
+        `  ${style.dim(
+          stack.measured
+            ? `Created on ${stack.measured.slice(0, 10)} (newest of these) and no container uses it. Ace cannot tell whose it is.`
+            : 'Docker gave no creation date, and no container uses it. Ace cannot tell whose it is.',
+        )}`,
       );
+
+      if (stack.command) {
+        lines.push(
+          `  looks unused since ${stack.measured!.slice(0, 10)}; if it is yours, remove it and its data: ${style.bad(stack.command)}`,
+        );
+      }
     }
 
     if (project.parallelTasks?.length) {

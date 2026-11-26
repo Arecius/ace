@@ -13,12 +13,14 @@ export async function runDoctor({
   runner,
   signal,
   probe,
+  now,
 }: {
   cwd: string;
   trace: Trace;
   runner: ProcessRunner;
   signal: AbortSignal;
   probe?: Probe;
+  now: () => Date;
 }): Promise<OperationResult<DoctorOutput>> {
   const docker = createDocker({ runner, signal });
 
@@ -30,6 +32,7 @@ export async function runDoctor({
       runner,
       signal,
       probe,
+      now,
       trace,
     }).execute({ directory: cwd }),
   );

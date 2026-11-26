@@ -80,24 +80,25 @@ output passes through Ace needs no such file.
   empty and `deleteDataCommand` is `null` when the stack has none). The same list comes from
   `docker volume ls --filter label=com.docker.compose.project=<composeProject>`.
 
-  Once the containers are gone the stack is no longer an orphan, but its volumes remain.
-  `ace doctor` then lists them in a section of their own, `leftoverVolumes`:
+  Once the containers are gone nothing says whose the stack is: Docker keeps no folder or project
+  id on a volume or network, only the Compose project name. `ace doctor` lists such a stack in
+  `ownerUnknown`, never as an orphan, and `ace workspace prune` never removes it:
 
   ```json
-  "leftoverVolumes": [
+  "ownerUnknown": [
     {
       "composeProject": "ace-shop-orphan-5029c5b4",
-      "volumes": [
-        "ace-shop-orphan-5029c5b4_records"
-      ],
-      "deleteDataCommand": "docker volume rm ace-shop-orphan-5029c5b4_records",
-      "note": "Volumes named like this project's workspaces, with no stack and no workspace folder. A project whose id starts with this one's can have volumes named the same way: check them before deleting. The command deletes their data."
+      "volumes": ["ace-shop-orphan-5029c5b4_records"],
+      "networks": ["ace-shop-orphan-5029c5b4_default"],
+      "measured": "2026-10-26T12:00:00.000Z",
+      "suggested": true,
+      "command": "docker network rm ace-shop-orphan-5029c5b4_default && docker volume rm ace-shop-orphan-5029c5b4_records"
     }
   ],
   ```
 
-  Docker keeps no folder or project id on a volume, only the Compose project name, so Ace can only
-  go by the name: a project `shop-admin` can have volumes named like those of `shop`. Ace skips any
-  name that still has containers and any workspace of this project that exists (its data volumes
-  after `ace down` are never listed), but check the names before you run the command.
-  `deleteDataCommand` **deletes the data**.
+  `measured` is the newest creation time Docker gives among its volumes and networks; Docker keeps
+  no last-use time. When it is 30 or more days ago (and no container uses them) `suggested` is
+  true and `command` removes them and **deletes their data**; Ace cannot tell they are unused or
+  that they are yours, so check the names first. Younger stacks have `suggested: false` and
+  `command: null`. The old `leftoverVolumes` key stays and is always empty.

@@ -12,27 +12,36 @@ const directoryLabel = 'com.docker.compose.project.working_dir';
 
 const gone = 'ace-shop-gone-11111111';
 const left = 'ace-shop-left-22222222';
+const idle = 'ace-shop-idle-55555555';
 const other = 'ace-store-main-33333333';
 
 const of = (stack: string, name: string, labels: Record<string, string> = {}) =>
   named(name, { [stackLabel]: stack, ...labels });
 
 // What Docker holds: this checkout's `feature` (running from its folder), a stack whose folder is
-// gone, what is left of a stack that is down, and a stack of another project.
+// gone and another whose workspace is gone (both under this checkout's workspaces root), what is
+// left of a stack with no container (owner unknown, never taken), and a stack of another project.
 async function holdings(feature: string, root: string): Promise<Record<string, Inspection[]>> {
   const own = await composeProjectName({ project: 'shop', workspace: 'feature', folder: feature });
 
   return {
     container: [
       of(own, '/feature-web-1', { [directoryLabel]: feature }),
-      of(gone, '/gone-web-1', { [directoryLabel]: join(root, 'nowhere') }),
+      of(gone, '/gone-web-1', { [directoryLabel]: join(root, 'shop-workspaces', 'gone') }),
+      of(left, '/left-web-1', { [directoryLabel]: join(root, 'shop-workspaces', 'left') }),
       of(other, '/store-web-1', { [directoryLabel]: join(root, 'nowhere') }),
     ],
-    network: [of(own, 'feature_default'), of(gone, 'gone_default'), of(left, 'left_default')],
-    volume: [of(own, 'feature_db'), of(gone, 'gone_db'), of(left, 'left_db')],
+    network: [
+      of(own, 'feature_default'),
+      of(gone, 'gone_default'),
+      of(left, 'left_default'),
+      of(idle, 'idle_default'),
+    ],
+    volume: [of(own, 'feature_db'), of(gone, 'gone_db'), of(left, 'left_db'), of(idle, 'idle_db')],
     image: [
       { ...of(gone, ''), Name: undefined, Id: 'sha256:abc', RepoTags: [] },
       { ...of(left, ''), Name: undefined, RepoTags: ['left-web:latest'] },
+      { ...of(idle, ''), Name: undefined, RepoTags: ['idle-web:latest'] },
     ],
   };
 }
@@ -64,35 +73,37 @@ function pruning(
 
 const listings = ['container', 'network', 'volume'].map((kind) => `list ${kind} ${stackLabel}`);
 
-Deno.test('Workspaces.Prune lists the stacks nothing uses and removes nothing', () =>
-  withProject(async ({ root, primary, feature }) => {
-    const { prune, calls, events } = pruning(primary, await holdings(feature, root));
+Deno.test(
+  'Workspaces.Prune lists the leftovers of this checkout and never a stack of unknown owner',
+  () =>
+    withProject(async ({ root, primary, feature }) => {
+      const { prune, calls, events } = pruning(primary, await holdings(feature, root));
 
-    assertEquals(await prune(), {
-      stacks: [
-        {
-          composeProject: gone,
-          folder: join(root, 'nowhere'),
-          containers: ['gone-web-1'],
-          networks: ['gone_default'],
-          volumes: [],
-          images: [],
-        },
-        {
-          composeProject: left,
-          folder: null,
-          containers: [],
-          networks: ['left_default'],
-          volumes: [],
-          images: [],
-        },
-      ],
-    });
+      assertEquals(await prune(), {
+        stacks: [
+          {
+            composeProject: gone,
+            folder: join(root, 'shop-workspaces', 'gone'),
+            containers: ['gone-web-1'],
+            networks: ['gone_default'],
+            volumes: [],
+            images: [],
+          },
+          {
+            composeProject: left,
+            folder: join(root, 'shop-workspaces', 'left'),
+            containers: ['left-web-1'],
+            networks: ['left_default'],
+            volumes: [],
+            images: [],
+          },
+        ],
+      });
 
-    assertEquals(calls, listings);
-    assertEquals(events.at(0), 'Workspaces.Prune started');
-    assertEquals(events.at(-1), 'Workspaces.Prune completed');
-  }),
+      assertEquals(calls, listings);
+      assertEquals(events.at(0), 'Workspaces.Prune started');
+      assertEquals(events.at(-1), 'Workspaces.Prune completed');
+    }),
 );
 
 Deno.test('Workspaces.Prune removes each stack: containers, networks, volumes, then images', () =>
@@ -108,22 +119,23 @@ Deno.test('Workspaces.Prune removes each stack: containers, networks, volumes, t
       ],
     );
 
-    assertEquals(calls.slice(0, 12), [
+    assertEquals(calls.slice(0, 13), [
       ...listings,
       `list image ${stackLabel}`,
       'rm --force gone-web-1',
       'network rm gone_default',
       'volume rm gone_db',
       'image rm sha256:abc',
+      'rm --force left-web-1',
       'network rm left_default',
       'volume rm left_db',
       'image rm left-web:latest',
-      calls[11],
+      calls[12],
     ]);
 
     // With the volumes go the seed snapshots no workspace uses any more.
-    assertEquals(calls.length, 12);
-    assertEquals(calls[11].startsWith('volume ls --filter label='), true);
+    assertEquals(calls.length, 13);
+    assertEquals(calls[12].startsWith('volume ls --filter label='), true);
   }),
 );
 
@@ -165,7 +177,7 @@ Deno.test('Workspaces.Prune removes nothing without a yes, and says what it woul
       prune: [
         {
           composeProject: gone,
-          folder: join(root, 'nowhere'),
+          folder: join(root, 'shop-workspaces', 'gone'),
           containers: ['gone-web-1'],
           networks: ['gone_default'],
           volumes: [],
@@ -173,8 +185,8 @@ Deno.test('Workspaces.Prune removes nothing without a yes, and says what it woul
         },
         {
           composeProject: left,
-          folder: null,
-          containers: [],
+          folder: join(root, 'shop-workspaces', 'left'),
+          containers: ['left-web-1'],
           networks: ['left_default'],
           volumes: [],
           images: [],
@@ -206,16 +218,21 @@ Deno.test('Workspaces.Prune applies the stacks that were shown and skips those t
       [gone, left],
     );
 
-    // Since the listing: `gone` vanished, `left` came back to life in a folder that exists, and
-    // a new stack appeared that nobody was shown.
+    // Since the listing: `gone` has no container any more (owner unknown now), `left` runs from a
+    // folder that is no workspace of this project's shape, and a new leftover appeared that nobody
+    // was shown.
     const fresh = 'ace-shop-fresh-44444444';
+    const leftContainer = objects.container.find((object) => object.Name === '/left-web-1')!;
 
     objects.container = [
-      ...objects.container.filter((object) => object.Config?.Labels?.[stackLabel] !== gone),
+      ...objects.container.filter(
+        (object) => ![gone, left].includes(object.Config?.Labels?.[stackLabel] ?? ''),
+      ),
       of(left, '/left-web-1', { [directoryLabel]: feature }),
+      of(fresh, '/fresh-web-1', {
+        [directoryLabel]: join(root, 'shop-workspaces', 'fresh'),
+      }),
     ];
-
-    objects.network = [...objects.network, of(fresh, 'fresh_default')];
 
     const applied = await prune({ volumes: true, apply: true, shown });
 
@@ -226,10 +243,11 @@ Deno.test('Workspaces.Prune applies the stacks that were shown and skips those t
       [],
     );
 
-    // The unchanged part of a shown listing is removed, and the new stack is left alone.
-    objects.container = objects.container.filter(
-      (object) => object.Config?.Labels?.[stackLabel] !== left,
-    );
+    // `left` is as it was shown again: it goes, and the new leftover stays.
+    objects.container = [
+      ...objects.container.filter((object) => object.Name !== '/left-web-1'),
+      leftContainer,
+    ];
 
     const { stacks } = await prune({ volumes: true, apply: true, shown });
 

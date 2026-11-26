@@ -5,17 +5,17 @@ import { fakeStack } from './helpers/fake-docker.ts';
 import { createProject, envelope, runAce } from './helpers/derived-project.ts';
 import { resultOf } from './helpers/result.ts';
 
-const note =
-  "Volumes named like this project's workspaces, with no stack and no workspace folder. A project whose id starts with this one's can have volumes named the same way: check them before deleting. The command deletes their data.";
-
 type Doctor = {
   project: {
     orphans: { composeProject: string; volumes: string[] }[];
-    leftoverVolumes: {
+    leftoverVolumes: unknown[];
+    ownerUnknown: {
       composeProject: string;
       volumes: string[];
-      deleteDataCommand: string;
-      note: string;
+      networks: string[];
+      measured: string | null;
+      suggested: boolean;
+      command: string | null;
     }[];
   };
 };
@@ -50,7 +50,7 @@ const nameOf = async (project: string, workspace: string, folder: string) => {
 };
 
 Deno.test(
-  'volumes of a stack and folder that are both gone are listed with their command',
+  'volumes of a stack with no container are listed as owner unknown, with no command',
   async () => {
     const { project } = await createProject('leftover');
     const objects = volume('ace-shop-gone-12345678');
@@ -58,18 +58,21 @@ Deno.test(
     const { project: report } = await doctor(project, objects);
 
     assertEquals(report.orphans, []);
-    assertEquals(report.leftoverVolumes, [
+    assertEquals(report.leftoverVolumes, []);
+    assertEquals(report.ownerUnknown, [
       {
         composeProject: 'ace-shop-gone-12345678',
         volumes: ['ace-shop-gone-12345678_records'],
-        deleteDataCommand: 'docker volume rm ace-shop-gone-12345678_records',
-        note,
+        networks: [],
+        measured: null,
+        suggested: false,
+        command: null,
       },
     ]);
   },
 );
 
-Deno.test('plain output carries the leftover section and its honest wording', async () => {
+Deno.test('plain output lists the stack of unknown owner without a removal command', async () => {
   const { project } = await createProject('leftover');
 
   const { stdout } = await runAce({
@@ -79,12 +82,15 @@ Deno.test('plain output carries the leftover section and its honest wording', as
   });
 
   assert(
-    stdout.includes('Leftover volumes of ace-shop-gone-12345678: ace-shop-gone-12345678_records'),
+    stdout.includes(
+      'Stack whose owner is unknown: ace-shop-gone-12345678 (volumes ace-shop-gone-12345678_records)',
+    ),
     stdout,
   );
 
-  assert(stdout.includes('docker volume rm ace-shop-gone-12345678_records'), stdout);
-  assert(stdout.includes('with no stack and no workspace folder'), stdout);
+  assert(stdout.includes('Ace cannot tell whose it is'), stdout);
+  assert(stdout.includes('Docker gave no creation date'), stdout);
+  assert(!stdout.includes('docker volume rm'), stdout);
 });
 
 Deno.test('the volumes of a workspace that exists are never leftovers', async () => {
@@ -178,37 +184,33 @@ Deno.test('a volume of another project with a different name shape is ignored', 
   });
 
   assertEquals(report.leftoverVolumes, []);
+  assertEquals(report.ownerUnknown, []);
 });
 
-Deno.test('two leftover stacks are listed in name order with all their volumes', async () => {
-  const { project } = await createProject('leftover');
+Deno.test(
+  'two stacks of unknown owner are listed in name order with all their volumes',
+  async () => {
+    const { project } = await createProject('leftover');
 
-  const { project: report } = await doctor(project, {
-    ...volume('ace-shop-zeta-12345678'),
-    ...volume('ace-shop-alpha-12345678', 'records'),
-    ...volume('ace-shop-alpha-12345678', 'cache'),
-  });
+    const { project: report } = await doctor(project, {
+      ...volume('ace-shop-zeta-12345678'),
+      ...volume('ace-shop-alpha-12345678', 'records'),
+      ...volume('ace-shop-alpha-12345678', 'cache'),
+    });
 
-  assertEquals(
-    report.leftoverVolumes.map((entry) => [
-      entry.composeProject,
-      entry.volumes,
-      entry.deleteDataCommand,
-    ]),
-    [
+    assertEquals(
+      report.ownerUnknown.map((entry) => [entry.composeProject, entry.volumes, entry.command]),
       [
-        'ace-shop-alpha-12345678',
-        ['ace-shop-alpha-12345678_cache', 'ace-shop-alpha-12345678_records'],
-        'docker volume rm ace-shop-alpha-12345678_cache ace-shop-alpha-12345678_records',
+        [
+          'ace-shop-alpha-12345678',
+          ['ace-shop-alpha-12345678_cache', 'ace-shop-alpha-12345678_records'],
+          null,
+        ],
+        ['ace-shop-zeta-12345678', ['ace-shop-zeta-12345678_records'], null],
       ],
-      [
-        'ace-shop-zeta-12345678',
-        ['ace-shop-zeta-12345678_records'],
-        'docker volume rm ace-shop-zeta-12345678_records',
-      ],
-    ],
-  );
-});
+    );
+  },
+);
 
 Deno.test(
   'doctor gives the exit code of a Compose that refused in the report, not the result',
@@ -232,5 +234,88 @@ Deno.test(
     assertEquals(Object.keys(report), ['childExitCode']);
     assertEquals('composeExitCode' in data, false);
     assertEquals(Object.keys(data), ['tools', 'project']);
+  },
+);
+
+const now = new Date('2026-11-25T12:00:00.000Z');
+const stack = 'ace-shop-idle-12345678';
+
+// Docker gives a volume and a network a creation time and no last-use time, so the suggestion is
+// measured from the newest creation time of the stack's objects, with no container using them.
+const doctorWithCreated = async (created: Record<string, string>) => {
+  const { project } = await createProject('leftover');
+
+  const objects = {
+    ...volume(stack),
+    [`network:${stack}_default`]: { 'com.docker.compose.project': stack },
+  };
+
+  const { code, stdout } = await runAce({
+    args: ['doctor', '--json'],
+    cwd: project,
+    runner: fakeStack({ objects, created }).runner,
+    now: () => now,
+  });
+
+  assertEquals(code, 0, stdout);
+
+  const human = await runAce({
+    args: ['doctor'],
+    cwd: project,
+    runner: fakeStack({ objects, created }).runner,
+    now: () => now,
+  });
+
+  return { report: (envelope(stdout).result.data as Doctor).project, human: human.stdout };
+};
+
+Deno.test('a stack of unknown owner made 29 days ago gets no removal command', async () => {
+  const { report, human } = await doctorWithCreated({
+    [`volume:${stack}_records`]: '2026-09-01T00:00:00Z',
+    [`network:${stack}_default`]: '2026-10-27T12:00:00Z',
+  });
+
+  assertEquals(report.ownerUnknown, [
+    {
+      composeProject: stack,
+      volumes: [`${stack}_records`],
+      networks: [`${stack}_default`],
+      measured: '2026-10-27T12:00:00.000Z',
+      suggested: false,
+      command: null,
+    },
+  ]);
+
+  assert(human.includes('Created on 2026-10-27 (newest of these) and no container uses it'), human);
+  assert(!human.includes('docker volume rm'), human);
+  assert(!human.includes('looks unused since'), human);
+});
+
+Deno.test(
+  'a stack of unknown owner made 30 days ago is suggested for removal, worded as unsure',
+  async () => {
+    const { report, human } = await doctorWithCreated({
+      [`volume:${stack}_records`]: '2026-09-01T00:00:00Z',
+      [`network:${stack}_default`]: '2026-10-26T12:00:00Z',
+    });
+
+    assertEquals(report.ownerUnknown, [
+      {
+        composeProject: stack,
+        volumes: [`${stack}_records`],
+        networks: [`${stack}_default`],
+        measured: '2026-10-26T12:00:00.000Z',
+        suggested: true,
+        command: `docker network rm ${stack}_default && docker volume rm ${stack}_records`,
+      },
+    ]);
+
+    assert(human.includes('Ace cannot tell whose it is'), human);
+    assert(
+      human.includes(
+        `looks unused since 2026-10-26; if it is yours, remove it and its data: docker network rm ${stack}_default && docker volume rm ${stack}_records`,
+      ),
+      human,
+    );
   },
 );

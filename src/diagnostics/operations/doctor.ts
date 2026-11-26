@@ -1,14 +1,10 @@
-import { join, relative, SEPARATOR } from '@std/path';
+import { join } from '@std/path';
 import { attempt, operation, type RejectionError, Rejection } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { canonical, contains } from '@/infrastructure/paths.ts';
-import {
-  composeProjectName,
-  composeNamePrefix,
-  hasComposeNameShape,
-} from '@/projects/compose-name.ts';
+import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import { canonical } from '@/infrastructure/paths.ts';
+import { composeProjectName } from '@/projects/compose-name.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { type HelpWarning, helpWarnings } from '@/deploys/lib/ops-checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
@@ -16,6 +12,7 @@ import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/proj
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import { Select } from '@/projects/operations/select.ts';
+import { measuredUnused, stackOwner } from '@/workspaces/stack-owner.ts';
 
 type DoctorInput = { directory: string };
 
@@ -44,13 +41,26 @@ export type DoctorOutput = {
       volumes: string[];
       deleteDataCommand: string | null;
     }[];
-    // Volumes `docker compose down` left behind by stacks whose workspace is gone, found by the
-    // Compose project name alone; `deleteDataCommand` deletes their data.
+    // Always empty: a stack with no container has an unknown owner and is in `ownerUnknown`. Kept
+    // so a script reading the key still finds it.
     leftoverVolumes: {
       composeProject: string;
       volumes: string[];
       deleteDataCommand: string;
       note: string;
+    }[];
+    // Stacks of this project's name shape with no container and not a workspace of this checkout:
+    // nothing on them says whose they are. `measured` is the newest creation time among their
+    // volumes and networks (all Docker records), `suggested` that it is 30 days or more ago, and
+    // `command` then removes them; Ace cannot tell they are unused or that they are this
+    // checkout's.
+    ownerUnknown: {
+      composeProject: string;
+      volumes: string[];
+      networks: string[];
+      measured: string | null;
+      suggested: boolean;
+      command: string | null;
     }[];
     invalidMarkers: { folder: string; error: RejectionError }[];
     // Why the named workspaces could not be listed; absent when they could. Orphans are not
@@ -62,9 +72,6 @@ export type DoctorOutput = {
     parallelTasks: { task: string; parallel: Parallel }[];
   };
 };
-
-const leftoverNote =
-  "Volumes named like this project's workspaces, with no stack and no workspace folder. A project whose id starts with this one's can have volumes named the same way: check them before deleting. The command deletes their data.";
 
 /**
  * Diagnostics.Doctor: reports and changes nothing: tool versions, then, inside a project, its
@@ -80,6 +87,7 @@ export function createDoctor({
   runner,
   signal,
   probe,
+  now,
   trace,
 }: {
   docker: Docker;
@@ -88,6 +96,8 @@ export function createDoctor({
   runner: ProcessRunner;
   signal: AbortSignal;
   probe?: Probe;
+  // The clock, for how long ago an unowned stack's objects were made.
+  now: () => Date;
   trace: Trace;
 }) {
   return operation({
@@ -194,46 +204,52 @@ export function createDoctor({
       inspection.listByLabel('container', workingDirectoryLabel),
     );
 
-    if (containers.success && !(listed instanceof Rejection)) {
-      const counts = new Map<string, number>();
+    const directories = new Map<string, string[]>();
 
-      for (const container of containers.data) {
-        const labels = container.Config?.Labels ?? {};
-        const ranFrom = labels[workingDirectoryLabel];
-        const stack = labels['com.docker.compose.project'];
+    for (const container of containers.success ? containers.data : []) {
+      const labels = container.Config?.Labels ?? {};
+      const stack = labels['com.docker.compose.project'];
+      const ranFrom = labels[workingDirectoryLabel];
 
-        if (ranFrom && stack && ranFrom !== root && contains(root, ranFrom)) {
-          const [workspace] = relative(root, ranFrom).split(SEPARATOR);
-
-          if (!valid.has(workspace)) {
-            counts.set(stack, (counts.get(stack) ?? 0) + 1);
-          }
-        }
-      }
-
-      for (const [composeProject, count] of [...counts].sort()) {
-        // `down` leaves a stack's volumes; they are listed by the same Compose project label.
-        const owned = await attempt(null, () =>
-          inspection.listByLabel('volume', `com.docker.compose.project=${composeProject}`),
-        );
-
-        const volumes = (owned.success ? owned.data : []).flatMap((volume) =>
-          volume.Name ? [volume.Name] : [],
-        );
-
-        orphans.push({
-          composeProject,
-          containers: count,
-          command: `docker compose --project-name ${composeProject} down --remove-orphans`,
-          volumes,
-          deleteDataCommand: volumes.length ? `docker volume rm ${volumes.join(' ')}` : null,
-        });
+      if (stack) {
+        directories.set(stack, [...(directories.get(stack) ?? []), ...(ranFrom ? [ranFrom] : [])]);
       }
     }
 
-    // Volumes whose Compose project looks like one of this project's workspaces but is neither a
-    // workspace that exists nor a stack that still has containers (those are the orphans above, or
-    // another project's).
+    const ownerOf = (stack: string) =>
+      stackOwner({
+        project: manifest.project.id,
+        stack,
+        workingDirectories: directories.get(stack) ?? [],
+        workspacesRoot: root,
+        validWorkspaces: valid,
+      });
+
+    if (containers.success && !(listed instanceof Rejection)) {
+      for (const [composeProject, ranFrom] of [...directories].sort()) {
+        if (ownerOf(composeProject) === 'leftover') {
+          // `down` leaves a stack's volumes; they are listed by the same Compose project label.
+          const owned = await attempt(null, () =>
+            inspection.listByLabel('volume', `com.docker.compose.project=${composeProject}`),
+          );
+
+          const volumes = (owned.success ? owned.data : []).flatMap((volume) =>
+            volume.Name ? [volume.Name] : [],
+          );
+
+          orphans.push({
+            composeProject,
+            containers: ranFrom.length,
+            command: `docker compose --project-name ${composeProject} down --remove-orphans`,
+            volumes,
+            deleteDataCommand: volumes.length ? `docker volume rm ${volumes.join(' ')}` : null,
+          });
+        }
+      }
+    }
+
+    // Stacks of this project's name shape with no container and not a workspace of this checkout:
+    // nothing on their volumes and networks says whose they are.
     const existing = new Set<string>();
 
     for (const { name, path } of folders) {
@@ -250,53 +266,55 @@ export function createDoctor({
       }
     }
 
-    const withContainers = new Set(
-      (containers.success ? containers.data : []).flatMap((container) => {
-        const stack = container.Config?.Labels?.['com.docker.compose.project'];
+    const objects = new Map<string, { volumes: Inspection[]; networks: Inspection[] }>();
 
-        return stack ? [stack] : [];
-      }),
-    );
+    for (const kind of ['volume', 'network'] as const) {
+      const listedObjects = await attempt(null, () =>
+        inspection.listByLabel(kind, 'com.docker.compose.project'),
+      );
 
-    const leftovers = new Map<string, string[]>();
+      for (const object of listedObjects.success ? listedObjects.data : []) {
+        const stack = object.Labels?.['com.docker.compose.project'];
 
-    const candidates = await attempt(null, () =>
-      docker.command(['volume', 'ls', '--quiet', '--filter', 'label=com.docker.compose.project']),
-    );
+        if (
+          stack &&
+          !existing.has(stack) &&
+          directories.get(stack) === undefined &&
+          ownerOf(stack) === 'unknown'
+        ) {
+          const held = objects.get(stack) ?? { volumes: [], networks: [] };
 
-    const names =
-      candidates.success && processSucceeded(candidates.data)
-        ? candidates.data.stdout
-            .split('\n')
-            .map((line) => line.trim())
-            .filter((line) => line.startsWith(composeNamePrefix(manifest.project.id)))
-        : [];
-
-    for (const name of names) {
-      const inspected = await attempt(null, () => docker.inspect('volume', name));
-
-      const stack = inspected.success
-        ? inspected.data?.Labels?.['com.docker.compose.project']
-        : null;
-
-      if (
-        stack &&
-        hasComposeNameShape(manifest.project.id, stack) &&
-        !existing.has(stack) &&
-        !withContainers.has(stack)
-      ) {
-        leftovers.set(stack, [...(leftovers.get(stack) ?? []), name]);
+          held[kind === 'volume' ? 'volumes' : 'networks'].push(object);
+          objects.set(stack, held);
+        }
       }
     }
 
-    const leftoverVolumes: Project['leftoverVolumes'] = [...leftovers]
+    const ownerUnknown: Project['ownerUnknown'] = [...objects]
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([composeProject, volumes]) => ({
-        composeProject,
-        volumes: volumes.sort(),
-        deleteDataCommand: `docker volume rm ${volumes.sort().join(' ')}`,
-        note: leftoverNote,
-      }));
+      .map(([composeProject, { volumes, networks }]) => {
+        const volumeNames = volumes.flatMap(({ Name }) => (Name ? [Name] : [])).sort();
+        const networkNames = networks.flatMap(({ Name }) => (Name ? [Name] : [])).sort();
+
+        const { date, suggested } = measuredUnused({
+          created: [...volumes.map((v) => v.CreatedAt), ...networks.map((n) => n.Created)],
+          now: now(),
+        });
+
+        const removals = [
+          ...(networkNames.length ? [`docker network rm ${networkNames.join(' ')}`] : []),
+          ...(volumeNames.length ? [`docker volume rm ${volumeNames.join(' ')}`] : []),
+        ];
+
+        return {
+          composeProject,
+          volumes: volumeNames,
+          networks: networkNames,
+          measured: date,
+          suggested,
+          command: suggested ? removals.join(' && ') : null,
+        };
+      });
 
     return {
       ...refused,
@@ -306,7 +324,8 @@ export function createDoctor({
         manifest: { valid: true, error: null },
         workspaces,
         orphans,
-        leftoverVolumes,
+        leftoverVolumes: [],
+        ownerUnknown,
         invalidMarkers,
         ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
         helpWarnings: await helpWarnings(selected),
@@ -348,6 +367,7 @@ function unusableProject(error: RejectionError): DoctorOutput['project'] {
     workspaces: [],
     orphans: [],
     leftoverVolumes: [],
+    ownerUnknown: [],
     invalidMarkers: [],
     helpWarnings: [],
     parallelTasks: [],

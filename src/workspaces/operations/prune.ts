@@ -2,12 +2,13 @@ import { join } from '@std/path';
 import { operation, Rejection, rejectTool, rejectWith } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { canonical, pathExists } from '@/infrastructure/paths.ts';
+import { canonical } from '@/infrastructure/paths.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { composeProjectName, hasComposeNameShape } from '@/projects/compose-name.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { Select } from '@/projects/operations/select.ts';
+import { stackOwner } from '@/workspaces/stack-owner.ts';
 
 type PruneInput = {
   directory: string;
@@ -43,13 +44,11 @@ const stackLabel = 'com.docker.compose.project';
 const directoryLabel = 'com.docker.compose.project.working_dir';
 
 /**
- * Workspaces.Prune: removes what no workspace of this project uses any more, wherever its checkout
- * was:
- *   - a stack with containers whose folder (Compose's working-directory label) is gone;
- *   - the networks of a stack that has no container left and is not a workspace of this checkout,
- *     and with `volumes` its volumes too; with `images` both kinds also lose their built images.
- *     Nothing records where such a stack ran, so a checkout elsewhere that is only `down` looks
- *     the same: the listing is shown before anything goes.
+ * Workspaces.Prune: removes the leftovers of this checkout's removed workspaces: a stack with
+ * containers that ran from a folder under this checkout's workspaces root whose workspace is gone
+ * (`stackOwner` says `leftover`), with its networks, with `volumes` its volumes and with `images`
+ * its built images. A stack with no container, or one that ran anywhere else, is never taken:
+ * nothing on it says whose it is, and `ace doctor` lists the first kind for the user to decide.
  * Stacks are told apart by Compose's project label, and only names of this project's shape count.
  * A refusal of the project selection or of Docker's listings passes through.
  *
@@ -100,7 +99,15 @@ export function createPrune({
     const { manifest, projectRoot } = await Select.execute({ directory });
     const project = manifest.project.id;
     const own = await ownStacks({ manifest, projectRoot });
-    const unused = await unusedStacks({ project, own, volumes, images });
+
+    const unused = await unusedStacks({
+      project,
+      own: own.stacks,
+      validWorkspaces: own.named,
+      workspacesRoot: workspacesRoot(manifest, projectRoot),
+      volumes,
+      images,
+    });
 
     const { stacks, skipped } =
       apply && shown ? onlyShown(shown, unused) : { stacks: unused, skipped: [] };
@@ -143,9 +150,10 @@ export function createPrune({
   async function ownStacks({
     manifest,
     projectRoot,
-  }: Pick<Awaited<ReturnType<typeof Select.execute>>, 'manifest' | 'projectRoot'>): Promise<
-    Set<string>
-  > {
+  }: Pick<Awaited<ReturnType<typeof Select.execute>>, 'manifest' | 'projectRoot'>): Promise<{
+    stacks: Set<string>;
+    named: Set<string>;
+  }> {
     const named = await listNamedWorkspaces({ manifest, projectRoot });
 
     const folders: [string, string][] = [
@@ -175,47 +183,48 @@ export function createPrune({
       }
     }
 
-    return own;
+    return { stacks: own, named: new Set(named) };
   }
 
-  // The stacks of this project's shape that nothing uses, with what each one holds.
+  // The stacks `stackOwner` calls this checkout's leftovers, with what each one holds. A stack
+  // with no container has an unknown owner and is never taken.
   async function unusedStacks({
     project,
     own,
+    validWorkspaces,
+    workspacesRoot: root,
     volumes: withVolumes,
     images: withImages,
   }: Pick<PruneInput, 'volumes' | 'images'> & {
     project: string;
     own: Set<string>;
+    validWorkspaces: Set<string>;
+    workspacesRoot: string;
   }): Promise<PrunedStack[]> {
     const containers = await byStack('container', project);
     const networks = await byStack('network', project);
     const volumes = await byStack('volume', project);
 
     const images = withImages ? await byStack('image', project) : new Map<string, Inspection[]>();
-
-    const names = new Set([
-      ...containers.keys(),
-      ...networks.keys(),
-      ...(withVolumes ? volumes.keys() : []),
-      ...images.keys(),
-    ]);
-
     const stacks: PrunedStack[] = [];
 
-    for (const composeProject of [...names].sort()) {
+    for (const composeProject of [...containers.keys()].sort()) {
       const running = containers.get(composeProject) ?? [];
-      const [first] = running;
-      const folder = first?.Config?.Labels?.[directoryLabel] ?? null;
 
-      // A stack with containers stays while its folder is there. One without containers is only
-      // networks, or volumes when they were asked for: what is left of a stack.
-      const unused = running.length ? folder !== null && !(await pathExists(folder)) : true;
+      const owner = stackOwner({
+        project,
+        stack: composeProject,
+        workingDirectories: running.flatMap(
+          (container) => container.Config?.Labels?.[directoryLabel] ?? [],
+        ),
+        workspacesRoot: root,
+        validWorkspaces,
+      });
 
-      if (!own.has(composeProject) && unused) {
+      if (!own.has(composeProject) && owner === 'leftover') {
         stacks.push({
           composeProject,
-          folder: running.length ? folder : null,
+          folder: running[0].Config?.Labels?.[directoryLabel] ?? null,
           containers: running.map(identity),
           networks: (networks.get(composeProject) ?? []).map(identity),
           volumes: withVolumes ? (volumes.get(composeProject) ?? []).map(identity) : [],
