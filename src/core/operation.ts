@@ -1,4 +1,4 @@
-import { currentTrace, logOperation, runWithTrace, type Trace } from '@/core/trace.ts';
+import { currentTrace, logOperation, type Trace } from '@/core/trace.ts';
 
 export type Success<T> = {
   success: true;
@@ -24,8 +24,6 @@ export type Failure = {
   success: false;
   errors: RejectionError[];
   details?: FailureDetails;
-  // What the rejection said it was about, when a bridge without a trace turned it into a result.
-  fields?: Record<string, unknown>;
 };
 
 export type OperationResult<T> = Success<T> | Failure;
@@ -134,8 +132,6 @@ export type Executable<I, O> = {
 type Definition<I, L, O> = {
   // The domain-scoped name, as in the logs: `Stacks.Stop`.
   name: string;
-  // Given by hand for a caller not yet moved to the ambient trace; removed with the last one.
-  trace?: Trace;
   // The identifiers of this call for the log lines.
   context?: (input: I) => Record<string, unknown>;
   // Every refusal lives here; what it loads reaches `process` as its second argument.
@@ -148,16 +144,13 @@ type Definition<I, L, O> = {
 // The operation returns its data; a refusal is a `Rejection` it raises.
 export function operation<I, O, L = void>({
   name,
-  trace: given,
   context = () => ({}),
   validate,
   process,
 }: Definition<I, L, O>): Executable<I, O> {
   return {
     execute(input) {
-      // While both forms exist: an operation given its trace by hand makes it the ambient one, so
-      // the operations it calls log to the same trace.
-      return given ? runWithTrace(given, () => run(given, input)) : run(currentTrace(), input);
+      return run(currentTrace(), input);
     },
   };
 
@@ -189,55 +182,4 @@ export function operation<I, O, L = void>({
       throw error;
     }
   }
-}
-
-// The result of a rejection, for a caller that still reads results.
-export function failureOf({ errors, details }: Rejection): Failure {
-  return {
-    success: false,
-    errors,
-    ...(details ? { details } : {}),
-  };
-}
-
-// Bridge, for a caller not yet moved: the outcome of an operation of the base above as the result
-// an older caller reads. The rejection's fields land in the trace's report, where such a caller
-// looks for them; a caller that has no trace passes null and gets them in the result's `fields`. Removed with the last operation that
-// returns results.
-export async function attempt<T>(
-  trace: Trace | null,
-  run: () => Promise<T>,
-): Promise<OperationResult<T>> {
-  try {
-    return succeed(await run());
-  } catch (error) {
-    if (!(error instanceof Rejection)) {
-      throw error;
-    }
-
-    if (trace) {
-      Object.assign(trace.report, error.fields);
-
-      return failureOf(error);
-    }
-
-    // With no trace to hold them, the fields travel in the result, and `unwrap` puts them back.
-    return Object.keys(error.fields).length
-      ? { ...failureOf(error), fields: error.fields }
-      : failureOf(error);
-  }
-}
-
-// Bridge, the other way: the data of an operation that returns results, or its failure as a
-// rejection, with the same errors.
-// Removed with the last operation that returns results.
-export function unwrap<T>(result: OperationResult<T>, fields: Record<string, unknown> = {}): T {
-  if (result.success) {
-    return result.data;
-  }
-
-  throw new Rejection(result.errors, {
-    fields: { ...result.fields, ...fields },
-    details: result.details,
-  });
 }

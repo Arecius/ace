@@ -1,9 +1,8 @@
-import { operation, reject, Rejection, unwrap, attempt } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { type ComposeInvocation } from '@/infrastructure/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -13,7 +12,9 @@ type Invocation = Omit<ComposeInvocation, 'model'>;
 // which is prepared here and must declare the service.
 type Target = { invocation: Invocation; composeProject: string } | { context: DerivedContext };
 
-type ExecInput = Target & {
+export type ExecInput = Target & {
+  compose: Compose;
+  inspection: DockerInspection;
   service: string;
   argv: string[];
   environment: Record<string, string>;
@@ -43,101 +44,98 @@ const interruptions = ['operation_timeout', 'operation_cancelled'];
  *   says that what it started inside the container was not.
  * @error Given a workspace, what Compose refuses while preparing it passes through.
  */
-export function createExec({
-  compose,
-  inspection,
-  trace,
-}: {
-  compose: Compose;
-  inspection: DockerInspection;
-  trace: Trace;
-}) {
-  return operation({
-    name: 'Tasks.Exec',
-    trace,
-    validate,
+export const Exec = operation({
+  name: 'Tasks.Exec',
+  validate,
 
-    async process(input: ExecInput, { invocation }): Promise<void> {
-      const environment = environmentArguments(input.environment);
+  async process(input: ExecInput, { invocation }): Promise<void> {
+    const { compose } = input;
+    const environment = environmentArguments(input.environment);
 
-      const result = await attempt(null, () =>
-        compose.command(
-          input.interactive
-            ? {
-                invocation,
-                argv: ['exec', ...environment, input.service, ...input.argv],
-                stdin: 'inherit',
-                output: 'inherit',
-                timeoutMs: null,
-              }
-            : {
-                invocation,
-                argv: ['exec', '-T', ...environment, input.service, ...input.argv],
-                stream: true,
-                stdin: input.stdin ?? 'closed',
-                timeoutMs: input.timeoutMs,
-                linePrefix: input.linePrefix,
-                until: input.until,
-              },
-        ),
+    let outcome: ProcessOutcome;
+
+    try {
+      outcome = await compose.command(
+        input.interactive
+          ? {
+              invocation,
+              argv: ['exec', ...environment, input.service, ...input.argv],
+              stdin: 'inherit',
+              output: 'inherit',
+              timeoutMs: null,
+            }
+          : {
+              invocation,
+              argv: ['exec', '-T', ...environment, input.service, ...input.argv],
+              stream: true,
+              stdin: input.stdin ?? 'closed',
+              timeoutMs: input.timeoutMs,
+              linePrefix: input.linePrefix,
+              until: input.until,
+            },
       );
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
 
       // design.md §18.1: Ace stops its own exec client but cannot safely terminate what that
       // process started inside a shared service container, so it never kills the service.
-      const interrupted =
-        !result.success && result.errors.some(({ id }) => interruptions.includes(id));
+      const interrupted = error.errors.some(({ id }) => interruptions.includes(id));
 
-      const outcome = unwrap(
-        result,
-        interrupted ? { limitations: ['exec_descendants_not_terminated'] } : {},
-      );
-
-      if (!processSucceeded(outcome)) {
-        throw new Rejection(['task_failed'], {
-          fields: { childExitCode: outcome.exitCode },
-          details: { stderr: '', exitCode: outcome.exitCode, truncated: false },
-        });
-      }
-    },
-  });
-
-  // The target is running when a container of the derived Compose project runs the service.
-  async function validate(input: ExecInput): Promise<{ invocation: Invocation }> {
-    const { service } = input;
-    const { invocation, composeProject } = await prepared(input);
-
-    const listed = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
-    );
-
-    const running = listed.some(
-      (container) =>
-        (container.Config?.Labels ?? container.Labels ?? {})['com.docker.compose.service'] ===
-          service && container.State?.Status === 'running',
-    );
-
-    if (!running) {
-      reject('target_not_running');
+      throw interrupted
+        ? new Rejection(error.errors, {
+            fields: { ...error.fields, limitations: ['exec_descendants_not_terminated'] },
+            details: error.details,
+          })
+        : error;
     }
 
-    return { invocation };
+    if (!processSucceeded(outcome)) {
+      throw new Rejection(['task_failed'], {
+        fields: { childExitCode: outcome.exitCode },
+        details: { stderr: '', exitCode: outcome.exitCode, truncated: false },
+      });
+    }
+  },
+});
+
+// The target is running when a container of the derived Compose project runs the service.
+async function validate(input: ExecInput): Promise<{ invocation: Invocation }> {
+  const { inspection, service } = input;
+  const { invocation, composeProject } = await prepared(input);
+
+  const listed = await inspection.listByLabel(
+    'container',
+    `com.docker.compose.project=${composeProject}`,
+  );
+
+  const running = listed.some(
+    (container) =>
+      (container.Config?.Labels ?? container.Labels ?? {})['com.docker.compose.service'] ===
+        service && container.State?.Status === 'running',
+  );
+
+  if (!running) {
+    reject('target_not_running');
   }
 
-  async function prepared(
-    input: ExecInput,
-  ): Promise<{ invocation: Invocation; composeProject: string }> {
-    if ('invocation' in input) {
-      return input;
-    }
+  return { invocation };
+}
 
-    const { context, service } = input;
-    const { model, ...invocation } = await compose.prepare({ context });
-
-    if (!model.services[service]) {
-      return reject('service_unknown');
-    }
-
-    return { invocation, composeProject: context.composeProject };
+async function prepared(
+  input: ExecInput,
+): Promise<{ invocation: Invocation; composeProject: string }> {
+  if ('invocation' in input) {
+    return input;
   }
+
+  const { compose, context, service } = input;
+  const { model, ...invocation } = await compose.prepare({ context });
+
+  if (!model.services[service]) {
+    return reject('service_unknown');
+  }
+
+  return { invocation, composeProject: context.composeProject };
 }

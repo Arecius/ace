@@ -1,5 +1,5 @@
 import { dirname, join } from '@std/path';
-import { type OperationResult, succeed, unwrap } from '@/core/operation.ts';
+import { type OperationResult, Rejection, succeed } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { contextOf } from '@/stacks/tests/fakes.ts';
@@ -81,7 +81,13 @@ export function fakeGit(root: string, answers: Record<string, Answer> = {}) {
 
         calls.push(method);
 
-        return unwrap(typeof answer === 'function' ? answer(...args) : answer);
+        const result = typeof answer === 'function' ? answer(...args) : answer;
+
+        if (!result.success) {
+          throw new Rejection(result.errors, { details: result.details });
+        }
+
+        return result.data;
       },
     ]),
   ) as unknown as Git;

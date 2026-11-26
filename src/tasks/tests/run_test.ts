@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import {
   container,
   contextOf,
@@ -10,7 +11,8 @@ import {
   modelOf,
   tracing,
 } from '@/stacks/tests/fakes.ts';
-import { addNotes, createRun } from '@/tasks/operations/run.ts';
+import { newRunCounters } from '@/tasks/lib/run-state.ts';
+import { addNotes, Run } from '@/tasks/operations/run.ts';
 
 Deno.env.set('ACE_SLOTS_DIR', join(Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests', 'slots'));
 
@@ -47,20 +49,22 @@ function running({
 
   const { trace, events } = tracing();
 
-  const Run = createRun({
+  const deps = {
     compose,
     inspection: fakeInspection([container('web')]),
     cleanupDocker: docker,
-    trace,
-  });
+    runs: newRunCounters(),
+  };
 
-  return { Run, context: contextOf({ tasks }), commands, calls, events, trace };
+  return { deps, context: contextOf({ tasks }), commands, calls, events, trace };
 }
 
 Deno.test('Tasks.Run runs the tasks a task depends on, then the task', async () => {
-  const { Run, context, commands, events, trace } = running();
+  const { context, commands, events, trace, deps } = running();
 
-  const ran = await Run.execute({ context, task: 'test', forwarded: ['spec/a'] });
+  const ran = await runWithTrace(trace, () =>
+    Run.execute({ ...deps, ...{ context, task: 'test', forwarded: ['spec/a'] } }),
+  );
 
   assertEquals(ran, {
     task: 'test',
@@ -106,8 +110,12 @@ Deno.test('Tasks.Run rejects what its input does not allow before anything runs'
   ];
 
   for (const { input, error } of refusals) {
-    const { Run, context, commands, calls, events, trace } = running();
-    const rejection = await assertRejects(() => Run.execute({ context, ...input }), Rejection);
+    const { context, commands, calls, events, trace, deps } = running();
+
+    const rejection = await assertRejects(
+      () => runWithTrace(trace, () => Run.execute({ ...deps, ...{ context, ...input } })),
+      Rejection,
+    );
 
     assertEquals(rejection.errors, [{ id: error }]);
     assertEquals(commands, []);
@@ -119,7 +127,13 @@ Deno.test('Tasks.Run rejects what its input does not allow before anything runs'
   const unprepared = running({ refusal: 'compose_output_invalid' });
 
   const invalid = await assertRejects(
-    () => unprepared.Run.execute({ context: unprepared.context, task: 'test', forwarded: [] }),
+    () =>
+      runWithTrace(unprepared.trace, () =>
+        Run.execute({
+          ...unprepared.deps,
+          ...{ context: unprepared.context, task: 'test', forwarded: [] },
+        }),
+      ),
     Rejection,
   );
 
@@ -129,10 +143,13 @@ Deno.test('Tasks.Run rejects what its input does not allow before anything runs'
 });
 
 Deno.test('Tasks.Run stops at the first task that fails and says what did not run', async () => {
-  const { Run, context, commands, events, trace } = running({ failing: 'bin/migrate' });
+  const { context, commands, events, trace, deps } = running({ failing: 'bin/migrate' });
 
   const rejection = await assertRejects(
-    () => Run.execute({ context, task: 'test', forwarded: [] }),
+    () =>
+      runWithTrace(trace, () =>
+        Run.execute({ ...deps, ...{ context, task: 'test', forwarded: [] } }),
+      ),
     Rejection,
   );
 
@@ -171,10 +188,13 @@ Deno.test('Tasks.Run stops at the first task that fails and says what did not ru
 });
 
 Deno.test('Tasks.Run fails as a shard run when a dependency of a sharded task fails', async () => {
-  const { Run, context, commands } = running({ failing: 'bin/migrate', exitCode: 7 });
+  const { context, commands, deps, trace } = running({ failing: 'bin/migrate', exitCode: 7 });
 
   const rejection = await assertRejects(
-    () => Run.execute({ context, task: 'suite', forwarded: [] }),
+    () =>
+      runWithTrace(trace, () =>
+        Run.execute({ ...deps, ...{ context, task: 'suite', forwarded: [] } }),
+      ),
     Rejection,
   );
 
@@ -216,10 +236,13 @@ Deno.test('Tasks.Run fails as a shard run when a dependency of a sharded task fa
 Deno.test(
   'Tasks.Run reports a cleanup it could not finish before it closes, and runs nothing',
   async () => {
-    const { Run, context, commands, trace } = running({ unlisted: true });
+    const { context, commands, trace, deps } = running({ unlisted: true });
 
     const rejection = await assertRejects(
-      () => Run.execute({ context, task: 'test', forwarded: [] }),
+      () =>
+        runWithTrace(trace, () =>
+          Run.execute({ ...deps, ...{ context, task: 'test', forwarded: [] } }),
+        ),
       Rejection,
     );
 

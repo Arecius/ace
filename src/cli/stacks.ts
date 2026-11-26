@@ -1,4 +1,5 @@
-import { attempt, fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
+import { fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
@@ -94,7 +95,7 @@ export async function runStack({
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
   const [action, ...operands] = input.command;
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
 
@@ -213,7 +214,7 @@ export function runRestart({
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
 
   return attempt(trace, () =>
     Restart.execute({
@@ -231,7 +232,7 @@ export function runStart({
   runner,
   signal,
 }: StackCommand): Promise<OperationResult<unknown>> {
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
 
   return attempt(trace, () =>
     StackStart.execute({

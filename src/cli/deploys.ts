@@ -1,9 +1,10 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
-import { createDeploy } from '@/deploys/operations/deploy.ts';
-import { createList, type DeployHistory } from '@/deploys/operations/list.ts';
-import { createPlan } from '@/deploys/operations/plan.ts';
-import { createStatus } from '@/deploys/operations/status.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
+import { Deploy } from '@/deploys/operations/deploy.ts';
+import { type DeployHistory, List } from '@/deploys/operations/list.ts';
+import { Plan } from '@/deploys/operations/plan.ts';
+import { Status } from '@/deploys/operations/status.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
@@ -63,16 +64,19 @@ export function runDeploy({
     const tagGit = createGit({ runner, signal: abandon });
 
     const deployed = await attempt(trace, () =>
-      createDeploy({
+      Deploy.execute({
         git,
         cleanupGit,
         tagGit,
         runner,
         signal: cancelled,
-        trace,
         now,
         notice,
-      }).execute({ context, environment, ref, forwarded }),
+        context,
+        environment,
+        ref,
+        forwarded,
+      }),
     );
 
     if (!deployed.success) {
@@ -104,7 +108,8 @@ export function planDeploy({
   forwarded,
 }: DeployTarget): Promise<OperationResult<unknown>> {
   return attempt(trace, () =>
-    createPlan({ git: createGit({ runner, signal }), trace }).execute({
+    Plan.execute({
+      git: createGit({ runner, signal }),
       context,
       environment,
       ref,
@@ -131,9 +136,7 @@ export function listDeploys({
   return untilHangup(signal, async (cancelled) => {
     const git = createGit({ runner, signal: cancelled });
 
-    const history = await attempt(trace, () =>
-      createList({ git, trace }).execute({ context, environment }),
-    );
+    const history = await attempt(trace, () => List.execute({ git, context, environment }));
 
     if (!history.success) {
       return history;
@@ -148,7 +151,9 @@ export function listDeploys({
     show(history.data);
 
     const ran = await attempt(trace, () =>
-      createStatus({ runner, signal: cancelled, trace }).execute({
+      Status.execute({
+        runner,
+        signal: cancelled,
         context,
         environment,
         status,

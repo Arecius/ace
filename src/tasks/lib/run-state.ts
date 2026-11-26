@@ -2,14 +2,13 @@ import type { NoticeSink } from '@/core/notice.ts';
 // The state one run of Tasks.Run shares with the modules that do its steps, and what all of them
 // use: the clean-up deadline of a label, how a step ended and where the shards take their slots.
 import { Rejection, type RejectionError } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { currentTrace } from '@/core/trace.ts';
 import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { openRunOwner } from '@/stacks/run-owner.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
-import { createExec } from '@/tasks/operations/exec.ts';
 import type { TaskPlan } from '@/tasks/plan.ts';
 
 // Where the shards of a run take their slots and write their limits, and where Ace says what it
@@ -27,7 +26,8 @@ export type RunNotes = Record<string, unknown>;
 
 export type Invocation = ComposeInvocation;
 
-export type Steps = { compose: Compose; Exec: ReturnType<typeof createExec> };
+// Where a step runs: a Compose and the Docker inspection that looks at its containers.
+export type Steps = { compose: Compose; inspection: DockerInspection };
 
 export type StepOptions = {
   steps?: Steps;
@@ -48,7 +48,8 @@ export type RunState = {
   // Kept as it was given: the host is resolved where it is used.
   shardHost?: ShardHost;
   // The label value of the run's containers: the invocation and the run's place among the runs
-  // of its factory, so the startup tasks of one `ace up` never find each other's containers.
+  // that share the counters, so the startup tasks of one `ace up` never find each other's
+  // containers.
   operationId: string;
   // What the run did on the way, in the order it happened: the caller puts it in the report.
   notes: RunNotes;
@@ -61,70 +62,54 @@ export type RunState = {
   cleanupDeadlines: Map<string, number>;
   // Step containers started so far, which tells apart the names of a run's steps.
   names: { next: number };
-  // Runs started so far by the factory, which tells apart their labels.
+  // Runs started so far with these counters, which tells apart their labels.
   runs: { next: number };
 };
 
-// What every run of one factory shares; the rest of the state is made for each run.
-export type RunShared = Pick<RunState, 'live' | 'lasting' | 'names' | 'runs' | 'cleanupDeadlines'>;
+// What several runs of one command share, created once by the caller and given to each run: the
+// numbering of the step containers and of the runs, and the clean-up deadlines by label.
+export type RunCounters = Pick<RunState, 'names' | 'runs' | 'cleanupDeadlines'>;
 
-export function createRunShared({
-  compose,
-  inspection,
-  teardownCompose,
-  teardownInspection,
-  trace,
-}: {
-  compose: Compose;
-  inspection: DockerInspection;
-  teardownCompose?: Compose;
-  teardownInspection?: DockerInspection;
-  trace: Trace;
-}): RunShared {
-  const Exec = createExec({ compose, inspection, trace });
-  const live: Steps = { compose, Exec };
-
-  const lasting: Steps = teardownCompose
-    ? {
-        compose: teardownCompose,
-        Exec: createExec({
-          compose: teardownCompose,
-          inspection: teardownInspection ?? inspection,
-          trace,
-        }),
-      }
-    : live;
-
+export function newRunCounters(): RunCounters {
   return {
-    live,
-    lasting,
     names: { next: 0 },
     runs: { next: 0 },
     cleanupDeadlines: new Map<string, number>(),
   };
 }
 
-export function createRunState(
+// The state of one run, made from the dependencies it was given and the counters it shares.
+export function newRunState(
   {
     compose,
+    inspection,
     cleanupDocker,
     cleanupTimeoutMs,
+    teardownCompose,
+    teardownInspection,
     builds,
     shardHost,
-    trace,
   }: {
     compose: Compose;
+    inspection: DockerInspection;
     cleanupDocker: Docker;
     cleanupTimeoutMs: number;
+    teardownCompose?: Compose;
+    teardownInspection?: DockerInspection;
     builds?: BuildDependencies;
     shardHost?: ShardHost;
-    trace: Trace;
   },
-  shared: RunShared,
+  counters: RunCounters,
   task: string,
 ): RunState {
-  const { runs } = shared;
+  const { runs } = counters;
   runs.next += 1;
+
+  const live: Steps = { compose, inspection };
+
+  const lasting: Steps = teardownCompose
+    ? { compose: teardownCompose, inspection: teardownInspection ?? inspection }
+    : live;
 
   return {
     compose,
@@ -132,11 +117,13 @@ export function createRunState(
     cleanupTimeoutMs,
     builds,
     shardHost,
-    operationId: `${trace.invocationId}-${runs.next}`,
+    operationId: `${currentTrace().invocationId}-${runs.next}`,
     notes: {},
     task,
     owner: undefined,
-    ...shared,
+    live,
+    lasting,
+    ...counters,
   };
 }
 
@@ -193,7 +180,6 @@ export function addNotes(target: Record<string, unknown>, notes: RunNotes): void
 // on a defect, which has no fields to carry them, into the report.
 export async function withNotes<T extends object>(
   state: RunState,
-  report: Trace['report'],
   run: () => Promise<T>,
 ): Promise<T & { notes: RunNotes }> {
   try {
@@ -206,7 +192,7 @@ export async function withNotes<T extends object>(
       });
     }
 
-    addNotes(report, state.notes);
+    addNotes(currentTrace().report, state.notes);
 
     throw error;
   }

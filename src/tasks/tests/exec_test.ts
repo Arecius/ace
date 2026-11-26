@@ -1,5 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import {
@@ -9,7 +10,7 @@ import {
   fakeInspection,
   tracing,
 } from '@/stacks/tests/fakes.ts';
-import { createExec } from '@/tasks/operations/exec.ts';
+import { Exec } from '@/tasks/operations/exec.ts';
 
 const input = {
   invocation: { directory: '/work/shop', prefix: [], environment: {} },
@@ -23,22 +24,28 @@ const input = {
 function executing({ exitCode = 0, containers = [container('web')] } = {}) {
   const { compose, commands } = fakeCompose({ answer: () => ({ exitCode }) });
   const { trace, events } = tracing();
-  const Exec = createExec({ compose, inspection: fakeInspection(containers), trace });
 
-  return { Exec, commands, events, trace };
+  return { deps: { compose, inspection: fakeInspection(containers) }, commands, events, trace };
 }
 
 Deno.test('Tasks.Exec runs the command in the running service, with its environment', async () => {
   const plain = executing();
 
-  assertEquals(await plain.Exec.execute(input), undefined);
+  assertEquals(
+    await runWithTrace(plain.trace, () => Exec.execute({ ...plain.deps, ...input })),
+    undefined,
+  );
+
   assertEquals(plain.commands, [['exec', '-T', '-e', 'RAILS_ENV=test', 'web', 'ls', '-la']]);
   assertEquals(plain.events, ['Tasks.Exec started', 'Tasks.Exec completed']);
   assertEquals(plain.trace.report, {});
 
   const interactive = executing();
 
-  await interactive.Exec.execute({ ...input, interactive: true });
+  await runWithTrace(interactive.trace, () =>
+    Exec.execute({ ...interactive.deps, ...{ ...input, interactive: true } }),
+  );
+
   assertEquals(interactive.commands, [['exec', '-e', 'RAILS_ENV=test', 'web', 'ls', '-la']]);
 });
 
@@ -49,14 +56,21 @@ Deno.test(
       containers: [container('web', { Status: 'exited', ExitCode: 0 })],
     });
 
-    const exited = await assertRejects(() => stopped.Exec.execute(input), Rejection);
+    const exited = await assertRejects(
+      () => runWithTrace(stopped.trace, () => Exec.execute({ ...stopped.deps, ...input })),
+      Rejection,
+    );
 
     assertEquals(exited.errors, [{ id: 'target_not_running' }]);
     assertEquals(stopped.commands, []);
     assertEquals(stopped.events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
 
     const other = executing({ containers: [container('db')] });
-    const absent = await assertRejects(() => other.Exec.execute(input), Rejection);
+
+    const absent = await assertRejects(
+      () => runWithTrace(other.trace, () => Exec.execute({ ...other.deps, ...input })),
+      Rejection,
+    );
 
     assertEquals(absent.errors, [{ id: 'target_not_running' }]);
     assertEquals(other.commands, []);
@@ -64,8 +78,12 @@ Deno.test(
 );
 
 Deno.test('Tasks.Exec rejects a command that exits with an error, with its exit code', async () => {
-  const { Exec, events } = executing({ exitCode: 3 });
-  const rejection = await assertRejects(() => Exec.execute(input), Rejection);
+  const { events, deps, trace } = executing({ exitCode: 3 });
+
+  const rejection = await assertRejects(
+    () => runWithTrace(trace, () => Exec.execute({ ...deps, ...input })),
+    Rejection,
+  );
 
   assertEquals(rejection.errors, [{ id: 'task_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 3 });
@@ -77,23 +95,20 @@ Deno.test(
   'Tasks.Exec says what an ended exec leaves running, and passes on a refusal',
   async () => {
     const refusing = (error: string) =>
-      createExec({
+      Exec.execute({
         compose: { command: () => Promise.reject(new Rejection([error])) } as unknown as Compose,
         inspection: fakeInspection([container('web')]),
-        trace: tracing().trace,
+        ...input,
       });
 
     for (const error of ['operation_timeout', 'operation_cancelled']) {
-      const ended = await assertRejects(() => refusing(error).execute(input), Rejection);
+      const ended = await assertRejects(() => refusing(error), Rejection);
 
       assertEquals(ended.errors, [{ id: error }]);
       assertEquals(ended.fields, { limitations: ['exec_descendants_not_terminated'] });
     }
 
-    const unavailable = await assertRejects(
-      () => refusing('docker_unavailable').execute(input),
-      Rejection,
-    );
+    const unavailable = await assertRejects(() => refusing('docker_unavailable'), Rejection);
 
     assertEquals(unavailable.errors, [{ id: 'docker_unavailable' }]);
     assertEquals(unavailable.fields, {});
@@ -102,13 +117,13 @@ Deno.test(
 
     const unlisted = await assertRejects(
       () =>
-        createExec({
+        Exec.execute({
           compose,
           inspection: {
             listByLabel: () => Promise.reject(new Rejection(['docker_inspect_failed'])),
           } as unknown as DockerInspection,
-          trace: tracing().trace,
-        }).execute(input),
+          ...input,
+        }),
       Rejection,
     );
 
@@ -130,13 +145,22 @@ Deno.test(
     const context = contextOf();
     const known = executing();
 
-    assertEquals(await known.Exec.execute({ ...command, context }), undefined);
+    assertEquals(
+      await runWithTrace(known.trace, () =>
+        Exec.execute({ ...known.deps, ...{ ...command, context } }),
+      ),
+      undefined,
+    );
+
     assertEquals(known.commands, [['exec', '-T', '-e', 'RAILS_ENV=test', 'web', 'ls', '-la']]);
 
     const ghost = executing({ containers: [container('ghost')] });
 
     const unknown = await assertRejects(
-      () => ghost.Exec.execute({ ...command, context, service: 'ghost' }),
+      () =>
+        runWithTrace(ghost.trace, () =>
+          Exec.execute({ ...ghost.deps, ...{ ...command, context, service: 'ghost' } }),
+        ),
       Rejection,
     );
 
@@ -150,12 +174,16 @@ Deno.test(
 
     const unprepared = await assertRejects(
       () =>
-        createExec({
-          compose: fakeCompose({ refusal: { id: 'definition_missing', file: 'compose.yaml' } })
-            .compose,
-          inspection: fakeInspection([container('web')]),
-          trace,
-        }).execute({ ...command, context, service: 'ghost' }),
+        runWithTrace(trace, () =>
+          Exec.execute({
+            compose: fakeCompose({ refusal: { id: 'definition_missing', file: 'compose.yaml' } })
+              .compose,
+            inspection: fakeInspection([container('web')]),
+            ...command,
+            context,
+            service: 'ghost',
+          }),
+        ),
       Rejection,
     );
 
@@ -165,7 +193,10 @@ Deno.test(
     const stopped = executing({ containers: [] });
 
     const idle = await assertRejects(
-      () => stopped.Exec.execute({ ...command, context }),
+      () =>
+        runWithTrace(stopped.trace, () =>
+          Exec.execute({ ...stopped.deps, ...{ ...command, context } }),
+        ),
       Rejection,
     );
 

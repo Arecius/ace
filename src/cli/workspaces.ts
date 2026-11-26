@@ -1,11 +1,13 @@
-import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createCreate } from '@/workspaces/operations/create.ts';
-import { createList } from '@/workspaces/operations/list.ts';
-import { createRemove } from '@/workspaces/operations/remove.ts';
-import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import { Create } from '@/workspaces/operations/create.ts';
+import { List } from '@/workspaces/operations/list.ts';
+import { Remove } from '@/workspaces/operations/remove.ts';
+import { Prune, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
@@ -63,7 +65,8 @@ export async function createWorkspace({
   }
 
   return attempt(trace, () =>
-    createCreate({ runner, signal, trace }).execute({
+    Create.execute({
+      git: createGit({ runner, signal }),
       directory: cwd,
       name,
       branches: input.branches,
@@ -79,7 +82,7 @@ export async function listWorkspaces({
 }: WorkspaceCommand): Promise<OperationResult<unknown>> {
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
-  return attempt(trace, () => createList({ inspection, trace }).execute({ directory: cwd }));
+  return attempt(trace, () => List.execute({ inspection, directory: cwd }));
 }
 
 export async function workspacePath({
@@ -141,13 +144,11 @@ export async function removeWorkspace({
   const docker = createDocker({ runner, signal });
 
   return attempt(trace, () =>
-    createRemove({
+    Remove.execute({
       docker,
       inspection: createDockerInspection({ docker, signal }),
       runner,
-      signal,
-      trace,
-    }).execute({
+      git: createGit({ runner, signal }),
       directory: cwd,
       name,
       confirmed,
@@ -188,13 +189,13 @@ export async function pruneWorkspaces({
 
   const docker = createDocker({ runner, signal });
 
-  const Prune = createPrune({
+  const request = {
     docker,
     inspection: createDockerInspection({ docker, signal }),
-    trace,
-  });
-
-  const request = { directory: cwd, volumes: input.volumes === true, images: input.all === true };
+    directory: cwd,
+    volumes: input.volumes === true,
+    images: input.all === true,
+  };
 
   const listed = await attempt(trace, () =>
     Prune.execute({ ...request, apply: false, confirmed: false }),

@@ -1,13 +1,5 @@
 import { join, relative } from '@std/path';
-import {
-  attempt,
-  operation,
-  Rejection,
-  type RejectionError,
-  rejectionError,
-  unwrap,
-} from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { operation, Rejection, type RejectionError, rejectionError } from '@/core/operation.ts';
 import {
   checkoutOf,
   commandOf,
@@ -24,13 +16,14 @@ import type { Git } from '@/infrastructure/git.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 export type InspectInput = {
+  git: Git;
   context: ResolveOutput;
   environment: string;
   ref: string;
   forwarded: string[];
 };
 
-type ValidateInput = InspectInput & {
+export type ValidateInput = InspectInput & {
   // `ace deploy` fetches and stops at the first failure; the plan does neither.
   fetching: boolean;
 };
@@ -113,20 +106,27 @@ async function readOrigin(
   root: string,
   record: Recorder,
 ): Promise<Map<string, string> | null> {
-  const fetched = await attempt(null, () => git.fetchOrigin(root));
-  const tags = fetched.success ? await attempt(null, () => git.originTags(root)) : fetched;
+  try {
+    await git.fetchOrigin(root);
 
-  if (tags.success || tags.errors[0].id === 'operation_cancelled') {
-    const read = unwrap(tags);
+    const read = await git.originTags(root);
 
     record('origin was fetched', null);
 
     return read;
+  } catch (error) {
+    if (!(error instanceof Rejection) || error.errors[0].id === 'operation_cancelled') {
+      throw error;
+    }
+
+    record(
+      'origin was fetched',
+      'deploy_fetch_failed',
+      originRejection(error, 'deploy_fetch_failed'),
+    );
+
+    return null;
   }
-
-  record('origin was fetched', 'deploy_fetch_failed', originRejection(tags, 'deploy_fetch_failed'));
-
-  return null;
 }
 
 // A commit from a deleted branch would stay deployable for as long as a deploy tag names it.
@@ -255,38 +255,33 @@ async function checkCommit(
  *   `deploy_environment_refused` (`variable`), `deploy_environment_value_refused` (`variable`).
  * @error What Git refuses passes through.
  */
-export function createValidate({ git, trace }: { git: Git; trace: Trace }) {
-  return operation({
-    name: 'Deploys.Validate',
-    trace,
-    validate,
-    process: (_input: ValidateInput, inspection) => inspection,
-  });
+export const Validate = operation({
+  name: 'Deploys.Validate',
+  validate,
+  process: (_input: ValidateInput, inspection) => inspection,
+});
 
-  async function validate({ fetching, ...input }: ValidateInput): Promise<Inspection> {
-    const inspection = await inspect({ git, input, fetching });
+async function validate({ fetching, ...input }: ValidateInput): Promise<Inspection> {
+  const inspection = await inspect({ input, fetching });
 
-    if (fetching && inspection.refusal) {
-      throw inspection.refusal;
-    }
-
-    return inspection;
+  if (fetching && inspection.refusal) {
+    throw inspection.refusal;
   }
+
+  return inspection;
 }
 
 // Runs the checks and gives what they found: each check with its identifier, and the first one
 // that failed as `refusal`. It rejects only when Git cannot answer, with Git's own identifier.
 async function inspect({
-  git,
   input,
   fetching,
 }: {
-  git: Git;
   input: InspectInput;
   // `ace deploy` fetches and stops at the first failure; the plan does neither.
   fetching: boolean;
 }): Promise<Inspection> {
-  const { context, environment, ref, forwarded } = input;
+  const { git, context, environment, ref, forwarded } = input;
 
   const definition = Object.hasOwn(context.manifest.deploy, environment)
     ? context.manifest.deploy[environment]

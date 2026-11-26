@@ -1,5 +1,6 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { attempt, type OperationResult } from '@/core/operation.ts';
+import { type OperationResult } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';

@@ -47,7 +47,7 @@ const hostScripts = [
   { path: 'deploys/lib/checks.ts', pattern: /export function checkoutRun\([\s\S]*?\n}\n/ },
   // runScript runs a user-provided host deploy script. Supervising it would require parent-death
   // handling coordinated with deploy worktree cleanup and tag publication.
-  { path: 'deploys/operations/deploy.ts', pattern: / {2}function runScript\([\s\S]*?\n {2}}\n/ },
+  { path: 'deploys/operations/deploy.ts', pattern: /\nfunction runScript\([\s\S]*?\n}\n/ },
 ];
 
 function checkedSource(source: string, path: string): string {
@@ -70,7 +70,7 @@ function checkedSource(source: string, path: string): string {
     'cli/question.ts': [`executable: '/bin/sh',\n      argv: ['-c', readLine],`],
     'deploys/operations/deploy.ts': [
       `executable: '/bin/sh',\n        argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
-      `executable: '/bin/sh',\n      argv: shellStart([probe]),`,
+      `executable: '/bin/sh',\n    argv: shellStart([probe]),`,
     ],
   };
 
@@ -315,7 +315,6 @@ Deno.test(
     const compose = createCompose({
       runner: stack.runner,
       signal,
-      trace: { invocationId: 'app', projectId: null, workspaceId: null, report: {}, emit() {} },
     });
 
     await resultOf(() => docker.command(['info']));

@@ -1,11 +1,13 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createExec } from '@/tasks/operations/exec.ts';
-import { addNotes, createRun } from '@/tasks/operations/run.ts';
+import { Exec } from '@/tasks/operations/exec.ts';
+import { newRunCounters } from '@/tasks/lib/run-state.ts';
+import { addNotes, Run } from '@/tasks/operations/run.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
@@ -47,7 +49,7 @@ export async function runTask({
 }): Promise<OperationResult<unknown>> {
   const cancellation = new AbortController();
   const ending = AbortSignal.any([signal, cancellation.signal]);
-  const compose = createCompose({ runner, signal: ending, trace });
+  const compose = createCompose({ runner, signal: ending });
 
   const inspection = createDockerInspection({
     docker: createDocker({ runner, signal: ending }),
@@ -56,7 +58,7 @@ export async function runTask({
 
   // Cleanup must still run after the caller's signal aborts the task.
   const cleanupDocker = createDocker({ runner, signal: new AbortController().signal });
-  const teardownCompose = createCompose({ runner, signal: abandon, trace });
+  const teardownCompose = createCompose({ runner, signal: abandon });
 
   const teardownInspection = createDockerInspection({
     docker: createDocker({ runner, signal: abandon }),
@@ -73,26 +75,23 @@ export async function runTask({
     notice,
   };
 
-  const Run = createRun({
-    compose,
-    inspection,
-    cleanupDocker,
-    cleanupTimeoutMs,
-    teardownCompose,
-    teardownInspection,
-    shardHost,
-    builds: {
-      docker: createDocker({ runner, signal: ending }),
-      slotsDir: () => slotPoolDir(),
-      notice,
-      signal: ending,
-    },
-    cancel: () => cancellation.abort(),
-    trace,
-  });
-
   const ran = await attempt(trace, () =>
     Run.execute({
+      compose,
+      inspection,
+      cleanupDocker,
+      cleanupTimeoutMs,
+      teardownCompose,
+      teardownInspection,
+      shardHost,
+      builds: {
+        docker: createDocker({ runner, signal: ending }),
+        slotsDir: () => slotPoolDir(),
+        notice,
+        signal: ending,
+      },
+      cancel: () => cancellation.abort(),
+      runs: newRunCounters(),
       context,
       task,
       forwarded: input.forwarded,
@@ -119,11 +118,13 @@ export async function runExec(
   { inputIsTerminal }: { inputIsTerminal: () => boolean },
 ): Promise<OperationResult<unknown>> {
   const [, service] = input.command;
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
   const result = await attempt(trace, () =>
-    createExec({ compose, inspection, trace }).execute({
+    Exec.execute({
+      compose,
+      inspection,
       context,
       service,
       argv: input.forwarded,

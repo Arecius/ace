@@ -1,7 +1,6 @@
 // The proof, after a step's Compose client ended, that the step's container and its name are
 // gone: the look by label, the name claim, and the removal of a container whose create was seen.
-import { attempt, type OperationResult } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { claimName, claimPauseMs } from '@/tasks/lib/name-claim.ts';
@@ -27,7 +26,8 @@ export async function proveGone(
     image: string;
     // The watch itself: its `id`, `destroyed` and `healthy` change while this runs.
     watch: ReturnType<Docker['watchCreates']>;
-    result: OperationResult<ProcessOutcome>;
+    // Null when Compose could not be run at all.
+    result: ProcessOutcome | null;
     interrupted: () => boolean;
   },
 ): Promise<boolean> {
@@ -55,23 +55,23 @@ export async function proveGone(
     }
 
     const exitedNaturally =
-      result.success &&
-      result.data.exitCode !== null &&
-      !result.data.signal &&
-      !result.data.cancelled &&
-      !result.data.timedOut;
+      result !== null &&
+      result.exitCode !== null &&
+      !result.signal &&
+      !result.cancelled &&
+      !result.timedOut;
 
     // Only a reported pull failure before create proves that no create was submitted.
     // An ordinary natural exit can still leave a transport request in flight.
     const pullFailedBeforeCreate =
       exitedNaturally &&
-      result.data.exitCode !== 0 &&
-      !result.data.truncated &&
-      (/^image pull failed$/i.test(result.data.stderr.trim()) ||
+      result.exitCode !== 0 &&
+      !result.truncated &&
+      (/^image pull failed$/i.test(result.stderr.trim()) ||
         /^[ \t]*(?:Image[ \t]+)?(\S+)[ \t]+Pulling[ \t]*\r?$[\s\S]*?^[ \t]*(?:Image[ \t]+)?\1[ \t]+Error[ \t]+[^\n]+/m.test(
-          result.data.stderr,
+          result.stderr,
         )) &&
-      !/(?:^|\n)\s*Container\s+/.test(result.data.stderr);
+      !/(?:^|\n)\s*Container\s+/.test(result.stderr);
 
     if (!watch.id && !interrupted() && !pullFailedBeforeCreate) {
       complete &&= await claimName(state, {
@@ -86,44 +86,46 @@ export async function proveGone(
       let removed = false;
 
       while (Date.now() < deadline) {
-        const inspected = await attempt(null, () =>
-          state.cleanupDocker.inspect('container', watch.id!, deadline),
-        );
+        const looked = await tryInspect(state.cleanupDocker, 'container', watch.id, deadline);
 
-        if (!inspected.success) {
+        if (!looked) {
           break;
         }
 
-        if (!inspected.data) {
+        const { inspection: inspected } = looked;
+
+        if (!inspected) {
           removed = watch.destroyed;
           break;
         }
 
-        const labels = inspected.data.Config?.Labels ?? {};
+        const labels = inspected.Config?.Labels ?? {};
 
         if (
-          inspected.data.Id !== watch.id ||
-          inspected.data.Name !== `/${name}` ||
+          inspected.Id !== watch.id ||
+          inspected.Name !== `/${name}` ||
           labels['com.docker.compose.project'] !== context.composeProject ||
           labels['dev.ace.operation'] !== operationLabel
         ) {
           break;
         }
 
-        const removal = await attempt(null, () =>
-          state.cleanupDocker.command(['rm', '--force', watch.id!], deadline),
+        const removal = await tryCommand(
+          state.cleanupDocker,
+          ['rm', '--force', watch.id],
+          deadline,
         );
 
-        if (!removal.success) {
+        if (!removal) {
           break;
         }
 
-        if (processSucceeded(removal.data)) {
+        if (processSucceeded(removal)) {
           removed = true;
           break;
         }
 
-        if (!removing.test(removal.data.stderr)) {
+        if (!removing.test(removal.stderr)) {
           break;
         }
 

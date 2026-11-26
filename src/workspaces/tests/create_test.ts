@@ -1,30 +1,37 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { createGit } from '@/infrastructure/git.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { createCreate } from '@/workspaces/operations/create.ts';
+import { Create } from '@/workspaces/operations/create.ts';
 import { fakeRunner, withProject } from '@/workspaces/tests/fakes.ts';
 
 function creating() {
   const { trace, events } = tracing();
   const { runner, requests } = fakeRunner();
-  const Create = createCreate({ runner, signal: new AbortController().signal, trace });
+  const git = createGit({ runner, signal: new AbortController().signal });
 
-  return { Create, trace, events, requests };
+  return { deps: { git }, trace, events, requests };
 }
 
 Deno.test(
   'Workspaces.Create makes a workspace that does not exist and leaves an existing one',
   () =>
     withProject(async ({ primary, workspaces, feature }) => {
-      const { Create, trace, events, requests } = creating();
+      const { trace, events, requests, deps } = creating();
       const fresh = join(workspaces, 'fresh');
 
-      assertEquals(await Create.execute({ directory: primary, name: 'fresh', branches: {} }), {
-        name: 'fresh',
-        workspaceRoot: fresh,
-        created: true,
-      });
+      assertEquals(
+        await runWithTrace(trace, () =>
+          Create.execute({ ...deps, ...{ directory: primary, name: 'fresh', branches: {} } }),
+        ),
+        {
+          name: 'fresh',
+          workspaceRoot: fresh,
+          created: true,
+        },
+      );
 
       assertEquals(JSON.parse(await Deno.readTextFile(join(fresh, '.ace', 'workspace.json'))), {
         schemaVersion: 1,
@@ -58,11 +65,16 @@ Deno.test(
 
       const marker = await Deno.readTextFile(join(feature, '.ace', 'workspace.json'));
 
-      assertEquals(await Create.execute({ directory: primary, name: 'feature', branches: {} }), {
-        name: 'feature',
-        workspaceRoot: feature,
-        created: false,
-      });
+      assertEquals(
+        await runWithTrace(trace, () =>
+          Create.execute({ ...deps, ...{ directory: primary, name: 'feature', branches: {} } }),
+        ),
+        {
+          name: 'feature',
+          workspaceRoot: feature,
+          created: false,
+        },
+      );
 
       assertEquals(await Deno.readTextFile(join(feature, '.ace', 'workspace.json')), marker);
       assertEquals(events.slice(-2), ['Projects.Select completed', 'Workspaces.Create completed']);
@@ -74,10 +86,16 @@ Deno.test(
 Deno.test(
   'Workspaces.Create rejects the name default before it looks for the project',
   async () => {
-    const { Create, events } = creating();
+    const { events, deps, trace } = creating();
 
     const rejection = await assertRejects(
-      () => Create.execute({ directory: '/nowhere/at/all', name: 'default', branches: {} }),
+      () =>
+        runWithTrace(trace, () =>
+          Create.execute({
+            ...deps,
+            ...{ directory: '/nowhere/at/all', name: 'default', branches: {} },
+          }),
+        ),
       Rejection,
     );
 
@@ -89,17 +107,26 @@ Deno.test(
 
 Deno.test('Workspaces.Create passes on the rejections of the selection and of Ensure', () =>
   withProject(async ({ root, primary, workspaces }) => {
-    const { Create } = creating();
+    const { deps, trace } = creating();
 
     const outside = await assertRejects(
-      () => Create.execute({ directory: root, name: 'fresh', branches: {} }),
+      () =>
+        runWithTrace(trace, () =>
+          Create.execute({ ...deps, ...{ directory: root, name: 'fresh', branches: {} } }),
+        ),
       Rejection,
     );
 
     assertEquals(outside.errors, [{ id: 'project_required' }]);
 
     const unknown = await assertRejects(
-      () => Create.execute({ directory: primary, name: 'fresh', branches: { ghost: 'main' } }),
+      () =>
+        runWithTrace(trace, () =>
+          Create.execute({
+            ...deps,
+            ...{ directory: primary, name: 'fresh', branches: { ghost: 'main' } },
+          }),
+        ),
       Rejection,
     );
 
@@ -113,11 +140,17 @@ Deno.test('Workspaces.Create passes on the rejections of the selection and of En
 
 Deno.test('Workspaces.Create rejects a branch for a workspace that already exists', () =>
   withProject(async ({ primary, feature }) => {
-    const { Create } = creating();
+    const { deps, trace } = creating();
     const marker = await Deno.readTextFile(join(feature, '.ace', 'workspace.json'));
 
     const rejection = await assertRejects(
-      () => Create.execute({ directory: primary, name: 'feature', branches: { web: 'topic' } }),
+      () =>
+        runWithTrace(trace, () =>
+          Create.execute({
+            ...deps,
+            ...{ directory: primary, name: 'feature', branches: { web: 'topic' } },
+          }),
+        ),
       Rejection,
     );
 

@@ -1,6 +1,10 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
+import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { createCompose } from '@/stacks/compose.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
@@ -8,10 +12,10 @@ import type { SeededVolume } from '@/volumes/operations/seed.ts';
 import {
   type AlreadyRunning,
   branchProblem,
-  createUp,
   type Reached,
   type Started,
   type UpNotes,
+  Up,
 } from '@/workspaces/operations/up.ts';
 import type { Arguments } from './arguments.ts';
 import { requestedVariant } from './stacks.ts';
@@ -64,20 +68,24 @@ export async function runUp({
   const cancellation = new AbortController();
   let reached: Reached | undefined;
 
-  const Up = createUp({
+  const upSignal = AbortSignal.any([signal, cancellation.signal]);
+  const docker = createDocker({ runner, signal: upSignal });
+
+  const request = {
     runner,
-    signal: AbortSignal.any([signal, cancellation.signal]),
+    signal: upSignal,
+    git: createGit({ runner, signal: upSignal }),
+    docker,
+    lastingDocker: createDocker({ runner, signal: new AbortController().signal }),
+    compose: createCompose({ runner, signal: upSignal }),
+    inspection: createDockerInspection({ docker, signal: upSignal }),
     cancel: () => cancellation.abort(),
     probe,
     notice,
-    located: (workspace) => {
+    located: (workspace: Reached) => {
       reached = workspace;
       onContext(workspace.context);
     },
-    trace,
-  });
-
-  const request = {
     directory: cwd,
     workspace: input.workspace,
     variant: requestedVariant(input),

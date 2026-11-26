@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { fail, failWithDetails, Rejection, succeed } from '@/core/operation.ts';
-import { createList } from '@/deploys/operations/list.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { List } from '@/deploys/operations/list.ts';
 import { fakeGit, withProject } from '@/deploys/tests/fakes.ts';
 import { type DeployResult, pushTagCommand } from '@/deploys/tags.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
@@ -21,9 +22,13 @@ type Answers = Parameters<typeof fakeGit>[1];
 function listing(context: ReturnType<typeof contextOf>, root: string, answers: Answers = {}) {
   const { git, calls } = fakeGit(root, answers);
   const { trace, events } = tracing();
-  const List = createList({ git, trace });
 
-  return { list: (environment?: string) => List.execute({ context, environment }), calls, events };
+  return {
+    list: (environment?: string) =>
+      runWithTrace(trace, () => List.execute({ git, context, environment })),
+    calls,
+    events,
+  };
 }
 
 const entry = (tag: string, startedAt: string, result: DeployResult, commit: string) => ({

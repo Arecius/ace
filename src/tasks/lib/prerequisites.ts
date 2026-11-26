@@ -1,7 +1,9 @@
 // The images and services a task needs before its first step: builds, and `up --wait` unless
 // read-only probes prove the required services already run as the model says.
 import { z } from 'zod';
-import { attempt, rejectTool } from '@/core/operation.ts';
+import { rejectTool } from '@/core/operation.ts';
+import { tryCommand } from '@/infrastructure/docker.ts';
+import { tryCompose } from '@/stacks/compose.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Build, type BuildResult } from '@/stacks/operations/build.ts';
@@ -37,33 +39,27 @@ async function prerequisitesCurrent(
     // These read-only probes are independent. Wait for every result, including a thrown
     // probe, before falling back to `up --wait` so no probe outlives this check.
     const probes = await Promise.allSettled([
-      attempt(null, () =>
-        state.compose.command({
-          invocation,
-          argv: ['config', '--hash', services.join(',')],
-          captureBytes: DockerReadCaptureBytes,
-        }),
-      ),
-      attempt(null, () =>
-        state.cleanupDocker.command([
-          'ps',
-          '--all',
-          '--quiet',
-          '--filter',
-          `label=com.docker.compose.project=${composeProject}`,
-          '--filter',
-          'label=com.docker.compose.oneoff=False',
-        ]),
-      ),
-      attempt(null, () =>
-        state.cleanupDocker.command([
-          'image',
-          'inspect',
-          '--format',
-          '{{json .Id}}',
-          ...(images as string[]),
-        ]),
-      ),
+      tryCompose(state.compose, {
+        invocation,
+        argv: ['config', '--hash', services.join(',')],
+        captureBytes: DockerReadCaptureBytes,
+      }),
+      tryCommand(state.cleanupDocker, [
+        'ps',
+        '--all',
+        '--quiet',
+        '--filter',
+        `label=com.docker.compose.project=${composeProject}`,
+        '--filter',
+        'label=com.docker.compose.oneoff=False',
+      ]),
+      tryCommand(state.cleanupDocker, [
+        'image',
+        'inspect',
+        '--format',
+        '{{json .Id}}',
+        ...(images as string[]),
+      ]),
     ]);
 
     const [hashProbe, listProbe, imageProbe] = probes;
@@ -80,13 +76,13 @@ async function prerequisitesCurrent(
     const listed = listProbe.value;
     const resolved = imageProbe.value;
 
-    if (!hashes.success || !processSucceeded(hashes.data) || hashes.data.truncated) {
+    if (!hashes || !processSucceeded(hashes) || hashes.truncated) {
       return false;
     }
 
     const expected = new Map<string, string>();
 
-    for (const line of hashes.data.stdout.trim().split('\n')) {
+    for (const line of hashes.stdout.trim().split('\n')) {
       const parts = line.trim().split(/\s+/);
 
       if (parts.length !== 2 || !parts[1] || expected.has(parts[0])) {
@@ -100,11 +96,11 @@ async function prerequisitesCurrent(
       return false;
     }
 
-    if (!listed.success || !processSucceeded(listed.data)) {
+    if (!listed || !processSucceeded(listed)) {
       return false;
     }
 
-    const ids = listed.data.stdout.trim().split(/\s+/).filter(Boolean);
+    const ids = listed.stdout.trim().split(/\s+/).filter(Boolean);
 
     if (!ids.length) {
       return false;
@@ -116,11 +112,15 @@ async function prerequisitesCurrent(
       '"status":{{json .State.Status}},"healthcheck":{{json .Config.Healthcheck}},' +
       '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}}}';
 
-    const inspected = await attempt(null, () =>
-      state.cleanupDocker.command(['container', 'inspect', '--format', template, ...ids]),
-    );
+    const inspected = await tryCommand(state.cleanupDocker, [
+      'container',
+      'inspect',
+      '--format',
+      template,
+      ...ids,
+    ]);
 
-    if (!inspected.success || !processSucceeded(inspected.data)) {
+    if (!inspected || !processSucceeded(inspected)) {
       return false;
     }
 
@@ -132,7 +132,7 @@ async function prerequisitesCurrent(
       health: z.string().nullable(),
     });
 
-    const currentContainers = inspected.data.stdout
+    const currentContainers = inspected.stdout
       .trim()
       .split('\n')
       .map((line) => schema.parse(JSON.parse(line)));
@@ -141,11 +141,11 @@ async function prerequisitesCurrent(
       return false;
     }
 
-    if (!resolved.success || !processSucceeded(resolved.data)) {
+    if (!resolved || !processSucceeded(resolved)) {
       return false;
     }
 
-    const imageIds = resolved.data.stdout
+    const imageIds = resolved.stdout
       .trim()
       .split('\n')
       .map((line) => z.string().min(1).parse(JSON.parse(line)));

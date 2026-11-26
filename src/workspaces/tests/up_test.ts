@@ -1,6 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import {
@@ -13,7 +15,7 @@ import {
 } from '@/stacks/tests/fakes.ts';
 import { sizeScript } from '@/volumes/helper.ts';
 import { writeVariant } from '@/stacks/variants.ts';
-import { createUp, type Reached } from '@/workspaces/operations/up.ts';
+import { type Reached, Up } from '@/workspaces/operations/up.ts';
 import { fakeRunner, testRoot, withProject } from '@/workspaces/tests/fakes.ts';
 
 Deno.env.set('ACE_SLOTS_DIR', join(testRoot, 'slots'));
@@ -79,16 +81,19 @@ function upping(
 
   const { docker, calls } = fakeDocker(dockerAnswers);
 
-  const Up = createUp({
-    runner: fakeRunner().runner,
-    signal: new AbortController().signal,
-    located: (reached) => located.push(reached),
-    trace,
+  const { runner } = fakeRunner();
+  const { signal } = new AbortController();
+
+  const deps = {
+    runner,
+    signal,
+    git: createGit({ runner, signal }),
+    located: (reached: Reached) => located.push(reached),
     docker,
     lastingDocker: docker,
     compose: savesVariant ? savingVariant(compose) : compose,
     inspection: fakeInspection(containers),
-  });
+  };
 
   const input = {
     directory,
@@ -102,9 +107,13 @@ function upping(
   type Given = Partial<Parameters<typeof Up.execute>[0]>;
 
   return {
-    up: (given: Given = {}) => Up.execute({ ...input, ...given }),
+    up: (given: Given = {}) =>
+      runWithTrace(trace, () => Up.execute({ ...deps, ...input, ...given })),
     refusal: (given: Given = {}) =>
-      assertRejects(() => Up.execute({ ...input, ...given }), Rejection),
+      assertRejects(
+        () => runWithTrace(trace, () => Up.execute({ ...deps, ...input, ...given })),
+        Rejection,
+      ),
     commands,
     calls,
     events,

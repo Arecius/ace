@@ -1,9 +1,10 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
-import { createDoctor } from '@/diagnostics/operations/doctor.ts';
+import { Doctor } from '@/diagnostics/operations/doctor.ts';
 import { fakeCompose, tracing } from '@/stacks/tests/fakes.ts';
 import { fakeDocker, fakeRunner, markerOf, named, withProject } from '@/workspaces/tests/fakes.ts';
 
@@ -23,17 +24,16 @@ function diagnosing({
       command === 'compose' ? { exitCode: 1, stderr: 'unknown command\n' } : { stdout: '27.3.1\n' },
   });
 
-  const Doctor = createDoctor({
+  const deps = {
     docker,
     inspection,
     compose,
     runner: fakeRunner('git version 2.47.0\n').runner,
     signal: new AbortController().signal,
     now: () => new Date('2026-11-25T12:00:00.000Z'),
-    trace,
-  });
+  };
 
-  return { Doctor, events };
+  return { deps, trace, events };
 }
 
 const tools = {
@@ -44,9 +44,13 @@ const tools = {
 
 Deno.test('Diagnostics.Doctor checks only the tools outside a project', () =>
   withProject(async ({ root }) => {
-    const { Doctor, events } = diagnosing();
+    const { events, deps, trace } = diagnosing();
 
-    assertEquals(await Doctor.execute({ directory: root }), { tools, project: null });
+    assertEquals(
+      await runWithTrace(trace, () => Doctor.execute({ ...deps, ...{ directory: root } })),
+      { tools, project: null },
+    );
+
     assertEquals(events.at(0), 'Diagnostics.Doctor started');
     assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
   }),
@@ -55,22 +59,25 @@ Deno.test('Diagnostics.Doctor checks only the tools outside a project', () =>
 Deno.test('Diagnostics.Doctor reports a manifest it cannot read instead of failing', () =>
   withProject(
     async ({ primary }) => {
-      const { Doctor, events } = diagnosing();
+      const { events, deps, trace } = diagnosing();
 
-      assertEquals(await Doctor.execute({ directory: primary }), {
-        tools,
-        project: {
-          id: null,
-          manifest: { valid: false, error: { id: 'manifest_invalid' } },
-          workspaces: [],
-          orphans: [],
-          leftoverVolumes: [],
-          ownerUnknown: [],
-          invalidMarkers: [],
-          helpWarnings: [],
-          parallelTasks: [],
+      assertEquals(
+        await runWithTrace(trace, () => Doctor.execute({ ...deps, ...{ directory: primary } })),
+        {
+          tools,
+          project: {
+            id: null,
+            manifest: { valid: false, error: { id: 'manifest_invalid' } },
+            workspaces: [],
+            orphans: [],
+            leftoverVolumes: [],
+            ownerUnknown: [],
+            invalidMarkers: [],
+            helpWarnings: [],
+            parallelTasks: [],
+          },
         },
-      });
+      );
 
       assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
     },
@@ -94,7 +101,7 @@ Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data'
       [directoryLabel]: join(workspaces, 'old'),
     });
 
-    const { Doctor, events } = diagnosing({
+    const { events, deps, trace } = diagnosing({
       refusal: 'compose_output_invalid',
       objects: {
         container: [orphan, orphan],
@@ -102,7 +109,9 @@ Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data'
       },
     });
 
-    const { project } = await Doctor.execute({ directory: primary });
+    const { project } = await runWithTrace(trace, () =>
+      Doctor.execute({ ...deps, ...{ directory: primary } }),
+    );
 
     assertEquals(project?.id, 'shop');
     assertEquals(project?.manifest, { valid: true, error: null });
@@ -134,7 +143,11 @@ Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data'
     assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
 
     // A stack that can be prepared is isolated.
-    const sound = await diagnosing().Doctor.execute({ directory: primary });
+    const soundRun = diagnosing();
+
+    const sound = await runWithTrace(soundRun.trace, () =>
+      runWithTrace(soundRun.trace, () => Doctor.execute({ ...soundRun.deps, directory: primary })),
+    );
 
     assertEquals(
       sound.project?.workspaces.map(({ isolation }) => isolation),
@@ -150,12 +163,22 @@ Deno.test('Diagnostics.Doctor gives the exit code of a Compose that refused, and
         Promise.reject(new Rejection(['compose_failed'], { fields: { childExitCode: 14 } })),
     } as unknown as Compose;
 
-    const refused = await diagnosing({ compose }).Doctor.execute({ directory: primary });
+    const refusedRun = diagnosing({ compose });
+
+    const refused = await runWithTrace(refusedRun.trace, () =>
+      runWithTrace(refusedRun.trace, () =>
+        Doctor.execute({ ...refusedRun.deps, directory: primary }),
+      ),
+    );
 
     assertEquals(refused.composeExitCode, 14);
     assertEquals(Object.keys(refused), ['composeExitCode', 'tools', 'project']);
 
-    const sound = await diagnosing().Doctor.execute({ directory: primary });
+    const soundRun = diagnosing();
+
+    const sound = await runWithTrace(soundRun.trace, () =>
+      runWithTrace(soundRun.trace, () => Doctor.execute({ ...soundRun.deps, directory: primary })),
+    );
 
     assertEquals('composeExitCode' in sound, false);
     assertEquals(Object.keys(sound), ['tools', 'project']);
@@ -171,8 +194,11 @@ Deno.test('Diagnostics.Doctor carries a refused workspace listing and names no o
 
     await Deno.chmod(workspaces, 0o000);
 
-    const { Doctor } = diagnosing({ objects: { container: [running] } });
-    const { project } = await Doctor.execute({ directory: primary });
+    const { deps, trace } = diagnosing({ objects: { container: [running] } });
+
+    const { project } = await runWithTrace(trace, () =>
+      Doctor.execute({ ...deps, ...{ directory: primary } }),
+    );
 
     assertEquals(project?.workspacesRefusal, { id: 'permission_required' });
     assertEquals(project?.orphans, []);

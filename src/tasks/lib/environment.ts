@@ -1,4 +1,4 @@
-import { reject, unwrap } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import { parseDotenv } from '@/core/dotenv.ts';
 
 type Environment = Record<string, string>;
@@ -10,7 +10,13 @@ export async function loadEnvironmentFiles(paths: string[]): Promise<Environment
   const parsed: Environment[] = [];
 
   for (const path of paths) {
-    parsed.push(unwrap(parseDotenv(await readEnvironmentFile(path))));
+    const read = parseDotenv(await readEnvironmentFile(path));
+
+    if (!read.success) {
+      reject(...read.errors);
+    }
+
+    parsed.push(read.data);
   }
 
   return parsed;

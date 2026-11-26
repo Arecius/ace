@@ -2,7 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { checkIsolation } from '@/stacks/lib/isolation.ts';
-import { attempt } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { Load } from '@/projects/operations/load.ts';
 

@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createRun } from '@/deploys/operations/ops/run.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Run } from '@/deploys/operations/ops/run.ts';
 import { fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
 import type { ProcessOutcome } from '@/infrastructure/process.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
@@ -26,18 +27,21 @@ function running(
 ) {
   const { runner, requests } = fakeRunner(outcome);
   const { trace, events } = tracing();
-  const Run = createRun({ runner, signal: new AbortController().signal, trace });
 
   const run = (task: string, input: { environment?: string; confirmed?: boolean } = {}) =>
-    Run.execute({
-      context,
-      environment: 'production',
-      task,
-      forwarded: ['-f'],
-      confirmed: false,
-      foreground: false,
-      ...input,
-    });
+    runWithTrace(trace, () =>
+      Run.execute({
+        runner,
+        signal: new AbortController().signal,
+        context,
+        environment: 'production',
+        task,
+        forwarded: ['-f'],
+        confirmed: false,
+        foreground: false,
+        ...input,
+      }),
+    );
 
   return { run, requests, events, trace };
 }

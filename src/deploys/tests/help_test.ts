@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createDeployHelp, createOpsHelp } from '@/deploys/operations/ops/help.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { DeployHelp, OpsHelp } from '@/deploys/operations/ops/help.ts';
 import { withProject } from '@/deploys/tests/fakes.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 
@@ -25,24 +26,26 @@ const files = {
 Deno.test('Deploys.Help gives the help of the deploy and status scripts', () =>
   withProject(deploy, files, async ({ context }) => {
     const { trace, events } = tracing();
-    const Help = createDeployHelp({ trace });
 
-    assertEquals(await Help.execute({ context, environment: 'production' }), {
-      environment: 'production',
-      help: [
-        {
-          script: 'deploy.sh',
-          summary: 'Deploy the app',
-          text: 'Deploy the app\nTakes no arguments.',
-        },
-        { script: 'status.sh', summary: null, text: null },
-      ],
-    });
+    assertEquals(
+      await runWithTrace(trace, () => DeployHelp.execute({ context, environment: 'production' })),
+      {
+        environment: 'production',
+        help: [
+          {
+            script: 'deploy.sh',
+            summary: 'Deploy the app',
+            text: 'Deploy the app\nTakes no arguments.',
+          },
+          { script: 'status.sh', summary: null, text: null },
+        ],
+      },
+    );
 
     assertEquals(events, ['Deploys.Help started', 'Deploys.Help completed']);
 
     const rejection = await assertRejects(
-      () => Help.execute({ context, environment: 'ghost' }),
+      () => runWithTrace(trace, () => DeployHelp.execute({ context, environment: 'ghost' })),
       Rejection,
     );
 
@@ -54,22 +57,21 @@ Deno.test('Deploys.Help gives the help of the deploy and status scripts', () =>
 Deno.test('Ops.Help gives the help of a task: its script header or its summary', () =>
   withProject(deploy, files, async ({ context }) => {
     const { trace, events } = tracing();
-    const Help = createOpsHelp({ trace });
     const target = { context, environment: 'production' };
 
-    assertEquals(await Help.execute({ ...target, task: 'restart' }), {
+    assertEquals(await runWithTrace(trace, () => OpsHelp.execute({ ...target, task: 'restart' })), {
       environment: 'production',
       task: 'restart',
       help: [{ script: 'restart.sh', summary: 'Restart the app', text: 'Restart the app' }],
     });
 
-    assertEquals(await Help.execute({ ...target, task: 'logs' }), {
+    assertEquals(await runWithTrace(trace, () => OpsHelp.execute({ ...target, task: 'logs' })), {
       environment: 'production',
       task: 'logs',
       help: [{ script: null, summary: 'Tail the logs', text: 'Tail the logs' }],
     });
 
-    assertEquals(await Help.execute({ ...target, task: 'prune' }), {
+    assertEquals(await runWithTrace(trace, () => OpsHelp.execute({ ...target, task: 'prune' })), {
       environment: 'production',
       task: 'prune',
       help: [{ script: null, summary: null, text: null }],
@@ -82,10 +84,10 @@ Deno.test('Ops.Help gives the help of a task: its script header or its summary',
 Deno.test('Ops.Help rejects an environment or a task ace.yaml does not name', () =>
   withProject(deploy, files, async ({ context }) => {
     const { trace, events } = tracing();
-    const Help = createOpsHelp({ trace });
 
     const environment = await assertRejects(
-      () => Help.execute({ context, environment: 'ghost', task: 'logs' }),
+      () =>
+        runWithTrace(trace, () => OpsHelp.execute({ context, environment: 'ghost', task: 'logs' })),
       Rejection,
     );
 
@@ -93,7 +95,10 @@ Deno.test('Ops.Help rejects an environment or a task ace.yaml does not name', ()
     assertEquals(events, ['Ops.Help started', 'Ops.Help rejected']);
 
     const task = await assertRejects(
-      () => Help.execute({ context, environment: 'production', task: 'toString' }),
+      () =>
+        runWithTrace(trace, () =>
+          OpsHelp.execute({ context, environment: 'production', task: 'toString' }),
+        ),
       Rejection,
     );
 

@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection, type RejectionError } from '@/core/operation.ts';
-import { createPlan } from '@/deploys/operations/ops/plan.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Plan } from '@/deploys/operations/ops/plan.ts';
 import { withProject } from '@/deploys/tests/fakes.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 
@@ -35,42 +36,52 @@ const asked = { forwarded: [], yes: false, canAsk: true };
 Deno.test('Ops.Plan gives what a run would start and whether it would ask', () =>
   withProject(deploy, files, async ({ context }) => {
     const { trace, events } = tracing();
-    const Plan = createPlan({ trace });
     const target = { context, environment: 'production' };
 
-    assertEquals(await Plan.execute({ ...target, ...asked, task: 'logs', forwarded: ['-f'] }), {
-      environment: 'production',
-      task: 'logs',
-      script: null,
-      command: ['logs-tail', '-f'],
-      summary: 'Tail the logs',
-      readOnly: true,
-      environmentFiles: [],
-      environmentVariables: [],
-      timeoutSeconds: 600,
-      asks: false,
-      wouldRefuse: null,
-      ready: true,
-    });
+    assertEquals(
+      await runWithTrace(trace, () =>
+        Plan.execute({ ...target, ...asked, task: 'logs', forwarded: ['-f'] }),
+      ),
+      {
+        environment: 'production',
+        task: 'logs',
+        script: null,
+        command: ['logs-tail', '-f'],
+        summary: 'Tail the logs',
+        readOnly: true,
+        environmentFiles: [],
+        environmentVariables: [],
+        timeoutSeconds: 600,
+        asks: false,
+        wouldRefuse: null,
+        ready: true,
+      },
+    );
 
     assertEquals(events, ['Ops.Plan started', 'Ops.Plan completed']);
     assertEquals(trace.report, {});
 
-    const asks = await Plan.execute({ ...target, ...asked, task: 'restart' });
+    const asks = await runWithTrace(trace, () =>
+      Plan.execute({ ...target, ...asked, task: 'restart' }),
+    );
 
     assertEquals(
       [asks.asks, asks.wouldRefuse, asks.ready, asks.timeoutSeconds],
       [true, null, true, 30],
     );
 
-    const cannotAsk = await Plan.execute({ ...target, ...asked, task: 'restart', canAsk: false });
+    const cannotAsk = await runWithTrace(trace, () =>
+      Plan.execute({ ...target, ...asked, task: 'restart', canAsk: false }),
+    );
 
     assertEquals(
       [cannotAsk.asks, cannotAsk.wouldRefuse, cannotAsk.ready],
       [false, { id: 'ops_confirmation_required' }, false],
     );
 
-    const confirmed = await Plan.execute({ ...target, ...asked, task: 'restart', yes: true });
+    const confirmed = await runWithTrace(trace, () =>
+      Plan.execute({ ...target, ...asked, task: 'restart', yes: true }),
+    );
 
     assertEquals([confirmed.asks, confirmed.wouldRefuse, confirmed.ready], [false, null, true]);
   }),
@@ -79,10 +90,12 @@ Deno.test('Ops.Plan gives what a run would start and whether it would ask', () =
 Deno.test('Ops.Plan rejects an environment or a task ace.yaml does not name', () =>
   withProject(deploy, files, async ({ context }) => {
     const { trace, events } = tracing();
-    const Plan = createPlan({ trace });
 
     const environment = await assertRejects(
-      () => Plan.execute({ context, ...asked, environment: 'ghost', task: 'logs' }),
+      () =>
+        runWithTrace(trace, () =>
+          Plan.execute({ context, ...asked, environment: 'ghost', task: 'logs' }),
+        ),
       Rejection,
     );
 
@@ -91,7 +104,10 @@ Deno.test('Ops.Plan rejects an environment or a task ace.yaml does not name', ()
     assertEquals(events, ['Ops.Plan started', 'Ops.Plan rejected']);
 
     const task = await assertRejects(
-      () => Plan.execute({ context, ...asked, environment: 'production', task: 'ghost' }),
+      () =>
+        runWithTrace(trace, () =>
+          Plan.execute({ context, ...asked, environment: 'production', task: 'ghost' }),
+        ),
       Rejection,
     );
 
@@ -102,7 +118,6 @@ Deno.test('Ops.Plan rejects an environment or a task ace.yaml does not name', ()
 Deno.test('Ops.Plan rejects with every refusal of a run at once, and the plan', () =>
   withProject(deploy, files, async ({ context }) => {
     const { trace } = tracing();
-    const Plan = createPlan({ trace });
 
     const environmentRefusals: RejectionError[] = [
       { id: 'ops_environment_file_missing', file: 'prod.env' },
@@ -112,7 +127,10 @@ Deno.test('Ops.Plan rejects with every refusal of a run at once, and the plan', 
 
     const refusalsOf = async (task: string) => {
       const rejection = await assertRejects(
-        () => Plan.execute({ context, ...asked, environment: 'broken', task }),
+        () =>
+          runWithTrace(trace, () =>
+            Plan.execute({ context, ...asked, environment: 'broken', task }),
+          ),
         Rejection,
       );
 

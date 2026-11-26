@@ -1,8 +1,9 @@
-import { attempt, fail, type OperationResult } from '@/core/operation.ts';
+import { fail, type OperationResult } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { type ProcessRunner, terminalGroups } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createPlan } from '@/deploys/operations/ops/plan.ts';
-import { createRun } from '@/deploys/operations/ops/run.ts';
+import { Plan } from '@/deploys/operations/ops/plan.ts';
+import { Run } from '@/deploys/operations/ops/run.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import type { Arguments } from './arguments.ts';
 import { untilHangup } from './deploys.ts';
@@ -62,11 +63,11 @@ export async function runOps({
   const foreground = !relays && (await holdsTerminal());
 
   return untilHangup(signal, async (cancelled) => {
-    const Run = createRun({ runner, signal: cancelled, trace });
-
     const run = async (confirmed: boolean) => {
       const ran = await attempt(trace, () =>
         Run.execute({
+          runner,
+          signal: cancelled,
           context,
           environment,
           task,
@@ -122,7 +123,7 @@ export function planOps({
   inputIsTerminal: () => boolean;
 }): Promise<OperationResult<unknown>> {
   return attempt(trace, () =>
-    createPlan({ trace }).execute({
+    Plan.execute({
       context,
       environment,
       task,

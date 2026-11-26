@@ -1,7 +1,7 @@
 // One step in a one-off container: a name of its own, a create-event watch started before
 // Compose, the run, and the proof that the container and its name are gone afterwards.
-import { attempt, reject, Rejection } from '@/core/operation.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { reject, Rejection } from '@/core/operation.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { generateOperationLabels } from '@/stacks/ownership.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
@@ -106,8 +106,11 @@ export async function runContainer(
       reject('cleanup_incomplete');
     }
 
-    const result = await attempt(null, () =>
-      steps.compose.command(
+    let result: ProcessOutcome | null = null;
+    let refusal: Rejection | null = null;
+
+    try {
+      result = await steps.compose.command(
         task.interactive
           ? {
               invocation,
@@ -128,22 +131,28 @@ export async function runContainer(
               beforeInterrupt,
               onInterrupt,
             },
-      ),
-    );
+      );
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+
+      refusal = error;
+    }
 
     {
       let failure: StepEnd = null;
 
-      if (!result.success) {
-        failure = new Rejection(result.errors, { details: result.details });
-      } else if (!processSucceeded(result.data)) {
+      if (refusal) {
+        failure = new Rejection(refusal.errors, { details: refusal.details });
+      } else if (result && !processSucceeded(result)) {
         failure = new Rejection(['task_failed'], {
-          details: { stderr: '', exitCode: result.data.exitCode, truncated: false },
+          details: { stderr: '', exitCode: result.exitCode, truncated: false },
         });
       }
 
-      if (result.success && !processSucceeded(result.data)) {
-        notes.childExitCode = result.data.exitCode;
+      if (result && !processSucceeded(result)) {
+        notes.childExitCode = result.exitCode;
       }
 
       const image =

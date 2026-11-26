@@ -1,10 +1,11 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import { Prune, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { fakeDocker, named, withProject } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -53,7 +54,6 @@ function pruning(
 ) {
   const { trace, events } = tracing();
   const { docker, inspection, calls } = fakeDocker({ listed: (kind) => objects[kind], ...answer });
-  const Prune = createPrune({ docker, inspection, trace });
 
   const input = {
     directory,
@@ -65,7 +65,8 @@ function pruning(
   };
 
   return {
-    prune: (given: Partial<typeof input> = {}) => Prune.execute({ ...input, ...given }),
+    prune: (given: Partial<typeof input> = {}) =>
+      runWithTrace(trace, () => Prune.execute({ docker, inspection, ...input, ...given })),
     calls,
     events,
   };

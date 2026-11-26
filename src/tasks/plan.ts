@@ -1,4 +1,4 @@
-import { reject, unwrap } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
 import { plan } from '@/stacks/plan.ts';
 import { closure } from '@/core/graph.ts';
@@ -71,9 +71,16 @@ export function planTask(
 
   // The dependencies of the shard setup and teardown run once with the task's own, before any
   // shard, and the requested task stays last.
-  const order = unwrap(
-    closure([...shardSteps.flatMap((id) => manifest.tasks[id]?.dependsOn ?? []), taskId], graph),
+  const closed = closure(
+    [...shardSteps.flatMap((id) => manifest.tasks[id]?.dependsOn ?? []), taskId],
+    graph,
   );
+
+  if (!closed.success) {
+    reject(...closed.errors);
+  }
+
+  const order = closed.data;
 
   const builds = new Set<string>();
   const repositories = new Set<string>();

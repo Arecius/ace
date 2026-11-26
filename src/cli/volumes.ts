@@ -1,4 +1,5 @@
-import { attempt, fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -54,7 +55,7 @@ export async function importVolumes({
     return refuseArguments(trace, 'volume import needs --from <compose project of the old stack>.');
   }
 
-  const compose = createCompose({ runner, signal, trace });
+  const compose = createCompose({ runner, signal });
   const prepared = await attempt(trace, () => compose.prepare({ context }));
 
   if (!prepared.success) {

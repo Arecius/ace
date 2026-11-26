@@ -1,12 +1,17 @@
 import { resolve } from '@std/path';
-import { attempt, operation, reject, type RejectionError } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { operation, reject, Rejection, type RejectionError } from '@/core/operation.ts';
 import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/lib/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
 import { scriptCommand } from '@/tasks/plan.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
-type StatusInput = { context: ResolveOutput; environment: string; status: string };
+type StatusInput = {
+  runner: ProcessRunner;
+  signal: AbortSignal;
+  context: ResolveOutput;
+  environment: string;
+  status: string;
+};
 
 // A warning names a file or a variable, never a value.
 type DeployStatus = { exitCode: number | null; warning?: string };
@@ -44,76 +49,75 @@ function warningOf({ exitCode, signal, timedOut }: ProcessOutcome): string | nul
  *   wrong.
  * @error `operation_cancelled`: the user cancelled the script.
  */
-export function createStatus({
-  runner,
-  signal,
-  trace,
-}: {
-  runner: ProcessRunner;
-  signal: AbortSignal;
-  trace: Trace;
-}) {
-  return operation({
-    name: 'Deploys.Status',
-    trace,
+export const Status = operation({
+  name: 'Deploys.Status',
 
-    async process({ context, environment, status }: StatusInput): Promise<DeployStatus> {
-      const folder = sourceFolder(context, context.manifest.deploy[environment]);
-      const problem = await scriptProblem(resolve(folder, status));
+  async process({
+    runner,
+    signal,
+    context,
+    environment,
+    status,
+  }: StatusInput): Promise<DeployStatus> {
+    const folder = sourceFolder(context, context.manifest.deploy[environment]);
+    const problem = await scriptProblem(resolve(folder, status));
 
-      if (problem) {
-        return { exitCode: null, warning: `${status} ${problems[problem]}` };
-      }
+    if (problem) {
+      return { exitCode: null, warning: `${status} ${problems[problem]}` };
+    }
 
-      const refused: RejectionError[] = [];
+    const refused: RejectionError[] = [];
 
-      const values = await readEnvironment(
-        folder,
-        context.manifest.deploy[environment].environmentFiles,
-        (_, error) => {
-          if (error) {
-            refused.push(error);
-          }
-        },
+    const values = await readEnvironment(
+      folder,
+      context.manifest.deploy[environment].environmentFiles,
+      (_, error) => {
+        if (error) {
+          refused.push(error);
+        }
+      },
+    );
+
+    if (refused.length) {
+      return {
+        exitCode: null,
+        warning: `the status script did not run: ${refused.map(named).join(', ')}`,
+      };
+    }
+
+    let outcome: ProcessOutcome;
+
+    try {
+      outcome = await runner.run(
+        checkoutRun({
+          context,
+          environment,
+          folder,
+          command: [scriptCommand(status)],
+          values,
+          stdin: 'closed',
+          timeoutMs: timeoutSeconds * 1000,
+          signal,
+        }),
       );
-
-      if (refused.length) {
-        return {
-          exitCode: null,
-          warning: `the status script did not run: ${refused.map(named).join(', ')}`,
-        };
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
       }
 
-      const outcome = await attempt(null, () =>
-        runner.run(
-          checkoutRun({
-            context,
-            environment,
-            folder,
-            command: [scriptCommand(status)],
-            values,
-            stdin: 'closed',
-            timeoutMs: timeoutSeconds * 1000,
-            signal,
-          }),
-        ),
-      );
+      return {
+        exitCode: null,
+        warning: `the status script could not start: ${error.errors.map(named).join(', ')}`,
+      };
+    }
 
-      if (!outcome.success) {
-        return {
-          exitCode: null,
-          warning: `the status script could not start: ${outcome.errors.map(named).join(', ')}`,
-        };
-      }
+    if (outcome.cancelled) {
+      return reject('operation_cancelled');
+    }
 
-      if (outcome.data.cancelled) {
-        return reject('operation_cancelled');
-      }
+    const warning = warningOf(outcome);
+    const { exitCode } = outcome;
 
-      const warning = warningOf(outcome.data);
-      const { exitCode } = outcome.data;
-
-      return warning ? { exitCode, warning } : { exitCode };
-    },
-  });
-}
+    return warning ? { exitCode, warning } : { exitCode };
+  },
+});

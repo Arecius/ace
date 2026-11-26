@@ -1,10 +1,10 @@
 import { operation } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { planTask } from '@/tasks/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type PlanInput = {
+  compose: Compose;
   context: DerivedContext;
   task: string;
   forwarded: string[];
@@ -19,17 +19,14 @@ type PlanInput = {
  * @error `dependency_cycle`, `reference_unknown`: the tasks' `dependsOn` do not form an order.
  * @error What the Compose model or the stack's plan refuses passes through.
  */
-export function createPlan({ compose, trace }: { compose: Compose; trace: Trace }) {
-  return operation({
-    name: 'Tasks.Plan',
-    trace,
-    validate,
-    process: (_input: PlanInput, planned) => planned,
-  });
+export const Plan = operation({
+  name: 'Tasks.Plan',
+  validate,
+  process: (_input: PlanInput, planned) => planned,
+});
 
-  async function validate({ context, task, forwarded }: PlanInput) {
-    const { model } = await compose.prepare({ context });
+async function validate({ compose, context, task, forwarded }: PlanInput) {
+  const { model } = await compose.prepare({ context });
 
-    return planTask(context.manifest, model, task, forwarded);
-  }
+  return planTask(context.manifest, model, task, forwarded);
 }

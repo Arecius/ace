@@ -1,9 +1,10 @@
-import { attempt, type OperationResult, succeed } from '@/core/operation.ts';
+import { type OperationResult, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createDoctor, type DoctorOutput } from '@/diagnostics/operations/doctor.ts';
+import { Doctor, type DoctorOutput } from '@/diagnostics/operations/doctor.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 
 // `ace doctor [--json]`: reads the current directory's project, when there is one.
@@ -25,16 +26,16 @@ export async function runDoctor({
   const docker = createDocker({ runner, signal });
 
   const checked = await attempt(trace, () =>
-    createDoctor({
+    Doctor.execute({
       docker,
       inspection: createDockerInspection({ docker, signal }),
-      compose: createCompose({ runner, signal, trace }),
+      compose: createCompose({ runner, signal }),
       runner,
       signal,
       probe,
       now,
-      trace,
-    }).execute({ directory: cwd }),
+      directory: cwd,
+    }),
   );
 
   if (!checked.success || !('composeExitCode' in checked.data)) {

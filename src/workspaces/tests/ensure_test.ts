@@ -1,9 +1,11 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { createEnsure } from '@/workspaces/operations/ensure.ts';
+import { Ensure } from '@/workspaces/operations/ensure.ts';
 import { fakeRunner, markerOf, withProject } from '@/workspaces/tests/fakes.ts';
 
 function manifestOf(extra: Record<string, unknown> = {}) {
@@ -20,14 +22,17 @@ function manifestOf(extra: Record<string, unknown> = {}) {
 function ensuring(primary: string, manifest: Record<string, unknown> = {}) {
   const { trace, events } = tracing();
   const { runner, requests } = fakeRunner();
-  const Ensure = createEnsure({ runner, signal: new AbortController().signal, trace });
+  const git = createGit({ runner, signal: new AbortController().signal });
   const context = { manifest: manifestOf(manifest), projectRoot: primary };
 
   return {
     ensure: (name: string, branches: Record<string, string> = {}) =>
-      Ensure.execute({ context, name, branches }),
+      runWithTrace(trace, () => Ensure.execute({ git, context, name, branches })),
     refusal: (name: string, branches: Record<string, string> = {}) =>
-      assertRejects(() => Ensure.execute({ context, name, branches }), Rejection),
+      assertRejects(
+        () => runWithTrace(trace, () => Ensure.execute({ git, context, name, branches })),
+        Rejection,
+      ),
     events,
     requests,
   };

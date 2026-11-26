@@ -1,4 +1,5 @@
-import { attempt, type OperationResult } from '@/core/operation.ts';
+import { type OperationResult } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Install, type SkillInstallOutput } from '@/skills/operations/install.ts';
 

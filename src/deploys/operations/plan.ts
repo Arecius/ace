@@ -1,8 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
-import { type Check, createValidate, type InspectInput } from '@/deploys/operations/validate.ts';
+import { type Check, type InspectInput, Validate } from '@/deploys/operations/validate.ts';
 import { tagPrefix } from '@/deploys/tags.ts';
-import type { Git } from '@/infrastructure/git.ts';
 
 type DeployPlan = {
   environment: string;
@@ -38,56 +36,52 @@ type DeployPlan = {
  *   `deploy_environment_refused` (`variable`), `deploy_environment_value_refused` (`variable`).
  * @error What Git refuses passes through.
  */
-export function createPlan({ git, trace }: { git: Git; trace: Trace }) {
-  const Validate = createValidate({ git, trace });
 
-  return operation({
-    name: 'Deploys.Plan',
-    trace,
-    validate,
-    process: (_input: InspectInput, plan) => plan,
-  });
+export const Plan = operation({
+  name: 'Deploys.Plan',
+  validate,
+  process: (_input: InspectInput, plan) => plan,
+});
 
-  async function validate(input: InspectInput): Promise<DeployPlan> {
-    const inspection = await Validate.execute({ ...input, fetching: false });
+async function validate(input: InspectInput): Promise<DeployPlan> {
+  const inspection = await Validate.execute({ ...input, fetching: false });
 
-    const {
-      checks,
-      changes,
-      commit,
-      version,
-      repository,
-      command,
-      environmentFiles,
-      timeoutSeconds,
-    } = inspection;
+  const {
+    checks,
+    changes,
+    commit,
+    version,
+    repository,
+    command,
+    environmentFiles,
+    timeoutSeconds,
+  } = inspection;
 
-    const errors = checks.flatMap(({ error }) => (error ? [error] : []));
+  const errors = checks.flatMap(({ error }) => (error ? [error] : []));
 
-    const plan: DeployPlan = {
-      environment: input.environment,
-      ref: input.ref,
-      commit,
-      version,
-      repository,
-      command,
-      environmentFiles,
-      environmentVariables: Object.keys(inspection.values).sort(),
-      timeoutSeconds,
-      tagPrefix: tagPrefix(input.environment),
-      tags: Object.hasOwn(input.context.manifest.deploy, input.environment)
-        ? input.context.manifest.deploy[input.environment].tags
-        : 'push',
-      fetched: false,
-      ready: errors.length === 0,
-      checks,
-      changes,
-    };
+  const plan: DeployPlan = {
+    environment: input.environment,
+    ref: input.ref,
+    commit,
+    version,
+    repository,
+    command,
+    environmentFiles,
+    environmentVariables: Object.keys(inspection.values).sort(),
+    timeoutSeconds,
+    tagPrefix: tagPrefix(input.environment),
+    tags: Object.hasOwn(input.context.manifest.deploy, input.environment)
+      ? input.context.manifest.deploy[input.environment].tags
+      : 'push',
+    fetched: false,
+    ready: errors.length === 0,
+    checks,
+    changes,
+  };
 
-    if (errors.length) {
-      throw new Rejection(errors, { fields: { plan } });
-    }
-
-    return plan;
+  if (errors.length) {
+    throw new Rejection(errors, { fields: { plan } });
   }
+
+  return plan;
 }

@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { fail, Rejection, succeed } from '@/core/operation.ts';
-import { createPlan } from '@/deploys/operations/plan.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Plan } from '@/deploys/operations/plan.ts';
 import { commit, fakeGit, withProject } from '@/deploys/tests/fakes.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
 
@@ -16,10 +17,11 @@ type Answers = Parameters<typeof fakeGit>[1];
 function planning(context: ReturnType<typeof contextOf>, root: string, answers: Answers = {}) {
   const { git, calls } = fakeGit(root, answers);
   const { trace, events } = tracing();
-  const Plan = createPlan({ git, trace });
 
   const plan = (environment = 'production', ref = 'main') =>
-    Plan.execute({ context, environment, ref, forwarded: ['--fast'] });
+    runWithTrace(trace, () =>
+      Plan.execute({ git, context, environment, ref, forwarded: ['--fast'] }),
+    );
 
   return { plan, calls, events, trace };
 }

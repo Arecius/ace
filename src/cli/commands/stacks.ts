@@ -1,4 +1,5 @@
-import { attempt, succeed } from '@/core/operation.ts';
+import { succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { PlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createCompose } from '@/stacks/compose.ts';
@@ -31,7 +32,7 @@ export async function composeCommand(call: Call): Promise<Outcome> {
   return complete(
     await attempt(trace, () =>
       ComposeCommand.execute({
-        compose: createCompose({ runner, signal, trace }),
+        compose: createCompose({ runner, signal }),
         context: derived.data,
         argv: input.forwarded,
       }),
@@ -167,7 +168,7 @@ export async function planUpCommand(call: Call): Promise<Outcome> {
 
   const planned = await attempt(trace, () =>
     Plan.execute({
-      compose: createCompose({ runner, signal, trace }),
+      compose: createCompose({ runner, signal }),
       context: derived.data,
       services: operands,
     }),

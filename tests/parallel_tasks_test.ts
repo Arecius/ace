@@ -446,13 +446,6 @@ Deno.test('a shard run passes its override file to Compose and removes it after'
     const compose = createCompose({
       runner,
       signal: new AbortController().signal,
-      trace: {
-        invocationId: 'i',
-        projectId: 'shop',
-        workspaceId: null,
-        report: {},
-        emit: () => {},
-      },
     });
 
     const invocation = {

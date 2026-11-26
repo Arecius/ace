@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { MaxStderrLength, type Failure, Rejection, type RejectionError } from '@/core/operation.ts';
+import { MaxStderrLength, Rejection, type RejectionError } from '@/core/operation.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
@@ -275,10 +275,10 @@ export async function checkoutOf(
 
 // A failure to read origin under the caller's identifier. Git says nothing at a deadline, so the
 // rejection says what happened in its place.
-export function originRejection(failure: Failure, error: string): Rejection {
-  return failure.errors[0].id === 'operation_timeout'
+export function originRejection(refusal: Rejection, error: string): Rejection {
+  return refusal.errors[0].id === 'operation_timeout'
     ? refusalWith(error, 'Origin did not answer within the deadline.')
-    : new Rejection([error], { details: failure.details });
+    : new Rejection([error], { details: refusal.details });
 }
 
 // What a check records: its name and what it found; the refusal says more than the identifier.

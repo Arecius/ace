@@ -1,6 +1,6 @@
 // Removal of the containers that carry an operation's label and belong to the derived project:
 // the look a step takes after it ends, and the sweep that looks once more.
-import { attempt } from '@/core/operation.ts';
+import { tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { cleanupDeadline, type RunState } from '@/tasks/lib/run-state.ts';
 
@@ -23,15 +23,17 @@ export async function removeOwnedContainers(
   const deadline = cleanupDeadline(state, operationLabel);
   const filter = `label=dev.ace.operation=${operationLabel}`;
 
-  const listed = await attempt(null, () =>
-    state.cleanupDocker.command(['ps', '--all', '--quiet', '--filter', filter], deadline),
+  const listed = await tryCommand(
+    state.cleanupDocker,
+    ['ps', '--all', '--quiet', '--filter', filter],
+    deadline,
   );
 
-  if (!listed.success || !processSucceeded(listed.data)) {
+  if (!listed || !processSucceeded(listed)) {
     return false;
   }
 
-  const ids = listed.data.stdout
+  const ids = listed.stdout
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
@@ -41,38 +43,39 @@ export async function removeOwnedContainers(
   notes.removedContainers = removed;
 
   for (const id of ids) {
-    const inspected = await attempt(null, () =>
-      state.cleanupDocker.inspect('container', id, deadline),
-    );
+    const looked = await tryInspect(state.cleanupDocker, 'container', id, deadline);
 
-    if (!inspected.success) {
+    if (!looked) {
       return false;
     }
 
-    const labels = inspected.data?.Config?.Labels ?? inspected.data?.Labels ?? {};
+    const { inspection: inspected } = looked;
+    const labels = inspected?.Config?.Labels ?? inspected?.Labels ?? {};
 
     if (
       labels['com.docker.compose.project'] === composeProject &&
       labels['dev.ace.operation'] === operationLabel
     ) {
-      const containerId = inspected.data?.Id;
+      const containerId = inspected?.Id;
 
       if (!containerId) {
         return false;
       }
 
-      const removal = await attempt(null, () =>
-        state.cleanupDocker.command(['rm', '--force', containerId], deadline),
+      const removal = await tryCommand(
+        state.cleanupDocker,
+        ['rm', '--force', containerId],
+        deadline,
       );
 
-      if (!removal.success) {
+      if (!removal) {
         return false;
       }
 
-      const done = processSucceeded(removal.data);
+      const done = processSucceeded(removal);
 
       // One Docker is already removing is left to it; a step's claim waits for its name.
-      if (!done && !removing.test(removal.data.stderr)) {
+      if (!done && !removing.test(removal.stderr)) {
         return false;
       }
 

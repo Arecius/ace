@@ -1,7 +1,8 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
-import { attempt, fail, Rejection } from '@/core/operation.ts';
+import { fail, Rejection } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import {} from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';

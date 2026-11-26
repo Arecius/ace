@@ -1,5 +1,6 @@
 import { join } from '@std/path';
-import { attempt, type OperationResult } from '@/core/operation.ts';
+import { type OperationResult } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { PlanSetup } from '@/projects/operations/plan-setup.ts';

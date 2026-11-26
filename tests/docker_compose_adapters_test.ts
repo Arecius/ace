@@ -1,6 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { attempt, fail, succeed } from '@/core/operation.ts';
+import { fail, succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import {
@@ -138,12 +139,9 @@ Deno.test(
         }),
       );
 
-      const { trace: t } = trace();
-
       const compose = createCompose({
         runner,
         signal: new AbortController().signal,
-        trace: t,
       });
 
       const result = await resultOf(() => compose.prepare({ context }));
@@ -199,7 +197,6 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    trace: t,
   });
 
   // The exit code is a field of the refusal, which the bridge puts in the report.
@@ -217,12 +214,10 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
 Deno.test('compose normalize rejects unparseable output with compose_output_invalid', async () => {
   const { context } = await fixture('compose-invalid');
   const { runner } = recordingRunner(() => outcome({ stdout: 'not json' }));
-  const { trace: t } = trace();
 
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    trace: t,
   });
 
   const result = await resultOf(() => compose.prepare({ context }));
@@ -237,12 +232,9 @@ Deno.test('compose normalize reads the model whole and rejects a cut one', async
     outcome({ stdout: '"tail of a model"', truncated: true }),
   );
 
-  const { trace: t } = trace();
-
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    trace: t,
   });
 
   const result = await resultOf(() => compose.prepare({ context }));
@@ -255,7 +247,6 @@ Deno.test('compose normalize reads the model whole and rejects a cut one', async
 
 Deno.test('compose command surfaces cancellation and timeout as specific identifiers', async () => {
   const { project } = await fixture('compose-interrupted');
-  const { trace: t } = trace();
 
   for (const [identifier, flags] of Object.entries({
     operation_cancelled: { cancelled: true, exitCode: null },
@@ -266,7 +257,6 @@ Deno.test('compose command surfaces cancellation and timeout as specific identif
     const compose = createCompose({
       runner,
       signal: new AbortController().signal,
-      trace: t,
     });
 
     const result = await resultOf(() =>
@@ -296,12 +286,9 @@ Deno.test('an unmanaged published port is rejected', async () => {
     }),
   );
 
-  const { trace: t } = trace();
-
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    trace: t,
   });
 
   const result = await resultOf(() => compose.prepare({ context }));
@@ -332,12 +319,9 @@ Deno.test('a bind-mount source outside the workspace root is rejected', async ()
     }),
   );
 
-  const { trace: t } = trace();
-
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    trace: t,
   });
 
   const result = await resultOf(() => compose.prepare({ context }));
@@ -363,12 +347,9 @@ Deno.test('a build image tag outside the workspace namespace is rejected', async
     }),
   );
 
-  const { trace: t } = trace();
-
   const compose = createCompose({
     runner,
     signal: new AbortController().signal,
-    trace: t,
   });
 
   const result = await resultOf(() => compose.prepare({ context }));

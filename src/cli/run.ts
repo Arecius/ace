@@ -1,4 +1,5 @@
-import { fail, failureOf, Rejection, succeed } from '@/core/operation.ts';
+import { fail, Rejection, succeed } from '@/core/operation.ts';
+import { failureOf } from '@/cli/attempt.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';

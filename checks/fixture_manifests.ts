@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { attempt } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { Load } from '@/projects/operations/load.ts';
 
 Deno.test('all design fixture manifests load with their exact application roots', async () => {

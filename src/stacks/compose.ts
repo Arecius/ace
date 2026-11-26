@@ -1,8 +1,11 @@
 import { resolve } from '@std/path';
-import { reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { reject, Rejection } from '@/core/operation.ts';
 import { type ComposeInvocation, createComposeCommands } from '@/infrastructure/compose.ts';
-import { hostEnvironment, type ProcessRunner } from '@/infrastructure/process.ts';
+import {
+  hostEnvironment,
+  type ProcessOutcome,
+  type ProcessRunner,
+} from '@/infrastructure/process.ts';
 import { writeGitMounts } from '@/stacks/lib/git-mounts.ts';
 import { checkIsolation } from '@/stacks/lib/isolation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -10,16 +13,8 @@ import { writeVariant } from '@/stacks/variants.ts';
 
 // Compose for the stack of one workspace: `prepare` builds the invocation from the derived
 // context, and `command` runs Compose with it.
-export function createCompose({
-  runner,
-  signal,
-  trace,
-}: {
-  runner: ProcessRunner;
-  signal: AbortSignal;
-  trace: Trace;
-}) {
-  const { command, normalize } = createComposeCommands({ runner, signal, trace });
+export function createCompose({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
+  const { command, normalize } = createComposeCommands({ runner, signal });
 
   // Argv and environment come from ace.yaml and the derived context. The only files written are a
   // named workspace's Git mounts, which Ace adds after checking the project's own model, and the
@@ -112,3 +107,20 @@ export function createCompose({
 }
 
 export type Compose = ReturnType<typeof createCompose>;
+
+// The outcome of a Compose call whose refusal the caller lives with; null when Compose could not
+// be run at all (the call raised a rejection).
+export async function tryCompose(
+  compose: Pick<Compose, 'command'>,
+  request: Parameters<Compose['command']>[0],
+): Promise<ProcessOutcome | null> {
+  try {
+    return await compose.command(request);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return null;
+  }
+}

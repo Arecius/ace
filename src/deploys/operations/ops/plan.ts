@@ -1,5 +1,4 @@
 import { operation, Rejection, type RejectionError } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import { inspectTask, summaryOf, type TaskInput } from '@/deploys/lib/ops-checks.ts';
 
 // `canAsk`: this invocation has a terminal to put the question on.
@@ -35,40 +34,37 @@ type OpsPlan = {
  *   `ops_environment_file_unreadable` (`file`), `ops_environment_refused`,
  *   `ops_environment_value_refused` (`variable`).
  */
-export function createPlan({ trace }: { trace: Trace }) {
-  return operation({
-    name: 'Ops.Plan',
-    trace,
-    validate,
-    process: (_input: PlanInput, plan) => plan,
-  });
+export const Plan = operation({
+  name: 'Ops.Plan',
+  validate,
+  process: (_input: PlanInput, plan) => plan,
+});
 
-  async function validate(input: PlanInput): Promise<OpsPlan> {
-    const { definition, folder, command, environmentFiles, values, refusals } =
-      await inspectTask(input);
+async function validate(input: PlanInput): Promise<OpsPlan> {
+  const { definition, folder, command, environmentFiles, values, refusals } =
+    await inspectTask(input);
 
-    const confirms = !definition.readOnly && !input.yes;
-    const unconfirmable = confirms && !input.canAsk;
+  const confirms = !definition.readOnly && !input.yes;
+  const unconfirmable = confirms && !input.canAsk;
 
-    const plan: OpsPlan = {
-      environment: input.environment,
-      task: input.task,
-      script: definition.script ?? null,
-      command,
-      summary: await summaryOf(folder, definition),
-      readOnly: definition.readOnly,
-      environmentFiles,
-      environmentVariables: Object.keys(values).sort(),
-      timeoutSeconds: definition.timeoutSeconds,
-      asks: confirms && input.canAsk,
-      wouldRefuse: unconfirmable ? { id: 'ops_confirmation_required' } : null,
-      ready: refusals.length === 0 && !unconfirmable,
-    };
+  const plan: OpsPlan = {
+    environment: input.environment,
+    task: input.task,
+    script: definition.script ?? null,
+    command,
+    summary: await summaryOf(folder, definition),
+    readOnly: definition.readOnly,
+    environmentFiles,
+    environmentVariables: Object.keys(values).sort(),
+    timeoutSeconds: definition.timeoutSeconds,
+    asks: confirms && input.canAsk,
+    wouldRefuse: unconfirmable ? { id: 'ops_confirmation_required' } : null,
+    ready: refusals.length === 0 && !unconfirmable,
+  };
 
-    if (refusals.length) {
-      throw new Rejection(refusals, { fields: { plan } });
-    }
-
-    return plan;
+  if (refusals.length) {
+    throw new Rejection(refusals, { fields: { plan } });
   }
+
+  return plan;
 }

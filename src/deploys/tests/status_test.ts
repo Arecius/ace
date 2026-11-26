@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createStatus } from '@/deploys/operations/status.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Status } from '@/deploys/operations/status.ts';
 import { fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
@@ -20,11 +21,16 @@ function checking(context: ReturnType<typeof contextOf>, outcome: Partial<Proces
   const { runner, requests } = fakeRunner(outcome);
   const { trace, events } = tracing();
 
-  const statusWith = (used: ProcessRunner) =>
-    createStatus({ runner: used, signal: new AbortController().signal, trace });
-
-  const run = (status = 'status.sh', environment = 'production', used = runner) =>
-    statusWith(used).execute({ context, environment, status });
+  const run = (status = 'status.sh', environment = 'production', used: ProcessRunner = runner) =>
+    runWithTrace(trace, () =>
+      Status.execute({
+        runner: used,
+        signal: new AbortController().signal,
+        context,
+        environment,
+        status,
+      }),
+    );
 
   return { run, requests, events };
 }

@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createList } from '@/deploys/operations/ops/list.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { List } from '@/deploys/operations/ops/list.ts';
 import { withProject } from '@/deploys/tests/fakes.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 
@@ -20,7 +21,6 @@ const files = { 'restart.sh': { text: '#!/bin/sh\n# ace: Restart the app\n' } };
 Deno.test('Ops.List gives the tasks of each environment by name, with their summaries', () =>
   withProject(deploy, files, async ({ context }) => {
     const { trace, events } = tracing();
-    const List = createList({ trace });
 
     const production = {
       name: 'production',
@@ -30,13 +30,16 @@ Deno.test('Ops.List gives the tasks of each environment by name, with their summ
       ],
     };
 
-    assertEquals(await List.execute({ context }), {
+    assertEquals(await runWithTrace(trace, () => List.execute({ context })), {
       environments: [production, { name: 'staging', tasks: [] }],
     });
 
-    assertEquals(await List.execute({ context, environment: 'production' }), {
-      environments: [production],
-    });
+    assertEquals(
+      await runWithTrace(trace, () => List.execute({ context, environment: 'production' })),
+      {
+        environments: [production],
+      },
+    );
 
     assertEquals(events, [
       'Ops.List started',
@@ -52,7 +55,7 @@ Deno.test('Ops.List rejects an environment ace.yaml does not name', () =>
     const { trace, events } = tracing();
 
     const rejection = await assertRejects(
-      () => createList({ trace }).execute({ context, environment: 'constructor' }),
+      () => runWithTrace(trace, () => List.execute({ context, environment: 'constructor' })),
       Rejection,
     );
 

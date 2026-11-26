@@ -1,7 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { contextOf, fakeCompose, modelOf, tracing } from '@/stacks/tests/fakes.ts';
-import { createPlan } from '@/tasks/operations/plan.ts';
+import { Plan } from '@/tasks/operations/plan.ts';
 
 const model = modelOf({
   web: { build: '.', depends_on: ['db'] },
@@ -26,52 +27,65 @@ function planning(manifestTasks: Record<string, unknown> = tasks, refusal: strin
   const { trace, events } = tracing();
 
   return {
-    Plan: createPlan({ compose, trace }),
+    deps: { compose },
+    trace,
     context: contextOf({ tasks: manifestTasks }),
     events,
   };
 }
 
 async function refusalOf(manifestTasks: Record<string, unknown>, task: string, forwarded = ['x']) {
-  const { Plan, context } = planning(manifestTasks);
+  const { context, deps, trace } = planning(manifestTasks);
 
-  return (await assertRejects(() => Plan.execute({ context, task, forwarded }), Rejection)).errors;
+  return (
+    await assertRejects(
+      () => runWithTrace(trace, () => Plan.execute({ ...deps, ...{ context, task, forwarded } })),
+      Rejection,
+    )
+  ).errors;
 }
 
 Deno.test('Tasks.Plan gives the tasks in order, what to build and what to start', async () => {
-  const { Plan, context, events } = planning();
+  const { context, events, deps, trace } = planning();
 
-  assertEquals(await Plan.execute({ context, task: 'test', forwarded: ['spec/a'] }), {
-    tasks: [
-      {
-        id: 'migrate',
-        service: 'web',
-        mode: 'run',
-        interactive: false,
-        argv: ['bin/migrate'],
-        prerequisites: ['db'],
-        parallel: null,
-      },
-      {
-        id: 'test',
-        service: 'web',
-        mode: 'run',
-        interactive: false,
-        argv: ['bin/test', '--only', 'spec/a'],
-        prerequisites: ['db'],
-        parallel: null,
-      },
-    ],
-    shardSetup: null,
-    shardTeardown: null,
-    builds: ['web'],
-    repositories: [],
-    startupRoots: ['web'],
-  });
+  assertEquals(
+    await runWithTrace(trace, () =>
+      Plan.execute({ ...deps, ...{ context, task: 'test', forwarded: ['spec/a'] } }),
+    ),
+    {
+      tasks: [
+        {
+          id: 'migrate',
+          service: 'web',
+          mode: 'run',
+          interactive: false,
+          argv: ['bin/migrate'],
+          prerequisites: ['db'],
+          parallel: null,
+        },
+        {
+          id: 'test',
+          service: 'web',
+          mode: 'run',
+          interactive: false,
+          argv: ['bin/test', '--only', 'spec/a'],
+          prerequisites: ['db'],
+          parallel: null,
+        },
+      ],
+      shardSetup: null,
+      shardTeardown: null,
+      builds: ['web'],
+      repositories: [],
+      startupRoots: ['web'],
+    },
+  );
 
   assertEquals(events, ['Tasks.Plan started', 'Tasks.Plan completed']);
 
-  const console = await Plan.execute({ context, task: 'console', forwarded: [] });
+  const console = await runWithTrace(trace, () =>
+    Plan.execute({ ...deps, ...{ context, task: 'console', forwarded: [] } }),
+  );
 
   assertEquals(console.tasks, [
     {
@@ -87,10 +101,13 @@ Deno.test('Tasks.Plan gives the tasks in order, what to build and what to start'
 });
 
 Deno.test('Tasks.Plan rejects a task it does not know and arguments it does not take', async () => {
-  const { Plan, context, events } = planning();
+  const { context, events, deps, trace } = planning();
 
   const unknown = await assertRejects(
-    () => Plan.execute({ context, task: 'ghost', forwarded: [] }),
+    () =>
+      runWithTrace(trace, () =>
+        Plan.execute({ ...deps, ...{ context, task: 'ghost', forwarded: [] } }),
+      ),
     Rejection,
   );
 
@@ -119,10 +136,13 @@ Deno.test('Tasks.Plan rejects dependencies that do not form an order', async () 
 });
 
 Deno.test('Tasks.Plan passes on the refusal of the Compose model', async () => {
-  const { Plan, context } = planning(tasks, 'compose_output_invalid');
+  const { context, deps, trace } = planning(tasks, 'compose_output_invalid');
 
   const rejection = await assertRejects(
-    () => Plan.execute({ context, task: 'test', forwarded: [] }),
+    () =>
+      runWithTrace(trace, () =>
+        Plan.execute({ ...deps, ...{ context, task: 'test', forwarded: [] } }),
+      ),
     Rejection,
   );
 

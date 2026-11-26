@@ -1,7 +1,7 @@
 // Holding a step's container name with a container of Ace's own, to prove that no create
 // request for that name is still on its way to Docker.
-import { attempt } from '@/core/operation.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { tryCommand, tryInspect } from '@/infrastructure/docker.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { pause, removing } from '@/tasks/lib/owned-containers.ts';
 import { cleanupDeadline, type RunState } from '@/tasks/lib/run-state.ts';
 
@@ -37,36 +37,35 @@ async function tryClaim(
   let freed = true;
   let creationFailed = false;
   let createdSuccessfully = false;
-  let created;
+  let created: ProcessOutcome | null | undefined;
 
   try {
-    created = await attempt(null, () =>
-      state.cleanupDocker.command(
-        [
-          'create',
-          '--name',
-          name,
-          '--label',
-          `com.docker.compose.project=${composeProject}`,
-          '--label',
-          `dev.ace.operation=${operationLabel}`,
-          '--label',
-          'dev.ace.standin=true',
-          '--network',
-          'none',
-          '--pull',
-          'never',
-          image,
-          // Never run, but an image with no command of its own refuses a container without one.
-          'true',
-        ],
-        deadline,
-      ),
+    created = await tryCommand(
+      state.cleanupDocker,
+      [
+        'create',
+        '--name',
+        name,
+        '--label',
+        `com.docker.compose.project=${composeProject}`,
+        '--label',
+        `dev.ace.operation=${operationLabel}`,
+        '--label',
+        'dev.ace.standin=true',
+        '--network',
+        'none',
+        '--pull',
+        'never',
+        image,
+        // Never run, but an image with no command of its own refuses a container without one.
+        'true',
+      ],
+      deadline,
     );
 
-    if (created.success && processSucceeded(created.data)) {
+    if (created && processSucceeded(created)) {
       createdSuccessfully = true;
-      createdId = created.data.stdout.trim() || undefined;
+      createdId = created.stdout.trim() || undefined;
       held = Boolean(createdId);
       await pause(Math.max(0, Math.min(claimObservationMs, deadline - Date.now())));
     }
@@ -77,32 +76,36 @@ async function tryClaim(
     // Once an ID is known, even an unrelated replacement under the name cannot be removed.
     if (createdSuccessfully || creationFailed) {
       try {
-        const inspected = await attempt(null, () =>
-          state.cleanupDocker.inspect('container', createdId ?? name, deadline),
+        const looked = await tryInspect(
+          state.cleanupDocker,
+          'container',
+          createdId ?? name,
+          deadline,
         );
 
-        if (!inspected.success) {
+        if (!looked) {
           freed = false;
-        } else if (!inspected.data && held) {
+        } else if (!looked.inspection && held) {
           held = false;
-        } else if (inspected.data) {
-          const labels = inspected.data.Config?.Labels ?? {};
+        } else if (looked.inspection) {
+          const { inspection: inspected } = looked;
+          const labels = inspected.Config?.Labels ?? {};
 
           if (
-            !inspected.data.Id ||
+            !inspected.Id ||
             labels['com.docker.compose.project'] !== composeProject ||
             labels['dev.ace.operation'] !== operationLabel ||
             labels['dev.ace.standin'] !== 'true'
           ) {
             freed = false;
           } else {
-            const containerId = inspected.data.Id;
-
-            const removed = await attempt(null, () =>
-              state.cleanupDocker.command(['rm', '--force', containerId], deadline),
+            const removed = await tryCommand(
+              state.cleanupDocker,
+              ['rm', '--force', inspected.Id],
+              deadline,
             );
 
-            freed = removed.success && processSucceeded(removed.data);
+            freed = removed !== null && processSucceeded(removed);
           }
         }
       } catch {
@@ -115,7 +118,7 @@ async function tryClaim(
     return freed ? 'held' : 'refused';
   }
 
-  if (!created?.success || creationFailed || !freed) {
+  if (!created || creationFailed || !freed) {
     return 'refused';
   }
 
@@ -124,32 +127,32 @@ async function tryClaim(
   }
 
   // Not pulled yet, or gone: the step's container cannot be told apart from one still coming.
-  if (/no such image/i.test(created.data.stderr)) {
+  if (/no such image/i.test(created.stderr)) {
     await pause(Math.max(0, Math.min(claimPauseMs, deadline - Date.now())));
 
     return 'again';
   }
 
-  if (!/already in use/i.test(created.data.stderr)) {
+  if (!/already in use/i.test(created.stderr)) {
     return 'refused';
   }
 
-  const inspected = await attempt(null, () =>
-    state.cleanupDocker.inspect('container', name, deadline),
-  );
+  const looked = await tryInspect(state.cleanupDocker, 'container', name, deadline);
 
-  if (!inspected.success) {
+  if (!looked) {
     return 'refused';
   }
+
+  const { inspection: inspected } = looked;
 
   // Taken, though no container has the name yet: Docker is still creating it.
-  if (!inspected.data) {
+  if (!inspected) {
     await pause(Math.max(0, Math.min(claimPauseMs, deadline - Date.now())));
 
     return 'again';
   }
 
-  const labels = inspected.data.Config?.Labels ?? {};
+  const labels = inspected.Config?.Labels ?? {};
 
   const owned =
     labels['com.docker.compose.project'] === composeProject &&
@@ -159,28 +162,24 @@ async function tryClaim(
     return 'refused';
   }
 
-  if (inspected.data.State?.Status === 'removing') {
+  if (inspected.State?.Status === 'removing') {
     await pause(Math.max(0, Math.min(claimPauseMs, deadline - Date.now())));
 
     return 'again';
   }
 
-  if (!inspected.data.Id) {
+  if (!inspected.Id) {
     return 'refused';
   }
 
-  const containerId = inspected.data.Id;
+  const removal = await tryCommand(state.cleanupDocker, ['rm', '--force', inspected.Id], deadline);
 
-  const removal = await attempt(null, () =>
-    state.cleanupDocker.command(['rm', '--force', containerId], deadline),
-  );
-
-  if (!removal.success) {
+  if (!removal) {
     return 'refused';
   }
 
-  if (!processSucceeded(removal.data)) {
-    if (!removing.test(removal.data.stderr)) {
+  if (!processSucceeded(removal)) {
+    if (!removing.test(removal.stderr)) {
       return 'refused';
     }
 
@@ -192,7 +191,7 @@ async function tryClaim(
   // The same list as removeOwnedContainers', which shards that end at once add to.
   const removed = (notes.removedContainers as string[] | undefined) ?? [];
   notes.removedContainers = removed;
-  removed.push(inspected.data.Id ?? name);
+  removed.push(inspected.Id ?? name);
 
   return 'again';
 }

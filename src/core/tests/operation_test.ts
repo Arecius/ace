@@ -1,16 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import {
-  attempt,
-  fail,
-  failureOf,
-  operation,
-  reject,
-  Rejection,
-  rejectTool,
-  rejectWith,
-  succeed,
-  unwrap,
-} from '@/core/operation.ts';
+import { operation, reject, Rejection, rejectTool, rejectWith } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 
 type Line = {
@@ -49,7 +38,6 @@ Deno.test(
 
     const Double = operation({
       name: 'Numbers.Double',
-      trace,
       context: ({ label }: { label: string; value: number }) => ({ label }),
       validate: ({ value }) => {
         calls.push('validate');
@@ -63,7 +51,7 @@ Deno.test(
       },
     });
 
-    assertEquals(await Double.execute({ label: 'a', value: 21 }), 42);
+    assertEquals(await runWithTrace(trace, () => Double.execute({ label: 'a', value: 21 })), 42);
     assertEquals(calls, ['validate', 'process']);
     assertEquals(logged(), [
       { event: 'started', level: 'info', name: 'Numbers.Double', context: { label: 'a' } },
@@ -87,7 +75,6 @@ Deno.test('a rejection is logged with its identifiers and the process never runs
 
   const Double = operation({
     name: 'Numbers.Double',
-    trace,
     context: ({ label }: { label: string; value: number }) => ({ label }),
     validate: ({ value }) => (value < 0 ? reject('value_negative', 'value_odd') : undefined),
     process: () => {
@@ -95,7 +82,10 @@ Deno.test('a rejection is logged with its identifiers and the process never runs
     },
   });
 
-  const rejection = await assertRejects(() => Double.execute({ label: 'b', value: -1 }), Rejection);
+  const rejection = await assertRejects(
+    () => runWithTrace(trace, () => Double.execute({ label: 'b', value: -1 })),
+    Rejection,
+  );
 
   assertEquals(rejection.errors, [{ id: 'value_negative' }, { id: 'value_odd' }]);
   assertEquals(processed, false);
@@ -115,13 +105,17 @@ Deno.test('a defect is logged as failed and thrown again as it was', async () =>
 
   const Broken = operation({
     name: 'Numbers.Broken',
-    trace,
     process: () => {
       throw new TypeError('defect');
     },
   });
 
-  await assertRejects(() => Broken.execute(undefined), TypeError, 'defect');
+  await assertRejects(
+    () => runWithTrace(trace, () => Broken.execute(undefined)),
+    TypeError,
+    'defect',
+  );
+
   assertEquals(logged(), [
     { event: 'started', level: 'info', name: 'Numbers.Broken', context: {} },
     {
@@ -138,17 +132,18 @@ Deno.test("a child's rejection reaches the caller of its parent, logged by both"
 
   const Child = operation({
     name: 'Numbers.Child',
-    trace,
     process: () => rejectWith('balance_insufficient', { missing: 5 }),
   });
 
   const Parent = operation({
     name: 'Numbers.Parent',
-    trace,
     process: () => Child.execute(undefined),
   });
 
-  const rejection = await assertRejects(() => Parent.execute(undefined), Rejection);
+  const rejection = await assertRejects(
+    () => runWithTrace(trace, () => Parent.execute(undefined)),
+    Rejection,
+  );
 
   assertEquals(rejection.errors, [{ id: 'balance_insufficient' }]);
   assertEquals(rejection.fields, { missing: 5 });
@@ -162,82 +157,6 @@ Deno.test("a child's rejection reaches the caller of its parent, logged by both"
     ],
   );
 });
-
-Deno.test(
-  'the bridges turn a rejection into a result and a failed result into a rejection',
-  async () => {
-    const { trace } = tracing();
-    const output = { stderr: 'no such service', exitCode: 1 };
-
-    assertEquals(await attempt(trace, () => Promise.resolve(7)), succeed(7));
-
-    assertEquals(
-      await attempt(trace, () =>
-        Promise.resolve(rejectTool('docker', 'compose_failed', output, { childExitCode: 1 })),
-      ),
-      {
-        success: false,
-        errors: [{ id: 'compose_failed' }],
-        details: { stderr: 'no such service', exitCode: 1, truncated: false, tool: 'docker' },
-      },
-    );
-
-    assertEquals(trace.report, { childExitCode: 1 });
-    assertEquals(
-      await attempt(trace, () => Promise.resolve(reject('service_unknown'))),
-      fail('service_unknown'),
-    );
-
-    await assertRejects(
-      () => attempt(trace, () => Promise.reject(new TypeError('defect'))),
-      TypeError,
-      'defect',
-    );
-
-    assertEquals(unwrap(succeed('data')), 'data');
-
-    const denied = await assertRejects(
-      () =>
-        Promise.resolve().then(() =>
-          unwrap(
-            {
-              success: false,
-              errors: [{ id: 'permission_denied' }],
-              details: { stderr: 'denied', exitCode: 126, truncated: false },
-            },
-            { path: '/x' },
-          ),
-        ),
-      Rejection,
-    );
-
-    assertEquals(denied.errors, [{ id: 'permission_denied' }]);
-    assertEquals(denied.details, { stderr: 'denied', exitCode: 126, truncated: false });
-    assertEquals(denied.fields, { path: '/x' });
-  },
-);
-
-Deno.test(
-  'a bridge with no trace keeps the rejection fields in the result and the re-raise',
-  async () => {
-    const failed = await attempt(null, () =>
-      Promise.resolve(rejectWith({ id: 'deploy_dirty', folder: '/x' }, { files: ['a'] })),
-    );
-
-    assertEquals(failed, {
-      success: false,
-      errors: [{ id: 'deploy_dirty', folder: '/x' }],
-      fields: { files: ['a'] },
-    });
-
-    const raised = await assertRejects(
-      () => Promise.resolve().then(() => unwrap(failed)),
-      Rejection,
-    );
-
-    assertEquals(raised.fields, { files: ['a'] });
-  },
-);
 
 Deno.test(
   'reject takes an identifier alone or with its parameters, and stores objects',
@@ -311,101 +230,6 @@ Deno.test(
   },
 );
 
-Deno.test(
-  'failureOf gives the result a caller of results reads, and the log the same errors',
-  async () => {
-    const rejection = new Rejection(
-      [
-        'cleanup_incomplete',
-        { id: 'stack_already_running', workspace: 'feature', services: 'migrate,web' },
-      ],
-      { details: { stderr: 'busy', exitCode: 1, truncated: false } },
-    );
-
-    assertEquals(failureOf(rejection), {
-      success: false,
-      errors: [
-        { id: 'cleanup_incomplete' },
-        { id: 'stack_already_running', workspace: 'feature', services: 'migrate,web' },
-      ],
-      details: { stderr: 'busy', exitCode: 1, truncated: false },
-    });
-
-    assertEquals(failureOf(new Rejection(['service_unknown'])), {
-      success: false,
-      errors: [{ id: 'service_unknown' }],
-    });
-
-    const { trace, logged } = tracing();
-
-    const Down = operation({
-      name: 'Stacks.Down',
-      trace,
-      process: () => reject({ id: 'stack_task_running', task: 'test' }),
-    });
-
-    assertEquals(await attempt(trace, () => Down.execute(undefined)), {
-      success: false,
-      errors: [{ id: 'stack_task_running', task: 'test' }],
-    });
-
-    assertEquals(logged().at(-1), {
-      event: 'rejected',
-      level: 'warn',
-      name: 'Stacks.Down',
-      context: { errors: [{ id: 'stack_task_running', task: 'test' }] },
-    });
-  },
-);
-
-Deno.test('unwrap of a result gives a rejection with the same errors', () => {
-  const result = fail({ id: 'definition_missing', file: 'compose.yaml' }, 'service_unknown');
-
-  let rejection: Rejection | undefined;
-
-  try {
-    unwrap(result);
-  } catch (error) {
-    rejection = error as Rejection;
-  }
-
-  assertEquals(rejection?.errors, [
-    { id: 'definition_missing', file: 'compose.yaml' },
-    { id: 'service_unknown' },
-  ]);
-
-  assertEquals(failureOf(rejection as Rejection), result);
-});
-
-Deno.test(
-  'an operation without a trace argument logs to the ambient trace, as one given it',
-  async () => {
-    const byHand = tracing();
-    const ambient = tracing();
-
-    const definition = {
-      name: 'Numbers.Double',
-      context: ({ label }: { label: string; value: number }) => ({ label }),
-      validate: ({ value }: { label: string; value: number }) =>
-        value < 0 ? reject('value_negative') : undefined,
-      process: ({ value }: { label: string; value: number }) => value * 2,
-    };
-
-    const Given = operation({ ...definition, trace: byHand.trace });
-    const Ambient = operation(definition);
-
-    await Given.execute({ label: 'a', value: 1 });
-    await assertRejects(() => Given.execute({ label: 'b', value: -1 }), Rejection);
-    await runWithTrace(ambient.trace, async () => {
-      await Ambient.execute({ label: 'a', value: 1 });
-      await assertRejects(() => Ambient.execute({ label: 'b', value: -1 }), Rejection);
-    });
-
-    assertEquals(ambient.lines.length, 4);
-    assertEquals(ambient.lines.map(withoutTime), byHand.lines.map(withoutTime));
-  },
-);
-
 Deno.test('with no ambient trace an operation runs silently', async () => {
   const Double = operation({ name: 'Numbers.Double', process: (value: number) => value * 2 });
 
@@ -467,7 +291,3 @@ Deno.test("two concurrent chains do not see each other's trace", async () => {
   assertEquals(new Set(first.lines.map(({ invocationId }) => invocationId)), new Set(['first']));
   assertEquals(new Set(second.lines.map(({ invocationId }) => invocationId)), new Set(['second']));
 });
-
-function withoutTime(line: Line) {
-  return { ...line, timestamp: undefined };
-}

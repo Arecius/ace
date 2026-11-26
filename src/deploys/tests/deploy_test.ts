@@ -2,7 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { basename, dirname } from '@std/path';
 import { fail, failWithDetails, Rejection, succeed } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
-import { createDeploy } from '@/deploys/operations/deploy.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Deploy } from '@/deploys/operations/deploy.ts';
 import { commit, fakeGit, fakeRunner, testRoot, withProject } from '@/deploys/tests/fakes.ts';
 import { pushTagCommand } from '@/deploys/tags.ts';
 import type { ProcessOutcome } from '@/infrastructure/process.ts';
@@ -32,21 +33,24 @@ function deploying(
   const { trace, events } = tracing();
   const notices: Notice[] = [];
 
-  const Deploy = createDeploy({
-    git,
-    cleanupGit: git,
-    tagGit: git,
-    runner,
-    signal: new AbortController().signal,
-    trace,
-    now: () => started,
-    notice: (notice) => {
-      notices.push(notice);
-    },
-  });
-
   const run = (environment = 'production', ref = 'main') =>
-    Deploy.execute({ context, environment, ref, forwarded: ['--fast'] });
+    runWithTrace(trace, () =>
+      Deploy.execute({
+        git,
+        cleanupGit: git,
+        tagGit: git,
+        runner,
+        signal: new AbortController().signal,
+        now: () => started,
+        notice: (notice) => {
+          notices.push(notice);
+        },
+        context,
+        environment,
+        ref,
+        forwarded: ['--fast'],
+      }),
+    );
 
   // The folder made for the deploy, as the script's working directory names it.
   const folder = () => dirname(requests.at(-1)?.cwd as string);

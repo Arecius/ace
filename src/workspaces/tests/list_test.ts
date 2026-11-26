@@ -1,9 +1,10 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { createList } from '@/workspaces/operations/list.ts';
+import { List } from '@/workspaces/operations/list.ts';
 import { fakeDocker, markerOf, named, testRoot, withProject } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -39,12 +40,15 @@ Deno.test('Workspaces.List gives default and the named workspaces with what Dock
 
     const { trace, events } = tracing();
 
-    assertEquals(await createList({ inspection, trace }).execute({ directory: primary }), [
-      { name: 'default', path: primary, stack: 'running' },
-      { name: 'feature', path: feature, stack: 'unknown' },
-      { name: 'idle', path: join(workspaces, 'idle'), stack: 'none' },
-      { name: 'paused', path: join(workspaces, 'paused'), stack: 'stopped' },
-    ]);
+    assertEquals(
+      await runWithTrace(trace, () => List.execute({ inspection, directory: primary })),
+      [
+        { name: 'default', path: primary, stack: 'running' },
+        { name: 'feature', path: feature, stack: 'unknown' },
+        { name: 'idle', path: join(workspaces, 'idle'), stack: 'none' },
+        { name: 'paused', path: join(workspaces, 'paused'), stack: 'stopped' },
+      ],
+    );
 
     assertEquals(
       calls,
@@ -66,7 +70,7 @@ Deno.test('Workspaces.List passes on the refusal of a directory outside any proj
     const { trace, events } = tracing();
 
     const rejection = await assertRejects(
-      () => createList({ inspection, trace }).execute({ directory }),
+      () => runWithTrace(trace, () => List.execute({ inspection, directory })),
       Rejection,
     );
 
@@ -101,7 +105,8 @@ Deno.test(
         const { inspection } = fakeDocker();
 
         const rejection = await assertRejects(
-          () => createList({ inspection, trace: tracing().trace }).execute({ directory: primary }),
+          () =>
+            runWithTrace(tracing().trace, () => List.execute({ inspection, directory: primary })),
           Rejection,
         );
 

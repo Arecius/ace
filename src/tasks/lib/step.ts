@@ -4,6 +4,7 @@ import { resolve } from '@std/path';
 import { reject } from '@/core/operation.ts';
 import { onSystemError } from '@/core/system-error.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import { Exec } from '@/tasks/operations/exec.ts';
 import { loadEnvironmentFiles, resolveTaskEnvironment } from '@/tasks/lib/environment.ts';
 import {
   hostOf,
@@ -67,7 +68,11 @@ export async function runTask(
   };
 
   if (task.mode === 'exec') {
-    return (options.steps ?? state.live).Exec.execute({
+    const { compose, inspection } = options.steps ?? state.live;
+
+    return Exec.execute({
+      compose,
+      inspection,
       invocation,
       composeProject: context.composeProject,
       service: task.service,

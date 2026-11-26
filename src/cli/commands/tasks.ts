@@ -1,9 +1,10 @@
-import { attempt, succeed } from '@/core/operation.ts';
+import { succeed } from '@/core/operation.ts';
+import { attempt } from '@/cli/attempt.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { List as SlotsList } from '@/slots/operations/list.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import { createCompose } from '@/stacks/compose.ts';
-import { createPlan as createTaskPlan } from '@/tasks/operations/plan.ts';
+import { Plan as TaskPlan } from '@/tasks/operations/plan.ts';
 import { runExec, runTask } from '../tasks.ts';
 import type { Call, Outcome } from './call.ts';
 
@@ -56,10 +57,12 @@ export async function taskCommand(call: Call): Promise<Outcome> {
 
     return complete(
       await attempt(target.trace, () =>
-        createTaskPlan({
-          compose: createCompose({ runner, signal, trace }),
-          trace: target.trace,
-        }).execute({ context, task: operands[0], forwarded: input.forwarded }),
+        TaskPlan.execute({
+          compose: createCompose({ runner, signal }),
+          context,
+          task: operands[0],
+          forwarded: input.forwarded,
+        }),
       ),
     );
   }

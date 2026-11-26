@@ -1,5 +1,4 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { type Docker, type DockerInspection } from '@/infrastructure/docker.ts';
 import { removeStandins } from '@/stacks/standins.ts';
@@ -17,11 +16,11 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
 import {
   addNotes,
-  createRunShared,
-  createRunState,
   endOf,
+  newRunState,
   renamed,
   reporting,
+  type RunCounters,
   type RunNotes,
   type ShardHost,
   type StepEnd,
@@ -32,7 +31,23 @@ export { addNotes };
 
 export type { RunNotes, ShardHost };
 
-type RunInput = {
+export type RunInput = {
+  compose: Compose;
+  inspection: DockerInspection;
+  // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
+  cleanupDocker: Docker;
+  // Programmatic test seam: no manifest or environment override of the production bound.
+  cleanupTimeoutMs?: number;
+  // Built on a signal a cancel does not reach, so shard teardowns still run after one; only a
+  // second signal (or their own timeout) ends them.
+  teardownCompose?: Compose;
+  teardownInspection?: DockerInspection;
+  shardHost?: ShardHost;
+  // Reuses images built by other copies of the project; without it every run builds.
+  builds?: BuildDependencies;
+  cancel?: () => void;
+  // The numbering the runs of one command share; the caller makes it once with `newRunCounters`.
+  runs: RunCounters;
   context: DerivedContext;
   task: string;
   forwarded: string[];
@@ -110,192 +125,154 @@ function refuseInput({ context, task, forwarded, json = false, shards }: RunInpu
  * @error What the Compose model, the plan, the environment files, the builds, the slot pool, the
  *   recovery of earlier runs, `Tasks.Exec` and Docker refuse passes through.
  */
-export function createRun({
-  compose,
-  inspection,
-  cleanupDocker,
-  cleanupTimeoutMs = claimDeadlineMs,
-  teardownCompose,
-  teardownInspection,
-  shardHost,
-  builds,
-  cancel = () => {},
-  trace,
-}: {
-  compose: Compose;
-  inspection: DockerInspection;
-  // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
-  cleanupDocker: Docker;
-  // Programmatic test seam: no manifest or environment override of the production bound.
-  cleanupTimeoutMs?: number;
-  // Built on a signal a cancel does not reach, so shard teardowns still run after one; only a
-  // second signal (or their own timeout) ends them.
-  teardownCompose?: Compose;
-  teardownInspection?: DockerInspection;
-  shardHost?: ShardHost;
-  // Reuses images built by other copies of the project; without it every run builds.
-  builds?: BuildDependencies;
-  cancel?: () => void;
-  trace: Trace;
-}) {
-  // The step counter and the clean-up deadlines are the factory's: one factory numbers the
-  // containers of every run it does, as the startup tasks of one `ace up` need.
-  const shared = createRunShared({
-    compose,
-    inspection,
-    teardownCompose,
-    teardownInspection,
-    trace,
-  });
+export const Run = operation({
+  name: 'Tasks.Run',
+  validate,
 
-  return operation({
-    name: 'Tasks.Run',
-    trace,
-    validate,
+  async process(input: RunInput, { invocation, planned }): Promise<RunOutput> {
+    const { cancel = () => {} } = input;
 
-    async process(input: RunInput, { invocation, planned }): Promise<RunOutput> {
-      const state = createRunState(
-        { compose, cleanupDocker, cleanupTimeoutMs, builds, shardHost, trace },
-        shared,
-        input.task,
-      );
+    const state = newRunState(
+      { ...input, cleanupTimeoutMs: input.cleanupTimeoutMs ?? claimDeadlineMs },
+      input.runs,
+      input.task,
+    );
 
-      return withNotes(state, trace.report, async () => {
-        try {
-          const { context, task, forwarded, shards } = input;
-          const waits = input.wait ?? true;
-          const slotWaits: SlotWait[] = [];
-          const order = planned.tasks.map((entry) => entry.id);
-          const completed: string[] = [];
-          state.notes.task = task;
-          state.notes.order = order;
-          state.notes.completed = completed;
-          state.notes.halted = order;
-          state.notes.cleanupComplete = true;
+    return withNotes(state, async () => {
+      try {
+        const { context, task, forwarded, shards } = input;
+        const waits = input.wait ?? true;
+        const slotWaits: SlotWait[] = [];
+        const order = planned.tasks.map((entry) => entry.id);
+        const completed: string[] = [];
+        state.notes.task = task;
+        state.notes.order = order;
+        state.notes.completed = completed;
+        state.notes.halted = order;
+        state.notes.cleanupComplete = true;
 
-          await withRunAdmission(context.composeProject, async () => {
-            state.owner = openRunOwner({ project: context.composeProject, task, cancel });
-            await state.owner;
-          });
+        await withRunAdmission(context.composeProject, async () => {
+          state.owner = openRunOwner({ project: context.composeProject, task, cancel });
+          await state.owner;
+        });
 
-          await reporting(state, () =>
-            removeStandins(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
-          );
+        await reporting(state, () =>
+          removeStandins(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+        );
 
-          await reporting(state, () =>
-            recoverTaskRuns(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
-          );
+        await reporting(state, () =>
+          recoverTaskRuns(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+        );
 
-          const started = await startPrerequisites(state, { context, invocation, planned, waits });
-          const built = started.length ? { builds: started } : {};
-          const target = planned.tasks.find(({ id }) => id === task);
+        const started = await startPrerequisites(state, { context, invocation, planned, waits });
+        const built = started.length ? { builds: started } : {};
+        const target = planned.tasks.find(({ id }) => id === task);
 
-          for (const entry of planned.tasks) {
-            if (entry.id === task && entry.parallel) {
-              const sharded = await runShards(state, {
-                context,
-                invocation,
-                planned,
-                task: entry,
-                flag: shards,
-                forwarded,
-                waits,
-              }).catch((error) => {
-                if (error instanceof Rejection) {
-                  state.notes.halted = [];
-                }
-
-                throw error;
-              });
-
-              completed.push(entry.id);
-              state.notes.halted = [];
-
-              return {
-                task,
-                completed,
-                shards: sharded,
-                ...(slotWaits.length ? { slotWaits } : {}),
-                ...built,
-              };
-            }
-
-            const held =
-              context.manifest.tasks[entry.id].cpus === undefined
-                ? null
-                : await holdSlots(state, context, entry, waits).catch((error) => {
-                    if (!(error instanceof Rejection)) {
-                      throw error;
-                    }
-
-                    state.notes.halted = order.slice(order.indexOf(entry.id));
-
-                    if (target?.parallel) {
-                      return notStarted(target, entry.id, shards, forwarded, error);
-                    }
-
-                    throw error;
-                  });
-
-            if (held) {
-              slotWaits.push({ task: entry.id, waitedMs: held.waitedMs });
-              state.notes.slotWaits = slotWaits;
-            }
-
-            let failure: StepEnd;
-
-            try {
-              failure = await endOf(state, () => runTask(state, context, invocation, entry));
-            } finally {
-              await held?.release();
-            }
-
-            if (failure) {
-              state.notes.halted = order.slice(order.indexOf(entry.id) + 1);
-
-              // Every step of a plain run carries the run's own label, so one look finds them all.
-              const swept =
-                entry.mode === 'run'
-                  ? await sweep(state, context.composeProject, [state.operationId])
-                  : new Set<string>();
-
-              const result =
-                swept.size && !failure.errors.some(({ id }) => id === 'cleanup_incomplete')
-                  ? renamed(failure, [...failure.errors, 'cleanup_incomplete'])
-                  : failure;
-
-              if (swept.size) {
-                state.notes.cleanupComplete = false;
+        for (const entry of planned.tasks) {
+          if (entry.id === task && entry.parallel) {
+            const sharded = await runShards(state, {
+              context,
+              invocation,
+              planned,
+              task: entry,
+              flag: shards,
+              forwarded,
+              waits,
+            }).catch((error) => {
+              if (error instanceof Rejection) {
+                state.notes.halted = [];
               }
 
-              if (target?.parallel) {
-                return notStarted(target, entry.id, shards, forwarded, result);
-              }
-
-              throw result;
-            }
+              throw error;
+            });
 
             completed.push(entry.id);
+            state.notes.halted = [];
+
+            return {
+              task,
+              completed,
+              shards: sharded,
+              ...(slotWaits.length ? { slotWaits } : {}),
+              ...built,
+            };
           }
 
-          state.notes.halted = [];
+          const held =
+            context.manifest.tasks[entry.id].cpus === undefined
+              ? null
+              : await holdSlots(state, context, entry, waits).catch((error) => {
+                  if (!(error instanceof Rejection)) {
+                    throw error;
+                  }
 
-          return { task, completed, ...(slotWaits.length ? { slotWaits } : {}), ...built };
-        } finally {
-          await (await state.owner)?.close(state.notes.cleanupComplete !== true);
-          state.owner = undefined;
+                  state.notes.halted = order.slice(order.indexOf(entry.id));
+
+                  if (target?.parallel) {
+                    return notStarted(target, entry.id, shards, forwarded, error);
+                  }
+
+                  throw error;
+                });
+
+          if (held) {
+            slotWaits.push({ task: entry.id, waitedMs: held.waitedMs });
+            state.notes.slotWaits = slotWaits;
+          }
+
+          let failure: StepEnd;
+
+          try {
+            failure = await endOf(state, () => runTask(state, context, invocation, entry));
+          } finally {
+            await held?.release();
+          }
+
+          if (failure) {
+            state.notes.halted = order.slice(order.indexOf(entry.id) + 1);
+
+            // Every step of a plain run carries the run's own label, so one look finds them all.
+            const swept =
+              entry.mode === 'run'
+                ? await sweep(state, context.composeProject, [state.operationId])
+                : new Set<string>();
+
+            const result =
+              swept.size && !failure.errors.some(({ id }) => id === 'cleanup_incomplete')
+                ? renamed(failure, [...failure.errors, 'cleanup_incomplete'])
+                : failure;
+
+            if (swept.size) {
+              state.notes.cleanupComplete = false;
+            }
+
+            if (target?.parallel) {
+              return notStarted(target, entry.id, shards, forwarded, result);
+            }
+
+            throw result;
+          }
+
+          completed.push(entry.id);
         }
-      });
-    },
-  });
 
-  // The refusals known before anything runs: the input, the Compose model and the plan.
-  async function validate(input: RunInput) {
-    refuseInput(input);
+        state.notes.halted = [];
 
-    const { context, task, forwarded } = input;
-    const invocation = await compose.prepare({ context });
+        return { task, completed, ...(slotWaits.length ? { slotWaits } : {}), ...built };
+      } finally {
+        await (await state.owner)?.close(state.notes.cleanupComplete !== true);
+        state.owner = undefined;
+      }
+    });
+  },
+});
 
-    return { invocation, planned: planTask(context.manifest, invocation.model, task, forwarded) };
-  }
+// The refusals known before anything runs: the input, the Compose model and the plan.
+async function validate(input: RunInput) {
+  refuseInput(input);
+
+  const { compose, context, task, forwarded } = input;
+  const invocation = await compose.prepare({ context });
+
+  return { invocation, planned: planTask(context.manifest, invocation.model, task, forwarded) };
 }

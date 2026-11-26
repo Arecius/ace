@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection, succeed } from '@/core/operation.ts';
-import { createValidate } from '@/deploys/operations/validate.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Validate } from '@/deploys/operations/validate.ts';
 import { commit, fakeGit, withProject } from '@/deploys/tests/fakes.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
 
@@ -20,10 +21,18 @@ type Answers = Parameters<typeof fakeGit>[1];
 function validating(context: ReturnType<typeof contextOf>, root: string, answers: Answers = {}) {
   const { git, calls } = fakeGit(root, answers);
   const { trace, events } = tracing();
-  const Validate = createValidate({ git, trace });
 
   const validate = (fetching: boolean, environment = 'production') =>
-    Validate.execute({ context, environment, ref: 'main', forwarded: ['--fast'], fetching });
+    runWithTrace(trace, () =>
+      Validate.execute({
+        git,
+        context,
+        environment,
+        ref: 'main',
+        forwarded: ['--fast'],
+        fetching,
+      }),
+    );
 
   return { validate, calls, events };
 }

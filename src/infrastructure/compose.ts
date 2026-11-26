@@ -1,6 +1,6 @@
 import { reject, rejectTool } from '@/core/operation.ts';
 import { ComposeSchema, type ComposeModel } from '@/infrastructure/compose-model.ts';
-import type { Trace } from '@/core/trace.ts';
+import { currentTrace } from '@/core/trace.ts';
 import {
   DockerReadCaptureBytes,
   runDocker,
@@ -20,11 +20,9 @@ export type ComposeInvocation = {
 export function createComposeCommands({
   runner,
   signal,
-  trace,
 }: {
   runner: ProcessRunner;
   signal: AbortSignal;
-  trace: Trace;
 }) {
   function stepEvents(): (bytes: Uint8Array, source: 'stdout' | 'stderr') => void {
     const decoder = new TextDecoder();
@@ -40,6 +38,8 @@ export function createComposeCommands({
       pending = lines.pop()!;
 
       for (const line of lines.filter((text) => text.trim())) {
+        const trace = currentTrace();
+
         trace.emit({
           timestamp: new Date().toISOString(),
           level: 'info',

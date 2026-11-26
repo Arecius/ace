@@ -1,6 +1,6 @@
-import { attempt } from '@/core/operation.ts';
-import { createDeployHelp, createOpsHelp } from '@/deploys/operations/ops/help.ts';
-import { createList as createOpsList } from '@/deploys/operations/ops/list.ts';
+import { attempt } from '@/cli/attempt.ts';
+import { DeployHelp, OpsHelp } from '@/deploys/operations/ops/help.ts';
+import { List as OpsList } from '@/deploys/operations/ops/list.ts';
 import { missingFirst } from '../arguments.ts';
 import { listDeploys, planDeploy, runDeploy } from '../deploys.ts';
 import { planOps, runOps } from '../ops.ts';
@@ -101,11 +101,7 @@ export async function opsCommand(call: Call): Promise<Outcome> {
   const opsTrace = { ...trace, projectId: context.manifest.project.id };
 
   if (!task) {
-    return complete(
-      await attempt(opsTrace, () =>
-        createOpsList({ trace: opsTrace }).execute({ context, environment }),
-      ),
-    );
+    return complete(await attempt(opsTrace, () => OpsList.execute({ context, environment })));
   }
 
   const target = { input, context, trace: opsTrace, environment, task };
@@ -136,9 +132,7 @@ export async function helpCommand(call: Call): Promise<Outcome> {
 
   return complete(
     await (task
-      ? attempt(helpTrace, () =>
-          createOpsHelp({ trace: helpTrace }).execute({ ...helpInput, task }),
-        )
-      : attempt(helpTrace, () => createDeployHelp({ trace: helpTrace }).execute(helpInput))),
+      ? attempt(helpTrace, () => OpsHelp.execute({ ...helpInput, task }))
+      : attempt(helpTrace, () => DeployHelp.execute(helpInput))),
   );
 }

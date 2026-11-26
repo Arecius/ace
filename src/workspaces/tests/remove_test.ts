@@ -1,10 +1,12 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { createRemove } from '@/workspaces/operations/remove.ts';
+import { Remove } from '@/workspaces/operations/remove.ts';
 import { fakeDocker, fakeRunner, markerOf, named, withProject } from '@/workspaces/tests/fakes.ts';
 
 const disposable = ['resources: { volumes: { cache: { persistent: false } } }'];
@@ -30,13 +32,14 @@ function removing(
     ...answer,
   });
 
-  const Remove = createRemove({
+  const { runner } = fakeRunner();
+
+  const deps = {
     docker,
     inspection,
-    runner: fakeRunner().runner,
-    signal: new AbortController().signal,
-    trace,
-  });
+    runner,
+    git: createGit({ runner, signal: new AbortController().signal }),
+  };
 
   const input = {
     directory,
@@ -47,9 +50,13 @@ function removing(
   };
 
   return {
-    remove: (given: Partial<typeof input> = {}) => Remove.execute({ ...input, ...given }),
+    remove: (given: Partial<typeof input> = {}) =>
+      runWithTrace(trace, () => Remove.execute({ ...deps, ...input, ...given })),
     refusal: (given: Partial<typeof input> = {}) =>
-      assertRejects(() => Remove.execute({ ...input, ...given }), Rejection),
+      assertRejects(
+        () => runWithTrace(trace, () => Remove.execute({ ...deps, ...input, ...given })),
+        Rejection,
+      ),
     calls,
     events,
   };
