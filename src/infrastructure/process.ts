@@ -528,12 +528,17 @@ const supervisedStart = [
   'ace_grace=$3',
   'ace_lifetime=$4',
   'shift 4',
+  // The shell's own reports (a job's `child setpgid … Operation not permitted`, which macOS gives
+  // when the shell and the job set the group at the same moment, or a job's `Killed`) are printed
+  // on descriptor 2 before the job's redirections apply, so the program's standard error is kept on
+  // 3 for it. A terminal job keeps descriptor 2: bash reaches the terminal through it.
+  'if [ "$ace_mode" != terminal ]; then exec 3>&2 2>/dev/null; fi',
   'set -m',
   'case "$ace_mode" in',
-  '  bytes) { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" & ;;',
+  '  bytes) { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" 2>&3 3>&- & ;;',
   `  terminal) /bin/sh -c ${shellQuote(supervisedTerminal)} ace-terminal "$@" <"$ace_input" & ;;`,
-  '  native) "$@" <&0 & ;;',
-  '  *) "$@" </dev/null & ;;',
+  '  native) "$@" <&0 2>&3 3>&- & ;;',
+  '  *) "$@" </dev/null 2>&3 3>&- & ;;',
   'esac',
   'ace_child=$!',
   'ace_group=$(jobs -p)',

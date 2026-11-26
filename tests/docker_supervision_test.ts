@@ -663,3 +663,40 @@ Deno.test('a supervised program adds no shell job line to its standard error', a
   assertEquals(streamed.exitCode, 0);
   assertEquals(written, { stdout: 'out\n', stderr: 'err\n' });
 });
+
+// On macOS the shell and its job both put the job in its group, and when the two calls meet the
+// kernel refuses one of them: about 25 in 1000 starts, 16 at a time, before the fix.
+Deno.test(
+  'a supervised program started many times at once gets only its own standard error',
+  async () => {
+    const runner = createProcessRunner();
+    const others = new Set<string>();
+    let started = 0;
+
+    const startInTurn = async () => {
+      while (started < 1000) {
+        started += 1;
+
+        const result = await runner.run({
+          executable: '/bin/sh',
+          argv: ['-c', 'echo err >&2'],
+          cwd: Deno.cwd(),
+          env: {},
+          stdin: 'closed',
+          output: 'capture',
+          timeoutMs: 20000,
+          signal: new AbortController().signal,
+          parentBound: true,
+        });
+
+        if (result.stderr !== 'err\n') {
+          others.add(result.stderr);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: 16 }, startInTurn));
+
+    assertEquals([started, [...others]], [1000, []]);
+  },
+);
