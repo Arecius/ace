@@ -153,15 +153,18 @@ elsewhere, a deleted named workspace):
 - a stack whose containers ran from a workspace folder of this checkout that no longer exists
   (under `../<project id>-workspaces` or your `workspaces.root`) loses its containers and networks,
   and with `--volumes` its volumes;
-- a stack with no container left (only networks, or volumes) is never removed: nothing on it says
-  which project or checkout it belongs to, so `ace doctor` lists it under `ownerUnknown` and leaves
-  the decision to you.
+- a stack with no container left (networks, volumes or images) is listed apart, as unknown, with
+  the newest date Docker gives for its volumes and networks. Nothing on it says which checkout made
+  it (it may be another clone of the project), so read the list before you answer: what it holds
+  goes with it. Without `--volumes` its networks go and its volumes stay, and the output says so; a
+  stack with only volumes is named ("only volumes; use --volumes"), not listed. In `--json` each
+  entry of the list carries `owner: "leftover"` or `"unknown"` and, for unknown, `measured`.
 - with `-a` (`--all`, as in `docker system prune -a`), both also lose the images Compose built for
   them. A removed image costs a rebuild, not data. An image a container still uses stays, as Docker
   refuses to remove it.
 
-This checkout's own workspaces are never touched, nor a stack whose folder is still there or is
-another checkout's or project's, nor an external volume. Another project whose id starts with this one's can have names of the same shape
+This checkout's own workspaces are never touched, nor a stack with containers running from
+elsewhere or one of another project, nor an external volume. Another project whose id starts with this one's can have names of the same shape
 (`ace-shop-…` and `ace-shop-api-…`); the list shows each stack's name. Without `-f`, a script or
 `--json` gets `confirmation_required` (exit 2) with the list in `report.prune`; `--json -f` lists
 what was removed in `stacks`.

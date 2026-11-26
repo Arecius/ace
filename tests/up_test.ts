@@ -902,3 +902,37 @@ Deno.test(
     );
   },
 );
+
+// The stack's own `builds` and the builds of a startup task's run are two keys of the report: the
+// task's used to overwrite the stack's.
+Deno.test('ace up --json keeps the stack builds beside the builds of a startup task', async () => {
+  const { project } = await createProject('taskbuild', [
+    'tasks: { migrate: { service: web, argv: [migrate] } }',
+    'startup: { tasks: [migrate] }',
+  ]);
+
+  const stack = fakeStack({ remoteBuilds: ['web', 'store'] });
+
+  const { code, stdout } = await runAce({
+    args: ['up', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 0, stdout);
+
+  const report = reportOf(stdout);
+
+  const outcomes = (key: string) =>
+    (report[key] as { service: string; outcome: string }[]).map(({ service, outcome }) => [
+      service,
+      outcome,
+    ]);
+
+  assertEquals(outcomes('builds'), [
+    ['web', 'unshared'],
+    ['store', 'unshared'],
+  ]);
+
+  assertEquals(outcomes('taskBuilds'), [['web', 'unshared']]);
+});

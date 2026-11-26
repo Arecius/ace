@@ -7,7 +7,7 @@ import type { Trace } from '@/core/trace.ts';
 import { Create } from '@/workspaces/operations/create.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
-import { Prune, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
@@ -159,20 +159,57 @@ export async function removeWorkspace({
   );
 }
 
-// What prune would remove, one line per stack, for the question.
-function pruneListing(stacks: PrunedStack[]): string {
-  return stacks
-    .map(({ composeProject, folder, containers, networks, volumes, images }) => {
-      const parts = [
-        containers.length ? `${containers.length} container(s)` : '',
-        networks.length ? `${networks.length} network(s)` : '',
-        volumes.length ? `volumes ${volumes.join(', ')}` : '',
-        images.length ? `images ${images.join(', ')}` : '',
-      ].filter(Boolean);
+function pruneParts({ containers, networks, volumes, images }: PrunedStack): string {
+  return [
+    containers.length ? `${containers.length} container(s)` : '',
+    networks.length ? `${networks.length} network(s)` : '',
+    volumes.length ? `volumes ${volumes.join(', ')}` : '',
+    images.length ? `images ${images.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
 
-      return `  ${composeProject} (${folder ?? 'no folder recorded'}): ${parts.join(', ')}\n`;
-    })
-    .join('');
+// What prune would remove, for the question: the leftovers, then, apart, the stacks Ace cannot
+// tell whose they are, each with what was measured, and the stacks left out for holding only
+// volumes.
+function pruneListing({ stacks, onlyVolumes = [] }: PruneOutput): string {
+  const leftovers = stacks.filter(({ owner }) => owner === 'leftover');
+  const unknown = stacks.filter(({ owner }) => owner === 'unknown');
+  let text = '';
+
+  if (leftovers.length) {
+    text += 'Ace will remove:\n';
+
+    for (const stack of leftovers) {
+      text += `  ${stack.composeProject} (${stack.folder ?? 'no folder recorded'}): ${pruneParts(stack)}\n`;
+    }
+  }
+
+  if (unknown.length) {
+    text += `${leftovers.length ? 'And' : 'Ace will remove'}, from stacks with no container:\n`;
+
+    for (const stack of unknown) {
+      const made = stack.measured
+        ? `created ${stack.measured.slice(0, 10)}, newest of its volumes and networks`
+        : 'Docker gave no creation date';
+
+      text += `  ${stack.composeProject} (${made}): ${pruneParts(stack)}\n`;
+
+      if (stack.keptVolumes?.length) {
+        text += `    volumes ${stack.keptVolumes.join(', ')} stay; --volumes removes them\n`;
+      }
+    }
+
+    text +=
+      'Ace cannot tell which checkout made these (for example another clone of this project), and what they hold goes with them.\n';
+  }
+
+  for (const { composeProject, volumes } of onlyVolumes) {
+    text += `Only volumes, left alone: ${composeProject} (${volumes.join(', ')}); use --volumes.\n`;
+  }
+
+  return text;
 }
 
 export async function pruneWorkspaces({
@@ -211,7 +248,7 @@ export async function pruneWorkspaces({
   // `confirmation_required` and the listing in the report.
   if (!confirmed) {
     const answer = await question(
-      `Ace will remove:\n${pruneListing(listed.data.stacks)}Are you sure you want to continue? [y/N]: `,
+      `${pruneListing(listed.data)}Are you sure you want to continue? [y/N]: `,
     );
 
     if (!answer.success) {

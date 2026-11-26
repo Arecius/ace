@@ -8,7 +8,10 @@ const directoryLabel = 'com.docker.compose.project.working_dir';
 
 type Pruned = {
   composeProject: string;
+  owner: 'leftover' | 'unknown';
   folder: string | null;
+  measured?: string | null;
+  keptVolumes?: string[];
   containers: string[];
   networks: string[];
   volumes: string[];
@@ -26,7 +29,8 @@ const container = (project: string, folder: string) => ({
 
 // Docker's prune: what nothing uses goes, after a listing and a question that -f skips. Here
 // "nothing uses" means a stack of this project with containers that ran from a workspace folder of
-// this checkout that is gone. A stack with no container has an unknown owner and is never taken.
+// this checkout that is gone (a leftover), or with no container at all (unknown owner, listed
+// apart). A stack running from elsewhere, or of another project, is never taken.
 Deno.test(
   'workspace prune removes the stacks whose folder is gone, volumes only on request',
   async () => {
@@ -73,6 +77,7 @@ Deno.test(
     assertEquals(listed.prune, [
       {
         composeProject: gone,
+        owner: 'leftover',
         folder: goneFolder,
         containers: [`${gone}-web-1`],
         networks: [`${gone}_default`],
@@ -100,22 +105,63 @@ Deno.test(
     assertEquals(`network:${gone}_default` in stack.objects, false);
     assertEquals(`volume:${gone}_records` in stack.objects, true);
 
-    // What is left of `gone` (its volume) and the older volume-only stack have no container: their
-    // owner is unknown, so --volumes does not take them.
+    // What is left of `gone` (its volume, now with no container) and the older volume-only stack
+    // have an unknown owner: without --volumes they are named, not listed; with it they go.
+    const kept = await prune('--force');
+
+    assertEquals(kept.code, 0, kept.stdout);
+    assertEquals((envelope(kept.stdout).result.data as { stacks: Pruned[] }).stacks, []);
+
+    assertEquals(
+      (
+        envelope(kept.stdout).result.data as {
+          onlyVolumes: { composeProject: string; volumes: string[]; measured: null }[];
+        }
+      ).onlyVolumes,
+      [
+        { composeProject: leftover, volumes: [`${leftover}_records`], measured: null },
+        { composeProject: gone, volumes: [`${gone}_records`], measured: null },
+      ],
+    );
+
+    const keptHuman = await runAce({
+      args: ['workspace', 'prune', '-f'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(
+      keptHuman.stdout,
+      [
+        'Nothing to prune.',
+        `Only volumes, kept: ${leftover} (${leftover}_records); use --volumes to remove them.`,
+        `Only volumes, kept: ${gone} (${gone}_records); use --volumes to remove them.`,
+        '',
+      ].join('\n'),
+    );
+
     const withVolumes = await prune('--force', '--volumes');
 
     assertEquals(withVolumes.code, 0, withVolumes.stdout);
-    assertEquals((envelope(withVolumes.stdout).result.data as { stacks: Pruned[] }).stacks, []);
+
+    assertEquals(
+      (envelope(withVolumes.stdout).result.data as { stacks: Pruned[] }).stacks,
+      [leftover, gone].map((composeProject) => ({
+        composeProject,
+        owner: 'unknown' as const,
+        folder: null,
+        measured: null,
+        containers: [],
+        networks: [],
+        volumes: [`${composeProject}_records`],
+        keptVolumes: [],
+        images: [],
+      })),
+    );
 
     assertEquals(
       Object.keys(stack.objects).sort(),
-      [
-        `volume:${gone}_records`,
-        `volume:${elsewhere}_records`,
-        `volume:${foreign}_records`,
-        `volume:${leftover}_records`,
-        `volume:${own}_records`,
-      ].sort(),
+      [`volume:${elsewhere}_records`, `volume:${foreign}_records`, `volume:${own}_records`].sort(),
     );
 
     // Nothing left to prune is a success with an empty list.
@@ -169,8 +215,8 @@ Deno.test('workspace prune -a also removes the images of the stacks it prunes', 
 
   assertEquals(Object.keys(stack.objects).length, 5);
 
-  // -a takes the images of the stack that goes, not those of an image-only stack (no container,
-  // owner unknown), its own or another project's.
+  // -a takes the images of the stack that goes and those of the image-only stack (no container,
+  // owner unknown, listed apart); never this checkout's own or another project's.
   const all = await prune('-f', '-a');
 
   assertEquals(all.code, 0, all.stdout);
@@ -178,21 +224,29 @@ Deno.test('workspace prune -a also removes the images of the stacks it prunes', 
   assertEquals((envelope(all.stdout).result.data as { stacks: Pruned[] }).stacks, [
     {
       composeProject: gone,
+      owner: 'leftover',
       folder: join(base, 'shop-workspaces', 'gone'),
       containers: [`${gone}-web-1`],
       networks: [],
       volumes: [],
       images: [`${gone}-web:latest`, `${gone}-worker:latest`],
     },
+    {
+      composeProject: leftover,
+      owner: 'unknown',
+      folder: null,
+      measured: null,
+      containers: [],
+      networks: [],
+      volumes: [],
+      keptVolumes: [],
+      images: [`${leftover}-web:latest`],
+    },
   ]);
 
   assertEquals(
     Object.keys(stack.objects).sort(),
-    [
-      `image:${foreign}-web:latest`,
-      `image:${leftover}-web:latest`,
-      `image:${own}-web:latest`,
-    ].sort(),
+    [`image:${foreign}-web:latest`, `image:${own}-web:latest`].sort(),
   );
 
   const human = await runAce({
@@ -211,4 +265,55 @@ Deno.test('workspace prune -a also removes the images of the stacks it prunes', 
 
   assertEquals(refused.code, 2, refused.stdout);
   assertEquals(envelope(refused.stdout).result.errors, [{ id: 'arguments_invalid' }]);
+});
+
+// A stack with no container, made by another clone or by this one: listed as unknown with what was
+// measured; without --volumes its network goes, its volume stays and the output says so.
+Deno.test('workspace prune says which volumes of a stack of unknown owner it kept', async () => {
+  const { project } = await createProject('prune-unknown');
+  const idle = 'ace-shop-idle-eeeeeeee';
+
+  const stack = fakeStack({
+    objects: {
+      [`network:${idle}_default`]: { [stackLabel]: idle },
+      [`volume:${idle}_records`]: { [stackLabel]: idle },
+    },
+    created: {
+      [`network:${idle}_default`]: '2026-10-01T00:00:00Z',
+      [`volume:${idle}_records`]: '2026-10-26T12:00:00Z',
+    },
+  });
+
+  const { code, stdout } = await runAce({
+    args: ['workspace', 'prune', '-f', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 0, stdout);
+
+  assertEquals((envelope(stdout).result.data as { stacks: Pruned[] }).stacks, [
+    {
+      composeProject: idle,
+      owner: 'unknown',
+      folder: null,
+      measured: '2026-10-26T12:00:00.000Z',
+      containers: [],
+      networks: [`${idle}_default`],
+      volumes: [],
+      keptVolumes: [`${idle}_records`],
+      images: [],
+    },
+  ]);
+
+  assertEquals(Object.keys(stack.objects), [`volume:${idle}_records`]);
+
+  const again = await runAce({
+    args: ['workspace', 'prune', '-f', '--volumes'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(again.stdout, `Removed ${idle}: volumes ${idle}_records\n`);
+  assertEquals(Object.keys(stack.objects), []);
 });

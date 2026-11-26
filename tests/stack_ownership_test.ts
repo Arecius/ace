@@ -56,9 +56,10 @@ Deno.test({
   },
 });
 
-// 44: the same stack, through `workspace prune --volumes -f`.
+// 44: the same stack, through `workspace prune`. Decision: prune lists it as unknown, apart from
+// the leftovers, and removes it only with the confirmation (before: it was never listed or taken).
 Deno.test({
-  name: 'workspace prune --volumes leaves the stopped stack of another checkout, volumes included',
+  name: 'workspace prune lists the stopped stack of another checkout as unknown and removes it only when confirmed',
   ignore: !built,
   fn: async () => {
     const { project } = await createProject('owner-prune');
@@ -71,6 +72,19 @@ Deno.test({
       },
     });
 
+    const unconfirmed = await runAce({
+      args: ['workspace', 'prune', '--volumes', '--json'],
+      cwd: project,
+      runner: stack.runner,
+    });
+
+    assertEquals(envelope(unconfirmed.stdout).result.errors, [{ id: 'confirmation_required' }]);
+
+    assertEquals(
+      Object.keys(stack.objects).sort(),
+      [`network:${elsewhere}_default`, `volume:${elsewhere}_records`].sort(),
+    );
+
     const { code, stdout } = await runAce({
       args: ['workspace', 'prune', '--volumes', '-f', '--json'],
       cwd: project,
@@ -78,12 +92,17 @@ Deno.test({
     });
 
     assertEquals(code, 0, stdout);
-    assertEquals((envelope(stdout).result.data as { stacks: unknown[] }).stacks, []);
 
     assertEquals(
-      Object.keys(stack.objects).sort(),
-      [`network:${elsewhere}_default`, `volume:${elsewhere}_records`].sort(),
+      (
+        envelope(stdout).result.data as {
+          stacks: { composeProject: string; owner: string; measured: string | null }[];
+        }
+      ).stacks.map(({ composeProject, owner, measured }) => [composeProject, owner, measured]),
+      [[elsewhere, 'unknown', null]],
     );
+
+    assertEquals(Object.keys(stack.objects), []);
   },
 });
 

@@ -11,7 +11,7 @@ import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/proj
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { measuredUnused, stackOwner } from '@/workspaces/stack-owner.ts';
+import { newestCreation, stackOwner } from '@/workspaces/stack-owner.ts';
 
 export type DoctorInput = {
   docker: Docker;
@@ -20,8 +20,6 @@ export type DoctorInput = {
   runner: ProcessRunner;
   signal: AbortSignal;
   probe?: Probe;
-  // The clock, for how long ago an unowned stack's objects were made.
-  now: () => Date;
   directory: string;
 };
 
@@ -60,16 +58,13 @@ export type DoctorOutput = {
     }[];
     // Stacks of this project's name shape with no container and not a workspace of this checkout:
     // nothing on them says whose they are. `measured` is the newest creation time among their
-    // volumes and networks (all Docker records), `suggested` that it is 30 days or more ago, and
-    // `command` then removes them; Ace cannot tell they are unused or that they are this
-    // checkout's.
+    // volumes and networks (a Docker record); Ace cannot tell they are unused or that they are
+    // this checkout's. `ace workspace prune` lists them and removes them on a yes.
     ownerUnknown: {
       composeProject: string;
       volumes: string[];
       networks: string[];
       measured: string | null;
-      suggested: boolean;
-      command: string | null;
     }[];
     invalidMarkers: { folder: string; error: RejectionError }[];
     // Why the named workspaces could not be listed; absent when they could. Orphans are not
@@ -101,7 +96,6 @@ async function process({
   runner,
   signal,
   probe,
-  now,
   directory,
 }: DoctorInput): Promise<DoctorOutput> {
   const tools = {
@@ -293,23 +287,14 @@ async function process({
       const volumeNames = volumes.flatMap(({ Name }) => (Name ? [Name] : [])).sort();
       const networkNames = networks.flatMap(({ Name }) => (Name ? [Name] : [])).sort();
 
-      const { date, suggested } = measuredUnused({
-        created: [...volumes.map((v) => v.CreatedAt), ...networks.map((n) => n.Created)],
-        now: now(),
-      });
-
-      const removals = [
-        ...(networkNames.length ? [`docker network rm ${networkNames.join(' ')}`] : []),
-        ...(volumeNames.length ? [`docker volume rm ${volumeNames.join(' ')}`] : []),
-      ];
-
       return {
         composeProject,
         volumes: volumeNames,
         networks: networkNames,
-        measured: date,
-        suggested,
-        command: suggested ? removals.join(' && ') : null,
+        measured: newestCreation([
+          ...volumes.map((v) => v.CreatedAt),
+          ...networks.map((n) => n.Created),
+        ]),
       };
     });
 

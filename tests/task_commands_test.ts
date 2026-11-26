@@ -54,6 +54,32 @@ const files = (project: string) => [
   composeProject,
 ];
 
+Deno.test('ace run --json names the images a task built `taskBuilds`, not `builds`', async () => {
+  const { project } = await fixture('taskbuilds');
+  const stack = fakeStack({ remoteBuilds: ['web'] });
+
+  const { code, stdout } = await runAce({
+    args: ['run', 'migrate', '--json'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(code, 0, stdout);
+
+  const data = envelope(stdout).result.data as Record<string, unknown>;
+
+  assertEquals(
+    (data.taskBuilds as { service: string; outcome: string }[]).map(({ service, outcome }) => [
+      service,
+      outcome,
+    ]),
+    [['web', 'unshared']],
+  );
+
+  assertEquals(Object.keys(data), ['task', 'completed', 'taskBuilds']);
+  assertEquals('builds' in data, false);
+});
+
 Deno.test(
   'ace run <task> runs compose run with the derived project name and -e flags',
   async () => {

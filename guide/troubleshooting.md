@@ -21,6 +21,6 @@
 - `ace doctor` is read-only. Inside a project it reports: the Docker, Compose and Git versions; the
   manifest; for each workspace whether its Compose model passes Ace's checks; stacks whose workspace
   folder is gone, with their volumes and the commands that remove them; stacks with no container
-  whose owner Ace cannot tell (`ownerUnknown`, with a removal command only for one whose objects
-  were made 30 or more days ago); and workspace folders whose marker is unreadable or
+  whose owner Ace cannot tell (`ownerUnknown`, with the date of its newest volume or network and a
+  pointer to `ace workspace prune`, which lists it and removes it when you say yes); and workspace folders whose marker is unreadable or
   names another workspace. Outside a project it reports only the tools.

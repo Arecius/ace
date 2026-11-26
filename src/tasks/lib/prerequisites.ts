@@ -206,7 +206,7 @@ export async function startPrerequisites(
       wait: waits,
     });
 
-    notes.builds = results;
+    notes.taskBuilds = results;
   } else if (planned.builds.length) {
     await runCompose(state, invocation, ['build', ...planned.builds]);
   }

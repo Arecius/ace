@@ -257,7 +257,9 @@ never waits. Shards hold `parallel.cpus` each, so 4 shards at 3 CPUs hold 12. `c
   object storage uses more than its runner).
 - A waiting run prints `[task] waiting for a machine slot: 11 of 12 CPUs held by <stack>/<task> (4
   shards), ...` on stderr, then `got a machine slot after Ns`. `--json` gives `slotWaits` per task;
-  shards keep their slot-wait column. The task timeout starts when the run holds its slots.
+  shards keep their slot-wait column. The task timeout starts when the run holds its slots. A task's
+  image builds are `taskBuilds` in `--json` (`ace run`, and the report of `ace up` with startup
+  tasks, beside the stack's own `builds`).
 - `--no-wait` or `ACE_NO_WAIT=1` starts at once, even over the pool; what it holds still counts.
 - `ace slots` shows the holders. A killed run holds nothing (the system closes its socket). As an
   agent, prefer waiting over `--no-wait`: the wait is the machine taking turns, not a hang.
@@ -505,8 +507,10 @@ ace workspace create <name> [--branch repo:branch] [--json]   # create without s
 ace workspace list [--json]                                    # default + named, with stack state
 ace workspace path <name>                                      # the folder
 ace workspace remove <name> [--delete-data] [--discard-source] [--yes]   # also: rm, -v, -f
-ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folder is gone; lists,
-                                            # asks; -a also removes their built images
+ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folder is gone, and
+                                            # container-less ones of unknown owner (listed apart,
+                                            # maybe another clone's); lists, asks; -a also removes
+                                            # their built images
 ```
 
 - `-w default` is the main checkout; `default` is never created or removed as a named workspace
@@ -523,7 +527,7 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   a project in another folder gets its own stack and builds its own images (several GB each).
 - When a task's stack is no longer needed, run `ace down --volumes` in it before its folder goes
   (`ace workspace remove <name> --delete-data` for a named workspace). A folder deleted first leaves
-  its stack behind; `ace workspace prune --volumes -a` then removes it, after the user agrees.
+  its stack behind; `ace workspace prune --volumes -a` then removes it, after the user agrees. Prune also lists container-less stacks of this project that Ace cannot tie to a checkout (`owner: "unknown"` in `--json`, with `measured`); their volumes stay without `--volumes`. `ace doctor` lists them under `ownerUnknown` and points at prune.
 - Ace installs no dependencies itself. `ace up` builds the images (whatever the Dockerfiles install)
   and runs `startup.tasks`; `ace run <task>` runs only that task and its `dependsOn`. A fresh copy
   without ignored files (no `node_modules`, no build output) works only if those come from the image

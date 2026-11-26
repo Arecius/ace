@@ -18,7 +18,7 @@
 | `ace workspace list [--json]`                                              | List `default` and the named workspaces and the state of their stacks. Also `ls`.         |
 | `ace workspace path <name>`                                                | Print a workspace's folder.                                                               |
 | `ace workspace remove <name> [--delete-data] [--discard-source] [--yes]`   | Remove a named workspace. Also `rm`, with `-v` for `--delete-data` and `-f` for `--yes`.  |
-| `ace workspace prune [--volumes] [-a] [-f]`                                | Remove this project's stacks whose folder is gone; `--volumes` deletes their volumes, `-a` their built images. |
+| `ace workspace prune [--volumes] [-a] [-f]`                                | Remove this project's stacks whose folder is gone, and those with no container whose owner Ace cannot tell (listed apart); `--volumes` deletes their volumes, `-a` their built images. |
 | `ace plan up [service ...] [--json]`                                       | Show what `ace up` would clone, copy and start, with the ports.                           |
 | `ace plan task <task> [--json]`                                            | Show what a task would run.                                                               |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]` | Run the project's deploy script for that published commit.                                |

@@ -82,7 +82,8 @@ output passes through Ace needs no such file.
 
   Once the containers are gone nothing says whose the stack is: Docker keeps no folder or project
   id on a volume or network, only the Compose project name. `ace doctor` lists such a stack in
-  `ownerUnknown`, never as an orphan, and `ace workspace prune` never removes it:
+  `ownerUnknown`, never as an orphan; `ace workspace prune` lists it apart from the leftovers and
+  removes it only when you confirm:
 
   ```json
   "ownerUnknown": [
@@ -90,15 +91,13 @@ output passes through Ace needs no such file.
       "composeProject": "ace-shop-orphan-5029c5b4",
       "volumes": ["ace-shop-orphan-5029c5b4_records"],
       "networks": ["ace-shop-orphan-5029c5b4_default"],
-      "measured": "2026-10-26T12:00:00.000Z",
-      "suggested": true,
-      "command": "docker network rm ace-shop-orphan-5029c5b4_default && docker volume rm ace-shop-orphan-5029c5b4_records"
+      "measured": "2026-10-26T12:00:00.000Z"
     }
   ],
   ```
 
   `measured` is the newest creation time Docker gives among its volumes and networks; Docker keeps
-  no last-use time. When it is 30 or more days ago (and no container uses them) `suggested` is
-  true and `command` removes them and **deletes their data**; Ace cannot tell they are unused or
-  that they are yours, so check the names first. Younger stacks have `suggested: false` and
-  `command: null`. The old `leftoverVolumes` key stays and is always empty.
+  no last-use time. Ace cannot tell the stack is unused or that it is yours (another clone of the
+  project may own it), so check the names first: `ace workspace prune` (with `--volumes` when it
+  holds volumes) shows what it would remove and asks; removing volumes **deletes their data**. The
+  old `leftoverVolumes` key stays and is always empty.

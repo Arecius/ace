@@ -109,6 +109,9 @@ export type FakeStackOptions = {
   publishedPort?: string;
   // Objects that exist with the given labels, by `<kind>:<name>`.
   objects?: Record<string, Record<string, string>>;
+  // Services the Compose model gives a build from a remote context, which no copy can share: its
+  // build result is `unshared`, and `compose build` runs. Their image is named for the project, and exists.
+  remoteBuilds?: string[];
   // Images the engine has; the services' own by default. One that says `no-command` has no
   // command of its own.
   images?: string[];
@@ -164,8 +167,13 @@ export function fakeStack(options: FakeStackOptions = {}) {
     containers.set(container.name, container);
   }
 
-  function serviceModel(name: string, env: Record<string, string>) {
-    const service = baseServiceModel(name, env) as { volumes?: unknown[] };
+  function serviceModel(name: string, env: Record<string, string>, project: string) {
+    const service = {
+      ...(baseServiceModel(name, env) as { volumes?: unknown[] }),
+      ...(options.remoteBuilds?.includes(name)
+        ? { image: `${project}-${name}`, build: { context: 'https://example.test/build.git' } }
+        : {}),
+    };
 
     const binds = (options.binds?.[name] ?? []).map((source) => ({
       type: 'bind',
@@ -220,7 +228,9 @@ export function fakeStack(options: FakeStackOptions = {}) {
     const project = composeProjectOf(argv);
 
     return {
-      services: Object.fromEntries(declared.map((name) => [name, serviceModel(name, env)])),
+      services: Object.fromEntries(
+        declared.map((name) => [name, serviceModel(name, env, project)]),
+      ),
       volumes: Object.fromEntries(
         (options.volumes ?? ['records']).map((key) => [key, { name: `${project}_${key}` }]),
       ),
@@ -292,7 +302,11 @@ export function fakeStack(options: FakeStackOptions = {}) {
       index += 2;
     }
 
-    if (!images.includes(argv[index])) {
+    const built = (options.remoteBuilds ?? []).some((service) =>
+      argv[index].endsWith(`-${service}`),
+    );
+
+    if (!images.includes(argv[index]) && !built) {
       return outcome({
         exitCode: 1,
         stderr: `Error response from daemon: No such image: ${argv[index]}`,

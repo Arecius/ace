@@ -30,7 +30,6 @@ function diagnosing({
     compose,
     runner: fakeRunner('git version 2.47.0\n').runner,
     signal: new AbortController().signal,
-    now: () => new Date('2026-11-25T12:00:00.000Z'),
   };
 
   return { deps, trace, events };

@@ -7,7 +7,7 @@ import { composeProjectName, hasComposeNameShape } from '@/projects/compose-name
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { stackOwner } from '@/workspaces/stack-owner.ts';
+import { newestCreation, stackOwner } from '@/workspaces/stack-owner.ts';
 
 type PruneInput = {
   docker: Docker;
@@ -28,30 +28,52 @@ type PruneInput = {
 
 export type PrunedStack = {
   composeProject: string;
+  // `leftover`: containers that ran from a folder of a removed workspace of this checkout.
+  // `unknown`: no container, so nothing says which checkout made it.
+  owner: 'leftover' | 'unknown';
   // The folder its containers ran from, now gone; null when no container is left to say.
   folder: string | null;
+  // Unknown owner only: the newest creation time of its volumes and networks (ISO), null when
+  // Docker gave none.
+  measured?: string | null;
   containers: string[];
   networks: string[];
   volumes: string[];
+  // Unknown owner only: the volumes it holds and this call leaves, because `volumes` was not given.
+  keptVolumes?: string[];
   // Image tags, or the image ID when it has none.
   images: string[];
 };
 
+// A stack of unknown owner that holds nothing but volumes, which stay without `volumes`.
+export type OnlyVolumes = { composeProject: string; volumes: string[]; measured: string | null };
+
 // `skipped` names the shown stacks that changed since, or went, and were left alone; absent when
+// none. `onlyVolumes` names the stacks left out because only their volumes are there; absent when
 // none.
-export type PruneOutput = { stacks: PrunedStack[]; skipped?: string[] };
+export type PruneOutput = {
+  stacks: PrunedStack[];
+  skipped?: string[];
+  onlyVolumes?: OnlyVolumes[];
+};
 
 const stackLabel = 'com.docker.compose.project';
 const directoryLabel = 'com.docker.compose.project.working_dir';
 
 /**
- * Workspaces.Prune: removes the leftovers of this checkout's removed workspaces: a stack with
- * containers that ran from a folder under this checkout's workspaces root whose workspace is gone
- * (`stackOwner` says `leftover`), with its networks, with `volumes` its volumes and with `images`
- * its built images. A stack with no container, or one that ran anywhere else, is never taken:
- * nothing on it says whose it is, and `ace doctor` lists the first kind for the user to decide.
- * Stacks are told apart by Compose's project label, and only names of this project's shape count.
- * A refusal of the project selection or of Docker's listings passes through.
+ * Workspaces.Prune: lists, and with `confirmed` removes, everything of this project that no live
+ * workspace of this checkout owns, as `docker system prune` does: the safeguard is the listing and
+ * the yes. Two kinds, kept apart (`stackOwner` tells them):
+ *   - `leftover`: a stack with containers that ran from a folder under this checkout's workspaces
+ *     root whose workspace is gone.
+ *   - `unknown`: a stack with no container (volumes, networks, with `images` built images): nothing
+ *     on it says which checkout made it, so it may be another clone's.
+ * Each goes with its networks, with `volumes` its volumes and with `images` its built images; an
+ * unknown stack with nothing but volumes, and no `volumes`, is not listed and is named in
+ * `onlyVolumes`. A stack with containers that ran anywhere else, and every stack of this checkout's
+ * live workspaces, is never taken. Stacks are told apart by Compose's project label, and only names
+ * of this project's shape count. A refusal of the project selection or of Docker's listings passes
+ * through.
  *
  * @returns The stacks that go, or with `apply` the ones that went.
  * @error `confirmation_required`: there are stacks to remove and `confirmed` was not given; the
@@ -62,9 +84,14 @@ export const Prune = operation({
   name: 'Workspaces.Prune',
   validate,
 
-  async process({ docker, volumes, apply }: PruneInput, { project, stacks, skipped }) {
+  async process({ docker, volumes, apply }: PruneInput, { project, stacks, skipped, onlyVolumes }) {
+    const notes = {
+      ...(skipped.length ? { skipped } : {}),
+      ...(onlyVolumes.length ? { onlyVolumes } : {}),
+    };
+
     if (!apply || !stacks.length) {
-      return skipped.length ? { stacks, skipped } : { stacks };
+      return { stacks, ...notes };
     }
 
     for (const stack of stacks) {
@@ -76,13 +103,11 @@ export const Prune = operation({
       const { notRemoved } = await Release.execute({ docker, projectId: project });
 
       if (notRemoved.length) {
-        return skipped.length
-          ? { stacks, skipped, volumesNotRemoved: notRemoved }
-          : { stacks, volumesNotRemoved: notRemoved };
+        return { stacks, ...notes, volumesNotRemoved: notRemoved };
       }
     }
 
-    return skipped.length ? { stacks, skipped } : { stacks };
+    return { stacks, ...notes };
   },
 });
 
@@ -99,7 +124,7 @@ async function validate({
   const project = manifest.project.id;
   const own = await ownStacks({ manifest, projectRoot });
 
-  const unused = await unusedStacks({
+  const { unused, onlyVolumes } = await unusedStacks({
     inspection,
     project,
     own: own.stacks,
@@ -116,7 +141,7 @@ async function validate({
     return rejectWith('confirmation_required', { prune: stacks });
   }
 
-  return { project, stacks, skipped };
+  return { project, stacks, skipped, onlyVolumes };
 }
 
 // What the user was shown, as long as each stack is still unused in the same way; a stack that
@@ -130,7 +155,7 @@ function onlyShown(shown: PrunedStack[], unused: PrunedStack[]) {
   for (const stack of shown) {
     const now = unused.find(({ composeProject }) => composeProject === stack.composeProject);
 
-    if (!now || now.folder !== stack.folder) {
+    if (!now || now.folder !== stack.folder || now.owner !== stack.owner) {
       skipped.push(stack.composeProject);
     } else {
       stacks.push({
@@ -138,6 +163,9 @@ function onlyShown(shown: PrunedStack[], unused: PrunedStack[]) {
         containers: still(stack.containers, now.containers),
         networks: still(stack.networks, now.networks),
         volumes: still(stack.volumes, now.volumes),
+        ...(stack.keptVolumes
+          ? { keptVolumes: still(stack.keptVolumes, now.keptVolumes ?? []) }
+          : {}),
         images: still(stack.images, now.images),
       });
     }
@@ -186,8 +214,8 @@ async function ownStacks({
   return { stacks: own, named: new Set(named) };
 }
 
-// The stacks `stackOwner` calls this checkout's leftovers, with what each one holds. A stack
-// with no container has an unknown owner and is never taken.
+// The stacks `stackOwner` calls this checkout's leftovers, then those of unknown owner, with what
+// each one holds; and the unknown ones that hold only volumes the flags leave.
 async function unusedStacks({
   inspection,
   project,
@@ -201,7 +229,7 @@ async function unusedStacks({
   own: Set<string>;
   validWorkspaces: Set<string>;
   workspacesRoot: string;
-}): Promise<PrunedStack[]> {
+}): Promise<{ unused: PrunedStack[]; onlyVolumes: OnlyVolumes[] }> {
   const containers = await byStack(inspection, 'container', project);
   const networks = await byStack(inspection, 'network', project);
   const volumes = await byStack(inspection, 'volume', project);
@@ -210,34 +238,74 @@ async function unusedStacks({
     ? await byStack(inspection, 'image', project)
     : new Map<string, Inspection[]>();
 
-  const stacks: PrunedStack[] = [];
+  const leftovers: PrunedStack[] = [];
+  const unknown: PrunedStack[] = [];
+  const onlyVolumes: OnlyVolumes[] = [];
 
-  for (const composeProject of [...containers.keys()].sort()) {
+  const names = new Set([
+    ...containers.keys(),
+    ...networks.keys(),
+    ...volumes.keys(),
+    ...images.keys(),
+  ]);
+
+  for (const composeProject of [...names].sort()) {
     const running = containers.get(composeProject) ?? [];
 
-    const owner = stackOwner({
-      project,
-      stack: composeProject,
-      workingDirectories: running.flatMap(
-        (container) => container.Config?.Labels?.[directoryLabel] ?? [],
-      ),
-      workspacesRoot: root,
-      validWorkspaces,
-    });
+    // This checkout's live workspaces are never listed, whatever their containers say.
+    const owner = own.has(composeProject)
+      ? 'foreign'
+      : stackOwner({
+          project,
+          stack: composeProject,
+          workingDirectories: running.flatMap(
+            (container) => container.Config?.Labels?.[directoryLabel] ?? [],
+          ),
+          workspacesRoot: root,
+          validWorkspaces,
+        });
 
-    if (!own.has(composeProject) && owner === 'leftover') {
-      stacks.push({
+    const heldNetworks = (networks.get(composeProject) ?? []).map(identity);
+    const heldVolumes = (volumes.get(composeProject) ?? []).map(identity);
+    const heldImages = (images.get(composeProject) ?? []).flatMap(imageNames);
+
+    if (owner === 'leftover') {
+      leftovers.push({
         composeProject,
+        owner,
         folder: running[0].Config?.Labels?.[directoryLabel] ?? null,
         containers: running.map(identity),
-        networks: (networks.get(composeProject) ?? []).map(identity),
-        volumes: withVolumes ? (volumes.get(composeProject) ?? []).map(identity) : [],
-        images: (images.get(composeProject) ?? []).flatMap(imageNames),
+        networks: heldNetworks,
+        volumes: withVolumes ? heldVolumes : [],
+        images: heldImages,
       });
+    } else if (owner === 'unknown') {
+      const measured = newestCreation([
+        ...(volumes.get(composeProject) ?? []).map((object) => object.CreatedAt),
+        ...(networks.get(composeProject) ?? []).map((object) => object.Created),
+      ]);
+
+      const stack: PrunedStack = {
+        composeProject,
+        owner,
+        folder: null,
+        measured,
+        containers: [],
+        networks: heldNetworks,
+        volumes: withVolumes ? heldVolumes : [],
+        keptVolumes: withVolumes ? [] : heldVolumes,
+        images: heldImages,
+      };
+
+      if (stack.networks.length || stack.volumes.length || stack.images.length) {
+        unknown.push(stack);
+      } else if (heldVolumes.length) {
+        onlyVolumes.push({ composeProject, volumes: heldVolumes, measured });
+      }
     }
   }
 
-  return stacks;
+  return { unused: [...leftovers, ...unknown], onlyVolumes };
 }
 
 // Every object of this project's shape, grouped by stack.

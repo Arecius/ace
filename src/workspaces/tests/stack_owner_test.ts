@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { measuredUnused, stackOwner } from '@/workspaces/stack-owner.ts';
+import { newestCreation, stackOwner } from '@/workspaces/stack-owner.ts';
 
 const root = '/work/shop-workspaces';
 const valid = new Set(['feature']);
@@ -37,21 +37,13 @@ Deno.test('stackOwner: everything else with containers is foreign', () => {
   assertEquals(owner('ace-shop-admin-gone-12345678', [`${root}/gone`]), 'foreign');
 });
 
-Deno.test('measuredUnused: the newest creation time, and 30 days is the line', () => {
-  const now = new Date('2026-11-25T12:00:00.000Z');
+Deno.test('newestCreation: the newest readable creation time, or null', () => {
+  assertEquals(
+    newestCreation(['2026-09-01T00:00:00Z', '2026-10-27T12:00:00Z']),
+    '2026-10-27T12:00:00.000Z',
+  );
 
-  assertEquals(measuredUnused({ created: ['2026-09-01T00:00:00Z', '2026-10-27T12:00:00Z'], now }), {
-    date: '2026-10-27T12:00:00.000Z',
-    suggested: false,
-  });
-
-  assertEquals(measuredUnused({ created: ['2026-10-26T12:00:00Z', undefined], now }), {
-    date: '2026-10-26T12:00:00.000Z',
-    suggested: true,
-  });
-
-  assertEquals(measuredUnused({ created: [undefined, 'not a date'], now }), {
-    date: null,
-    suggested: false,
-  });
+  assertEquals(newestCreation(['2026-10-26T12:00:00Z', undefined]), '2026-10-26T12:00:00.000Z');
+  assertEquals(newestCreation([undefined, 'not a date']), null);
+  assertEquals(newestCreation([]), null);
 });

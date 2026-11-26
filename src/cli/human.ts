@@ -9,6 +9,7 @@ import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
 import type { SlotsOutput } from '@/slots/operations/list.ts';
 import type { PruneImagesOutput } from '@/stacks/operations/prune-images.ts';
+import type { PruneOutput } from '@/workspaces/operations/prune.ts';
 
 // What a person reads when they run a command without --json: a few plain lines per command.
 // The envelope stays the contract for scripts and agents (`--json`); this view drops ids and
@@ -38,8 +39,6 @@ type Doctor = {
       volumes: string[];
       networks: string[];
       measured: string | null;
-      suggested: boolean;
-      command: string | null;
     }[];
     invalidMarkers: { folder: string; error: RejectionError }[];
     workspacesRefusal?: RejectionError;
@@ -586,17 +585,9 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function pruned(): string[] {
-    const stacks = data.stacks as {
-      composeProject: string;
-      containers: string[];
-      networks: string[];
-      volumes: string[];
-      images: string[];
-    }[];
+    const { stacks, skipped = [], onlyVolumes = [] } = data as unknown as PruneOutput;
 
-    const skipped = (data.skipped as string[] | undefined) ?? [];
-
-    if (!stacks.length && !skipped.length) {
+    if (!stacks.length && !skipped.length && !onlyVolumes.length) {
       return ['Nothing to prune.'];
     }
 
@@ -607,19 +598,31 @@ function createViews(envelope: Envelope, style: Style) {
 
     const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
 
-    const removed = stacks.map(({ composeProject, containers, networks, volumes, images }) => {
-      const parts = [
-        containers.length ? `${containers.length} container(s)` : '',
-        networks.length ? `${networks.length} network(s)` : '',
-        volumes.length ? `volumes ${list(volumes)}` : '',
-        images.length ? `images ${list(images)}` : '',
-      ].filter(Boolean);
+    const removed = stacks.flatMap(
+      ({ composeProject, containers, networks, volumes, keptVolumes = [], images }) => {
+        const parts = [
+          containers.length ? `${containers.length} container(s)` : '',
+          networks.length ? `${networks.length} network(s)` : '',
+          volumes.length ? `volumes ${list(volumes)}` : '',
+          images.length ? `images ${list(images)}` : '',
+        ].filter(Boolean);
 
-      return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;
-    });
+        return [
+          `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`,
+          ...(keptVolumes.length
+            ? [`  Kept volumes ${list(keptVolumes)}; ace workspace prune --volumes removes them.`]
+            : []),
+        ];
+      },
+    );
 
     return [
+      ...(stacks.length ? [] : ['Nothing to prune.']),
       ...removed,
+      ...onlyVolumes.map(
+        ({ composeProject, volumes }) =>
+          `${style.pending('Only volumes, kept:')} ${composeProject} (${list(volumes)}); use --volumes to remove them.`,
+      ),
       ...notes,
       ...(notRemoved.length
         ? [`${style.pending('Volumes not removed:')} ${list(notRemoved)}`]
@@ -727,11 +730,9 @@ function createViews(envelope: Envelope, style: Style) {
         )}`,
       );
 
-      if (stack.command) {
-        lines.push(
-          `  looks unused since ${stack.measured!.slice(0, 10)}; if it is yours, remove it and its data: ${style.bad(stack.command)}`,
-        );
-      }
+      lines.push(
+        `  remove it with: ${style.action(`ace workspace prune${stack.volumes.length ? ' --volumes' : ''}`)}`,
+      );
     }
 
     if (project.parallelTasks?.length) {

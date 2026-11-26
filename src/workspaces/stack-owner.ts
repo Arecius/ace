@@ -57,37 +57,17 @@ export function stackOwner({
   return slug(workspace) === named && !validWorkspaces.has(workspace) ? 'leftover' : 'foreign';
 }
 
-const dayMs = 24 * 60 * 60 * 1000;
-
-export const unusedAfterDays = 30;
-
 /**
- * What can honestly be said about how long the objects of an owner-unknown stack have sat unused:
- * Docker gives a volume and a network a creation time and no last-use time, so this is the newest
- * creation time among them, and the stack has no container now. `suggested` is true when that time
- * is `unusedAfterDays` or more before `now`; `date` is null when no object gave a readable time.
+ * The newest creation time among an unowned stack's volumes and networks, as an ISO date, or null
+ * when no object gave a readable time. Docker gives them a creation time and no last-use time, so
+ * this is all that can honestly be said about how long a stack has sat there.
  */
-export function measuredUnused({
-  created,
-  now,
-}: {
-  created: (string | null | undefined)[];
-  now: Date;
-}): { date: string | null; suggested: boolean } {
+export function newestCreation(created: (string | null | undefined)[]): string | null {
   const times = created.flatMap((text) => {
     const time = text ? Date.parse(text) : Number.NaN;
 
     return Number.isNaN(time) ? [] : [time];
   });
 
-  if (!times.length) {
-    return { date: null, suggested: false };
-  }
-
-  const newest = Math.max(...times);
-
-  return {
-    date: new Date(newest).toISOString(),
-    suggested: now.getTime() - newest >= unusedAfterDays * dayMs,
-  };
+  return times.length ? new Date(Math.max(...times)).toISOString() : null;
 }

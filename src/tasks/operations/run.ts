@@ -66,11 +66,12 @@ export type RunOutput = {
   shards?: ShardRun;
   // How long each step that declares cpus waited for the machine's slots.
   slotWaits?: SlotWait[];
-  // Each image the run needed: reused from an identical build or built now.
-  builds?: BuildResult[];
+  // Each image the run needed: reused from an identical build or built now. Not `builds`: that is
+  // the key of the stack's own builds in the report of an `up`.
+  taskBuilds?: BuildResult[];
   // What the run did on the way, in the order it happened, for the caller's report: the task, the
   // order, the tasks completed and halted, whether the cleanup completed and, when they apply, the
-  // pending cleanup, the containers removed, the shards, the slot waits and the builds.
+  // pending cleanup, the containers removed, the shards, the slot waits and the builds (`taskBuilds`).
   notes: RunNotes;
 };
 
@@ -165,7 +166,7 @@ export const Run = operation({
         );
 
         const started = await startPrerequisites(state, { context, invocation, planned, waits });
-        const built = started.length ? { builds: started } : {};
+        const built = started.length ? { taskBuilds: started } : {};
         const target = planned.tasks.find(({ id }) => id === task);
 
         for (const entry of planned.tasks) {

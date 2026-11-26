@@ -14,8 +14,6 @@ type Doctor = {
       volumes: string[];
       networks: string[];
       measured: string | null;
-      suggested: boolean;
-      command: string | null;
     }[];
   };
 };
@@ -50,7 +48,7 @@ const nameOf = async (project: string, workspace: string, folder: string) => {
 };
 
 Deno.test(
-  'volumes of a stack with no container are listed as owner unknown, with no command',
+  'volumes of a stack with no container are listed as owner unknown, with no Docker command',
   async () => {
     const { project } = await createProject('leftover');
     const objects = volume('ace-shop-gone-12345678');
@@ -65,33 +63,35 @@ Deno.test(
         volumes: ['ace-shop-gone-12345678_records'],
         networks: [],
         measured: null,
-        suggested: false,
-        command: null,
       },
     ]);
   },
 );
 
-Deno.test('plain output lists the stack of unknown owner without a removal command', async () => {
-  const { project } = await createProject('leftover');
+Deno.test(
+  'plain output lists the stack of unknown owner and points at workspace prune',
+  async () => {
+    const { project } = await createProject('leftover');
 
-  const { stdout } = await runAce({
-    args: ['doctor'],
-    cwd: project,
-    runner: fakeStack({ objects: volume('ace-shop-gone-12345678') }).runner,
-  });
+    const { stdout } = await runAce({
+      args: ['doctor'],
+      cwd: project,
+      runner: fakeStack({ objects: volume('ace-shop-gone-12345678') }).runner,
+    });
 
-  assert(
-    stdout.includes(
-      'Stack whose owner is unknown: ace-shop-gone-12345678 (volumes ace-shop-gone-12345678_records)',
-    ),
-    stdout,
-  );
+    assert(
+      stdout.includes(
+        'Stack whose owner is unknown: ace-shop-gone-12345678 (volumes ace-shop-gone-12345678_records)',
+      ),
+      stdout,
+    );
 
-  assert(stdout.includes('Ace cannot tell whose it is'), stdout);
-  assert(stdout.includes('Docker gave no creation date'), stdout);
-  assert(!stdout.includes('docker volume rm'), stdout);
-});
+    assert(stdout.includes('Ace cannot tell whose it is'), stdout);
+    assert(stdout.includes('Docker gave no creation date'), stdout);
+    assert(stdout.includes('remove it with: ace workspace prune --volumes'), stdout);
+    assert(!stdout.includes('docker volume rm'), stdout);
+  },
+);
 
 Deno.test('the volumes of a workspace that exists are never leftovers', async () => {
   const { base, project } = await createProject('leftover');
@@ -199,14 +199,13 @@ Deno.test(
     });
 
     assertEquals(
-      report.ownerUnknown.map((entry) => [entry.composeProject, entry.volumes, entry.command]),
+      report.ownerUnknown.map((entry) => [entry.composeProject, entry.volumes]),
       [
         [
           'ace-shop-alpha-12345678',
           ['ace-shop-alpha-12345678_cache', 'ace-shop-alpha-12345678_records'],
-          null,
         ],
-        ['ace-shop-zeta-12345678', ['ace-shop-zeta-12345678_records'], null],
+        ['ace-shop-zeta-12345678', ['ace-shop-zeta-12345678_records']],
       ],
     );
   },
@@ -237,16 +236,15 @@ Deno.test(
   },
 );
 
-const now = new Date('2026-11-25T12:00:00.000Z');
 const stack = 'ace-shop-idle-12345678';
 
-// Docker gives a volume and a network a creation time and no last-use time, so the suggestion is
-// measured from the newest creation time of the stack's objects, with no container using them.
-const doctorWithCreated = async (created: Record<string, string>) => {
+// Docker gives a volume and a network a creation time and no last-use time, so what is measured is
+// the newest creation time of the stack's objects, with no container using them.
+const doctorWithCreated = async (created: Record<string, string>, withVolume = true) => {
   const { project } = await createProject('leftover');
 
   const objects = {
-    ...volume(stack),
+    ...(withVolume ? volume(stack) : {}),
     [`network:${stack}_default`]: { 'com.docker.compose.project': stack },
   };
 
@@ -254,7 +252,6 @@ const doctorWithCreated = async (created: Record<string, string>) => {
     args: ['doctor', '--json'],
     cwd: project,
     runner: fakeStack({ objects, created }).runner,
-    now: () => now,
   });
 
   assertEquals(code, 0, stdout);
@@ -263,59 +260,63 @@ const doctorWithCreated = async (created: Record<string, string>) => {
     args: ['doctor'],
     cwd: project,
     runner: fakeStack({ objects, created }).runner,
-    now: () => now,
   });
 
   return { report: (envelope(stdout).result.data as Doctor).project, human: human.stdout };
 };
 
-Deno.test('a stack of unknown owner made 29 days ago gets no removal command', async () => {
-  const { report, human } = await doctorWithCreated({
-    [`volume:${stack}_records`]: '2026-09-01T00:00:00Z',
-    [`network:${stack}_default`]: '2026-10-27T12:00:00Z',
-  });
+Deno.test(
+  'a stack of unknown owner gets the same hint at any age: run workspace prune with --volumes',
+  async () => {
+    for (const newest of ['2020-01-01T00:00:00Z', '2026-11-24T12:00:00Z']) {
+      const { report, human } = await doctorWithCreated({
+        [`volume:${stack}_records`]: '2019-09-01T00:00:00Z',
+        [`network:${stack}_default`]: newest,
+      });
 
-  assertEquals(report.ownerUnknown, [
-    {
-      composeProject: stack,
-      volumes: [`${stack}_records`],
-      networks: [`${stack}_default`],
-      measured: '2026-10-27T12:00:00.000Z',
-      suggested: false,
-      command: null,
-    },
-  ]);
+      assertEquals(report.ownerUnknown, [
+        {
+          composeProject: stack,
+          volumes: [`${stack}_records`],
+          networks: [`${stack}_default`],
+          measured: new Date(newest).toISOString(),
+        },
+      ]);
 
-  assert(human.includes('Created on 2026-10-27 (newest of these) and no container uses it'), human);
-  assert(!human.includes('docker volume rm'), human);
-  assert(!human.includes('looks unused since'), human);
-});
+      assert(
+        human.includes(
+          `Created on ${newest.slice(0, 10)} (newest of these) and no container uses it`,
+        ),
+        human,
+      );
+
+      assert(human.includes('Ace cannot tell whose it is'), human);
+      assert(human.includes('remove it with: ace workspace prune --volumes'), human);
+      assert(!human.includes('docker volume rm'), human);
+      assert(!human.includes('docker network rm'), human);
+      assert(!human.includes('looks unused since'), human);
+    }
+  },
+);
 
 Deno.test(
-  'a stack of unknown owner made 30 days ago is suggested for removal, worded as unsure',
+  'a stack of unknown owner with no volumes is pointed at plain workspace prune',
   async () => {
-    const { report, human } = await doctorWithCreated({
-      [`volume:${stack}_records`]: '2026-09-01T00:00:00Z',
-      [`network:${stack}_default`]: '2026-10-26T12:00:00Z',
-    });
+    const { report, human } = await doctorWithCreated(
+      { [`network:${stack}_default`]: '2026-10-26T12:00:00Z' },
+      false,
+    );
 
     assertEquals(report.ownerUnknown, [
       {
         composeProject: stack,
-        volumes: [`${stack}_records`],
+        volumes: [],
         networks: [`${stack}_default`],
         measured: '2026-10-26T12:00:00.000Z',
-        suggested: true,
-        command: `docker network rm ${stack}_default && docker volume rm ${stack}_records`,
       },
     ]);
 
-    assert(human.includes('Ace cannot tell whose it is'), human);
-    assert(
-      human.includes(
-        `looks unused since 2026-10-26; if it is yours, remove it and its data: docker network rm ${stack}_default && docker volume rm ${stack}_records`,
-      ),
-      human,
-    );
+    assert(human.includes('remove it with: ace workspace prune\n'), human);
+    assert(!human.includes('--volumes'), human);
   },
 );
