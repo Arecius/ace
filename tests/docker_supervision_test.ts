@@ -34,6 +34,12 @@ function bypassesSupervision(source: string): boolean {
   );
 }
 
+// The tests kept beside the code build fake requests and may name any property; only the product
+// sources construct processes.
+function isGuardedSource(path: string): boolean {
+  return !path.split('/').includes('tests');
+}
+
 // These are the only dynamic host-script exceptions, scoped to functions rather than files.
 const hostScripts = [
   // checkoutRun runs a user-provided host script for ops/status. Supervising it would require
@@ -241,6 +247,19 @@ Deno.test('the supervision guard rejects shell and environment wrappers', () => 
   }
 });
 
+Deno.test('the supervision guard reads the product sources, not the tests kept beside them', () => {
+  assertEquals(
+    [
+      'stacks/compose.ts',
+      'stacks/tests/up_test.ts',
+      'stacks/tests/fakes.ts',
+      'deploys/lib/checks.ts',
+      'cli/tests-helper.ts',
+    ].map(isGuardedSource),
+    [true, false, false, true, true],
+  );
+});
+
 Deno.test('Docker spawns and requests have one supervised construction boundary', async () => {
   const root = new URL('../src/', import.meta.url).pathname;
   const violations: string[] = [];
@@ -251,7 +270,11 @@ Deno.test('Docker spawns and requests have one supervised construction boundary'
 
       if (entry.isDirectory) {
         await scan(path);
-      } else if (entry.name.endsWith('.ts') && path !== join(root, 'infrastructure/process.ts')) {
+      } else if (
+        entry.name.endsWith('.ts') &&
+        path !== join(root, 'infrastructure/process.ts') &&
+        isGuardedSource(path.slice(root.length))
+      ) {
         const source = await Deno.readTextFile(path);
         const checked = checkedSource(source, path.slice(root.length));
 

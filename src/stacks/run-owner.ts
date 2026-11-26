@@ -2,7 +2,8 @@ import { basename, dirname, join, resolve } from '@std/path';
 import { reject, rejectTool, rejectWith, attempt } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
+import { fitsSocketPath } from '@/infrastructure/local-sockets.ts';
+import { slotPoolDir, socketPathTooLong } from '@/slots/pool.ts';
 
 // Serialize owner admission with down's live-owner check and teardown. Runs release the mutex
 // once their owner is registered, so pulls, tasks and shard teardowns never hold it.
@@ -41,8 +42,14 @@ export async function openRunOwner(registration?: RunRegistration): Promise<{
   close(preserve: boolean): Promise<void>;
 }> {
   const folder = slotPoolDir();
-  await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
   const path = join(folder, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
+
+  // A socket cannot bind a longer path, and the bind would fail without saying why.
+  if (!fitsSocketPath(path)) {
+    return reject(socketPathTooLong);
+  }
+
+  await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
   const listener = Deno.listen({ transport: 'unix', path });
 
   const recordPath = registration

@@ -10,7 +10,7 @@ import {
   modelOf,
   tracing,
 } from '@/stacks/tests/fakes.ts';
-import { createRun } from '@/tasks/operations/run.ts';
+import { addNotes, createRun } from '@/tasks/operations/run.ts';
 
 Deno.env.set('ACE_SLOTS_DIR', join(Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests', 'slots'));
 
@@ -247,5 +247,31 @@ Deno.test(
 
     assertEquals(commands, []);
     assertEquals(trace.report, {});
+  },
+);
+
+Deno.test(
+  'addNotes drops the slot waits and shards an earlier task left when this one has none',
+  () => {
+    const report: Record<string, unknown> = {};
+
+    addNotes(report, {
+      task: 'first',
+      slotWaits: [{ task: 'first', waitedMs: 40 }],
+      shards: { count: 2 },
+      removedContainers: ['a'],
+    });
+
+    addNotes(report, { task: 'second', removedContainers: ['b'] });
+
+    assertEquals(report, { task: 'second', removedContainers: ['a', 'b'] });
+
+    addNotes(report, { task: 'third', slotWaits: [{ task: 'third', waitedMs: 5 }] });
+
+    assertEquals(report, {
+      task: 'third',
+      slotWaits: [{ task: 'third', waitedMs: 5 }],
+      removedContainers: ['a', 'b'],
+    });
   },
 );

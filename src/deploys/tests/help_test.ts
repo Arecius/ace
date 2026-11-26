@@ -46,7 +46,7 @@ Deno.test('Deploys.Help gives the help of the deploy and status scripts', () =>
       Rejection,
     );
 
-    assertEquals(rejection.errors, [{ id: 'ops_environment_unknown' }]);
+    assertEquals(rejection.errors, [{ id: 'deploy_environment_unknown' }]);
     assertEquals(events.slice(2), ['Deploys.Help started', 'Deploys.Help rejected']);
   }),
 );

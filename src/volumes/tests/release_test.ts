@@ -6,7 +6,7 @@ import { createRelease } from '@/volumes/operations/release.ts';
 
 const project = 'ace-cru-feature-2222bbbb';
 
-function releasing({ listFails = false } = {}) {
+function releasing({ listFails = false, undeletable = [] as string[] } = {}) {
   const calls: string[][] = [];
   const events: string[] = [];
 
@@ -27,6 +27,10 @@ function releasing({ listFails = false } = {}) {
             ? { exitCode: 1, stdout: '', stderr: 'daemon down' }
             : { exitCode: 0, stdout: rows.join('\n'), stderr: '' },
         );
+      }
+
+      if (undeletable.includes(argv[2])) {
+        return Promise.resolve({ exitCode: 1, stdout: '', stderr: 'volume is in use' });
       }
 
       return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' });
@@ -51,10 +55,10 @@ Deno.test(
   async () => {
     const { Release, calls, events } = releasing();
 
-    assertEquals(await Release.execute({ projectId: 'cru', composeProject: project }), [
-      `${project}_pgdata_seedupper`,
-      'ace-cru-default-1111aaaa_redis_seedbase',
-    ]);
+    assertEquals(await Release.execute({ projectId: 'cru', composeProject: project }), {
+      removed: [`${project}_pgdata_seedupper`, 'ace-cru-default-1111aaaa_redis_seedbase'],
+      notRemoved: [],
+    });
 
     assertEquals(
       calls.filter((argv) => argv[1] === 'rm'),
@@ -84,3 +88,15 @@ Deno.test(
     assertEquals(events, ['started', 'rejected']);
   },
 );
+
+Deno.test('Volumes.Release names the volumes Docker refused to remove', async () => {
+  const { Release, calls, events } = releasing({ undeletable: [`${project}_pgdata_seedupper`] });
+
+  assertEquals(await Release.execute({ projectId: 'cru', composeProject: project }), {
+    removed: ['ace-cru-default-1111aaaa_redis_seedbase'],
+    notRemoved: [`${project}_pgdata_seedupper`],
+  });
+
+  assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 2);
+  assertEquals(events, ['started', 'completed']);
+});

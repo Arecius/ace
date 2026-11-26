@@ -24,6 +24,8 @@ export type Failure = {
   success: false;
   errors: RejectionError[];
   details?: FailureDetails;
+  // What the rejection said it was about, when a bridge without a trace turned it into a result.
+  fields?: Record<string, unknown>;
 };
 
 export type OperationResult<T> = Success<T> | Failure;
@@ -193,7 +195,7 @@ export function failureOf({ errors, details }: Rejection): Failure {
 
 // Bridge, for a caller not yet moved: the outcome of an operation of the base above as the result
 // an older caller reads. The rejection's fields land in the trace's report, where such a caller
-// looks for them; a caller that has no trace passes null. Removed with the last operation that
+// looks for them; a caller that has no trace passes null and gets them in the result's `fields`. Removed with the last operation that
 // returns results.
 export async function attempt<T>(
   trace: Trace | null,
@@ -208,9 +210,14 @@ export async function attempt<T>(
 
     if (trace) {
       Object.assign(trace.report, error.fields);
+
+      return failureOf(error);
     }
 
-    return failureOf(error);
+    // With no trace to hold them, the fields travel in the result, and `unwrap` puts them back.
+    return Object.keys(error.fields).length
+      ? { ...failureOf(error), fields: error.fields }
+      : failureOf(error);
   }
 }
 
@@ -222,5 +229,8 @@ export function unwrap<T>(result: OperationResult<T>, fields: Record<string, unk
     return result.data;
   }
 
-  throw new Rejection(result.errors, { fields, details: result.details });
+  throw new Rejection(result.errors, {
+    fields: { ...result.fields, ...fields },
+    details: result.details,
+  });
 }

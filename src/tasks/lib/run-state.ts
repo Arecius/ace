@@ -152,9 +152,19 @@ export async function reporting<T>(state: RunState, run: () => Promise<T>): Prom
 // The lists a run adds to, where an earlier run of the same report already added to them.
 const growing = ['cleanupPending', 'removedContainers'];
 
+// What belongs to one task: a key an earlier task set does not describe the task that follows it.
+const ofOneTask = ['slotWaits', 'shards'];
+
 // Adds a run's notes to what the report (or notes of earlier runs) holds: each key where it already
-// is, and the lists a run adds to after what earlier runs put in them.
+// is, and the lists a run adds to after what earlier runs put in them; the keys of one task
+// (`slotWaits`, `shards`) an earlier run left are dropped when this one has none.
 export function addNotes(target: Record<string, unknown>, notes: RunNotes): void {
+  for (const key of ofOneTask) {
+    if (!(key in notes)) {
+      Reflect.deleteProperty(target, key);
+    }
+  }
+
   const added = Object.entries(notes).map(([key, value]) => {
     const earlier = target[key];
 

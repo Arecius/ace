@@ -14,7 +14,8 @@ type SeedVolume = { name: string; role: string; base: string; stack: string };
  * `composeProject`, that workspace's upper volumes (Compose deletes only the overlay it
  * declares); then every snapshot (base) of the project no upper uses any more.
  *
- * @returns The names of the volumes deleted.
+ * @returns The names of the volumes deleted (`removed`) and of those Docker refused to delete
+ * (`notRemoved`).
  * @error `docker_inspect_failed`: Docker could not list the seed volumes.
  */
 export function createRelease({ docker, trace }: { docker: Docker; trace: Trace }) {
@@ -25,16 +26,15 @@ export function createRelease({ docker, trace }: { docker: Docker; trace: Trace 
 
     async process(_input: ReleaseInput, { doomed }) {
       const removed: string[] = [];
+      const notRemoved: string[] = [];
 
       for (const volume of doomed) {
         const gone = await docker.command(['volume', 'rm', volume.name]);
 
-        if (processSucceeded(gone)) {
-          removed.push(volume.name);
-        }
+        (processSucceeded(gone) ? removed : notRemoved).push(volume.name);
       }
 
-      return removed;
+      return { removed, notRemoved };
     },
   });
 

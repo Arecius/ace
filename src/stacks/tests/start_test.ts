@@ -40,7 +40,7 @@ Deno.test('Stacks.Start rejects with what Compose said when it ends with an erro
   );
 
   assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
-  assertEquals(rejection.fields, {});
+  assertEquals(rejection.fields, { childExitCode: 3 });
 
   assertEquals(rejection.details, {
     stderr: 'web exited',

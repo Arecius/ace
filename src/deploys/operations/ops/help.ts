@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { operation } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import { sourceFolder } from '@/deploys/lib/checks.ts';
 import { findEnvironment, findTask } from '@/deploys/lib/ops-checks.ts';
@@ -23,13 +23,16 @@ type OpsHelp = DeployHelp & { task: string };
  *
  * @returns One entry for each script the environment declares, with its summary and text, null
  *   where the script has none.
- * @error `ops_environment_unknown`: the environment is not in ace.yaml.
+ * @error `deploy_environment_unknown`: the environment is not in ace.yaml.
  */
 export function createDeployHelp({ trace }: { trace: Trace }) {
   return operation({
     name: 'Deploys.Help',
     trace,
-    validate: ({ context, environment }: DeployHelpInput) => findEnvironment(context, environment),
+    validate: ({ context, environment }: DeployHelpInput) =>
+      Object.hasOwn(context.manifest.deploy, environment)
+        ? findEnvironment(context, environment)
+        : reject('deploy_environment_unknown'),
 
     async process({ context, environment }, found): Promise<DeployHelp> {
       const folder = sourceFolder(context, found);

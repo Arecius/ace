@@ -22,6 +22,8 @@ type DownOutput = {
   preservedVolumes: string[];
   missingVolumes: string[];
   deletedVolumes: string[];
+  // Seed volumes Docker refused to delete with `volumes`; present only when there were some.
+  volumesNotRemoved?: string[];
 };
 
 // Down removes containers and networks; volumes only on request, and never external ones.
@@ -108,7 +110,7 @@ export function createDown({
               projectId: context.manifest.project.id,
               composeProject: context.composeProject,
             })
-          : [];
+          : { removed: [], notRemoved: [] };
 
         if (rmi) {
           await removeBuiltImages(context, model);
@@ -120,7 +122,8 @@ export function createDown({
           return {
             preservedVolumes: after.present,
             missingVolumes: [],
-            deletedVolumes: [...after.absent, ...released],
+            deletedVolumes: [...after.absent, ...released.removed],
+            ...(released.notRemoved.length ? { volumesNotRemoved: released.notRemoved } : {}),
           };
         }
 

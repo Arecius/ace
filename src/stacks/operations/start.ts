@@ -15,7 +15,8 @@ type StartOutput = { exitCode: number | null };
  *
  * @returns The exit code of Compose, always 0.
  * @error `service_unknown`: a named service is not in the Compose model.
- * @error `compose_failed`: Compose ended with another exit code.
+ * @error `compose_failed`: Compose ended with another exit code, which goes in the field
+ *   `childExitCode`.
  */
 export function createStart({ compose, trace }: { compose: Compose; trace: Trace }) {
   return operation({
@@ -36,10 +37,12 @@ export function createStart({ compose, trace }: { compose: Compose; trace: Trace
       });
 
       if (result.exitCode !== 0) {
-        return rejectTool('docker compose', 'compose_failed', {
-          stderr: result.stderr,
-          exitCode: result.exitCode,
-        });
+        return rejectTool(
+          'docker compose',
+          'compose_failed',
+          { stderr: result.stderr, exitCode: result.exitCode },
+          { childExitCode: result.exitCode },
+        );
       }
 
       return { exitCode: 0 };

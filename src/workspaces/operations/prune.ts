@@ -76,14 +76,22 @@ export function createPrune({
     validate,
 
     async process({ volumes, apply }: PruneInput, { project, stacks, skipped }) {
-      if (apply) {
-        for (const stack of stacks) {
-          await remove(stack);
-        }
+      if (!apply || !stacks.length) {
+        return skipped.length ? { stacks, skipped } : { stacks };
+      }
 
-        // A seed snapshot that no remaining workspace uses goes with the volumes.
-        if (volumes) {
-          await Release.execute({ projectId: project });
+      for (const stack of stacks) {
+        await remove(stack);
+      }
+
+      // A seed snapshot that no remaining workspace uses goes with the volumes.
+      if (volumes) {
+        const { notRemoved } = await Release.execute({ projectId: project });
+
+        if (notRemoved.length) {
+          return skipped.length
+            ? { stacks, skipped, volumesNotRemoved: notRemoved }
+            : { stacks, volumesNotRemoved: notRemoved };
         }
       }
 

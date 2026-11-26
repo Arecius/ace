@@ -570,6 +570,12 @@ function createViews(envelope: Envelope, style: Style) {
       lines.push(`Deleted volumes: ${list(volumes)}`);
     }
 
+    const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
+
+    if (notRemoved.length) {
+      lines.push(`${style.pending('Volumes not removed:')} ${list(notRemoved)}`);
+    }
+
     for (const { repository, branch } of branches) {
       lines.push(`Kept branch ${style.bold(branch)} in ${repository}.`);
     }
@@ -597,18 +603,25 @@ function createViews(envelope: Envelope, style: Style) {
         `${style.pending('Left alone, it changed since the listing:')} ${composeProject}`,
     );
 
-    return [
-      ...stacks.map(({ composeProject, containers, networks, volumes, images }) => {
-        const parts = [
-          containers.length ? `${containers.length} container(s)` : '',
-          networks.length ? `${networks.length} network(s)` : '',
-          volumes.length ? `volumes ${list(volumes)}` : '',
-          images.length ? `images ${list(images)}` : '',
-        ].filter(Boolean);
+    const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
 
-        return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;
-      }),
+    const removed = stacks.map(({ composeProject, containers, networks, volumes, images }) => {
+      const parts = [
+        containers.length ? `${containers.length} container(s)` : '',
+        networks.length ? `${networks.length} network(s)` : '',
+        volumes.length ? `volumes ${list(volumes)}` : '',
+        images.length ? `images ${list(images)}` : '',
+      ].filter(Boolean);
+
+      return `Removed ${style.bold(composeProject)}: ${style.dim(parts.join(', '))}`;
+    });
+
+    return [
+      ...removed,
       ...notes,
+      ...(notRemoved.length
+        ? [`${style.pending('Volumes not removed:')} ${list(notRemoved)}`]
+        : []),
     ];
   }
 
@@ -621,6 +634,12 @@ function createViews(envelope: Envelope, style: Style) {
 
     if (deleted.length) {
       lines.push(`Deleted volumes: ${style.dim(list(deleted))}`);
+    }
+
+    const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
+
+    if (notRemoved.length) {
+      lines.push(`${style.pending('Volumes not removed:')} ${list(notRemoved)}`);
     }
 
     if (preserved.length) {
@@ -775,8 +794,18 @@ function createViews(envelope: Envelope, style: Style) {
   }
 
   function volumesImported(): string[] {
-    const { volumes, unmatched, applied, copied, removed, notRemoved, problems, neededKb, freeKb } =
-      data as unknown as ImportOutput;
+    const {
+      volumes,
+      unmatched,
+      applied,
+      copied,
+      removed,
+      notRemoved,
+      keptSources,
+      problems,
+      neededKb,
+      freeKb,
+    } = data as unknown as ImportOutput;
 
     const megabytes = (kb: number | null) => (kb === null ? '' : `${Math.ceil(kb / 1024)} MB`);
 
@@ -787,6 +816,10 @@ function createViews(envelope: Envelope, style: Style) {
 
       if (notRemoved.includes(volume.source ?? '')) {
         return style.pending('copied, old volume not deleted');
+      }
+
+      if (keptSources.includes(volume.source ?? '')) {
+        return style.pending('already copied, old volume kept (not checked by this run)');
       }
 
       if (copied.includes(volume.target)) {

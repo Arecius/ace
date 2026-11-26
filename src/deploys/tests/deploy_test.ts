@@ -310,6 +310,37 @@ Deno.test('Deploys.Run rejects when the worktree cannot be made or the folder ru
   }),
 );
 
+Deno.test('Deploys.Run leaves no temporary folder behind when preparing it hits a defect', () =>
+  withProject(deploy, {}, async ({ root, context }) => {
+    const folders = async () => {
+      const names: string[] = [];
+
+      for await (const entry of Deno.readDir(testRoot)) {
+        if (entry.name.startsWith('ace-deploy-')) {
+          names.push(entry.name);
+        }
+      }
+
+      return names.sort();
+    };
+
+    const before = await folders();
+
+    const broken = deploying(context, root, {
+      answers: {
+        detachedWorktree: () => {
+          throw new TypeError('a defect');
+        },
+      },
+    });
+
+    const defect = await assertRejects(() => broken.run(), TypeError);
+
+    assertEquals(defect.message, 'a defect');
+    assertEquals(await folders(), before);
+  }),
+);
+
 Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', () =>
   withProject(deploy, {}, async ({ root, context }) => {
     const refusal = failWithDetails('git_failed', { stderr: 'remote hung up', exitCode: 128 });

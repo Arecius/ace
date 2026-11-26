@@ -325,7 +325,7 @@ Deno.test('an import that stopped halfway is finished by running it again', asyn
     [`${target}_redisdata`],
   );
 
-  // Run again with --move: the copy that is already there checks out, so its source goes too.
+  // Run again with --move: a copy skipped as already imported was not verified by this run, so its source stays.
   const moving = fakeDocker({ volumes: { ...oldStack, [`${target}_pgdata`]: imported } });
 
   const Move = createImport({
@@ -336,8 +336,10 @@ Deno.test('an import that stopped halfway is finished by running it again', asyn
 
   const moved = await resultOf(() => Move.execute({ ...request, move: true, apply: true }));
 
-  assertEquals(moved.success && moved.data.removed, ['cru_pgdata', 'cru_redisdata']);
-  assertEquals(moving.volumes.has('cru_pgdata'), false);
+  assertEquals(moved.success && moved.data.removed, ['cru_redisdata']);
+  assertEquals(moved.success && moved.data.keptSources, ['cru_pgdata']);
+  assertEquals(moving.volumes.has('cru_pgdata'), true);
+  assertEquals(moving.volumes.has('cru_redisdata'), false);
   assertEquals(moving.volumes.get(`${target}_pgdata`), imported);
 });
 

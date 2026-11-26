@@ -244,3 +244,32 @@ Deno.test('Workspaces.Prune applies the stacks that were shown and skips those t
     );
   }),
 );
+
+Deno.test('Workspaces.Prune says which seed snapshots Docker refused to remove', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const base = 'ace-shop-default-44444444_db_seedbase';
+
+    const refusing = pruning(primary, await holdings(feature, root), {
+      answer: ([command, subcommand, name]) => {
+        if (command === 'volume' && subcommand === 'ls') {
+          return { stdout: `${base}\tbase\t\tace-shop-default-44444444\t\n` };
+        }
+
+        return name === base ? { exitCode: 1, stderr: 'volume is in use' } : undefined;
+      },
+    });
+
+    const result = await refusing.prune({ volumes: true, apply: true });
+
+    assertEquals((result as { volumesNotRemoved?: string[] }).volumesNotRemoved, [base]);
+  }),
+);
+
+Deno.test('Workspaces.Prune with volumes releases nothing when there is nothing to prune', () =>
+  withProject(async ({ primary }) => {
+    const clean = pruning(primary, { container: [], network: [], volume: [] });
+
+    assertEquals(await clean.prune({ volumes: true, apply: true }), { stacks: [] });
+    assertEquals(clean.calls, listings);
+  }),
+);

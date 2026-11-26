@@ -1,5 +1,6 @@
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
+import { Rejection } from '@/core/operation.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { openRunOwner } from '@/stacks/run-owner.ts';
 import {
@@ -1158,3 +1159,24 @@ for (const interrupted of [false, true]) {
     },
   );
 }
+
+cleanTest('a run owner rejects a slot folder too long for a socket path', async () => {
+  const root = await Deno.makeTempDir({ dir: testRoot });
+  const previous = Deno.env.get('ACE_SLOTS_DIR');
+  Deno.env.set('ACE_SLOTS_DIR', join(root, 'long'.repeat(30)));
+
+  try {
+    const rejection = await assertRejects(
+      () => openRunOwner({ project: 'app-unused', task: 'test', cancel: () => {} }),
+      Rejection,
+    );
+
+    assertEquals(rejection.errors, [{ id: 'slot_pool_unusable', reason: 'path_too_long' }]);
+  } finally {
+    if (previous === undefined) {
+      Deno.env.delete('ACE_SLOTS_DIR');
+    } else {
+      Deno.env.set('ACE_SLOTS_DIR', previous);
+    }
+  }
+});

@@ -30,6 +30,8 @@ export type RemoveOutput = {
   containers: string[];
   networks: string[];
   volumes: string[];
+  // Seed volumes Docker refused to delete; present only when there were some.
+  volumesNotRemoved?: string[];
   worktrees: string[];
   // Removing a worktree keeps its Git branch; these are the branches that were left.
   branchesLeft: { repository: string; branch: string }[];
@@ -102,7 +104,13 @@ export function createRemove({
       }
 
       // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-      removed.volumes.push(...(await Release.execute({ projectId })));
+      const released = await Release.execute({ projectId });
+
+      removed.volumes.push(...released.removed);
+
+      if (released.notRemoved.length) {
+        removed.volumesNotRemoved = released.notRemoved;
+      }
 
       // Everything that could hold work was checked above (or discarded on request), and the
       // copied environment files are untracked, so Git must be told to go on.

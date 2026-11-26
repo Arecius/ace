@@ -52,6 +52,7 @@ Deno.test('Stacks.Restart rejects with what Compose said when it refuses', async
   );
 
   assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
+  assertEquals(rejection.fields, { childExitCode: 1 });
 
   assertEquals(rejection.details, {
     stderr: 'no container',

@@ -36,7 +36,14 @@ const planned = {
   problems: [],
 };
 
-const untouched = { applied: false, copied: [], skipped: [], removed: [], notRemoved: [] };
+const untouched = {
+  applied: false,
+  copied: [],
+  skipped: [],
+  removed: [],
+  notRemoved: [],
+  keptSources: [],
+};
 
 Deno.test(
   'Volumes.Import plans only, or copies each volume and deletes a moved source',

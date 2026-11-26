@@ -15,7 +15,7 @@ type RestartInput = {
  *
  * @returns The services restarted.
  * @error `service_unknown`: a named service is not in the Compose model.
- * @error `compose_failed`: Compose refused.
+ * @error `compose_failed`: Compose refused; its exit code goes in the field `childExitCode`.
  */
 export function createRestart({ compose, trace }: { compose: Compose; trace: Trace }) {
   return operation({
@@ -32,7 +32,9 @@ export function createRestart({ compose, trace }: { compose: Compose; trace: Tra
       });
 
       if (!processSucceeded(restarted)) {
-        return rejectTool('docker compose', 'compose_failed', restarted);
+        return rejectTool('docker compose', 'compose_failed', restarted, {
+          childExitCode: restarted.exitCode,
+        });
       }
 
       return { services: services.length ? services : declared };

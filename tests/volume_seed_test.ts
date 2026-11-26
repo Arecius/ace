@@ -653,7 +653,7 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
     }),
   );
 
-  assertEquals(released.success && released.data, [upper]);
+  assertEquals(released.success && released.data, { removed: [upper], notRemoved: [] });
   assertEquals(fake.volumes.has(base), true);
 
   // Removing the second workspace leaves the snapshot unused, and it goes.
@@ -664,7 +664,7 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
     createRelease({ docker: fake.docker, trace: trace() }).execute({ projectId: 'cru' }),
   );
 
-  assertEquals(last.success && last.data, [base]);
+  assertEquals(last.success && last.data, { removed: [base], notRemoved: [] });
   assertEquals(fake.volumes.get(`${source}_pgdata`)?.files, 'restored-dump');
 });
 
@@ -707,6 +707,10 @@ Deno.test('seed cleanup keeps to its own project', async () => {
     createRelease({ docker: fake.docker, trace: trace() }).execute({ projectId: 'cru' }),
   );
 
-  assertEquals(released.success && released.data, ['ace-cru-default-1111aaaa_pgdata_seedbase']);
+  assertEquals(released.success && released.data, {
+    removed: ['ace-cru-default-1111aaaa_pgdata_seedbase'],
+    notRemoved: [],
+  });
+
   assertEquals([...fake.volumes.keys()], ['ace-shop-default-9999ffff_pgdata_seedbase']);
 });

@@ -105,6 +105,30 @@ Deno.test('Stacks.Down deletes the stack own volumes on request and says which w
   assertEquals(stack.commands, [['down', '--remove-orphans', '--volumes']]);
 });
 
+Deno.test('Stacks.Down says which seed volumes Docker refused to delete', async () => {
+  const upper = `${composeProject}_data_seedupper`;
+
+  const stack = downing({
+    volumes: [`${composeProject}_data`],
+    docker: (argv) => {
+      if (argv[0] === 'volume' && argv[1] === 'ls') {
+        return { stdout: `${upper}\tupper\tbase\t${composeProject}\t\n` };
+      }
+
+      return argv[0] === 'volume' && argv[1] === 'rm'
+        ? { exitCode: 1, stderr: 'volume is in use' }
+        : undefined;
+    },
+  });
+
+  assertEquals(await stack.Down.execute({ context, volumes: true }), {
+    preservedVolumes: [],
+    missingVolumes: [],
+    deletedVolumes: [`${composeProject}_data`],
+    volumesNotRemoved: [upper],
+  });
+});
+
 Deno.test(
   'Stacks.Down rejects while a task run is live, and cancels only a run it can trust',
   async () => {

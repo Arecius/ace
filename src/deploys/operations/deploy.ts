@@ -139,7 +139,7 @@ export function createDeploy({
         await checkFolderRuns(command, folder);
         await addWorktree(repository, worktree, commit);
       } catch (error) {
-        return removeThenReject(repository, folder, rejectionOf(error));
+        return removeThenFail(repository, folder, error);
       }
 
       let output: DeployOutput;
@@ -147,17 +147,7 @@ export function createDeploy({
       try {
         output = await runThenTag(input, prepared, worktree);
       } catch (error) {
-        // A defect still leaves no folder behind. It has no fields to carry what was done, so
-        // that goes to the report here, with what could not be removed.
-        if (!(error instanceof Rejection)) {
-          const left = await removeFolder(repository, folder);
-
-          Object.assign(report, notes, left);
-
-          throw error;
-        }
-
-        return removeThenReject(repository, folder, error);
+        return removeThenFail(repository, folder, error);
       }
 
       const left = await removeFolder(repository, folder);
@@ -184,7 +174,7 @@ export function createDeploy({
     const { commit, version, command } = inspection;
 
     if (!commit || !version || !command) {
-      return reject('internal_error');
+      throw new Error('Deploys.Run: the validation returned no commit, version or command');
     }
 
     return { ...inspection, commit, version, command };
@@ -292,6 +282,24 @@ export function createDeploy({
     throw new Rejection([...rejection.errors, 'cleanup_incomplete'], {
       fields: { ...notes, ...rejection.fields, ...left },
     });
+  }
+
+  // A defect still leaves no folder behind. It has no fields to carry what was done, so that goes
+  // to the report here, with what could not be removed.
+  async function removeThenFail(
+    repository: string,
+    folder: string,
+    error: unknown,
+  ): Promise<never> {
+    if (error instanceof Rejection) {
+      return removeThenReject(repository, folder, error);
+    }
+
+    const left = await removeFolder(repository, folder);
+
+    Object.assign(report, notes, left);
+
+    throw error;
   }
 
   async function makeFolder(): Promise<string> {
@@ -467,13 +475,4 @@ export function createDeploy({
 
     return tagErrors.length ? reject(...tagErrors) : output;
   }
-}
-
-// A defect goes on as it is.
-function rejectionOf(error: unknown): Rejection {
-  if (!(error instanceof Rejection)) {
-    throw error;
-  }
-
-  return error;
 }

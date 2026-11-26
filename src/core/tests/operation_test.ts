@@ -211,6 +211,28 @@ Deno.test(
 );
 
 Deno.test(
+  'a bridge with no trace keeps the rejection fields in the result and the re-raise',
+  async () => {
+    const failed = await attempt(null, () =>
+      Promise.resolve(rejectWith({ id: 'deploy_dirty', folder: '/x' }, { files: ['a'] })),
+    );
+
+    assertEquals(failed, {
+      success: false,
+      errors: [{ id: 'deploy_dirty', folder: '/x' }],
+      fields: { files: ['a'] },
+    });
+
+    const raised = await assertRejects(
+      () => Promise.resolve().then(() => unwrap(failed)),
+      Rejection,
+    );
+
+    assertEquals(raised.fields, { files: ['a'] });
+  },
+);
+
+Deno.test(
   'reject takes an identifier alone or with its parameters, and stores objects',
   async () => {
     const plain = await assertRejects(
