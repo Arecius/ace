@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createRestart } from '@/stacks/operations/restart.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Restart } from '@/stacks/operations/restart.ts';
 import { contextOf, fakeCompose, tracing } from './fakes.ts';
 
 const context = contextOf();
@@ -10,7 +11,9 @@ Deno.test('Stacks.Restart restarts the named services, or every declared one', a
   const { trace, events } = tracing();
 
   assertEquals(
-    await createRestart({ compose: named.compose, trace }).execute({ context, services: ['db'] }),
+    await runWithTrace(trace, () =>
+      Restart.execute({ compose: named.compose, context, services: ['db'] }),
+    ),
     { services: ['db'] },
   );
 
@@ -19,10 +22,9 @@ Deno.test('Stacks.Restart restarts the named services, or every declared one', a
 
   const all = fakeCompose();
 
-  assertEquals(
-    await createRestart({ compose: all.compose, trace }).execute({ context, services: [] }),
-    { services: ['web', 'db'] },
-  );
+  assertEquals(await Restart.execute({ compose: all.compose, context, services: [] }), {
+    services: ['web', 'db'],
+  });
 
   assertEquals(all.commands, [['restart']]);
 });
@@ -32,7 +34,8 @@ Deno.test('Stacks.Restart rejects an unknown service before Compose runs', async
 
   const rejection = await assertRejects(
     () =>
-      createRestart({ compose, trace: tracing().trace }).execute({
+      Restart.execute({
+        compose,
         context,
         services: ['web', 'ghost'],
       }),
@@ -47,7 +50,7 @@ Deno.test('Stacks.Restart rejects with what Compose said when it refuses', async
   const { compose } = fakeCompose({ answer: () => ({ exitCode: 1, stderr: 'no container' }) });
 
   const rejection = await assertRejects(
-    () => createRestart({ compose, trace: tracing().trace }).execute({ context, services: [] }),
+    () => Restart.execute({ compose, context, services: [] }),
     Rejection,
   );
 

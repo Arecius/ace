@@ -1,5 +1,4 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -54,14 +53,11 @@ export function resolveOpener(
  *   declare it.
  * @error `endpoint_unavailable`: the endpoint has no URL in the derived environment.
  */
-export function createOpen({ trace }: { trace: Trace }) {
-  return operation({
-    name: 'Stacks.Open',
-    trace,
-    validate,
-    process: (_input: OpenInput, resolved) => resolved,
-  });
-}
+export const Open = operation({
+  name: 'Stacks.Open',
+  validate,
+  process: (_input: OpenInput, resolved) => resolved,
+});
 
 function validate({ context, endpoint: named }: OpenInput) {
   const endpoint = named ?? context.manifest.defaults.endpoint;

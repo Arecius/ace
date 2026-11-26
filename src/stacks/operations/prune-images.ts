@@ -1,5 +1,4 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
@@ -8,6 +7,7 @@ import { hasComposeNameShape } from '@/projects/compose-name.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 
 export type PruneImagesInput = {
+  docker: Docker;
   projectId: string;
   composeProject: string;
   legacy?: boolean;
@@ -87,168 +87,178 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
  *   answer was cut.
  * @error `image_remove_failed`: Docker refused to remove an image.
  */
-export function createPruneImages({ docker, trace }: { docker: Docker; trace: Trace }) {
-  return operation({
-    name: 'Stacks.PruneImages',
-    trace,
+export const PruneImages = operation({
+  name: 'Stacks.PruneImages',
 
-    async process({
-      projectId,
-      composeProject,
-      legacy = false,
-      dryRun = false,
-    }: PruneImagesInput): Promise<PruneImagesOutput> {
-      const repository = buildCacheRepository(projectId);
-      const listed = await read(['image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}']);
-      const containers = await read(['ps', '--all', '--quiet', '--no-trunc']);
-      const used = new Set<string>();
+  async process({
+    docker,
+    projectId,
+    composeProject,
+    legacy = false,
+    dryRun = false,
+  }: PruneImagesInput): Promise<PruneImagesOutput> {
+    const repository = buildCacheRepository(projectId);
 
-      if (containers.length) {
-        const images = await read([
-          'container',
-          'inspect',
-          '--format',
-          '{{.Image}}',
-          ...containers,
-        ]);
+    const listed = await read({ docker }, [
+      'image',
+      'ls',
+      '--all',
+      '--no-trunc',
+      '--format',
+      '{{.ID}}',
+    ]);
 
-        images.forEach((id) => used.add(id));
+    const containers = await read({ docker }, ['ps', '--all', '--quiet', '--no-trunc']);
+    const used = new Set<string>();
+
+    if (containers.length) {
+      const images = await read({ docker }, [
+        'container',
+        'inspect',
+        '--format',
+        '{{.Image}}',
+        ...containers,
+      ]);
+
+      images.forEach((id) => used.add(id));
+    }
+
+    const descriptions: string[] = [];
+    const ids = [...new Set(listed)];
+
+    for (let index = 0; index < ids.length; index += 100) {
+      const described = await read({ docker }, [
+        'image',
+        'inspect',
+        '--format',
+        '{{.Id}}\t{{.Size}}\t{{json .RepoTags}}\t{{json (index .Config "Labels")}}',
+        ...ids.slice(index, index + 100),
+      ]);
+
+      descriptions.push(...described);
+    }
+
+    const removed: PrunedImage[] = [];
+    const decisions: ImageDecision[] = [];
+
+    for (const line of descriptions) {
+      const [id, size, tagsJson, labelsJson] = line.split('\t');
+      const tags = (JSON.parse(tagsJson) ?? []) as string[];
+      const labels = (JSON.parse(labelsJson ?? '{}') ?? {}) as Record<string, string>;
+      const stack = labels['com.docker.compose.project'] ?? '';
+      const cacheTags = tags.filter((tag) => tag.startsWith(`${repository}:`));
+      const owned = cacheTags.length > 0 || labels['dev.ace.project'] === projectId;
+      const owner = legacyOwner(projectId, stack);
+
+      const ownTags = tags.filter((tag) => {
+        if (cacheTags.includes(tag)) {
+          return true;
+        }
+
+        const match = /^(ace-.+-[0-9a-f]{8})-[^:]+(?::[^:]+)?$/.exec(tag);
+
+        return (
+          !!match &&
+          (legacyOwner(projectId, match[1]) === 'own' ||
+            (owned && match[1] === stack && hasComposeNameShape(projectId, stack)))
+        );
+      });
+
+      const item: ImageDecision = {
+        id,
+        tags,
+        sizeBytes: Number(size),
+        decision: 'keep',
+        reason: 'foreign_owner',
+      };
+
+      if (used.has(id)) {
+        item.reason = 'container_in_use';
+      } else if (
+        tags.some((tag) => tag.startsWith(`${composeProject}-`)) ||
+        stack === composeProject
+      ) {
+        item.reason = 'own_default';
+      } else if (!owned && owner === 'ambiguous') {
+        item.decision = 'skip';
+        item.reason = 'ambiguous_owner';
+        item.command = `docker image rm ${tags.length ? tags.map(quote).join(' ') : quote(id)}`;
+      } else if (!owned && owner === 'own' && !legacy) {
+        item.decision = 'skip';
+        item.reason = 'legacy_opt_in_required';
+      } else if (owned || (legacy && owner === 'own')) {
+        // A label-only image must have no containers left in its Compose project. Containers using
+        // another image still establish that this is a live stack; checked below before removal.
+        item.decision = 'remove';
+        item.reason = owned ? 'unused_build' : 'unused_legacy';
       }
 
-      const descriptions: string[] = [];
-      const ids = [...new Set(listed)];
-
-      for (let index = 0; index < ids.length; index += 100) {
-        const described = await read([
-          'image',
-          'inspect',
-          '--format',
-          '{{.Id}}\t{{.Size}}\t{{json .RepoTags}}\t{{json (index .Config "Labels")}}',
-          ...ids.slice(index, index + 100),
+      if (item.decision === 'remove' && !owned && stack) {
+        const live = await read({ docker }, [
+          'ps',
+          '--all',
+          '--quiet',
+          '--filter',
+          `label=com.docker.compose.project=${stack}`,
         ]);
 
-        descriptions.push(...described);
+        if (live.length) {
+          item.decision = 'keep';
+          item.reason = 'compose_project_in_use';
+        }
       }
 
-      const removed: PrunedImage[] = [];
-      const decisions: ImageDecision[] = [];
+      if (item.decision === 'remove') {
+        const targets = [...ownTags];
 
-      for (const line of descriptions) {
-        const [id, size, tagsJson, labelsJson] = line.split('\t');
-        const tags = (JSON.parse(tagsJson) ?? []) as string[];
-        const labels = (JSON.parse(labelsJson ?? '{}') ?? {}) as Record<string, string>;
-        const stack = labels['com.docker.compose.project'] ?? '';
-        const cacheTags = tags.filter((tag) => tag.startsWith(`${repository}:`));
-        const owned = cacheTags.length > 0 || labels['dev.ace.project'] === projectId;
-        const owner = legacyOwner(projectId, stack);
+        if (!tags.length && owned) {
+          targets.push(id);
+        }
 
-        const ownTags = tags.filter((tag) => {
-          if (cacheTags.includes(tag)) {
-            return true;
-          }
-
-          const match = /^(ace-.+-[0-9a-f]{8})-[^:]+(?::[^:]+)?$/.exec(tag);
-
-          return (
-            !!match &&
-            (legacyOwner(projectId, match[1]) === 'own' ||
-              (owned && match[1] === stack && hasComposeNameShape(projectId, stack)))
-          );
-        });
-
-        const item: ImageDecision = {
-          id,
-          tags,
-          sizeBytes: Number(size),
-          decision: 'keep',
-          reason: 'foreign_owner',
-        };
-
-        if (used.has(id)) {
-          item.reason = 'container_in_use';
-        } else if (
-          tags.some((tag) => tag.startsWith(`${composeProject}-`)) ||
-          stack === composeProject
-        ) {
-          item.reason = 'own_default';
-        } else if (!owned && owner === 'ambiguous') {
+        if (!targets.length) {
           item.decision = 'skip';
           item.reason = 'ambiguous_owner';
-          item.command = `docker image rm ${tags.length ? tags.map(quote).join(' ') : quote(id)}`;
-        } else if (!owned && owner === 'own' && !legacy) {
-          item.decision = 'skip';
-          item.reason = 'legacy_opt_in_required';
-        } else if (owned || (legacy && owner === 'own')) {
-          // A label-only image must have no containers left in its Compose project. Containers using
-          // another image still establish that this is a live stack; checked below before removal.
-          item.decision = 'remove';
-          item.reason = owned ? 'unused_build' : 'unused_legacy';
-        }
+          item.command = `docker image rm ${tags.map(quote).join(' ')}`;
+        } else {
+          if (!dryRun) {
+            for (const tag of targets) {
+              const untagged = await docker.command(['image', 'rm', tag]);
 
-        if (item.decision === 'remove' && !owned && stack) {
-          const live = await read([
-            'ps',
-            '--all',
-            '--quiet',
-            '--filter',
-            `label=com.docker.compose.project=${stack}`,
-          ]);
-
-          if (live.length) {
-            item.decision = 'keep';
-            item.reason = 'compose_project_in_use';
-          }
-        }
-
-        if (item.decision === 'remove') {
-          const targets = [...ownTags];
-
-          if (!tags.length && owned) {
-            targets.push(id);
-          }
-
-          if (!targets.length) {
-            item.decision = 'skip';
-            item.reason = 'ambiguous_owner';
-            item.command = `docker image rm ${tags.map(quote).join(' ')}`;
-          } else {
-            if (!dryRun) {
-              for (const tag of targets) {
-                const untagged = await docker.command(['image', 'rm', tag]);
-
-                if (!processSucceeded(untagged)) {
-                  return reject('image_remove_failed');
-                }
+              if (!processSucceeded(untagged)) {
+                return reject('image_remove_failed');
               }
             }
-
-            removed.push({
-              id,
-              tags: targets,
-              sizeBytes: targets.length === tags.length || !tags.length ? Number(size) : 0,
-            });
           }
-        }
 
-        decisions.push(item);
+          removed.push({
+            id,
+            tags: targets,
+            sizeBytes: targets.length === tags.length || !tags.length ? Number(size) : 0,
+          });
+        }
       }
 
-      return {
-        removed,
-        freedBytes: dryRun ? 0 : removed.reduce((sum, image) => sum + image.sizeBytes, 0),
-        kept: decisions.filter(({ decision }) => decision !== 'remove').length,
-        dryRun,
-        decisions,
-      };
-    },
-  });
+      decisions.push(item);
+    }
 
-  // The lines Docker printed, whole.
-  async function read(argv: string[]): Promise<string[]> {
-    const result = await docker.command(argv);
+    return {
+      removed,
+      freedBytes: dryRun ? 0 : removed.reduce((sum, image) => sum + image.sizeBytes, 0),
+      kept: decisions.filter(({ decision }) => decision !== 'remove').length,
+      dryRun,
+      decisions,
+    };
+  },
+});
 
-    return processSucceeded(result) && !result.truncated
-      ? lines(result.stdout)
-      : reject('image_list_failed');
-  }
+// The lines Docker printed, whole.
+async function read(
+  { docker }: Pick<PruneImagesInput, 'docker'>,
+  argv: string[],
+): Promise<string[]> {
+  const result = await docker.command(argv);
+
+  return processSucceeded(result) && !result.truncated
+    ? lines(result.stdout)
+    : reject('image_list_failed');
 }

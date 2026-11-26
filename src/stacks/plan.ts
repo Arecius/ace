@@ -1,4 +1,4 @@
-import { reject, unwrap } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { closure } from '@/core/graph.ts';
 import type { ComposeModel } from '@/infrastructure/compose-model.ts';
@@ -145,6 +145,13 @@ function repositoryRoots(runtime: string[], buildSources: string[], manifest: Ma
   return [...new Set(sources)];
 }
 
+// The services or repositories a closure reaches; a cycle or an unknown reference is a rejection.
+function closureOf(roots: string[], graph: Record<string, string[]>): string[] {
+  const reached = closure(roots, graph);
+
+  return reached.success ? reached.data : reject(...reached.errors);
+}
+
 export function plan(manifest: Manifest, model: ComposeModel, roots: string[]): Plan {
   const modelError = validateModelReferences(manifest, model, roots);
 
@@ -152,18 +159,13 @@ export function plan(manifest: Manifest, model: ComposeModel, roots: string[]): 
     return reject(modelError);
   }
 
-  const runtime = unwrap(closure(roots, serviceDependencies(model)));
+  const runtime = closureOf(roots, serviceDependencies(model));
   const ownership = buildOwnership(runtime, manifest, model);
 
-  const repositories = unwrap(
-    closure(
-      repositoryRoots(runtime, ownership.sources, manifest),
-      Object.fromEntries(
-        Object.entries(manifest.repositories).map(([key, repository]) => [
-          key,
-          repository.requires,
-        ]),
-      ),
+  const repositories = closureOf(
+    repositoryRoots(runtime, ownership.sources, manifest),
+    Object.fromEntries(
+      Object.entries(manifest.repositories).map(([key, repository]) => [key, repository.requires]),
     ),
   );
 

@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createLogs } from '@/stacks/operations/logs.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Logs } from '@/stacks/operations/logs.ts';
 import { contextOf, fakeCompose, tracing } from './fakes.ts';
 
 const context = contextOf();
@@ -10,18 +11,22 @@ Deno.test(
   async () => {
     const { compose, commands } = fakeCompose({ answer: () => ({ truncated: true }) });
     const { trace, events } = tracing();
-    const Logs = createLogs({ compose, trace });
 
-    assertEquals(await Logs.execute({ context, service: 'web', follow: false, tail: 20 }), {
-      service: 'web',
-      follow: false,
-      tail: 20,
-      truncated: true,
-    });
+    assertEquals(
+      await runWithTrace(trace, () =>
+        Logs.execute({ compose, context, service: 'web', follow: false, tail: 20 }),
+      ),
+      {
+        service: 'web',
+        follow: false,
+        tail: 20,
+        truncated: true,
+      },
+    );
 
     assertEquals(events, ['Stacks.Logs started', 'Stacks.Logs completed']);
 
-    await Logs.execute({ context, service: null, follow: true, tail: 0 });
+    await Logs.execute({ compose, context, service: null, follow: true, tail: 0 });
 
     assertEquals(commands, [
       ['logs', '--tail', '20', 'web'],
@@ -32,11 +37,10 @@ Deno.test(
 
 Deno.test('Stacks.Logs rejects a tail that is not a whole number from zero up', async () => {
   const { compose, commands } = fakeCompose();
-  const Logs = createLogs({ compose, trace: tracing().trace });
 
   for (const tail of [-1, 1.5, Number.NaN]) {
     const rejection = await assertRejects(
-      () => Logs.execute({ context, service: null, follow: false, tail }),
+      () => Logs.execute({ compose, context, service: null, follow: false, tail }),
       Rejection,
     );
 
@@ -51,7 +55,8 @@ Deno.test('Stacks.Logs rejects a service the model does not declare', async () =
 
   const rejection = await assertRejects(
     () =>
-      createLogs({ compose, trace: tracing().trace }).execute({
+      Logs.execute({
+        compose,
         context,
         service: 'ghost',
         follow: false,
@@ -69,7 +74,8 @@ Deno.test('Stacks.Logs rejects with the exit code of Compose when it refuses', a
 
   const rejection = await assertRejects(
     () =>
-      createLogs({ compose, trace: tracing().trace }).execute({
+      Logs.execute({
+        compose,
         context,
         service: 'web',
         follow: false,

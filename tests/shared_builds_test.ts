@@ -5,12 +5,12 @@ import { fail, succeed } from '@/core/operation.ts';
 import { exitCode as exitCodeOf } from '@/cli/output.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createPruneImages } from '@/stacks/operations/prune-images.ts';
+import { Build } from '@/stacks/operations/build.ts';
+import { PruneImages } from '@/stacks/operations/prune-images.ts';
+import { inputHash } from '@/stacks/lib/build-inputs.ts';
 import { readHolders } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
-import { createSharedBuilds } from './helpers/shared-builds.ts';
 import { cleanTest } from './helpers/fixture-processes.ts';
 import { runAce, testRoot } from './helpers/derived-project.ts';
 import { fakeStack } from './helpers/fake-docker.ts';
@@ -135,19 +135,20 @@ function fakeImages(images = new Map<string, string>()) {
 }
 
 function sharedBuilds(docker: Docker, notices: Notice[] = []) {
-  return createSharedBuilds({
+  return {
     docker,
     slotsDir: () => slotsDir,
-    notice: (notice) => notices.push(notice),
-  });
+    notice: (notice: Notice) => {
+      notices.push(notice);
+    },
+  };
 }
 
 cleanTest('two copies of one commit hash the same, at any path', async () => {
   const { first, second } = await twoCopies('same');
-  const builds = sharedBuilds(fakeImages().docker);
 
-  const a = await builds.inputHash(contextOf(first, 'default'), model(first), 'app');
-  const b = await builds.inputHash(contextOf(second, 'ws1'), model(second), 'app');
+  const a = await inputHash(contextOf(first, 'default'), model(first), 'app');
+  const b = await inputHash(contextOf(second, 'ws1'), model(second), 'app');
 
   assert(a);
   assertEquals(a, b);
@@ -155,8 +156,7 @@ cleanTest('two copies of one commit hash the same, at any path', async () => {
 
 cleanTest('working tree content counts, including Git-ignored files', async () => {
   const { first, second } = await twoCopies('changes');
-  const builds = sharedBuilds(fakeImages().docker);
-  const hash = (root: string) => builds.inputHash(contextOf(root, 'x'), model(root), 'app');
+  const hash = (root: string) => inputHash(contextOf(root, 'x'), model(root), 'app');
   const original = await hash(second);
 
   await Deno.writeTextFile(join(first, 'ignored.txt'), 'anything');
@@ -180,29 +180,22 @@ cleanTest('working tree content counts, including Git-ignored files', async () =
 
 cleanTest('resolved settings count; extra build folders are not shared', async () => {
   const { first } = await twoCopies('settings');
-  const builds = sharedBuilds(fakeImages().docker);
   const context = contextOf(first, 'x');
-  const plain = await builds.inputHash(context, model(first), 'app');
+  const plain = await inputHash(context, model(first), 'app');
 
-  assertNotEquals(
-    await builds.inputHash(context, model(first, { args: { MODE: 'a' } }), 'app'),
-    plain,
-  );
+  assertNotEquals(await inputHash(context, model(first, { args: { MODE: 'a' } }), 'app'), plain);
 
-  assertNotEquals(
-    await builds.inputHash(context, model(first, { labels: { a: 'b' } }), 'app'),
-    plain,
-  );
+  assertNotEquals(await inputHash(context, model(first, { labels: { a: 'b' } }), 'app'), plain);
 
   assertEquals(
-    await builds.inputHash(context, model(first, { additional_contexts: { x: '/tmp' } }), 'app'),
+    await inputHash(context, model(first, { additional_contexts: { x: '/tmp' } }), 'app'),
     null,
   );
 
   const outside = join(testRoot, 'shared-builds-no-git');
   await Deno.mkdir(outside, { recursive: true });
   await Deno.writeTextFile(join(outside, 'Dockerfile'), 'FROM scratch\n');
-  assert(await builds.inputHash(contextOf(outside, 'x'), model(outside), 'app'));
+  assert(await inputHash(contextOf(outside, 'x'), model(outside), 'app'));
 });
 
 cleanTest(
@@ -216,7 +209,8 @@ cleanTest(
     const two = contextOf(second, 'ws1');
 
     const built = await resultOf(() =>
-      builds.prepare({
+      Build.execute({
+        ...builds,
         context: one,
         model: model(first),
         services: ['app'],
@@ -230,12 +224,13 @@ cleanTest(
       [['app', 'built']],
     );
 
-    const hash = await builds.inputHash(one, model(first), 'app');
+    const hash = await inputHash(one, model(first), 'app');
     const cacheTag = `ace-build-shop:${hash}-${built.data[0].seconds}s`;
     assertEquals(fake.images.get(cacheTag), 'sha256:built1');
 
     const reused = await resultOf(() =>
-      builds.prepare({
+      Build.execute({
+        ...builds,
         context: two,
         model: model(second),
         services: ['app'],
@@ -266,11 +261,12 @@ cleanTest(
     const fake = fakeImages();
     const builds = sharedBuilds(fake.docker);
     const context = contextOf(first, 'default');
-    const hash = await builds.inputHash(context, model(first), 'app');
+    const hash = await inputHash(context, model(first), 'app');
     fake.images.set(`ace-build-shop:${hash}-99s`, 'sha256:old');
 
     const forced = await resultOf(() =>
-      builds.prepare({
+      Build.execute({
+        ...builds,
         context,
         model: model(first),
         services: ['app'],
@@ -306,7 +302,13 @@ cleanTest(
     };
 
     const a = resultOf(() =>
-      builds.prepare({ context: one, model: model(first), services: ['app'], build: slow }),
+      Build.execute({
+        ...builds,
+        context: one,
+        model: model(first),
+        services: ['app'],
+        build: slow,
+      }),
     );
 
     // The first holds the hash before the second asks for it.
@@ -315,7 +317,8 @@ cleanTest(
     }
 
     const b = resultOf(() =>
-      builds.prepare({
+      Build.execute({
+        ...builds,
         context: two,
         model: model(second),
         services: ['app'],
@@ -350,7 +353,8 @@ cleanTest(
     let during: Awaited<ReturnType<typeof readHolders>> = [];
 
     const built = await resultOf(() =>
-      builds.prepare({
+      Build.execute({
+        ...builds,
         context,
         model: model(first),
         services: ['app'],
@@ -422,16 +426,9 @@ cleanTest(
       },
     } as unknown as Docker;
 
-    const trace: Trace = {
-      invocationId: 'x',
-      projectId: null,
-      workspaceId: null,
-      report: {},
-      emit: () => {},
-    };
-
     const pruned = await resultOf(() =>
-      createPruneImages({ docker, trace }).execute({
+      PruneImages.execute({
+        docker,
         projectId: 'shop',
         composeProject: 'ace-shop-default-0000abcd',
       }),
@@ -507,13 +504,13 @@ cleanTest(
       build: fake.build(context.composeProject),
     };
 
-    assert((await resultOf(() => builds.prepare(request))).success);
+    assert((await resultOf(() => Build.execute({ ...builds, ...request }))).success);
     await Deno.writeTextFile(join(first, 'msg'), 'two\n');
     await sh(first, 'add', 'msg');
     await sh(first, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'source only');
-    assert((await resultOf(() => builds.prepare(request))).success);
+    assert((await resultOf(() => Build.execute({ ...builds, ...request }))).success);
     assertEquals(fake.builds(), 2, 'different committed build inputs must build twice');
-    const same = await resultOf(() => builds.prepare(request));
+    const same = await resultOf(() => Build.execute({ ...builds, ...request }));
     assert(same.success);
     assertEquals(same.data[0].outcome, 'reused');
     assertEquals(fake.builds(), 2);
@@ -526,13 +523,12 @@ cleanTest(
     const { first } = await twoCopies('outside-service');
     const service = join(first, 'service');
     await Deno.mkdir(service);
-    const builds = sharedBuilds(fakeImages().docker);
     const context = contextOf(service, 'default');
     const sibling = model(service, { context: '..' });
-    const hash = () => builds.inputHash(context, sibling, 'app');
+    const hash = () => inputHash(context, sibling, 'app');
     const original = await hash();
     assert(original);
-    assertEquals(original, await builds.inputHash(context, model(first), 'app'));
+    assertEquals(original, await inputHash(context, model(first), 'app'));
     await Deno.writeTextFile(join(first, 'msg'), 'outside service\n');
     assertNotEquals(await hash(), original);
   },
@@ -550,8 +546,7 @@ cleanTest(
     await Deno.mkdir(join(first, 'cache'));
     await Deno.mkdir(join(first, 'nested'));
     await Deno.writeTextFile(join(first, 'cache', 'keep'), 'kept');
-    const builds = sharedBuilds(fakeImages().docker);
-    const hash = () => builds.inputHash(contextOf(first, 'default'), model(first), 'app');
+    const hash = () => inputHash(contextOf(first, 'default'), model(first), 'app');
     const original = await hash();
     assert(original);
     await Deno.writeTextFile(join(first, 'msg'), 'excluded tracked source');
@@ -572,11 +567,10 @@ cleanTest(
     await Deno.writeTextFile(external, 'FROM scratch\nCOPY msg /msg\n');
     await Deno.writeTextFile(join(first, '.dockerignore'), '.git\nmsg\n');
     await Deno.writeTextFile(`${external}.dockerignore`, '.git\nignored.txt\n');
-    const builds = sharedBuilds(fakeImages().docker);
     const context = contextOf(first, 'default');
 
     const hash = (dockerfile = '../external.Dockerfile') =>
-      builds.inputHash(context, model(first, { dockerfile }), 'app');
+      inputHash(context, model(first, { dockerfile }), 'app');
 
     const original = await hash();
     assert(original);
@@ -593,7 +587,6 @@ cleanTest(
 
 cleanTest('inline Dockerfiles and resolved arguments change the key', async () => {
   const { first } = await twoCopies('inline-args');
-  const builds = sharedBuilds(fakeImages().docker);
   const context = contextOf(first, 'default');
 
   const inline = (text: string, stamp: string) =>
@@ -603,18 +596,12 @@ cleanTest('inline Dockerfiles and resolved arguments change the key', async () =
       args: { STAMP: stamp },
     });
 
-  const original = await builds.inputHash(context, inline('FROM scratch', 'fixed'), 'app');
+  const original = await inputHash(context, inline('FROM scratch', 'fixed'), 'app');
   assert(original);
-  assertNotEquals(await builds.inputHash(context, inline('FROM alpine', 'fixed'), 'app'), original);
-  assertNotEquals(
-    await builds.inputHash(context, inline('FROM scratch', 'changed'), 'app'),
-    original,
-  );
+  assertNotEquals(await inputHash(context, inline('FROM alpine', 'fixed'), 'app'), original);
+  assertNotEquals(await inputHash(context, inline('FROM scratch', 'changed'), 'app'), original);
 
-  assertEquals(
-    await builds.inputHash(context, model(first, { args: { FROM_HOST: null } }), 'app'),
-    null,
-  );
+  assertEquals(await inputHash(context, model(first, { args: { FROM_HOST: null } }), 'app'), null);
 });
 
 cleanTest('symlinks hash link text without following targets, and file modes count', async () => {
@@ -630,8 +617,7 @@ cleanTest('symlinks hash link text without following targets, and file modes cou
   await link(outside, join(first, 'link'));
   await link('missing', join(first, 'dangling'));
   await link('.', join(first, 'loop'));
-  const builds = sharedBuilds(fakeImages().docker);
-  const hash = () => builds.inputHash(contextOf(first, 'default'), model(first), 'app');
+  const hash = () => inputHash(contextOf(first, 'default'), model(first), 'app');
   const original = await hash();
   assert(original);
   await Deno.writeTextFile(outside, 'changed outside');
@@ -660,12 +646,12 @@ cleanTest('unreadable inputs never reuse a previously cached image', async () =>
     build: fake.build(context.composeProject),
   };
 
-  assert((await resultOf(() => builds.prepare(request))).success);
+  assert((await resultOf(() => Build.execute({ ...builds, ...request }))).success);
   await Deno.chmod(join(first, 'msg'), 0);
 
   try {
     for (let i = 0; i < 2; i += 1) {
-      const result = await resultOf(() => builds.prepare(request));
+      const result = await resultOf(() => Build.execute({ ...builds, ...request }));
       assert(result.success);
       assertEquals(result.data[0].outcome, 'unshared');
     }
@@ -686,8 +672,7 @@ cleanTest(
     );
 
     await Deno.mkdir(join(first, 'nested'));
-    const builds = sharedBuilds(fakeImages().docker);
-    const hash = () => builds.inputHash(contextOf(first, 'default'), model(first), 'app');
+    const hash = () => inputHash(contextOf(first, 'default'), model(first), 'app');
     const original = await hash();
     assert(original);
     await Deno.writeTextFile(join(first, 'file3'), 'excluded class');
@@ -702,8 +687,7 @@ cleanTest(
 
 cleanTest('the working tree, not the staged blob or HEAD, determines context content', async () => {
   const { first } = await twoCopies('staged');
-  const builds = sharedBuilds(fakeImages().docker);
-  const hash = () => builds.inputHash(contextOf(first, 'default'), model(first), 'app');
+  const hash = () => inputHash(contextOf(first, 'default'), model(first), 'app');
   const original = await hash();
   await Deno.writeTextFile(join(first, 'msg'), 'staged');
   await sh(first, 'add', 'msg');
@@ -726,7 +710,8 @@ cleanTest(
     ]) {
       for (let i = 0; i < 2; i += 1) {
         const result = await resultOf(() =>
-          builds.prepare({
+          Build.execute({
+            ...builds,
             context,
             model: model(first, extra),
             services: ['app'],
@@ -741,7 +726,7 @@ cleanTest(
 
     for (const pattern of ['!', '^source*', '\\n']) {
       await Deno.writeTextFile(join(first, '.dockerignore'), `.git\n${pattern}\n`);
-      assertEquals(await builds.inputHash(context, model(first), 'app'), null);
+      assertEquals(await inputHash(context, model(first), 'app'), null);
     }
 
     assertEquals(fake.builds(), 6);
@@ -751,8 +736,7 @@ cleanTest(
 cleanTest('ignore patterns match entire filenames, including a final newline', async () => {
   const { first } = await twoCopies('ignore-newline');
   await Deno.writeTextFile(join(first, '.dockerignore'), '.git\nignored\n');
-  const builds = sharedBuilds(fakeImages().docker);
-  const hash = () => builds.inputHash(contextOf(first, 'default'), model(first), 'app');
+  const hash = () => inputHash(contextOf(first, 'default'), model(first), 'app');
   const original = await hash();
   await Deno.writeTextFile(join(first, 'ignored\n'), 'Docker includes this file');
   assertNotEquals(await hash(), original);
@@ -773,14 +757,15 @@ cleanTest('service platform changes build identity and the same platform reuses'
 
   const amd64 = target('linux/amd64');
   const arm64 = target('linux/arm64');
-  const amd64Hash = await builds.inputHash(context, amd64, 'app');
-  const arm64Hash = await builds.inputHash(context, arm64, 'app');
+  const amd64Hash = await inputHash(context, amd64, 'app');
+  const arm64Hash = await inputHash(context, arm64, 'app');
   assert(amd64Hash && arm64Hash);
   assertNotEquals(amd64Hash, arm64Hash);
 
   for (const selected of [amd64, arm64, arm64]) {
     const result = await resultOf(() =>
-      builds.prepare({
+      Build.execute({
+        ...builds,
         context,
         model: selected,
         services: ['app'],
@@ -796,7 +781,6 @@ cleanTest('service platform changes build identity and the same platform reuses'
 
 cleanTest('an ambient platform not forwarded to Compose does not change the key', async () => {
   const { first } = await twoCopies('default-platform');
-  const builds = sharedBuilds(fakeImages().docker);
   const context = contextOf(first, 'default');
   const inherited = model(first);
   const explicit = model(first);
@@ -805,13 +789,13 @@ cleanTest('an ambient platform not forwarded to Compose does not change the key'
 
   try {
     Deno.env.set('DOCKER_DEFAULT_PLATFORM', 'linux/amd64');
-    const amd64 = await builds.inputHash(context, inherited, 'app');
-    const fixed = await builds.inputHash(context, explicit, 'app');
+    const amd64 = await inputHash(context, inherited, 'app');
+    const fixed = await inputHash(context, explicit, 'app');
     assert(amd64 && fixed);
     Deno.env.set('DOCKER_DEFAULT_PLATFORM', 'linux/arm64');
     assertEquals(hostEnvironment().DOCKER_DEFAULT_PLATFORM, undefined);
-    assertEquals(await builds.inputHash(context, inherited, 'app'), amd64);
-    assertEquals(await builds.inputHash(context, explicit, 'app'), fixed);
+    assertEquals(await inputHash(context, inherited, 'app'), amd64);
+    assertEquals(await inputHash(context, explicit, 'app'), fixed);
   } finally {
     if (previous === undefined) {
       Deno.env.delete('DOCKER_DEFAULT_PLATFORM');
@@ -830,16 +814,13 @@ cleanTest(
     const prefix = join(testRoot, 's');
     const slots = `${prefix}${'x'.repeat(Math.max(0, 63 - prefix.length))}`;
 
-    const builds = createSharedBuilds({
-      docker: fake.docker,
-      slotsDir: () => slots,
-      notice: () => {},
-    });
+    const builds = { docker: fake.docker, slotsDir: () => slots, notice: () => {} };
 
     const context = contextOf(first, 'default');
 
     const built = await resultOf(() =>
-      builds.prepare({
+      Build.execute({
+        ...builds,
         context,
         model: model(first),
         services: ['app'],

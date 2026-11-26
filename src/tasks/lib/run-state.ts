@@ -8,7 +8,7 @@ import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { openRunOwner } from '@/stacks/run-owner.ts';
-import type { Build } from '@/stacks/operations/build.ts';
+import type { BuildDependencies } from '@/stacks/operations/build.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
 import type { TaskPlan } from '@/tasks/plan.ts';
 
@@ -44,7 +44,7 @@ export type RunState = {
   compose: Compose;
   cleanupDocker: Docker;
   cleanupTimeoutMs: number;
-  builds?: Build;
+  builds?: BuildDependencies;
   // Kept as it was given: the host is resolved where it is used.
   shardHost?: ShardHost;
   // The label value of the run's containers: the invocation and the run's place among the runs
@@ -116,7 +116,7 @@ export function createRunState(
     compose: Compose;
     cleanupDocker: Docker;
     cleanupTimeoutMs: number;
-    builds?: Build;
+    builds?: BuildDependencies;
     shardHost?: ShardHost;
     trace: Trace;
   },

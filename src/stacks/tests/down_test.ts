@@ -2,7 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
-import { createDown } from '@/stacks/operations/down.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Down } from '@/stacks/operations/down.ts';
 import { composeProject, contextOf, fakeCompose, fakeDocker, modelOf, tracing } from './fakes.ts';
 
 // The run admission keeps its lock in the slot folder.
@@ -63,13 +64,13 @@ function downing({
     },
   });
 
-  return { Down: createDown({ compose, docker, trace }), commands, calls, events, trace };
+  return { deps: { compose, docker }, commands, calls, events, trace };
 }
 
 Deno.test('Stacks.Down removes the stack and says which persistent volumes are there', async () => {
   const stack = downing();
 
-  assertEquals(await stack.Down.execute({ context }), {
+  assertEquals(await runWithTrace(stack.trace, () => Down.execute({ ...stack.deps, context })), {
     preservedVolumes: [`${composeProject}_data`],
     missingVolumes: [],
     deletedVolumes: [],
@@ -81,7 +82,7 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
 
   const without = downing({ volumes: [] });
 
-  assertEquals(await without.Down.execute({ context }), {
+  assertEquals(await Down.execute({ ...without.deps, context }), {
     preservedVolumes: [],
     missingVolumes: [`${composeProject}_data`],
     deletedVolumes: [],
@@ -96,7 +97,7 @@ Deno.test('Stacks.Down deletes the stack own volumes on request and says which w
     volumes: [`${composeProject}_data`, `${composeProject}_cache`, 'shared'],
   });
 
-  assertEquals(await stack.Down.execute({ context, volumes: true }), {
+  assertEquals(await Down.execute({ ...stack.deps, context, volumes: true }), {
     preservedVolumes: [],
     missingVolumes: [],
     deletedVolumes: [`${composeProject}_data`, `${composeProject}_cache`],
@@ -121,7 +122,7 @@ Deno.test('Stacks.Down says which seed volumes Docker refused to delete', async 
     },
   });
 
-  assertEquals(await stack.Down.execute({ context, volumes: true }), {
+  assertEquals(await Down.execute({ ...stack.deps, context, volumes: true }), {
     preservedVolumes: [],
     missingVolumes: [],
     deletedVolumes: [`${composeProject}_data`],
@@ -149,7 +150,11 @@ Deno.test(
     };
 
     const stack = downing(live);
-    const running = await assertRejects(() => stack.Down.execute({ context }), Rejection);
+
+    const running = await assertRejects(
+      () => runWithTrace(stack.trace, () => Down.execute({ ...stack.deps, context })),
+      Rejection,
+    );
 
     assertEquals(running.errors, [{ id: 'stack_task_running', task: 'test' }]);
     assertEquals(stack.commands, []);
@@ -158,7 +163,7 @@ Deno.test(
     const forced = downing(live);
 
     const untrusted = await assertRejects(
-      () => forced.Down.execute({ context, force: true }),
+      () => Down.execute({ ...forced.deps, context, force: true }),
       Rejection,
     );
 
@@ -172,7 +177,7 @@ Deno.test('Stacks.Down rejects when Docker cannot list the task containers', asy
     docker: (argv) => (taskContainers(argv) ? { exitCode: 1, stderr: 'daemon gone' } : undefined),
   });
 
-  const rejection = await assertRejects(() => stack.Down.execute({ context }), Rejection);
+  const rejection = await assertRejects(() => Down.execute({ ...stack.deps, context }), Rejection);
 
   assertEquals(rejection.errors, [{ id: 'docker_inspect_failed' }]);
 
@@ -191,7 +196,10 @@ Deno.test('Stacks.Down rejects with what is pending when leftovers cannot be rem
 
   stack.trace.report.cleanupPending = ['earlier'];
 
-  const rejection = await assertRejects(() => stack.Down.execute({ context }), Rejection);
+  const rejection = await assertRejects(
+    () => runWithTrace(stack.trace, () => Down.execute({ ...stack.deps, context })),
+    Rejection,
+  );
 
   assertEquals(rejection.errors, [{ id: 'cleanup_incomplete' }]);
 
@@ -208,7 +216,7 @@ Deno.test('Stacks.Down rejects with what is pending when leftovers cannot be rem
 
 Deno.test('Stacks.Down rejects with the exit code of Compose when it refuses', async () => {
   const stack = downing({ composing: () => ({ exitCode: 2, stderr: 'network in use' }) });
-  const rejection = await assertRejects(() => stack.Down.execute({ context }), Rejection);
+  const rejection = await assertRejects(() => Down.execute({ ...stack.deps, context }), Rejection);
 
   assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 2 });
@@ -232,7 +240,7 @@ Deno.test(
       docker: (argv) => (listing(argv) ? { stdout: 'sha256:web\n' } : undefined),
     });
 
-    await stack.Down.execute({ context, rmi: 'local' });
+    await Down.execute({ ...stack.deps, context, rmi: 'local' });
 
     assertEquals(
       stack.calls.filter(([first]) => first === 'image'),
@@ -247,7 +255,7 @@ Deno.test(
     });
 
     const list = await assertRejects(
-      () => unlisted.Down.execute({ context, rmi: 'local' }),
+      () => Down.execute({ ...unlisted.deps, context, rmi: 'local' }),
       Rejection,
     );
 
@@ -265,7 +273,7 @@ Deno.test(
     });
 
     const remove = await assertRejects(
-      () => kept.Down.execute({ context, rmi: 'local' }),
+      () => Down.execute({ ...kept.deps, context, rmi: 'local' }),
       Rejection,
     );
 

@@ -1,7 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { createUpCheck } from '@/stacks/operations/up.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { UpCheck } from '@/stacks/operations/up.ts';
 import { container, contextOf, fakeCompose, fakeInspection, modelOf, tracing } from './fakes.ts';
 
 const context = contextOf();
@@ -17,19 +18,23 @@ Deno.test(
     const { trace, events } = tracing();
     const unprepared = fakeCompose({ refusal: 'compose_must_not_run' });
 
-    await createUpCheck({
-      compose: unprepared.compose,
-      inspection: fakeInspection(),
-      trace,
-    }).execute({ context, services: [] });
+    await runWithTrace(trace, () =>
+      UpCheck.execute({
+        compose: unprepared.compose,
+        inspection: fakeInspection(),
+        context,
+        services: [],
+      }),
+    );
 
     assertEquals(events, ['Stacks.UpCheck started', 'Stacks.UpCheck completed']);
 
-    await createUpCheck({
+    await UpCheck.execute({
       compose: fakeCompose({ model }).compose,
       inspection: fakeInspection([container('web')]),
-      trace,
-    }).execute({ context, services: [] });
+      context,
+      services: [],
+    });
   },
 );
 
@@ -38,14 +43,17 @@ Deno.test('Stacks.UpCheck rejects when every service up would start already runs
 
   const rejection = await assertRejects(
     () =>
-      createUpCheck({
-        compose: fakeCompose({ model }).compose,
-        inspection: fakeInspection([
-          container('web'),
-          container('migrate', { Status: 'exited', ExitCode: 0 }),
-        ]),
-        trace,
-      }).execute({ context, services: [] }),
+      runWithTrace(trace, () =>
+        UpCheck.execute({
+          compose: fakeCompose({ model }).compose,
+          inspection: fakeInspection([
+            container('web'),
+            container('migrate', { Status: 'exited', ExitCode: 0 }),
+          ]),
+          context,
+          services: [],
+        }),
+      ),
     Rejection,
   );
 
@@ -60,15 +68,20 @@ Deno.test('Stacks.UpCheck leaves what it cannot answer for up to report', async 
   const { trace, events } = tracing();
   const inspection = fakeInspection([container('web')]);
 
-  await createUpCheck({
-    compose: fakeCompose({ refusal: 'compose_output_invalid' }).compose,
-    inspection,
-    trace,
-  }).execute({ context, services: [] });
+  await runWithTrace(trace, async () => {
+    await UpCheck.execute({
+      compose: fakeCompose({ refusal: 'compose_output_invalid' }).compose,
+      inspection,
+      context,
+      services: [],
+    });
 
-  await createUpCheck({ compose: fakeCompose({ model }).compose, inspection, trace }).execute({
-    context,
-    services: ['ghost'],
+    await UpCheck.execute({
+      compose: fakeCompose({ model }).compose,
+      inspection,
+      context,
+      services: ['ghost'],
+    });
   });
 
   assertEquals(events, [
@@ -90,17 +103,22 @@ Deno.test('Stacks.UpCheck hands on the exit code of a Compose that refused to re
   const inspection = fakeInspection([container('web')]);
 
   assertEquals(
-    await createUpCheck({ compose, inspection, trace }).execute({ context, services: [] }),
+    await runWithTrace(trace, () =>
+      UpCheck.execute({ compose, inspection, context, services: [] }),
+    ),
     { childExitCode: 17 },
   );
 
   // Any other refusal leaves nothing to hand on.
   assertEquals(
-    await createUpCheck({
-      compose: fakeCompose({ refusal: 'compose_output_invalid' }).compose,
-      inspection,
-      trace,
-    }).execute({ context, services: [] }),
+    await runWithTrace(trace, () =>
+      UpCheck.execute({
+        compose: fakeCompose({ refusal: 'compose_output_invalid' }).compose,
+        inspection,
+        context,
+        services: [],
+      }),
+    ),
     {},
   );
 

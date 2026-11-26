@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createPlan } from '@/stacks/operations/plan.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Plan } from '@/stacks/operations/plan.ts';
 import { contextOf, fakeCompose, modelOf, tracing } from './fakes.ts';
 
 const model = modelOf({
@@ -15,7 +16,6 @@ Deno.test('Stacks.Plan gives what the default services, or the named ones, need'
   const { compose } = fakeCompose({ model });
   const { trace, events } = tracing();
   const context = contextOf({}, { ports });
-  const Plan = createPlan({ compose, trace });
 
   const expected = {
     roots: ['web'],
@@ -25,11 +25,15 @@ Deno.test('Stacks.Plan gives what the default services, or the named ones, need'
     ports,
   };
 
-  assertEquals(await Plan.execute({ context, services: [] }), expected);
-  assertEquals(events, ['Stacks.Plan started', 'Stacks.Plan completed']);
-  assertEquals(await Plan.execute({ context, services: ['all'] }), expected);
+  assertEquals(
+    await runWithTrace(trace, () => Plan.execute({ compose, context, services: [] })),
+    expected,
+  );
 
-  assertEquals(await Plan.execute({ context, services: ['worker'] }), {
+  assertEquals(events, ['Stacks.Plan started', 'Stacks.Plan completed']);
+  assertEquals(await Plan.execute({ compose, context, services: ['all'] }), expected);
+
+  assertEquals(await Plan.execute({ compose, context, services: ['worker'] }), {
     roots: ['worker'],
     runtime: ['worker'],
     builds: [],
@@ -53,17 +57,14 @@ Deno.test('Stacks.Plan names the missing Compose files without asking Compose', 
     },
   );
 
-  assertEquals(
-    await createPlan({ compose, trace: tracing().trace }).execute({ context, services: ['db'] }),
-    {
-      roots: ['db'],
-      runtime: [],
-      builds: [],
-      repositories: [],
-      ports,
-      unresolved: [{ id: 'definition_missing', file: 'api/compose.yaml' }],
-    },
-  );
+  assertEquals(await Plan.execute({ compose, context, services: ['db'] }), {
+    roots: ['db'],
+    runtime: [],
+    builds: [],
+    repositories: [],
+    ports,
+    unresolved: [{ id: 'definition_missing', file: 'api/compose.yaml' }],
+  });
 });
 
 Deno.test('Stacks.Plan rejects `all` named together with services', async () => {
@@ -71,7 +72,10 @@ Deno.test('Stacks.Plan rejects `all` named together with services', async () => 
   const { trace, events } = tracing();
 
   const rejection = await assertRejects(
-    () => createPlan({ compose, trace }).execute({ context: contextOf(), services: ['all', 'db'] }),
+    () =>
+      runWithTrace(trace, () =>
+        Plan.execute({ compose, context: contextOf(), services: ['all', 'db'] }),
+      ),
     Rejection,
   );
 
@@ -84,7 +88,8 @@ Deno.test('Stacks.Plan passes on the refusal of the Compose model and of the pla
 
   const invalid = await assertRejects(
     () =>
-      createPlan({ compose: unprepared.compose, trace: tracing().trace }).execute({
+      Plan.execute({
+        compose: unprepared.compose,
         context: contextOf(),
         services: [],
       }),
@@ -95,7 +100,8 @@ Deno.test('Stacks.Plan passes on the refusal of the Compose model and of the pla
 
   const unknown = await assertRejects(
     () =>
-      createPlan({ compose: fakeCompose({ model }).compose, trace: tracing().trace }).execute({
+      Plan.execute({
+        compose: fakeCompose({ model }).compose,
         context: contextOf(),
         services: ['ghost'],
       }),

@@ -1,5 +1,4 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
@@ -14,10 +13,12 @@ import {
   type StackVariant,
   variantVariables,
 } from '@/stacks/variants.ts';
-import { createResolvePorts } from '@/stacks/operations/resolve-ports.ts';
+import { type Probe, ResolvePorts } from '@/stacks/operations/resolve-ports.ts';
 import { Select, type SelectInput } from '@/projects/operations/select.ts';
 
 type DeriveInput = SelectInput & {
+  inspection: DockerInspection;
+  probe?: Probe;
   // The variant asked for with --variant/--set; absent means the one the stack runs, or none.
   variant?: StackVariant;
   // Only bringing the stack up may change its variant: any other command asking for a variant
@@ -54,97 +55,90 @@ export type DerivedContext = {
  * @error `variant_mismatch` (`running`, `asked`): the variant asked for is not the one the stack
  *   runs, and the caller may not change it.
  */
-export function createDerive({
-  inspection,
-  probe,
-  trace,
-}: {
-  inspection: DockerInspection;
-  probe?: Parameters<typeof createResolvePorts>[0]['probe'];
-  trace: Trace;
-}) {
-  const ResolvePorts = createResolvePorts({ inspection, probe, trace });
+export const Derive = operation({
+  name: 'Stacks.Derive',
+  validate,
 
-  return operation({
-    name: 'Stacks.Derive',
-    trace,
-    validate,
+  async process(
+    { inspection, probe, variant: asked, changeVariant = false }: DeriveInput,
+    selected,
+  ): Promise<DerivedContext> {
+    const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } =
+      selected;
 
-    async process(
-      { variant: asked, changeVariant = false }: DeriveInput,
-      selected,
-    ): Promise<DerivedContext> {
-      const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } =
-        selected;
+    const containers = await inspection.listByLabel(
+      'container',
+      `com.docker.compose.project=${composeProject}`,
+    );
 
-      const containers = await inspection.listByLabel(
-        'container',
-        `com.docker.compose.project=${composeProject}`,
-      );
+    const running = runningVariant(containers, await readVariant(workspaceRoot, composeProject));
+    const variant = asked ?? running ?? noVariant;
 
-      const running = runningVariant(containers, await readVariant(workspaceRoot, composeProject));
-      const variant = asked ?? running ?? noVariant;
+    // A project may publish nothing; there is then nothing to resolve.
+    const { ports, environment: portEnvironment } = Object.keys(manifest.ports).length
+      ? await ResolvePorts.execute({
+          inspection,
+          probe,
+          ports: manifest.ports,
+          composeProject,
+          containers,
+        })
+      : { ports: [], environment: {} };
 
-      // A project may publish nothing; there is then nothing to resolve.
-      const { ports, environment: portEnvironment } = Object.keys(manifest.ports).length
-        ? await ResolvePorts.execute({ ports: manifest.ports, composeProject, containers })
-        : { ports: [], environment: {} };
+    const urls = endpointUrlVariables(manifest, ports);
 
-      const urls = endpointUrlVariables(manifest, ports);
+    const variables = resolveVariables(
+      { ...manifest.variables, ...variantVariables(manifest, variant) },
+      {
+        namespace: composeProject,
+        workspace: workspaceName,
+        project: manifest.project.id,
+        ports: Object.fromEntries(ports.map(({ key, port }) => [key, String(port)])),
+        urls: Object.fromEntries(
+          Object.keys(manifest.endpoints).map((key) => [key, urls[endpointVariableName(key)]]),
+        ),
+      },
+    );
 
-      const variables = resolveVariables(
-        { ...manifest.variables, ...variantVariables(manifest, variant) },
-        {
-          namespace: composeProject,
-          workspace: workspaceName,
-          project: manifest.project.id,
-          ports: Object.fromEntries(ports.map(({ key, port }) => [key, String(port)])),
-          urls: Object.fromEntries(
-            Object.keys(manifest.endpoints).map((key) => [key, urls[endpointVariableName(key)]]),
-          ),
-        },
-      );
-
-      // Known only once Docker said what runs, and refused after everything else, as before.
-      if (!changeVariant && running && !sameVariant(variant, running)) {
-        return reject({
-          id: 'variant_mismatch',
-          running: describeVariant(running, { values: false }),
-          asked: describeVariant(variant, { values: false }),
-        });
-      }
-
-      return {
-        project,
-        manifest,
-        projectRoot,
-        workspaceName,
-        workspaceRoot,
-        composeProject,
-        ports,
-        variant,
-        runningVariant: running,
-        environment: {
-          ACE_PROJECT_ID: manifest.project.id,
-          ACE_WORKSPACE: workspaceName,
-          ACE_NAMESPACE: composeProject,
-          ACE_WORKSPACE_ROOT: project.root,
-          ...portEnvironment,
-          ...urls,
-          ...variables,
-          ...variant.set,
-        },
-      };
-    },
-  });
-
-  async function validate(input: DeriveInput) {
-    const selected = await Select.execute(input);
-
-    if (input.variant?.name && !selected.manifest.variants[input.variant.name]) {
-      return reject('variant_unknown');
+    // Known only once Docker said what runs, and refused after everything else, as before.
+    if (!changeVariant && running && !sameVariant(variant, running)) {
+      return reject({
+        id: 'variant_mismatch',
+        running: describeVariant(running, { values: false }),
+        asked: describeVariant(variant, { values: false }),
+      });
     }
 
-    return selected;
+    return {
+      project,
+      manifest,
+      projectRoot,
+      workspaceName,
+      workspaceRoot,
+      composeProject,
+      ports,
+      variant,
+      runningVariant: running,
+      environment: {
+        ACE_PROJECT_ID: manifest.project.id,
+        ACE_WORKSPACE: workspaceName,
+        ACE_NAMESPACE: composeProject,
+        ACE_WORKSPACE_ROOT: project.root,
+        ...portEnvironment,
+        ...urls,
+        ...variables,
+        ...variant.set,
+      },
+    };
+  },
+});
+
+async function validate(input: DeriveInput) {
+  const selected = await Select.execute(input);
+
+  if (input.variant?.name && !selected.manifest.variants[input.variant.name]) {
+    return reject('variant_unknown');
   }
+
+  return selected;
 }

@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createOpen } from '@/stacks/operations/open.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Open } from '@/stacks/operations/open.ts';
 import { contextOf, tracing } from './fakes.ts';
 
 const endpoints = {
@@ -20,9 +21,8 @@ Deno.test('Stacks.Open gives the URL of the named endpoint, or of the default on
   );
 
   const { trace, events } = tracing();
-  const Open = createOpen({ trace });
 
-  assertEquals(await Open.execute({ context, endpoint: null }), {
+  assertEquals(await runWithTrace(trace, () => Open.execute({ context, endpoint: null })), {
     endpoint: 'web',
     url: 'http://127.0.0.1:20001/',
   });
@@ -38,10 +38,9 @@ Deno.test('Stacks.Open gives the URL of the named endpoint, or of the default on
 Deno.test('Stacks.Open rejects an endpoint ace.yaml does not declare, or none at all', async () => {
   const context = contextOf(endpoints, { environment });
   const { trace, events } = tracing();
-  const Open = createOpen({ trace });
 
   const undeclared = await assertRejects(
-    () => Open.execute({ context, endpoint: 'ghost' }),
+    () => runWithTrace(trace, () => Open.execute({ context, endpoint: 'ghost' })),
     Rejection,
   );
 
@@ -57,7 +56,7 @@ Deno.test('Stacks.Open rejects an endpoint that has no URL in the environment', 
   const context = contextOf(endpoints, { environment });
 
   const rejection = await assertRejects(
-    () => createOpen({ trace: tracing().trace }).execute({ context, endpoint: 'admin' }),
+    () => Open.execute({ context, endpoint: 'admin' }),
     Rejection,
   );
 

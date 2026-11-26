@@ -5,23 +5,14 @@ import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createDown } from '@/stacks/operations/down.ts';
-import { createPruneImages } from '@/stacks/operations/prune-images.ts';
+import { Build } from '@/stacks/operations/build.ts';
+import { Down } from '@/stacks/operations/down.ts';
+import { PruneImages } from '@/stacks/operations/prune-images.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
-import { createSharedBuilds } from './helpers/shared-builds.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
-
-const trace: Trace = {
-  invocationId: 'cleanup',
-  projectId: null,
-  workspaceId: null,
-  report: {},
-  emit: () => {},
-};
 
 const own = 'ace-shop-default-11111111';
 const other = 'ace-shop-default-22222222';
@@ -65,9 +56,7 @@ async function prune(images: Image[], options = {}, used: string[] = []) {
   const fake = inventory(images, used);
   const request = { projectId: 'shop', composeProject: own, ...options };
 
-  const result = await resultOf(() =>
-    createPruneImages({ docker: fake.docker, trace }).execute(request),
-  );
+  const result = await resultOf(() => PruneImages.execute({ docker: fake.docker, ...request }));
 
   assert(result.success);
 
@@ -186,9 +175,7 @@ Deno.test('down --rmi local untags only this stack and leaves shared build tags'
 
   const request = { context, rmi: 'local' as const };
 
-  const result = await resultOf(() =>
-    createDown({ docker: fake.docker, compose, trace }).execute(request),
-  );
+  const result = await resultOf(() => Down.execute({ docker: fake.docker, compose, ...request }));
 
   assert(result.success);
   assertEquals(composeCalls, [['down', '--remove-orphans']]);
@@ -221,11 +208,13 @@ async function cacheBuild(name: string, value: string, reject = false) {
     },
   } as unknown as Docker;
 
-  const shared = createSharedBuilds({
+  const shared = {
     docker,
     slotsDir: () => dir,
-    notice: (notice) => notices.push(notice),
-  });
+    notice: (notice: Notice) => {
+      notices.push(notice);
+    },
+  };
 
   const request = {
     context: {
@@ -248,8 +237,8 @@ async function cacheBuild(name: string, value: string, reject = false) {
   };
 
   try {
-    assert((await resultOf(() => shared.prepare(request))).success);
-    assert((await resultOf(() => shared.prepare(request))).success);
+    assert((await resultOf(() => Build.execute({ ...shared, ...request }))).success);
+    assert((await resultOf(() => Build.execute({ ...shared, ...request }))).success);
 
     return { calls, notices, builds, dir, shared, request };
   } finally {
@@ -317,7 +306,8 @@ Deno.test('legacy ownership accounts for truncated project IDs and workspace hyp
   const fake = inventory([{ id: 'truncated', tags: [`${stack}-app:latest`], stack }]);
 
   const result = await resultOf(() =>
-    createPruneImages({ docker: fake.docker, trace }).execute({
+    PruneImages.execute({
+      docker: fake.docker,
       projectId: 'abcdefghijklmnopqrst',
       composeProject: 'own',
       legacy: true,
@@ -338,7 +328,8 @@ Deno.test('legacy images with a container in the compose project are kept', asyn
       : command(argv);
 
   const result = await resultOf(() =>
-    createPruneImages({ docker: fake.docker, trace }).execute({
+    PruneImages.execute({
+      docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
       legacy: true,
@@ -358,7 +349,7 @@ Deno.test('an expired cache stamp allows maintenance again', async () => {
   Deno.env.set('ACE_BUILD_CACHE_HOURS', '24');
 
   try {
-    assert((await resultOf(() => result.shared.prepare(result.request))).success);
+    assert((await resultOf(() => Build.execute({ ...result.shared, ...result.request }))).success);
     assertEquals(result.calls.filter(([verb]) => verb === 'builder').length, 2);
   } finally {
     if (previous === undefined) {
@@ -405,15 +396,12 @@ Deno.test(
       },
     } as unknown as Docker;
 
-    const shared = createSharedBuilds({
-      docker,
-      slotsDir: () => dir,
-      notice: () => {},
-    });
+    const shared = { docker, slotsDir: () => dir, notice: () => {} };
 
     try {
       const result = await resultOf(() =>
-        shared.prepare({
+        Build.execute({
+          ...shared,
           context: {
             composeProject: own,
             manifest: { project: { id: 'shop' }, services: { app: {} } },
@@ -456,7 +444,8 @@ Deno.test('image inventory tolerates Docker images whose Config has no Labels ke
       : command(argv);
 
   const result = await resultOf(() =>
-    createPruneImages({ docker: fake.docker, trace }).execute({
+    PruneImages.execute({
+      docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
       dryRun: true,
@@ -474,7 +463,8 @@ Deno.test(
     const fake = inventory([{ id: 'owned', tags, stack }]);
 
     const result = await resultOf(() =>
-      createPruneImages({ docker: fake.docker, trace }).execute({
+      PruneImages.execute({
+        docker: fake.docker,
         projectId: 'shop-foo',
         composeProject: 'ace-shop-foo-default-11111111',
       }),
@@ -495,7 +485,8 @@ Deno.test('truncated Docker inventory is refused before any tags are removed', a
   };
 
   const result = await resultOf(() =>
-    createPruneImages({ docker: fake.docker, trace }).execute({
+    PruneImages.execute({
+      docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
     }),

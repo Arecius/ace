@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createStart } from '@/stacks/operations/start.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Start } from '@/stacks/operations/start.ts';
 import { contextOf, fakeCompose, tracing } from './fakes.ts';
 
 const context = contextOf();
@@ -9,9 +10,10 @@ Deno.test('Stacks.Start runs compose up attached for the named services', async 
   const { compose, commands } = fakeCompose();
   const { trace, events } = tracing();
 
-  assertEquals(await createStart({ compose, trace }).execute({ context, services: ['db'] }), {
-    exitCode: 0,
-  });
+  assertEquals(
+    await runWithTrace(trace, () => Start.execute({ compose, context, services: ['db'] })),
+    { exitCode: 0 },
+  );
 
   assertEquals(commands, [['up', 'db']]);
   assertEquals(events, ['Stacks.Start started', 'Stacks.Start completed']);
@@ -22,7 +24,7 @@ Deno.test('Stacks.Start rejects an unknown service before Compose runs', async (
   const { trace, events } = tracing();
 
   const rejection = await assertRejects(
-    () => createStart({ compose, trace }).execute({ context, services: ['ghost'] }),
+    () => runWithTrace(trace, () => Start.execute({ compose, context, services: ['ghost'] })),
     Rejection,
   );
 
@@ -35,7 +37,7 @@ Deno.test('Stacks.Start rejects with what Compose said when it ends with an erro
   const { compose } = fakeCompose({ answer: () => ({ exitCode: 3, stderr: 'web exited' }) });
 
   const rejection = await assertRejects(
-    () => createStart({ compose, trace: tracing().trace }).execute({ context, services: [] }),
+    () => Start.execute({ compose, context, services: [] }),
     Rejection,
   );
 

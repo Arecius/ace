@@ -1,10 +1,10 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { plan } from '@/stacks/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type PlanInput = {
+  compose: Compose;
   context: DerivedContext;
   services: string[];
 };
@@ -16,35 +16,32 @@ type PlanInput = {
  *   Compose files missing, only the roots, the ports and the files as `unresolved`.
  * @error `arguments_invalid`: `all` was named together with services.
  */
-export function createPlan({ compose, trace }: { compose: Compose; trace: Trace }) {
-  return operation({
-    name: 'Stacks.Plan',
-    trace,
-    validate,
+export const Plan = operation({
+  name: 'Stacks.Plan',
+  validate,
 
-    async process({ context }: PlanInput, { roots }) {
-      const { manifest, project, ports } = context;
+  async process({ compose, context }: PlanInput, { roots }) {
+    const { manifest, project, ports } = context;
 
-      if (project.unresolvedDefinitions?.length) {
-        return {
-          roots,
-          runtime: [],
-          builds: [],
-          repositories: [],
-          ports,
-          unresolved: project.unresolvedDefinitions.map((file) => ({
-            id: 'definition_missing',
-            file,
-          })),
-        };
-      }
+    if (project.unresolvedDefinitions?.length) {
+      return {
+        roots,
+        runtime: [],
+        builds: [],
+        repositories: [],
+        ports,
+        unresolved: project.unresolvedDefinitions.map((file) => ({
+          id: 'definition_missing',
+          file,
+        })),
+      };
+    }
 
-      const { model } = await compose.prepare({ context });
+    const { model } = await compose.prepare({ context });
 
-      return { ...plan(manifest, model, roots), ports };
-    },
-  });
-}
+    return { ...plan(manifest, model, roots), ports };
+  },
+});
 
 function validate({ context, services }: PlanInput) {
   const { defaults } = context.manifest;

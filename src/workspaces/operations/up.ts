@@ -8,15 +8,15 @@ import { Setup, type SetupInventory } from '@/projects/operations/setup.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import { Seed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import { type Compose, createCompose } from '@/stacks/compose.ts';
-import { createDerive, type DerivedContext } from '@/stacks/operations/derive.ts';
+import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import {
-  createUp as createStackUp,
-  createUpCheck,
+  Up as StackUp,
+  UpCheck,
   type ServiceReadiness,
   variantChanged,
 } from '@/stacks/operations/up.ts';
-import { type BuildResult, createBuild } from '@/stacks/operations/build.ts';
+import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
 import { addNotes, createRun } from '@/tasks/operations/run.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
@@ -129,18 +129,14 @@ export function createUp({
 }) {
   const { report } = trace;
 
-  const sharedBuilds = createBuild({
+  const sharedBuilds: BuildDependencies = {
     docker,
     slotsDir: () => slotPoolDir(),
     notice,
     signal,
-    trace,
-  });
+  };
 
-  const Derive = createDerive({ inspection, probe, trace });
   const Ensure = createEnsure({ runner, signal, trace });
-  const UpCheck = createUpCheck({ compose, inspection, trace });
-  const StackUp = createStackUp({ compose, docker, inspection, sharedBuilds, trace });
 
   const Run = createRun({
     compose,
@@ -169,7 +165,9 @@ export function createUp({
       const seeded = await withNotes(prepared, () => seedVolumes(input, context));
 
       const started = await withNotes(prepared, () =>
-        unlessRunning(() => StackUp.execute({ context, services, build })),
+        unlessRunning(() =>
+          StackUp.execute({ compose, docker, inspection, sharedBuilds, context, services, build }),
+        ),
       );
 
       if ('alreadyRunning' in started) {
@@ -216,11 +214,16 @@ export function createUp({
 
     const named = workspace !== undefined && workspace !== 'default';
     const asked = { directory, workspace, variant, changeVariant: true };
-    const context = named ? await derivedIfExists(asked) : await Derive.execute(asked);
+
+    const context = named
+      ? await derivedIfExists(asked)
+      : await Derive.execute({ inspection, probe, ...asked });
 
     if (!context) {
       return {
         project: await Derive.execute({
+          inspection,
+          probe,
           directory,
           workspace: undefined,
           variant,
@@ -256,7 +259,14 @@ export function createUp({
     await Ensure.execute({ context: selected.project, name: workspace as string, branches });
 
     const reached = {
-      context: await Derive.execute({ directory, workspace, variant, changeVariant: true }),
+      context: await Derive.execute({
+        inspection,
+        probe,
+        directory,
+        workspace,
+        variant,
+        changeVariant: true,
+      }),
       created: true,
     };
 
@@ -278,7 +288,9 @@ export function createUp({
     // anything. --build still builds, and Compose then recreates what the new images changed;
     // another variant re-renders the stack, and Compose recreates what it changed.
     if (!created && !build && !variantChanged(context)) {
-      checked = await unlessRunning(() => UpCheck.execute({ context, services }));
+      checked = await unlessRunning(() =>
+        UpCheck.execute({ compose, inspection, context, services }),
+      );
 
       if (isRunning(checked)) {
         return checked;
@@ -295,10 +307,10 @@ export function createUp({
   }
 
   async function derivedIfExists(
-    asked: Parameters<typeof Derive.execute>[0],
+    asked: Omit<Parameters<typeof Derive.execute>[0], 'inspection' | 'probe'>,
   ): Promise<DerivedContext | null> {
     try {
-      return await Derive.execute(asked);
+      return await Derive.execute({ inspection, probe, ...asked });
     } catch (error) {
       if (
         error instanceof Rejection &&

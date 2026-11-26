@@ -13,7 +13,7 @@ import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.t
 import { type HelpWarning, helpWarnings } from '@/deploys/lib/ops-checks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
-import { createDerive } from '@/stacks/operations/derive.ts';
+import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import { Select } from '@/projects/operations/select.ts';
 
@@ -90,8 +90,6 @@ export function createDoctor({
   probe?: Probe;
   trace: Trace;
 }) {
-  const Derive = createDerive({ inspection, probe, trace });
-
   return operation({
     name: 'Diagnostics.Doctor',
     trace,
@@ -138,7 +136,12 @@ export function createDoctor({
     for (const { name, path } of folders) {
       const prepared = await refusalOr(async () =>
         compose.prepare({
-          context: await Derive.execute({ directory: projectRoot, workspace: name }),
+          context: await Derive.execute({
+            inspection,
+            probe,
+            directory: projectRoot,
+            workspace: name,
+          }),
         }),
       );
 

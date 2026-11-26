@@ -4,9 +4,9 @@ import { Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { pruneBuildImages } from '@/stacks/build-images.ts';
+import { Build } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
-import { createSharedBuilds } from './helpers/shared-builds.ts';
 import { outcome } from './helpers/fake-docker.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
@@ -261,14 +261,17 @@ async function rebuild(name: string, contents: [string, string], force = false) 
     },
   } as unknown as Docker;
 
-  const shared = createSharedBuilds({
+  const shared = {
     docker,
     slotsDir: () => dir,
-    notice: (notice) => notices.push(notice),
-  });
+    notice: (notice: Notice) => {
+      notices.push(notice);
+    },
+  };
 
   const result = await resultOf(() =>
-    shared.prepare({
+    Build.execute({
+      ...shared,
       context: {
         composeProject: 'ace-shop-default-11111111',
         manifest: { project: { id: 'shop' }, services: { app: {} } },

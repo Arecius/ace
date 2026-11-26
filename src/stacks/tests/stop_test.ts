@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { createStop } from '@/stacks/operations/stop.ts';
+import { Stop } from '@/stacks/operations/stop.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 const context = { workspaceName: 'feature' } as DerivedContext;
@@ -32,29 +32,39 @@ function stopping({ exitCode = 0, refusal = null as string | null } = {}) {
     },
   };
 
-  return { Stop: createStop({ compose, trace }), commands, events };
+  return { compose, trace, commands, events };
 }
 
 Deno.test('Stacks.Stop stops the named services, or every declared one', async () => {
   const named = stopping();
 
-  assertEquals(await named.Stop.execute({ context, services: ['db'] }), { services: ['db'] });
+  assertEquals(
+    await runWithTrace(named.trace, () =>
+      Stop.execute({ compose: named.compose, context, services: ['db'] }),
+    ),
+    { services: ['db'] },
+  );
+
   assertEquals(named.commands, [['stop', 'db']]);
   assertEquals(named.events, ['started', 'completed']);
 
   const all = stopping();
 
-  assertEquals(await all.Stop.execute({ context, services: [] }), { services: ['web', 'db'] });
+  assertEquals(await Stop.execute({ compose: all.compose, context, services: [] }), {
+    services: ['web', 'db'],
+  });
+
   assertEquals(all.commands, [['stop']]);
 });
 
 Deno.test(
   'Stacks.Stop rejects a service the model does not declare before Compose runs',
   async () => {
-    const { Stop, commands, events } = stopping();
+    const { compose, trace, commands, events } = stopping();
 
     const rejection = await assertRejects(
-      () => Stop.execute({ context, services: ['web', 'ghost'] }),
+      () =>
+        runWithTrace(trace, () => Stop.execute({ compose, context, services: ['web', 'ghost'] })),
       Rejection,
     );
 
@@ -68,7 +78,7 @@ Deno.test('Stacks.Stop passes on the refusal of the Compose model and of Compose
   const unprepared = stopping({ refusal: 'compose_output_invalid' });
 
   const invalid = await assertRejects(
-    () => unprepared.Stop.execute({ context, services: [] }),
+    () => Stop.execute({ compose: unprepared.compose, context, services: [] }),
     Rejection,
   );
 
@@ -78,7 +88,7 @@ Deno.test('Stacks.Stop passes on the refusal of the Compose model and of Compose
   const refusing = stopping({ exitCode: 1 });
 
   const refused = await assertRejects(
-    () => refusing.Stop.execute({ context, services: ['web'] }),
+    () => Stop.execute({ compose: refusing.compose, context, services: ['web'] }),
     Rejection,
   );
 

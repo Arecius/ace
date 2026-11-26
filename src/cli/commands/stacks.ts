@@ -2,9 +2,9 @@ import { attempt, succeed } from '@/core/operation.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { PlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createCompose } from '@/stacks/compose.ts';
-import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
-import { createPruneImages } from '@/stacks/operations/prune-images.ts';
-import { createPlan } from '@/stacks/operations/plan.ts';
+import { ComposeCommand } from '@/stacks/operations/compose-command.ts';
+import { PruneImages } from '@/stacks/operations/prune-images.ts';
+import { Plan } from '@/stacks/operations/plan.ts';
 import {
   runOpen,
   runRestart,
@@ -30,10 +30,11 @@ export async function composeCommand(call: Call): Promise<Outcome> {
 
   return complete(
     await attempt(trace, () =>
-      createComposeCommand({
+      ComposeCommand.execute({
         compose: createCompose({ runner, signal, trace }),
-        trace,
-      }).execute({ context: derived.data, argv: input.forwarded }),
+        context: derived.data,
+        argv: input.forwarded,
+      }),
     ),
   );
 }
@@ -141,7 +142,8 @@ export async function imagesCommand(call: Call): Promise<Outcome> {
 
   return complete(
     await attempt(trace, () =>
-      createPruneImages({ docker: createDocker({ runner, signal }), trace }).execute({
+      PruneImages.execute({
+        docker: createDocker({ runner, signal }),
         projectId: derived.data.manifest.project.id,
         composeProject: derived.data.composeProject,
         legacy: input.legacy,
@@ -164,10 +166,11 @@ export async function planUpCommand(call: Call): Promise<Outcome> {
   }
 
   const planned = await attempt(trace, () =>
-    createPlan({
+    Plan.execute({
       compose: createCompose({ runner, signal, trace }),
-      trace,
-    }).execute({ context: derived.data, services: operands }),
+      context: derived.data,
+      services: operands,
+    }),
   );
 
   if (!planned.success) {

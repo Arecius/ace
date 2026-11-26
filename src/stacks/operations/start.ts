@@ -1,9 +1,9 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type StartInput = {
+  compose: Compose;
   context: DerivedContext;
   services: string[];
 };
@@ -18,45 +18,42 @@ type StartOutput = { exitCode: number | null };
  * @error `compose_failed`: Compose ended with another exit code, which goes in the field
  *   `childExitCode`.
  */
-export function createStart({ compose, trace }: { compose: Compose; trace: Trace }) {
-  return operation({
-    name: 'Stacks.Start',
-    trace,
-    validate,
+export const Start = operation({
+  name: 'Stacks.Start',
+  validate,
 
-    async process({ services }: StartInput, { invocation }): Promise<StartOutput> {
-      // Foreground (stream) mode, no `-d`: stdin, stdout and stderr are inherited through the
-      // ProcessRunner's `stream` output mode.
-      const result = await compose.command({
-        invocation,
-        argv: ['up', ...services],
-        stream: true,
-        stdin: 'inherit',
-        // Attached mode has no wall-clock deadline; it ends on child exit or cancellation.
-        timeoutMs: null,
-      });
+  async process({ compose, services }: StartInput, { invocation }): Promise<StartOutput> {
+    // Foreground (stream) mode, no `-d`: stdin, stdout and stderr are inherited through the
+    // ProcessRunner's `stream` output mode.
+    const result = await compose.command({
+      invocation,
+      argv: ['up', ...services],
+      stream: true,
+      stdin: 'inherit',
+      // Attached mode has no wall-clock deadline; it ends on child exit or cancellation.
+      timeoutMs: null,
+    });
 
-      if (result.exitCode !== 0) {
-        return rejectTool(
-          'docker compose',
-          'compose_failed',
-          { stderr: result.stderr, exitCode: result.exitCode },
-          { childExitCode: result.exitCode },
-        );
-      }
-
-      return { exitCode: 0 };
-    },
-  });
-
-  async function validate({ context, services }: StartInput) {
-    const invocation = await compose.prepare({ context });
-    const declared = Object.keys(invocation.model.services);
-
-    if (services.some((service) => !declared.includes(service))) {
-      return reject('service_unknown');
+    if (result.exitCode !== 0) {
+      return rejectTool(
+        'docker compose',
+        'compose_failed',
+        { stderr: result.stderr, exitCode: result.exitCode },
+        { childExitCode: result.exitCode },
+      );
     }
 
-    return { invocation };
+    return { exitCode: 0 };
+  },
+});
+
+async function validate({ compose, context, services }: StartInput) {
+  const invocation = await compose.prepare({ context });
+  const declared = Object.keys(invocation.model.services);
+
+  if (services.some((service) => !declared.includes(service))) {
+    return reject('service_unknown');
   }
+
+  return { invocation };
 }

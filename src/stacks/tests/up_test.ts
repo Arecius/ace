@@ -1,8 +1,12 @@
 import { assertEquals, assertRejects } from '@std/assert';
+import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
-import { createUp } from '@/stacks/operations/up.ts';
-import type { Build, BuildResult } from '@/stacks/operations/build.ts';
+import { inputHash } from '@/stacks/lib/build-inputs.ts';
+import { Up } from '@/stacks/operations/up.ts';
+import type { BuildDependencies } from '@/stacks/operations/build.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import {
   composeProject,
   container,
@@ -16,6 +20,46 @@ import {
 
 const context = contextOf();
 const model = modelOf({ web: { build: '.' }, db: {} });
+const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
+
+// A project folder whose `web` image has inputs that can be hashed, with the Docker of the shared
+// builds: it lists `listing` as the cached builds, and `info` fails so no machine slot is held.
+async function withSharedBuilds(
+  listing: (hash: string) => string,
+  run: (shared: { context: DerivedContext; deps: BuildDependencies }) => Promise<void>,
+): Promise<void> {
+  await Deno.mkdir(testRoot, { recursive: true });
+
+  const folder = await Deno.realPath(await Deno.makeTempDir({ dir: testRoot, prefix: 'up-' }));
+
+  try {
+    await Deno.writeTextFile(join(folder, 'Dockerfile'), 'FROM scratch\n');
+
+    const shared = contextOf(
+      {},
+      { project: { root: folder, directory: folder } as unknown as DerivedContext['project'] },
+    );
+
+    const hash = (await inputHash(shared, model, 'web')) as string;
+
+    const { docker } = fakeDocker({
+      answer: ([first, second]) => {
+        if (first === 'info') {
+          return { exitCode: 1 };
+        }
+
+        return first === 'image' && second === 'ls' ? { stdout: listing(hash) } : undefined;
+      },
+    });
+
+    await run({
+      context: shared,
+      deps: { docker, slotsDir: () => join(folder, 'slots'), notice: () => {} },
+    });
+  } finally {
+    await Deno.remove(folder, { recursive: true });
+  }
+}
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };
 
@@ -25,9 +69,7 @@ function upping({
   created = [container('web')],
   answer = () => undefined,
   inspect = () => null,
-  built,
 }: {
-  built?: BuildResult[];
   before?: Inspection[];
   created?: Inspection[];
   answer?: (argv: string[]) => Answer | undefined;
@@ -49,22 +91,25 @@ function upping({
     },
   });
 
-  const Up = createUp({
+  const deps = {
     compose,
     docker: fakeDocker({ inspect }).docker,
     inspection: fakeInspection(containers),
-    sharedBuilds: built
-      ? ({ execute: () => Promise.resolve(built) } as unknown as Build)
-      : undefined,
-    trace,
-  });
+  };
 
-  return { Up, commands, events, trace };
+  return { deps, commands, events, trace };
 }
 
-function rejectionOf(stack: ReturnType<typeof upping>, services: string[] = []) {
+function rejectionOf(
+  stack: ReturnType<typeof upping>,
+  services: string[] = [],
+  given: Partial<Parameters<typeof Up.execute>[0]> = {},
+) {
   return assertRejects(
-    () => stack.Up.execute({ context, services, conflictRetryMs: 0 }),
+    () =>
+      runWithTrace(stack.trace, () =>
+        Up.execute({ ...stack.deps, context, services, conflictRetryMs: 0, ...given }),
+      ),
     Rejection,
   );
 }
@@ -74,13 +119,16 @@ Deno.test(
   async () => {
     const stack = upping();
 
-    assertEquals(await stack.Up.execute({ context, services: [] }), {
-      roots: ['web'],
-      runtime: ['web'],
-      builds: ['web'],
-      services: [{ service: 'web', containerId: 'id-web', state: 'ready' }],
-      readinessUnverified: false,
-    });
+    assertEquals(
+      await runWithTrace(stack.trace, () => Up.execute({ ...stack.deps, context, services: [] })),
+      {
+        roots: ['web'],
+        runtime: ['web'],
+        builds: ['web'],
+        services: [{ service: 'web', containerId: 'id-web', state: 'ready' }],
+        readinessUnverified: false,
+      },
+    );
 
     assertEquals(stack.commands, [
       ['build', 'web'],
@@ -114,7 +162,13 @@ Deno.test(
     assertEquals(running.commands, []);
 
     const rebuilding = upping({ before: [container('web')], created: [] });
-    const rebuilt = await rebuilding.Up.execute({ context, services: [], build: true });
+
+    const rebuilt = await Up.execute({
+      ...rebuilding.deps,
+      context,
+      services: [],
+      build: true,
+    });
 
     assertEquals(rebuilt.runtime, ['web']);
 
@@ -186,7 +240,12 @@ Deno.test('Stacks.Up tries a name conflict once more, then rejects with it', asy
     },
   });
 
-  const started = await winning.Up.execute({ context, services: [], conflictRetryMs: 0 });
+  const started = await Up.execute({
+    ...winning.deps,
+    context,
+    services: [],
+    conflictRetryMs: 0,
+  });
 
   assertEquals(started.services, [{ service: 'web', containerId: 'id-web', state: 'ready' }]);
 });
@@ -197,59 +256,71 @@ Deno.test('Stacks.Up rejects when a started service has no container', async () 
   assertEquals(rejection.errors, [{ id: 'container_missing' }]);
 });
 
-Deno.test(
-  'Stacks.Up returns the outcomes of the shared builds, also when there are none',
-  async () => {
-    const built: BuildResult[] = [
-      { service: 'web', outcome: 'reused', seconds: 0, savedSeconds: 12 },
-    ];
+Deno.test('Stacks.Up returns the outcomes of the shared builds, and nothing of them without', () =>
+  withSharedBuilds(
+    (hash) => `${hash}-12s\n`,
+    async ({ context: shared, deps }) => {
+      const stack = upping();
 
-    const sharing = upping({ built });
-    const started = await sharing.Up.execute({ context, services: [] });
+      const started = await Up.execute({
+        ...stack.deps,
+        sharedBuilds: deps,
+        context: shared,
+        services: [],
+      });
 
-    assertEquals(started.buildResults, built);
-    assertEquals(Object.keys(started), [
-      'roots',
-      'runtime',
-      'builds',
-      'services',
-      'readinessUnverified',
-      'buildResults',
-    ]);
+      assertEquals(started.buildResults, [
+        { service: 'web', outcome: 'reused', seconds: 0, savedSeconds: 12 },
+      ]);
 
-    const empty = await upping({ built: [] }).Up.execute({ context, services: [] });
+      assertEquals(Object.keys(started), [
+        'roots',
+        'runtime',
+        'builds',
+        'services',
+        'readinessUnverified',
+        'buildResults',
+      ]);
 
-    assertEquals(empty.buildResults, []);
+      assertEquals(stack.commands, [['up', '-d', 'web']]);
 
-    const alone = await upping().Up.execute({ context, services: [] });
+      const alone = await Up.execute({ ...upping().deps, context, services: [] });
 
-    assertEquals('buildResults' in alone, false);
-  },
+      assertEquals('buildResults' in alone, false);
+    },
+  ),
 );
 
-Deno.test(
-  'Stacks.Up puts the shared builds first in the fields of a refusal after them',
-  async () => {
-    const built: BuildResult[] = [{ service: 'web', outcome: 'built', seconds: 3 }];
+Deno.test('Stacks.Up puts the shared builds first in the fields of a refusal after them', () =>
+  withSharedBuilds(
+    () => '',
+    async ({ context: shared, deps }) => {
+      const stack = upping({
+        answer: ([action]) =>
+          action === 'up' ? { exitCode: 1, stderr: 'no such image' } : undefined,
+      });
 
-    const stack = upping({
-      built,
-      answer: ([action]) =>
-        action === 'up' ? { exitCode: 1, stderr: 'no such image' } : undefined,
-    });
+      const rejection = await rejectionOf(stack, [], {
+        sharedBuilds: deps,
+        context: shared,
+      });
 
-    const rejection = await rejectionOf(stack);
+      assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
 
-    assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
-    assertEquals(rejection.fields, { builds: built, childExitCode: 1 });
-    assertEquals(Object.keys(rejection.fields), ['builds', 'childExitCode']);
+      assertEquals(rejection.fields, {
+        builds: [{ service: 'web', outcome: 'built', seconds: 0 }],
+        childExitCode: 1,
+      });
 
-    const without = await rejectionOf(
-      upping({
-        answer: ([action]) => (action === 'up' ? { exitCode: 1, stderr: 'x' } : undefined),
-      }),
-    );
+      assertEquals(Object.keys(rejection.fields), ['builds', 'childExitCode']);
 
-    assertEquals(Object.keys(without.fields), ['childExitCode']);
-  },
+      const without = await rejectionOf(
+        upping({
+          answer: ([action]) => (action === 'up' ? { exitCode: 1, stderr: 'x' } : undefined),
+        }),
+      );
+
+      assertEquals(Object.keys(without.fields), ['childExitCode']);
+    },
+  ),
 );

@@ -1,5 +1,6 @@
 import { assertEquals } from '@std/assert';
-import { createStatus } from '@/stacks/operations/status.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Status } from '@/stacks/operations/status.ts';
 import { container, contextOf, fakeInspection, tracing } from './fakes.ts';
 
 Deno.test(
@@ -15,7 +16,7 @@ Deno.test(
 
     const context = contextOf({}, { runningVariant: { name: 'debug', set: { LOG: '1' } } });
 
-    assertEquals(await createStatus({ inspection, trace }).execute({ context }), {
+    assertEquals(await runWithTrace(trace, () => Status.execute({ inspection, context })), {
       variant: { name: 'debug', set: { LOG: '1' } },
       services: [
         { service: 'web', containerId: null, state: 'absent', exitCode: null },
@@ -30,10 +31,10 @@ Deno.test(
 );
 
 Deno.test('Stacks.Status says no variant when the stack has no container', async () => {
-  const status = await createStatus({
+  const status = await Status.execute({
     inspection: fakeInspection(),
-    trace: tracing().trace,
-  }).execute({ context: contextOf() });
+    context: contextOf(),
+  });
 
   assertEquals(status, {
     variant: { name: null, set: {} },

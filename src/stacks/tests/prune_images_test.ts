@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createPruneImages } from '@/stacks/operations/prune-images.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { PruneImages } from '@/stacks/operations/prune-images.ts';
 import { composeProject, fakeDocker, tracing } from './fakes.ts';
 
 const request = { projectId: 'shop', composeProject };
@@ -56,23 +57,29 @@ Deno.test(
     const applying = images();
     const { trace, events } = tracing();
 
-    assertEquals(await createPruneImages({ docker: applying.docker, trace }).execute(request), {
-      removed,
-      freedBytes: 100,
-      kept: 1,
-      dryRun: false,
-      decisions,
-    });
+    assertEquals(
+      await runWithTrace(trace, () => PruneImages.execute({ docker: applying.docker, ...request })),
+      {
+        removed,
+        freedBytes: 100,
+        kept: 1,
+        dryRun: false,
+        decisions,
+      },
+    );
 
     assertEquals(applying.calls.at(-1), ['image', 'rm', 'ace-build-shop:abc-3s']);
     assertEquals(events, ['Stacks.PruneImages started', 'Stacks.PruneImages completed']);
 
     const dry = images();
 
-    assertEquals(
-      await createPruneImages({ docker: dry.docker, trace }).execute({ ...request, dryRun: true }),
-      { removed, freedBytes: 0, kept: 1, dryRun: true, decisions },
-    );
+    assertEquals(await PruneImages.execute({ docker: dry.docker, ...request, dryRun: true }), {
+      removed,
+      freedBytes: 0,
+      kept: 1,
+      dryRun: true,
+      decisions,
+    });
 
     assertEquals(
       dry.calls.some(([, action]) => action === 'rm'),
@@ -86,7 +93,7 @@ Deno.test('Stacks.PruneImages rejects when Docker cannot list the images', async
   const { trace, events } = tracing();
 
   const rejection = await assertRejects(
-    () => createPruneImages({ docker, trace }).execute(request),
+    () => runWithTrace(trace, () => PruneImages.execute({ docker, ...request })),
     Rejection,
   );
 
@@ -99,7 +106,7 @@ Deno.test('Stacks.PruneImages rejects when Docker refuses to remove an image', a
   const { docker } = images('rm');
 
   const rejection = await assertRejects(
-    () => createPruneImages({ docker, trace: tracing().trace }).execute(request),
+    () => PruneImages.execute({ docker, ...request }),
     Rejection,
   );
 

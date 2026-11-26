@@ -2,10 +2,11 @@ import type { Notice } from '@/core/notice.ts';
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { ComposeModel } from '@/infrastructure/compose-model.ts';
 import { inputHash } from '@/stacks/lib/build-inputs.ts';
-import { createBuild } from '@/stacks/operations/build.ts';
+import { Build } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 
@@ -59,31 +60,35 @@ function building(folder: string, { listing = '', exits = {} as Record<string, n
     },
   } as unknown as Docker;
 
-  const Build = createBuild({
+  const deps = {
     docker,
     slotsDir: () => join(folder, 'slots'),
-    notice: (notice) => notices.push(notice),
-    trace,
-  });
+    notice: (notice: Notice) => {
+      notices.push(notice);
+    },
+  };
 
-  return { Build, calls, notices, events };
+  return { deps, trace, calls, notices, events };
 }
 
 Deno.test('Stacks.Build builds what no earlier build holds, and says so', () =>
   withFolder(async (folder) => {
-    const { Build, calls, notices, events } = building(folder);
+    const { deps, trace, calls, notices, events } = building(folder);
     const built: string[][] = [];
 
-    const results = await Build.execute({
-      context: context(folder),
-      model: model('https://example.test/build.git'),
-      services: ['app'],
-      build: (services) => {
-        built.push(services);
+    const results = await runWithTrace(trace, () =>
+      Build.execute({
+        ...deps,
+        context: context(folder),
+        model: model('https://example.test/build.git'),
+        services: ['app'],
+        build: (services) => {
+          built.push(services);
 
-        return Promise.resolve();
-      },
-    });
+          return Promise.resolve();
+        },
+      }),
+    );
 
     assertEquals(
       results.map(({ service, outcome }) => [service, outcome]),
@@ -106,10 +111,11 @@ Deno.test(
   () =>
     withFolder(async (folder) => {
       const hash = await inputHash(context(folder), model('.'), 'app');
-      const { Build, calls, notices } = building(folder, { listing: `${hash}-7s\nother-3s\n` });
+      const { deps, calls, notices } = building(folder, { listing: `${hash}-7s\nother-3s\n` });
       let built = 0;
 
       const results = await Build.execute({
+        ...deps,
         context: context(folder),
         model: model('.'),
         services: ['app'],
@@ -138,9 +144,10 @@ Deno.test(
 
 Deno.test('Stacks.Build answers nothing for no services, before it asks Docker anything', () =>
   withFolder(async (folder) => {
-    const { Build, calls } = building(folder);
+    const { deps, calls } = building(folder);
 
     const results = await Build.execute({
+      ...deps,
       context: context(folder),
       model: model('.'),
       services: [],
@@ -160,12 +167,15 @@ Deno.test(
 
       const listing = await assertRejects(
         () =>
-          refused.Build.execute({
-            context: context(folder),
-            model: model('.'),
-            services: ['app'],
-            build: () => Promise.reject(new Error('must not build')),
-          }),
+          runWithTrace(refused.trace, () =>
+            Build.execute({
+              ...refused.deps,
+              context: context(folder),
+              model: model('.'),
+              services: ['app'],
+              build: () => Promise.reject(new Error('must not build')),
+            }),
+          ),
         Rejection,
       );
 
@@ -177,7 +187,8 @@ Deno.test(
 
       const tagging = await assertRejects(
         () =>
-          untaggable.Build.execute({
+          Build.execute({
+            ...untaggable.deps,
             context: context(folder),
             model: model('.'),
             services: ['app'],
@@ -192,16 +203,19 @@ Deno.test(
 
 Deno.test('Stacks.Build passes on what the build rejects with', () =>
   withFolder(async (folder) => {
-    const { Build, events } = building(folder);
+    const { deps, trace, events } = building(folder);
 
     const rejection = await assertRejects(
       () =>
-        Build.execute({
-          context: context(folder),
-          model: model('https://example.test/build.git'),
-          services: ['app'],
-          build: () => Promise.reject(new Rejection(['compose_failed'])),
-        }),
+        runWithTrace(trace, () =>
+          Build.execute({
+            ...deps,
+            context: context(folder),
+            model: model('https://example.test/build.git'),
+            services: ['app'],
+            build: () => Promise.reject(new Rejection(['compose_failed'])),
+          }),
+        ),
       Rejection,
     );
 

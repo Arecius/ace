@@ -2,20 +2,11 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createPruneImages } from '@/stacks/operations/prune-images.ts';
+import { PruneImages } from '@/stacks/operations/prune-images.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
 
 await Deno.mkdir(testRoot, { recursive: true });
-
-const trace: Trace = {
-  invocationId: 'read-output',
-  projectId: null,
-  workspaceId: null,
-  report: {},
-  emit: () => {},
-};
 
 const imageCount = 1400;
 
@@ -81,7 +72,8 @@ Deno.test('docker reads return output past 64 KB whole', async () => {
 Deno.test('images prune dry run reads a host with more image IDs than 64 KB holds', async () => {
   await withFakeDocker(async (docker) => {
     const result = await resultOf(() =>
-      createPruneImages({ docker, trace }).execute({
+      PruneImages.execute({
+        docker,
         projectId: 'shop',
         composeProject: 'ace-shop-default-11111111',
         dryRun: true,

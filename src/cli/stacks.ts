@@ -3,16 +3,16 @@ import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createDown } from '@/stacks/operations/down.ts';
-import { createLogs } from '@/stacks/operations/logs.ts';
-import { createOpen, resolveOpener } from '@/stacks/operations/open.ts';
+import { Down } from '@/stacks/operations/down.ts';
+import { Logs } from '@/stacks/operations/logs.ts';
+import { Open, resolveOpener } from '@/stacks/operations/open.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
-import { createRestart } from '@/stacks/operations/restart.ts';
-import { createStart as createStackStart } from '@/stacks/operations/start.ts';
-import { createStatus } from '@/stacks/operations/status.ts';
-import { createStop } from '@/stacks/operations/stop.ts';
+import { Restart } from '@/stacks/operations/restart.ts';
+import { Start as StackStart } from '@/stacks/operations/start.ts';
+import { Status } from '@/stacks/operations/status.ts';
+import { Stop } from '@/stacks/operations/stop.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
-import { createDerive, type DerivedContext } from '@/stacks/operations/derive.ts';
+import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
 
@@ -67,7 +67,9 @@ export function deriveContext({
   });
 
   return attempt(trace, () =>
-    createDerive({ inspection, probe, trace }).execute({
+    Derive.execute({
+      inspection,
+      probe,
       directory: cwd,
       workspace: input.workspace,
       variant: requestedVariant(input),
@@ -97,14 +99,14 @@ export async function runStack({
   const inspection = createDockerInspection({ docker, signal });
 
   if (action === 'stop') {
-    return attempt(trace, () =>
-      createStop({ compose, trace }).execute({ context, services: operands }),
-    );
+    return attempt(trace, () => Stop.execute({ compose, context, services: operands }));
   }
 
   if (action === 'down') {
     const removed = await attempt(trace, () =>
-      createDown({ compose, docker, trace }).execute({
+      Down.execute({
+        compose,
+        docker,
         context,
         force: input.force,
         volumes: input.volumes,
@@ -126,12 +128,13 @@ export async function runStack({
   }
 
   if (action === 'status') {
-    return attempt(trace, () => createStatus({ inspection, trace }).execute({ context }));
+    return attempt(trace, () => Status.execute({ inspection, context }));
   }
 
   if (action === 'logs') {
     return attempt(trace, () =>
-      createLogs({ compose, trace }).execute({
+      Logs.execute({
+        compose,
         context,
         service: operands[0] ?? null,
         follow: input.follow,
@@ -153,7 +156,7 @@ export async function runOpen({
   const [, endpoint] = input.command;
 
   const resolved = await attempt(trace, () =>
-    createOpen({ trace }).execute({ context, endpoint: endpoint ?? null }),
+    Open.execute({ context, endpoint: endpoint ?? null }),
   );
 
   // --print only reports the URL; it never launches a browser.
@@ -213,7 +216,8 @@ export function runRestart({
   const compose = createCompose({ runner, signal, trace });
 
   return attempt(trace, () =>
-    createRestart({ compose, trace }).execute({
+    Restart.execute({
+      compose,
       context,
       services: [...input.command.slice(1), ...input.services],
     }),
@@ -230,7 +234,8 @@ export function runStart({
   const compose = createCompose({ runner, signal, trace });
 
   return attempt(trace, () =>
-    createStackStart({ compose, trace }).execute({
+    StackStart.execute({
+      compose,
       context,
       services: [...input.command.slice(1), ...input.services],
     }),

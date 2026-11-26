@@ -14,7 +14,7 @@ import { holdSlots } from '@/tasks/lib/slot-hold.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/run-owner.ts';
 import { requiresTerminal } from '@/tasks/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import type { Build, BuildResult } from '@/stacks/operations/build.ts';
+import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
 import {
   addNotes,
   createRunShared,
@@ -134,7 +134,7 @@ export function createRun({
   teardownInspection?: DockerInspection;
   shardHost?: ShardHost;
   // Reuses images built by other copies of the project; without it every run builds.
-  builds?: Build;
+  builds?: BuildDependencies;
   cancel?: () => void;
   trace: Trace;
 }) {

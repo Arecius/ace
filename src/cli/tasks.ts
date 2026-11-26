@@ -4,7 +4,6 @@ import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createBuild } from '@/stacks/operations/build.ts';
 import { createExec } from '@/tasks/operations/exec.ts';
 import { addNotes, createRun } from '@/tasks/operations/run.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
@@ -82,13 +81,12 @@ export async function runTask({
     teardownCompose,
     teardownInspection,
     shardHost,
-    builds: createBuild({
+    builds: {
       docker: createDocker({ runner, signal: ending }),
       slotsDir: () => slotPoolDir(),
       notice,
       signal: ending,
-      trace,
-    }),
+    },
     cancel: () => cancellation.abort(),
     trace,
   });

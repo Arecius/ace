@@ -1,6 +1,5 @@
-import { attempt } from '@/core/operation.ts';
 import { isAbsolute, parse } from '@std/path';
-import { createDocker } from '@/infrastructure/docker.ts';
+import { createDocker, tryCommand } from '@/infrastructure/docker.ts';
 import { contains } from '@/infrastructure/paths.ts';
 import {
   hostEnvironment,
@@ -97,22 +96,24 @@ export async function removeDisposableFolder({
   try {
     // A deploy script can leave a detached writer. Refuse cleanup while any running container
     // has a writable bind intersecting this folder, including a bind of its parent.
-    const running = await attempt(null, () => docker.command(['ps', '--quiet'], deadline));
+    const running = await tryCommand(docker, ['ps', '--quiet'], deadline);
 
-    if (!running.success || !processSucceeded(running.data)) {
+    if (!running || !processSucceeded(running)) {
       return result(await remainingPaths(folder));
     }
 
-    for (const id of running.data.stdout.trim().split(/\s+/).filter(Boolean)) {
-      const inspected = await attempt(null, () =>
-        docker.command(['inspect', '--format', '{{json .Mounts}}', id], deadline),
+    for (const id of running.stdout.trim().split(/\s+/).filter(Boolean)) {
+      const inspected = await tryCommand(
+        docker,
+        ['inspect', '--format', '{{json .Mounts}}', id],
+        deadline,
       );
 
-      if (!inspected.success || !processSucceeded(inspected.data)) {
+      if (!inspected || !processSucceeded(inspected)) {
         return result(await remainingPaths(folder));
       }
 
-      const mounts = JSON.parse(inspected.data.stdout) as {
+      const mounts = JSON.parse(inspected.stdout) as {
         Type: string;
         Source: string;
         RW: boolean;
@@ -182,13 +183,11 @@ export async function removeDisposableFolder({
     const cleanup = createDocker({ runner, signal: new AbortController().signal });
 
     try {
-      const removed = await attempt(null, () =>
-        cleanup.command(['rm', '--force', name], Date.now() + 5000),
-      );
+      const removed = await tryCommand(cleanup, ['rm', '--force', name], Date.now() + 5000);
 
       removedContainer =
-        removed.success &&
-        (processSucceeded(removed.data) || /No such container/i.test(removed.data.stderr));
+        removed !== null &&
+        (processSucceeded(removed) || /No such container/i.test(removed.stderr));
     } catch {
       // Preserve the refused owner socket so normal recovery can find this helper.
     }

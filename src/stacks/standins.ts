@@ -1,5 +1,5 @@
-import { rejectWith, attempt } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import { rejectWith } from '@/core/operation.ts';
+import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 
 // A process can die after creating a name holder. Only these never-started, labelled containers
@@ -15,13 +15,13 @@ export async function removeStandins(
   const pending: string[] = [];
 
   async function removeOne(id: string): Promise<string | null> {
-    const inspected = await attempt(null, () => docker.inspect('container', id, deadline));
+    const inspected = await tryInspect(docker, 'container', id, deadline);
 
-    if (!inspected.success) {
+    if (!inspected) {
       return id;
     }
 
-    const container = inspected.data;
+    const container = inspected.inspection;
     const labels = container?.Config?.Labels ?? {};
 
     if (
@@ -38,35 +38,30 @@ export async function removeStandins(
 
     const containerId = container.Id;
 
-    const removed = await attempt(null, () =>
-      docker.command(['rm', '--force', containerId], deadline),
-    );
+    const removed = await tryCommand(docker, ['rm', '--force', containerId], deadline);
 
-    return removed.success && processSucceeded(removed.data)
-      ? null
-      : (container.Name ?? container.Id);
+    return removed && processSucceeded(removed) ? null : (container.Name ?? container.Id);
   }
 
   try {
-    const listed = await attempt(null, () =>
-      docker.command(
-        [
-          'ps',
-          '--all',
-          '--quiet',
-          '--filter',
-          `label=com.docker.compose.project=${project}`,
-          '--filter',
-          'label=dev.ace.standin=true',
-        ],
-        deadline,
-      ),
+    const listed = await tryCommand(
+      docker,
+      [
+        'ps',
+        '--all',
+        '--quiet',
+        '--filter',
+        `label=com.docker.compose.project=${project}`,
+        '--filter',
+        'label=dev.ace.standin=true',
+      ],
+      deadline,
     );
 
-    if (!listed.success || !processSucceeded(listed.data)) {
+    if (!listed || !processSucceeded(listed)) {
       pending.push(`com.docker.compose.project=${project},dev.ace.standin=true`);
     } else {
-      for (const id of listed.data.stdout
+      for (const id of listed.stdout
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)) {

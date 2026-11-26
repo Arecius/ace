@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { ComposeCommand } from '@/stacks/operations/compose-command.ts';
 import { contextOf, fakeCompose, tracing } from './fakes.ts';
 
 const context = contextOf();
@@ -10,7 +11,9 @@ Deno.test('Stacks.Compose hands the arguments to Compose as they are', async () 
   const { trace, events } = tracing();
 
   assertEquals(
-    await createComposeCommand({ compose, trace }).execute({ context, argv: ['ps', '--all'] }),
+    await runWithTrace(trace, () =>
+      ComposeCommand.execute({ compose, context, argv: ['ps', '--all'] }),
+    ),
     { exitCode: 0 },
   );
 
@@ -23,7 +26,10 @@ Deno.test('Stacks.Compose rejects with the exit code of a command that failed', 
   const { trace, events } = tracing();
 
   const rejection = await assertRejects(
-    () => createComposeCommand({ compose, trace }).execute({ context, argv: ['exec', 'web'] }),
+    () =>
+      runWithTrace(trace, () =>
+        ComposeCommand.execute({ compose, context, argv: ['exec', 'web'] }),
+      ),
     Rejection,
   );
 

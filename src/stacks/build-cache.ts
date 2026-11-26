@@ -1,7 +1,6 @@
-import { attempt } from '@/core/operation.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { join } from '@std/path';
-import type { Docker } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { ensurePoolDir } from '@/slots/pool.ts';
 import { withFileMutex } from '@/infrastructure/local-sockets.ts';
@@ -78,14 +77,13 @@ export async function pruneBuildCache(
     if (await claimMaintenance(dir, 'build-cache', hours)) {
       notice({ id: 'build_cache_pruning', hours });
 
-      const result = await attempt(null, () =>
-        docker.command(
-          ['builder', 'prune', '--filter', `until=${hours}h`, '-f'],
-          Date.now() + budgetMs,
-        ),
+      const result = await tryCommand(
+        docker,
+        ['builder', 'prune', '--filter', `until=${hours}h`, '-f'],
+        Date.now() + budgetMs,
       );
 
-      if (!result.success || !processSucceeded(result.data)) {
+      if (!result || !processSucceeded(result)) {
         notice({ id: 'build_cache_prune_unfinished' });
       }
     }

@@ -410,6 +410,26 @@ export async function tryCommand(
   }
 }
 
+// What `docker inspect` found, with a refusal the caller lives with kept apart: `{ inspection }`
+// holds the object or null when there is none; null is returned when Docker could not be run or
+// refused (the call raised a rejection).
+export async function tryInspect(
+  docker: Pick<Docker, 'inspect'>,
+  kind: 'container' | 'volume' | 'network' | 'image',
+  id: string,
+  deadline?: number,
+): Promise<{ inspection: Inspection | null } | null> {
+  try {
+    return { inspection: await docker.inspect(kind, id, deadline) };
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return null;
+  }
+}
+
 // The CPUs and memory of the Docker engine (its VM's on macOS), which is what shards share.
 export async function engineCapacity(docker: Docker): Promise<EngineCapacity> {
   const outcome = await docker.command([

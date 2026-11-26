@@ -1,7 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createDerive } from '@/stacks/operations/derive.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { Derive } from '@/stacks/operations/derive.ts';
 import { container, fakeInspection, tracing } from './fakes.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
@@ -39,19 +40,21 @@ async function withProject(run: (primary: string) => Promise<void>): Promise<voi
 function deriving(containers = [container('web')]) {
   const { trace, events } = tracing();
 
-  const Derive = createDerive({
+  const deps = {
     inspection: fakeInspection(containers),
-    probe: (port) => Promise.resolve(port !== 20000),
-    trace,
-  });
+    probe: (port: number) => Promise.resolve(port !== 20000),
+  };
 
-  return { Derive, events };
+  return { deps, trace, events };
 }
 
 Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of a workspace', () =>
   withProject(async (primary) => {
-    const { Derive, events } = deriving();
-    const derived = await Derive.execute({ directory: primary });
+    const { deps, trace, events } = deriving();
+
+    const derived = await runWithTrace(trace, () =>
+      Derive.execute({ ...deps, directory: primary }),
+    );
 
     assertEquals(derived.workspaceName, 'default');
     assertEquals(derived.workspaceRoot, primary);
@@ -83,7 +86,8 @@ Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of 
       'Stacks.Derive completed',
     ]);
 
-    const asked = await deriving([]).Derive.execute({
+    const asked = await Derive.execute({
+      ...deriving([]).deps,
       directory: primary,
       variant: { name: 'debug', set: { EXTRA: '1' } },
     });
@@ -97,10 +101,13 @@ Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of 
 
 Deno.test('Stacks.Derive rejects a variant ace.yaml does not declare', () =>
   withProject(async (primary) => {
-    const { Derive, events } = deriving();
+    const { deps, trace, events } = deriving();
 
     const rejection = await assertRejects(
-      () => Derive.execute({ directory: primary, variant: { name: 'ghost', set: {} } }),
+      () =>
+        runWithTrace(trace, () =>
+          Derive.execute({ ...deps, directory: primary, variant: { name: 'ghost', set: {} } }),
+        ),
       Rejection,
     );
 
@@ -111,10 +118,13 @@ Deno.test('Stacks.Derive rejects a variant ace.yaml does not declare', () =>
 );
 
 Deno.test('Stacks.Derive passes on the refusal of the selection', async () => {
-  const { Derive, events } = deriving();
+  const { deps, trace, events } = deriving();
 
   const rejection = await assertRejects(
-    () => Derive.execute({ directory: join(testRoot, 'no-project-here') }),
+    () =>
+      runWithTrace(trace, () =>
+        Derive.execute({ ...deps, directory: join(testRoot, 'no-project-here') }),
+      ),
     Rejection,
   );
 
@@ -126,11 +136,11 @@ Deno.test(
   'Stacks.Derive rejects a variant other than the running one unless it may change it',
   () =>
     withProject(async (primary) => {
-      const { Derive, events } = deriving();
+      const { deps, trace, events } = deriving();
       const variant = { name: 'debug', set: { EXTRA: '1' } };
 
       const rejection = await assertRejects(
-        () => Derive.execute({ directory: primary, variant }),
+        () => runWithTrace(trace, () => Derive.execute({ ...deps, directory: primary, variant })),
         Rejection,
       );
 
@@ -147,7 +157,8 @@ Deno.test(
         'Stacks.Derive rejected',
       ]);
 
-      const changing = await deriving().Derive.execute({
+      const changing = await Derive.execute({
+        ...deriving().deps,
         directory: primary,
         variant,
         changeVariant: true,
@@ -157,7 +168,8 @@ Deno.test(
       assertEquals(changing.runningVariant, { name: null, set: {} });
 
       // Asking for the variant that runs, or for none, is never a mismatch.
-      const same = await deriving().Derive.execute({
+      const same = await Derive.execute({
+        ...deriving().deps,
         directory: primary,
         variant: { name: null, set: {} },
       });

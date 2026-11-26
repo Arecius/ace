@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { operation, reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type ResolvePortsInput = {
+  inspection: DockerInspection;
+  // Whether a host port is free; defaults to a probe of the machine.
+  probe?: Probe;
   ports: Manifest['ports'];
   composeProject: string;
   // The stack's containers when the caller has listed them already.
@@ -76,120 +78,112 @@ export type Probe = (port: number, protocol: Protocol) => Promise<boolean>;
  * @error `ports_required`: no port was declared.
  * @error `port_conflict`: no free host port is left for a key.
  */
-export function createResolvePorts({
-  inspection,
-  probe = probeFreeOnAllInterfaces,
-  trace,
-}: {
-  inspection: DockerInspection;
-  probe?: Probe;
-  trace: Trace;
-}) {
-  return operation({
-    name: 'Stacks.ResolvePorts',
-    trace,
-    validate,
+export const ResolvePorts = operation({
+  name: 'Stacks.ResolvePorts',
+  validate,
 
-    async process({ ports }: ResolvePortsInput, { containers }): Promise<ResolvePortsOutput> {
-      // `<service>:<target>/<protocol>` -> host ports published by existing containers, best first:
-      // running before stopped, then the lowest host port.
-      const candidates = new Map<string, { running: boolean; hostPort: number }[]>();
+  async process(
+    { probe = probeFreeOnAllInterfaces, ports }: ResolvePortsInput,
+    { containers },
+  ): Promise<ResolvePortsOutput> {
+    // `<service>:<target>/<protocol>` -> host ports published by existing containers, best first:
+    // running before stopped, then the lowest host port.
+    const candidates = new Map<string, { running: boolean; hostPort: number }[]>();
 
-      for (const container of containers) {
-        const service = container.Config?.Labels?.['com.docker.compose.service'];
-        const config = HostConfigSchema.safeParse(container.HostConfig);
-        const running = container.State?.Status === 'running';
+    for (const container of containers) {
+      const service = container.Config?.Labels?.['com.docker.compose.service'];
+      const config = HostConfigSchema.safeParse(container.HostConfig);
+      const running = container.State?.Status === 'running';
 
-        if (service && config.success) {
-          for (const [target, bindings] of Object.entries(config.data.PortBindings ?? {})) {
-            for (const binding of bindings ?? []) {
-              const hostPort = Number(binding.HostPort);
+      if (service && config.success) {
+        for (const [target, bindings] of Object.entries(config.data.PortBindings ?? {})) {
+          for (const binding of bindings ?? []) {
+            const hostPort = Number(binding.HostPort);
 
-              if (Number.isInteger(hostPort) && hostPort > 0 && hostPort <= lastPort) {
-                const id = `${service}:${target}`;
+            if (Number.isInteger(hostPort) && hostPort > 0 && hostPort <= lastPort) {
+              const id = `${service}:${target}`;
 
-                candidates.set(id, [...(candidates.get(id) ?? []), { running, hostPort }]);
-              }
+              candidates.set(id, [...(candidates.get(id) ?? []), { running, hostPort }]);
             }
           }
         }
       }
+    }
 
-      const keys = Object.keys(ports).sort();
-      const assigned = new Map<string, number>();
+    const keys = Object.keys(ports).sort();
+    const assigned = new Map<string, number>();
 
-      // Reused ports are claimed first so no other key can be handed one of them. A running
-      // container holds its port for certain; a stopped one only remembers it, and the port may
-      // have been taken since, so it is reused only when the probe says it is free.
-      for (const key of keys) {
-        const { service, target, protocol } = ports[key];
-        const taken = new Set(assigned.values());
+    // Reused ports are claimed first so no other key can be handed one of them. A running
+    // container holds its port for certain; a stopped one only remembers it, and the port may
+    // have been taken since, so it is reused only when the probe says it is free.
+    for (const key of keys) {
+      const { service, target, protocol } = ports[key];
+      const taken = new Set(assigned.values());
 
-        const ordered = (candidates.get(`${service}:${target}/${protocol}`) ?? [])
-          .filter(({ hostPort }) => !taken.has(hostPort))
-          .sort((a, b) => Number(b.running) - Number(a.running) || a.hostPort - b.hostPort);
+      const ordered = (candidates.get(`${service}:${target}/${protocol}`) ?? [])
+        .filter(({ hostPort }) => !taken.has(hostPort))
+        .sort((a, b) => Number(b.running) - Number(a.running) || a.hostPort - b.hostPort);
 
-        for (const { running, hostPort } of ordered) {
-          if (!assigned.has(key) && (running || (await probe(hostPort, protocol)))) {
-            assigned.set(key, hostPort);
-          }
+      for (const { running, hostPort } of ordered) {
+        if (!assigned.has(key) && (running || (await probe(hostPort, protocol)))) {
+          assigned.set(key, hostPort);
+        }
+      }
+    }
+
+    for (const key of keys.filter((entry) => !assigned.has(entry))) {
+      const { preferred, protocol } = ports[key];
+      const taken = new Set(assigned.values());
+      let chosen: number | null = null;
+
+      for (
+        let candidate = preferred ?? firstDynamicPort;
+        chosen === null && candidate <= lastPort;
+        candidate += 1
+      ) {
+        if (!taken.has(candidate) && (await probe(candidate, protocol))) {
+          chosen = candidate;
         }
       }
 
-      for (const key of keys.filter((entry) => !assigned.has(entry))) {
-        const { preferred, protocol } = ports[key];
-        const taken = new Set(assigned.values());
-        let chosen: number | null = null;
-
-        for (
-          let candidate = preferred ?? firstDynamicPort;
-          chosen === null && candidate <= lastPort;
-          candidate += 1
-        ) {
-          if (!taken.has(candidate) && (await probe(candidate, protocol))) {
-            chosen = candidate;
-          }
-        }
-
-        if (chosen === null) {
-          return reject('port_conflict');
-        }
-
-        assigned.set(key, chosen);
+      if (chosen === null) {
+        return reject('port_conflict');
       }
 
-      return {
-        ports: keys.map((key) => ({ key, port: assigned.get(key) as number })),
-        environment: Object.fromEntries(
-          keys.flatMap((key) => {
-            const { variable } = ports[key];
-
-            return variable ? [[variable, String(assigned.get(key))]] : [];
-          }),
-        ),
-      };
-    },
-  });
-
-  async function validate({ ports, composeProject, containers }: ResolvePortsInput) {
-    const errors: string[] = [];
-
-    if (!/^[a-z0-9][a-z0-9_-]*$/.test(composeProject)) {
-      errors.push('stack_project_invalid');
-    }
-
-    if (Object.keys(ports).length === 0) {
-      errors.push('ports_required');
-    }
-
-    if (errors.length) {
-      return reject(...errors);
+      assigned.set(key, chosen);
     }
 
     return {
-      containers:
-        containers ??
-        (await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`)),
+      ports: keys.map((key) => ({ key, port: assigned.get(key) as number })),
+      environment: Object.fromEntries(
+        keys.flatMap((key) => {
+          const { variable } = ports[key];
+
+          return variable ? [[variable, String(assigned.get(key))]] : [];
+        }),
+      ),
     };
+  },
+});
+
+async function validate({ inspection, ports, composeProject, containers }: ResolvePortsInput) {
+  const errors: string[] = [];
+
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(composeProject)) {
+    errors.push('stack_project_invalid');
   }
+
+  if (Object.keys(ports).length === 0) {
+    errors.push('ports_required');
+  }
+
+  if (errors.length) {
+    return reject(...errors);
+  }
+
+  return {
+    containers:
+      containers ??
+      (await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`)),
+  };
 }

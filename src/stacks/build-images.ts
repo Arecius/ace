@@ -1,7 +1,6 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { attempt } from '@/core/operation.ts';
 import { join } from '@std/path';
-import type { Docker } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { claimMaintenance, maintenanceHours } from '@/stacks/build-cache.ts';
 import { ensurePoolDir } from '@/slots/pool.ts';
@@ -54,45 +53,41 @@ async function removeUnused(
 ): Promise<{ removed: number; finished: boolean; recent: Map<string, number> }> {
   const deadline = Date.now() + budgetMs;
 
-  const listed = await attempt(null, () =>
-    docker.command(
-      ['image', 'ls', '--no-trunc', '--format', '{{.ID}}\t{{.Tag}}', repository],
-      deadline,
-    ),
+  const listed = await tryCommand(
+    docker,
+    ['image', 'ls', '--no-trunc', '--format', '{{.ID}}\t{{.Tag}}', repository],
+    deadline,
   );
 
-  if (!listed.success || !processSucceeded(listed.data)) {
+  if (!listed || !processSucceeded(listed)) {
     return { removed: 0, finished: false, recent: new Map() };
   }
 
-  const ids = [...new Set(lines(listed.data.stdout).map((line) => line.split('\t')[0]))];
+  const ids = [...new Set(lines(listed.stdout).map((line) => line.split('\t')[0]))];
   // How many images each service got since `before`: an image made again and again changes with
   // the files it copies.
   const recent = new Map<string, number>();
   let removed = 0;
 
   for (let index = 0; index < ids.length; index += batchSize) {
-    const inspected = await attempt(null, () =>
-      docker.command(
-        [
-          'image',
-          'inspect',
-          '--format',
-          '{{.Id}}\t{{json .RepoTags}}\t{{json .Metadata.LastTagTime}}\t{{.Created}}\t{{json (index .Config "Labels")}}',
-          ...ids.slice(index, index + batchSize),
-        ],
-        deadline,
-      ),
+    const inspected = await tryCommand(
+      docker,
+      [
+        'image',
+        'inspect',
+        '--format',
+        '{{.Id}}\t{{json .RepoTags}}\t{{json .Metadata.LastTagTime}}\t{{.Created}}\t{{json (index .Config "Labels")}}',
+        ...ids.slice(index, index + batchSize),
+      ],
+      deadline,
     );
 
-    if (!inspected.success) {
+    if (!inspected) {
       return { removed, finished: false, recent };
     }
 
     // A batch with an image another process just removed fails whole; the next run reads it again.
-    const builds = processSucceeded(inspected.data)
-      ? lines(inspected.data.stdout).map(parseBuild)
-      : [];
+    const builds = processSucceeded(inspected) ? lines(inspected.stdout).map(parseBuild) : [];
 
     for (const { service, created } of builds) {
       if (service && created >= before) {
@@ -102,15 +97,13 @@ async function removeUnused(
 
     for (const { tags } of builds.filter((build) => unused(build, repository, before))) {
       // Without --force Docker refuses an image a container uses, running or stopped.
-      const untagged = await attempt(null, () =>
-        docker.command(['image', 'rm', ...tags], deadline),
-      );
+      const untagged = await tryCommand(docker, ['image', 'rm', ...tags], deadline);
 
-      if (!untagged.success) {
+      if (!untagged) {
         return { removed, finished: false, recent };
       }
 
-      removed += processSucceeded(untagged.data) ? 1 : 0;
+      removed += processSucceeded(untagged) ? 1 : 0;
     }
   }
 
@@ -170,17 +163,13 @@ export async function pruneBuildImages(
 
 // What an image holds, apart from its id and dates: null when there is no such image.
 export async function imageContent(docker: Docker, name: string): Promise<string | null> {
-  const inspected = await attempt(null, () =>
-    docker.command([
-      'image',
-      'inspect',
-      '--format',
-      '{{json .RootFS.Layers}}\t{{json .Config}}',
-      name,
-    ]),
-  );
+  const inspected = await tryCommand(docker, [
+    'image',
+    'inspect',
+    '--format',
+    '{{json .RootFS.Layers}}\t{{json .Config}}',
+    name,
+  ]);
 
-  return inspected.success && processSucceeded(inspected.data)
-    ? inspected.data.stdout.trim() || null
-    : null;
+  return inspected && processSucceeded(inspected) ? inspected.stdout.trim() || null : null;
 }
