@@ -15,7 +15,7 @@ import {
   variantVariables,
 } from '@/stacks/variants.ts';
 import { createResolvePorts } from '@/stacks/operations/resolve-ports.ts';
-import { createSelect, type SelectInput } from '@/projects/operations/select.ts';
+import { Select, type SelectInput } from '@/projects/operations/select.ts';
 
 type DeriveInput = SelectInput & {
   // The variant asked for with --variant/--set; absent means the one the stack runs, or none.
@@ -63,7 +63,6 @@ export function createDerive({
   probe?: Parameters<typeof createResolvePorts>[0]['probe'];
   trace: Trace;
 }) {
-  const Select = createSelect({ trace });
   const ResolvePorts = createResolvePorts({ inspection, probe, trace });
 
   return operation({

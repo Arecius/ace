@@ -12,7 +12,7 @@ import {
 import { builtImageName } from '@/stacks/lib/build-names.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { createRelease } from '@/volumes/operations/release.ts';
+import { Release } from '@/volumes/operations/release.ts';
 import { type ComposeModel } from '@/infrastructure/compose-model.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
@@ -76,8 +76,6 @@ export function createDown({
   docker: Docker;
   trace: Trace;
 }) {
-  const Release = createRelease({ docker, trace });
-
   return operation({
     name: 'Stacks.Down',
     trace,
@@ -107,6 +105,7 @@ export function createDown({
         // An overlay seed's upper volume, and a snapshot nothing uses any more, go with the volumes.
         const released = volumes
           ? await Release.execute({
+              docker,
               projectId: context.manifest.project.id,
               composeProject: context.composeProject,
             })

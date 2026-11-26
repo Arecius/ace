@@ -1,19 +1,16 @@
 import { basename, dirname, join } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/system-error.ts';
-import type { Trace } from '@/core/trace.ts';
+import { currentTrace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Project } from '@/projects/schemas.ts';
-import {
-  createPlanSetup,
-  fileFailure,
-  type SetupPlan,
-  validateRepositoryPath,
-} from './plan-setup.ts';
+import { PlanSetup, fileFailure, type SetupPlan, validateRepositoryPath } from './plan-setup.ts';
 
 type SetupInput = {
+  runner: ProcessRunner;
+  signal: AbortSignal;
   project: Project;
 };
 
@@ -24,12 +21,6 @@ export type SetupInventory = {
 };
 
 type SetupResult = SetupInventory & { plan: SetupPlan };
-
-type Dependencies = {
-  trace: Trace;
-  runner: ProcessRunner;
-  signal: AbortSignal;
-};
 
 /**
  * Projects.Setup: clones the repositories that are missing and copies the environment files that
@@ -46,95 +37,92 @@ type Dependencies = {
  * @error `setup_file_failed`: the system refused a file operation in any other way.
  * @error `operation_cancelled`: the run was cancelled.
  */
-export function createSetup({ trace, runner, signal }: Dependencies) {
-  const git = createGit({ runner, signal });
-  const planSetup = createPlanSetup({ trace });
+export const Setup = operation({
+  name: 'Projects.Setup',
+  validate,
 
-  return operation({
-    name: 'Projects.Setup',
-    trace,
-    validate,
+  async process({ project, runner, signal }: SetupInput, plan): Promise<SetupResult> {
+    const trace = currentTrace();
+    const git = createGit({ runner, signal });
 
-    async process({ project }: SetupInput, plan): Promise<SetupResult> {
-      trace.emit({
-        timestamp: new Date().toISOString(),
-        level: 'info',
-        event: 'planned',
-        invocationId: trace.invocationId,
-        correlationId: trace.invocationId,
-        transactionId: null,
-        operation: 'Projects.Setup',
-        projectId: trace.projectId,
-        workspaceId: trace.workspaceId,
-        context: { plan },
-      });
+    trace.emit({
+      timestamp: new Date().toISOString(),
+      level: 'info',
+      event: 'planned',
+      invocationId: trace.invocationId,
+      correlationId: trace.invocationId,
+      transactionId: null,
+      operation: 'Projects.Setup',
+      projectId: trace.projectId,
+      workspaceId: trace.workspaceId,
+      context: { plan },
+    });
 
-      const cloned: string[] = [];
-      const environmentFiles: string[] = [];
-      const plannedEnvironmentFiles = new Set(plan.environmentFiles);
+    const cloned: string[] = [];
+    const environmentFiles: string[] = [];
+    const plannedEnvironmentFiles = new Set(plan.environmentFiles);
 
-      try {
-        for (const [key, repository] of Object.entries(project.manifest.repositories).sort(
-          ([left], [right]) => left.localeCompare(right),
-        )) {
-          let destination = await validateRepositoryPath({
+    try {
+      for (const [key, repository] of Object.entries(project.manifest.repositories).sort(
+        ([left], [right]) => left.localeCompare(right),
+      )) {
+        let destination = await validateRepositoryPath({
+          projectRoot: project.root,
+          repositoryPath: repository.path,
+        });
+
+        if (plan.repositories.includes(key)) {
+          await Deno.mkdir(dirname(destination), { recursive: true });
+          await git.clone({ remote: repository.remote!, destination });
+
+          destination = await validateRepositoryPath({
             projectRoot: project.root,
             repositoryPath: repository.path,
           });
 
-          if (plan.repositories.includes(key)) {
-            await Deno.mkdir(dirname(destination), { recursive: true });
-            await git.clone({ remote: repository.remote!, destination });
+          cloned.push(key);
+        }
 
-            destination = await validateRepositoryPath({
-              projectRoot: project.root,
-              repositoryPath: repository.path,
+        rejectWhenCancelled(signal);
+
+        for (const file of repository.environmentFiles) {
+          const source = join(destination, file.source);
+          const target = join(destination, file.destination);
+
+          if (plannedEnvironmentFiles.has(target)) {
+            rejectWhenCancelled(signal);
+
+            const copied = await copyEnvironment({
+              repositoryRoot: destination,
+              source,
+              destination: target,
+              signal,
             });
 
-            cloned.push(key);
-          }
-
-          rejectWhenCancelled();
-
-          for (const file of repository.environmentFiles) {
-            const source = join(destination, file.source);
-            const target = join(destination, file.destination);
-
-            if (plannedEnvironmentFiles.has(target)) {
-              rejectWhenCancelled();
-
-              const copied = await copyEnvironment({
-                repositoryRoot: destination,
-                source,
-                destination: target,
-                signal,
-              });
-
-              if (copied) {
-                environmentFiles.push(target);
-              }
+            if (copied) {
+              environmentFiles.push(target);
             }
           }
         }
-
-        // A copy that finished as cancellation arrived stays in the inventory.
-        rejectWhenCancelled();
-
-        return { plan, cloned, environmentFiles };
-      } catch (error) {
-        return rejectWithInventory(error, { cloned, environmentFiles });
       }
-    },
-  });
 
-  function validate({ project }: SetupInput): Promise<SetupPlan> {
-    return planSetup.execute({ project });
-  }
+      // A copy that finished as cancellation arrived stays in the inventory.
+      rejectWhenCancelled(signal);
 
-  function rejectWhenCancelled(): void {
-    if (signal.aborted) {
-      reject('operation_cancelled');
+      return { plan, cloned, environmentFiles };
+    } catch (error) {
+      return rejectWithInventory(error, { cloned, environmentFiles });
     }
+  },
+});
+
+function validate({ project }: SetupInput): Promise<SetupPlan> {
+  return PlanSetup.execute({ project });
+}
+
+function rejectWhenCancelled(signal: AbortSignal): void {
+  if (signal.aborted) {
+    reject('operation_cancelled');
   }
 }
 

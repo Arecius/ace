@@ -1,6 +1,5 @@
-import { operation, reject, rejectTool, attempt } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import { operation, reject, rejectTool } from '@/core/operation.ts';
+import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import {
   copyDeadlineMs,
@@ -12,6 +11,7 @@ import {
 } from '@/volumes/helper.ts';
 
 type CopyInput = {
+  docker: Docker;
   composeProject: string;
   key: string;
   source: string;
@@ -36,81 +36,79 @@ type CopyInput = {
  * @error `volume_copy_mismatch`: the copy does not list what the source lists, or the source lists
  * nothing.
  */
-export function createCopy({ docker, trace }: { docker: Docker; trace: Trace }) {
-  return operation({
-    name: 'Volumes.Copy',
-    trace,
-    validate,
+export const Copy = operation({
+  name: 'Volumes.Copy',
+  validate,
 
-    async process({
-      composeProject,
-      key,
-      source,
-      target,
-      image,
-      reflink = false,
-      labels = {
-        'com.docker.compose.project': composeProject,
-        'com.docker.compose.volume': key,
-      },
-    }: CopyInput) {
-      // An empty volume of that name may exist (the plan refused a non-empty one): it is replaced
-      // so the new one carries Compose's labels.
-      const existing = await docker.inspect('volume', target);
-
-      if (existing) {
-        await removeTarget(target);
-      }
-
-      const created = await docker.command([
-        'volume',
-        'create',
-        ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
-        target,
-      ]);
-
-      if (!processSucceeded(created)) {
-        return rejectTool('docker', 'volume_copy_failed', created);
-      }
-
-      try {
-        await runHelper(docker, {
-          image,
-          mounts: [`${source}:/from:ro`, `${target}:/to`],
-          script: reflink ? reflinkScript : copyScript,
-          deadlineMs: copyDeadlineMs,
-        });
-
-        const [before, after] = await readBoth(
-          () => listing(source, image),
-          () => listing(target, image),
-        );
-
-        if (!before.trim() || before.trim() !== after.trim()) {
-          return reject('volume_copy_mismatch');
-        }
-
-        return { target, listing: after.trim() };
-      } catch (error) {
-        await removeTarget(target);
-
-        throw error;
-      }
+  async process({
+    docker,
+    composeProject,
+    key,
+    source,
+    target,
+    image,
+    reflink = false,
+    labels = {
+      'com.docker.compose.project': composeProject,
+      'com.docker.compose.volume': key,
     },
+  }: CopyInput) {
+    // An empty volume of that name may exist (the plan refused a non-empty one): it is replaced
+    // so the new one carries Compose's labels.
+    const existing = await docker.inspect('volume', target);
+
+    if (existing) {
+      await removeTarget({ docker }, target);
+    }
+
+    const created = await docker.command([
+      'volume',
+      'create',
+      ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
+      target,
+    ]);
+
+    if (!processSucceeded(created)) {
+      return rejectTool('docker', 'volume_copy_failed', created);
+    }
+
+    try {
+      await runHelper(docker, {
+        image,
+        mounts: [`${source}:/from:ro`, `${target}:/to`],
+        script: reflink ? reflinkScript : copyScript,
+        deadlineMs: copyDeadlineMs,
+      });
+
+      const [before, after] = await readBoth(
+        () => listing({ docker }, source, image),
+        () => listing({ docker }, target, image),
+      );
+
+      if (!before.trim() || before.trim() !== after.trim()) {
+        return reject('volume_copy_mismatch');
+      }
+
+      return { target, listing: after.trim() };
+    } catch (error) {
+      await removeTarget({ docker }, target);
+
+      throw error;
+    }
+  },
+});
+
+async function removeTarget({ docker }: Pick<CopyInput, 'docker'>, target: string) {
+  await tryCommand(docker, ['volume', 'rm', target]);
+}
+
+function listing({ docker }: Pick<CopyInput, 'docker'>, volume: string, image: string) {
+  return runHelper(docker, {
+    image,
+    mounts: [`${volume}:/v:ro`],
+    script: listingScript,
+    deadlineMs: copyDeadlineMs,
   });
-
-  async function removeTarget(target: string) {
-    await attempt(null, () => docker.command(['volume', 'rm', target]));
-  }
-
-  function listing(volume: string, image: string) {
-    return runHelper(docker, {
-      image,
-      mounts: [`${volume}:/v:ro`],
-      script: listingScript,
-      deadlineMs: copyDeadlineMs,
-    });
-  }
 }
 
 function validate({ source, target, image }: CopyInput) {

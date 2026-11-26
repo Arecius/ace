@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createSelect } from '@/projects/operations/select.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
+import { Select } from '@/projects/operations/select.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
@@ -19,7 +19,7 @@ function selecting() {
     },
   };
 
-  return { Select: createSelect({ trace }), events };
+  return { trace, events };
 }
 
 // A project `shop` with one named workspace, `feature`, next to it.
@@ -66,8 +66,12 @@ async function withProject(
 }
 
 async function errorsOf(input: { directory: string; workspace?: string }) {
-  const { Select, events } = selecting();
-  const rejection = await assertRejects(() => Select.execute(input), Rejection);
+  const { trace, events } = selecting();
+
+  const rejection = await assertRejects(
+    () => runWithTrace(trace, () => Select.execute(input)),
+    Rejection,
+  );
 
   return { errors: rejection.errors, events };
 }
@@ -75,7 +79,7 @@ async function errorsOf(input: { directory: string; workspace?: string }) {
 Deno.test('Projects.Select gives the workspace the directory is in when none is named', () =>
   withProject(async ({ primary, feature }) => {
     const unnamed = selecting();
-    const here = await unnamed.Select.execute({ directory: primary });
+    const here = await runWithTrace(unnamed.trace, () => Select.execute({ directory: primary }));
 
     assertEquals(here.workspaceName, 'default');
     assertEquals(here.workspaceRoot, primary);
@@ -89,7 +93,7 @@ Deno.test('Projects.Select gives the workspace the directory is in when none is 
       'Projects.Select completed',
     ]);
 
-    const same = await selecting().Select.execute({ directory: feature, workspace: 'feature' });
+    const same = await Select.execute({ directory: feature, workspace: 'feature' });
 
     assertEquals(same.workspaceName, 'feature');
     assertEquals(same.workspaceRoot, feature);
@@ -99,7 +103,10 @@ Deno.test('Projects.Select gives the workspace the directory is in when none is 
 Deno.test('Projects.Select gives the named workspace of the same project, or its default', () =>
   withProject(async ({ primary, feature }) => {
     const named = selecting();
-    const selected = await named.Select.execute({ directory: primary, workspace: 'feature' });
+
+    const selected = await runWithTrace(named.trace, () =>
+      Select.execute({ directory: primary, workspace: 'feature' }),
+    );
 
     assertEquals(selected.workspaceName, 'feature');
     assertEquals(selected.workspaceRoot, feature);
@@ -120,7 +127,7 @@ Deno.test('Projects.Select gives the named workspace of the same project, or its
       'Projects.Select completed',
     ]);
 
-    const primaryOne = await selecting().Select.execute({
+    const primaryOne = await Select.execute({
       directory: feature,
       workspace: 'default',
     });

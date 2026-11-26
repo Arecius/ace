@@ -4,9 +4,9 @@ import type { Trace } from '@/core/trace.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { createSetup, type SetupInventory } from '@/projects/operations/setup.ts';
+import { Setup, type SetupInventory } from '@/projects/operations/setup.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
-import { createSeed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
+import { Seed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import { type Compose, createCompose } from '@/stacks/compose.ts';
 import { createDerive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
@@ -140,8 +140,6 @@ export function createUp({
   const Derive = createDerive({ inspection, probe, trace });
   const Ensure = createEnsure({ runner, signal, trace });
   const UpCheck = createUpCheck({ compose, inspection, trace });
-  const Setup = createSetup({ trace, runner, signal });
-  const Seed = createSeed({ docker, restartDocker: lastingDocker, notice, trace });
   const StackUp = createStackUp({ compose, docker, inspection, sharedBuilds, trace });
 
   const Run = createRun({
@@ -290,7 +288,7 @@ export function createUp({
     // Clone what is missing and copy the env files that do not exist yet, before Compose reads
     // them.
     const { cloned, environmentFiles } = await withNotes(checked, () =>
-      Setup.execute({ project: context.project }),
+      Setup.execute({ runner, signal, project: context.project }),
     );
 
     return { ...checked, setup: { cloned, environmentFiles } };
@@ -341,6 +339,9 @@ export function createUp({
     }
 
     return Seed.execute({
+      docker,
+      restartDocker: lastingDocker,
+      notice,
       composeProject: context.composeProject,
       workspaceName: context.workspaceName,
       manifest: context.manifest,

@@ -3,7 +3,7 @@ import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createImport } from '@/volumes/operations/import.ts';
+import { Import } from '@/volumes/operations/import.ts';
 import type { VolumePlan } from '@/volumes/operations/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
@@ -63,13 +63,9 @@ export async function importVolumes({
 
   const docker = createDocker({ runner, signal });
 
-  const Import = createImport({
+  const request = {
     docker,
     inspection: createDockerInspection({ docker, signal }),
-    trace,
-  });
-
-  const request = {
     composeProject: context.composeProject,
     from: input.from,
     model: prepared.data.model,

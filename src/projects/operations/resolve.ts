@@ -1,9 +1,8 @@
 import { dirname, join } from '@std/path';
-import { operation, reject, type Executable } from '@/core/operation.ts';
+import { operation, reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/system-error.ts';
-import type { Trace } from '@/core/trace.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { createLoad, type LoadInput } from '@/projects/operations/load.ts';
+import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { workspaceDefinitionDirectory } from '@/projects/definition-files.ts';
@@ -36,65 +35,60 @@ type Located = { marker: WorkspaceMarker | null; folder: string } | null;
  * @error `project_name_invalid`, `workspace_name_invalid`: an empty name reached the Compose name.
  * @error The identifiers of `Projects.Load`, when the ace.yaml cannot be used.
  */
-export function createResolve({ trace }: { trace: Trace }) {
-  const Load = createLoad({ trace });
+export const Resolve = operation({
+  name: 'Projects.Resolve',
+  validate,
 
-  return operation({
-    name: 'Projects.Resolve',
-    trace,
-    validate,
+  async process(_input: ResolveInput, resolved): Promise<ResolveOutput> {
+    const { project, projectRoot, workspaceName, workspaceRoot } = resolved;
+    const { manifest } = project;
 
-    async process(_input: ResolveInput, resolved): Promise<ResolveOutput> {
-      const { project, projectRoot, workspaceName, workspaceRoot } = resolved;
-      const { manifest } = project;
+    const composeProject = await composeProjectName({
+      project: manifest.project.id,
+      workspace: workspaceName,
+      folder: workspaceRoot,
+    });
 
-      const composeProject = await composeProjectName({
-        project: manifest.project.id,
-        workspace: workspaceName,
-        folder: workspaceRoot,
-      });
+    return { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject };
+  },
+});
 
-      return { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject };
-    },
-  });
+async function validate(input: ResolveInput) {
+  if (!input.directory) {
+    return reject('directory_required');
+  }
 
-  async function validate(input: ResolveInput) {
-    if (!input.directory) {
-      return reject('directory_required');
+  try {
+    const located = await locate(await canonical(input.directory));
+
+    if (!located) {
+      return reject('project_required');
     }
 
-    try {
-      const located = await locate(await canonical(input.directory));
+    const { marker } = located;
+    const workspaceName = marker?.workspace ?? 'default';
+    const workspaceRoot = located.folder;
+    const projectRoot = marker?.primaryRoot ?? workspaceRoot;
 
-      if (!located) {
-        return reject('project_required');
-      }
+    const project = marker
+      ? await loadWorkspaceProject({ workspaceRoot, projectRoot })
+      : await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') });
 
-      const { marker } = located;
-      const workspaceName = marker?.workspace ?? 'default';
-      const workspaceRoot = located.folder;
-      const projectRoot = marker?.primaryRoot ?? workspaceRoot;
-
-      const project = marker
-        ? await loadWorkspaceProject({ Load, workspaceRoot, projectRoot })
-        : await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') });
-
-      if (marker && marker.project !== project.manifest.project.id) {
-        return reject('workspace_project_mismatch');
-      }
-
-      return { project, projectRoot, workspaceName, workspaceRoot };
-    } catch (error) {
-      if (error instanceof Deno.errors.PermissionDenied) {
-        return reject('permission_required');
-      }
-
-      if (isSystemError(error)) {
-        return reject('workspace_resolution_failed');
-      }
-
-      throw error;
+    if (marker && marker.project !== project.manifest.project.id) {
+      return reject('workspace_project_mismatch');
     }
+
+    return { project, projectRoot, workspaceName, workspaceRoot };
+  } catch (error) {
+    if (error instanceof Deno.errors.PermissionDenied) {
+      return reject('permission_required');
+    }
+
+    if (isSystemError(error)) {
+      return reject('workspace_resolution_failed');
+    }
+
+    throw error;
   }
 }
 
@@ -130,11 +124,9 @@ async function locate(directory: string): Promise<Located> {
 // A named workspace reads its own ace.yaml when it has one (the worktree of a monorepo carries it),
 // otherwise the primary's; either way every relative path resolves against the workspace folder.
 async function loadWorkspaceProject({
-  Load,
   workspaceRoot,
   projectRoot,
 }: {
-  Load: Executable<LoadInput, Project>;
   workspaceRoot: string;
   projectRoot: string;
 }): Promise<Project> {

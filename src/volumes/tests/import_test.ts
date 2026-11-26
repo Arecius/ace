@@ -2,7 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { copyScript } from '@/volumes/helper.ts';
-import { createImport } from '@/volumes/operations/import.ts';
+import { Import } from '@/volumes/operations/import.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { fakeDocker, runs, verbs } from './fake-docker.ts';
 
 const model = ComposeSchema.parse({
@@ -50,22 +51,32 @@ Deno.test(
   async () => {
     const planning = fakeDocker({ volumes: ['shop_pgdata'] });
 
-    assertEquals(await createImport(planning).execute({ ...input, apply: false }), {
-      ...planned,
-      ...untouched,
-    });
+    assertEquals(
+      await runWithTrace(planning.trace, () =>
+        Import.execute({ ...planning.tools, ...input, apply: false }),
+      ),
+      {
+        ...planned,
+        ...untouched,
+      },
+    );
 
     assertEquals(verbs(planning.calls).includes('volume create'), false);
 
     const fake = fakeDocker({ volumes: ['shop_pgdata'] });
 
-    assertEquals(await createImport(fake).execute({ ...input, move: true, apply: true }), {
-      ...planned,
-      ...untouched,
-      applied: true,
-      copied: ['ace-shop-feature_pgdata'],
-      removed: ['shop_pgdata'],
-    });
+    assertEquals(
+      await runWithTrace(fake.trace, () =>
+        Import.execute({ ...fake.tools, ...input, move: true, apply: true }),
+      ),
+      {
+        ...planned,
+        ...untouched,
+        applied: true,
+        copied: ['ace-shop-feature_pgdata'],
+        removed: ['shop_pgdata'],
+      },
+    );
 
     assertEquals(fake.calls.at(-1), ['volume', 'rm', 'shop_pgdata']);
     assertEquals(fake.events, [
@@ -87,10 +98,9 @@ Deno.test(
       answer: (argv) => (argv[0] === 'ps' ? { stdout: 'db-1\n' } : undefined),
     });
 
-    const Import = createImport(fake);
-
     const rejection = await assertRejects(
-      () => Import.execute({ ...input, apply: true }),
+      () =>
+        runWithTrace(fake.trace, () => Import.execute({ ...fake.tools, ...input, apply: true })),
       Rejection,
     );
 
@@ -108,10 +118,18 @@ Deno.test(
     assertEquals(fake.events.at(-1), 'Volumes.Import rejected');
 
     // The same plan is an answer, not a refusal, when nothing is applied.
-    assertEquals(await Import.execute({ ...input, apply: false }), { ...plan, ...untouched });
+    assertEquals(
+      await runWithTrace(fake.trace, () =>
+        Import.execute({ ...fake.tools, ...input, apply: false }),
+      ),
+      { ...plan, ...untouched },
+    );
 
     const invalid = await assertRejects(
-      () => Import.execute({ ...input, from: 'ace-shop-feature', apply: true }),
+      () =>
+        runWithTrace(fake.trace, () =>
+          Import.execute({ ...fake.tools, ...input, from: 'ace-shop-feature', apply: true }),
+        ),
       Rejection,
     );
 
@@ -128,7 +146,10 @@ Deno.test('Volumes.Import passes on a refused copy with what it had done', async
   });
 
   const rejection = await assertRejects(
-    () => createImport(fake).execute({ ...input, move: true, apply: true }),
+    () =>
+      runWithTrace(fake.trace, () =>
+        Import.execute({ ...fake.tools, ...input, move: true, apply: true }),
+      ),
     Rejection,
   );
 

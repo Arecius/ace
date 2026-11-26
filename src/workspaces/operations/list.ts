@@ -5,7 +5,7 @@ import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
-import { createSelect } from '@/projects/operations/select.ts';
+import { Select } from '@/projects/operations/select.ts';
 
 type ListInput = { directory: string };
 
@@ -24,8 +24,6 @@ export type WorkspaceEntry = {
  * @returns One entry per workspace, `default` first.
  */
 export function createList({ inspection, trace }: { inspection: DockerInspection; trace: Trace }) {
-  const Select = createSelect({ trace });
-
   return operation({
     name: 'Workspaces.List',
     trace,

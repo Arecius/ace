@@ -9,7 +9,8 @@ import {
   reflinkScript,
   sizeScript,
 } from '@/volumes/helper.ts';
-import { createSeed } from '@/volumes/operations/seed.ts';
+import { Seed } from '@/volumes/operations/seed.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { fakeDocker, runs, verbs } from './fake-docker.ts';
 
 const model = ComposeSchema.parse({
@@ -58,7 +59,7 @@ async function refusal(options: Parameters<typeof fakeDocker>[0], overrides = {}
   const fake = fakeDocker({ volumes: [source], ...options });
 
   const rejection = await assertRejects(
-    () => createSeed(fake).execute({ ...input, ...overrides }),
+    () => runWithTrace(fake.trace, () => Seed.execute({ ...fake.tools, ...input, ...overrides })),
     Rejection,
   );
 
@@ -71,7 +72,7 @@ Deno.test('Volumes.Seed clones the source volume the workspace does not have yet
     answer: (argv) => (argv[0] === 'ps' ? { stdout: 'db-1\trunning\t\n' } : undefined),
   });
 
-  assertEquals(await createSeed(fake).execute(input), [
+  assertEquals(await runWithTrace(fake.trace, () => Seed.execute({ ...fake.tools, ...input })), [
     {
       key: 'pgdata',
       target,
@@ -105,7 +106,11 @@ Deno.test('Volumes.Seed clones the source volume the workspace does not have yet
 
   const present = fakeDocker({ volumes: [source, target] });
 
-  assertEquals(await createSeed(present).execute(input), []);
+  assertEquals(
+    await runWithTrace(present.trace, () => Seed.execute({ ...present.tools, ...input })),
+    [],
+  );
+
   assertEquals(present.calls, []);
 });
 

@@ -1,6 +1,6 @@
 import { attempt, succeed } from '@/core/operation.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
-import { createSlots } from '@/slots/operations/list.ts';
+import { List as SlotsList } from '@/slots/operations/list.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createPlan as createTaskPlan } from '@/tasks/operations/plan.ts';
@@ -87,11 +87,10 @@ export async function slotsCommand(call: Call): Promise<Outcome> {
 
   return complete(
     await attempt(trace, () =>
-      createSlots({
+      SlotsList.execute({
         docker: createDocker({ runner, signal }),
         slotsDir: () => slotPoolDir(),
-        trace,
-      }).execute(undefined),
+      }),
     ),
   );
 }

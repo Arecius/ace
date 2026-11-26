@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { loadProject } from './helpers/load-project.ts';
+import { Load } from '@/projects/operations/load.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
 
@@ -22,7 +22,7 @@ Deno.test(
       ].join('\n');
 
       await Deno.writeTextFile(manifestPath, `${definition}\nschemaVersion: 1\n`);
-      assertEquals(await resultOf(() => loadProject(manifestPath)), {
+      assertEquals(await resultOf(() => Load.execute({ manifestFile: manifestPath })), {
         success: false,
         errors: [{ id: 'manifest_invalid' }],
       });
@@ -32,7 +32,7 @@ Deno.test(
         `${definition}\ntasks:\n  check:\n    service: web\n    argv: ["true"]\n    environmentFiles: [../outside.env]\n`,
       );
 
-      assertEquals(await resultOf(() => loadProject(manifestPath)), {
+      assertEquals(await resultOf(() => Load.execute({ manifestFile: manifestPath })), {
         success: false,
         errors: [{ id: 'task_environment_path_invalid' }],
       });

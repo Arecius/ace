@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createRelease } from '@/volumes/operations/release.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
+import { Release } from '@/volumes/operations/release.ts';
 
 const project = 'ace-cru-feature-2222bbbb';
 
@@ -47,18 +47,23 @@ function releasing({ listFails = false, undeletable = [] as string[] } = {}) {
     },
   };
 
-  return { Release: createRelease({ docker, trace }), calls, events };
+  return { docker, trace, calls, events };
 }
 
 Deno.test(
   'Volumes.Release removes the workspace uppers and the snapshots no upper uses',
   async () => {
-    const { Release, calls, events } = releasing();
+    const { docker, trace, calls, events } = releasing();
 
-    assertEquals(await Release.execute({ projectId: 'cru', composeProject: project }), {
-      removed: [`${project}_pgdata_seedupper`, 'ace-cru-default-1111aaaa_redis_seedbase'],
-      notRemoved: [],
-    });
+    assertEquals(
+      await runWithTrace(trace, () =>
+        Release.execute({ docker, projectId: 'cru', composeProject: project }),
+      ),
+      {
+        removed: [`${project}_pgdata_seedupper`, 'ace-cru-default-1111aaaa_redis_seedbase'],
+        notRemoved: [],
+      },
+    );
 
     assertEquals(
       calls.filter((argv) => argv[1] === 'rm'),
@@ -75,10 +80,13 @@ Deno.test(
 Deno.test(
   'Volumes.Release rejects with docker_inspect_failed before removing anything',
   async () => {
-    const { Release, calls, events } = releasing({ listFails: true });
+    const { docker, trace, calls, events } = releasing({ listFails: true });
 
     const rejection = await assertRejects(
-      () => Release.execute({ projectId: 'cru', composeProject: project }),
+      () =>
+        runWithTrace(trace, () =>
+          Release.execute({ docker, projectId: 'cru', composeProject: project }),
+        ),
       Rejection,
     );
 
@@ -90,12 +98,19 @@ Deno.test(
 );
 
 Deno.test('Volumes.Release names the volumes Docker refused to remove', async () => {
-  const { Release, calls, events } = releasing({ undeletable: [`${project}_pgdata_seedupper`] });
-
-  assertEquals(await Release.execute({ projectId: 'cru', composeProject: project }), {
-    removed: ['ace-cru-default-1111aaaa_redis_seedbase'],
-    notRemoved: [`${project}_pgdata_seedupper`],
+  const { docker, trace, calls, events } = releasing({
+    undeletable: [`${project}_pgdata_seedupper`],
   });
+
+  assertEquals(
+    await runWithTrace(trace, () =>
+      Release.execute({ docker, projectId: 'cru', composeProject: project }),
+    ),
+    {
+      removed: ['ace-cru-default-1111aaaa_redis_seedbase'],
+      notRemoved: [`${project}_pgdata_seedupper`],
+    },
+  );
 
   assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 2);
   assertEquals(events, ['started', 'completed']);

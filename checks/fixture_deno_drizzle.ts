@@ -2,7 +2,7 @@ import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { parse } from '@std/yaml';
 import { attempt } from '@/core/operation.ts';
-import { loadProject } from '../tests/helpers/load-project.ts';
+import { Load } from '@/projects/operations/load.ts';
 
 const root = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures', 'deno-drizzle');
 
@@ -13,7 +13,7 @@ type ComposeService = {
 };
 
 Deno.test('deno-drizzle manifest declares bootstrap, seed and test-only tasks', async () => {
-  const loaded = await attempt(null, () => loadProject(join(root, 'ace.yaml')));
+  const loaded = await attempt(null, () => Load.execute({ manifestFile: join(root, 'ace.yaml') }));
 
   assertEquals(loaded.success, true);
 

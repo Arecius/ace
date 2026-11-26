@@ -1,9 +1,9 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection, type RejectionError } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { composeProjectName } from '@/projects/compose-name.ts';
-import { createResolve } from '@/projects/operations/resolve.ts';
+import { Resolve } from '@/projects/operations/resolve.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
@@ -20,7 +20,7 @@ function resolving() {
     },
   };
 
-  return { Resolve: createResolve({ trace }), events };
+  return { trace, events };
 }
 
 async function withFolder(run: (root: string) => Promise<void>): Promise<void> {
@@ -63,8 +63,12 @@ function marker(project: string, primaryRoot: string): string {
 async function errorsOf(
   directory: string,
 ): Promise<{ errors: RejectionError[]; events: string[] }> {
-  const { Resolve, events } = resolving();
-  const rejection = await assertRejects(() => Resolve.execute({ directory }), Rejection);
+  const { trace, events } = resolving();
+
+  const rejection = await assertRejects(
+    () => runWithTrace(trace, () => Resolve.execute({ directory })),
+    Rejection,
+  );
 
   return { errors: rejection.errors, events };
 }
@@ -76,8 +80,11 @@ Deno.test('Projects.Resolve finds the default workspace from a folder inside it'
     await writeProject(project, 'shop');
     await Deno.mkdir(join(project, 'src', 'deep'), { recursive: true });
 
-    const { Resolve, events } = resolving();
-    const resolved = await Resolve.execute({ directory: join(project, 'src', 'deep') });
+    const { trace, events } = resolving();
+
+    const resolved = await runWithTrace(trace, () =>
+      Resolve.execute({ directory: join(project, 'src', 'deep') }),
+    );
 
     assertEquals(Object.keys(resolved), [
       'project',
@@ -111,7 +118,7 @@ Deno.test('Projects.Resolve gives a named workspace the manifest of its primary'
     await writeProject(primary, 'shop');
     await writeMarker(workspace, marker('shop', primary));
 
-    const resolved = await resolving().Resolve.execute({ directory: workspace });
+    const resolved = await Resolve.execute({ directory: workspace });
 
     assertEquals(resolved.workspaceName, 'feature');
     assertEquals(resolved.workspaceRoot, workspace);

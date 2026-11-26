@@ -11,15 +11,22 @@ import {
   succeed,
   unwrap,
 } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
 
-type Line = { event: string; level: string; operation: string; context: Record<string, unknown> };
+type Line = {
+  invocationId?: string;
+  timestamp?: string;
+  event: string;
+  level: string;
+  operation: string;
+  context: Record<string, unknown>;
+};
 
-function tracing() {
+function tracing(invocationId = 'invocation-1') {
   const lines: Line[] = [];
 
   const trace: Trace = {
-    invocationId: 'invocation-1',
+    invocationId,
     projectId: 'shop',
     workspaceId: 'feature',
     report: {},
@@ -369,3 +376,98 @@ Deno.test('unwrap of a result gives a rejection with the same errors', () => {
 
   assertEquals(failureOf(rejection as Rejection), result);
 });
+
+Deno.test(
+  'an operation without a trace argument logs to the ambient trace, as one given it',
+  async () => {
+    const byHand = tracing();
+    const ambient = tracing();
+
+    const definition = {
+      name: 'Numbers.Double',
+      context: ({ label }: { label: string; value: number }) => ({ label }),
+      validate: ({ value }: { label: string; value: number }) =>
+        value < 0 ? reject('value_negative') : undefined,
+      process: ({ value }: { label: string; value: number }) => value * 2,
+    };
+
+    const Given = operation({ ...definition, trace: byHand.trace });
+    const Ambient = operation(definition);
+
+    await Given.execute({ label: 'a', value: 1 });
+    await assertRejects(() => Given.execute({ label: 'b', value: -1 }), Rejection);
+    await runWithTrace(ambient.trace, async () => {
+      await Ambient.execute({ label: 'a', value: 1 });
+      await assertRejects(() => Ambient.execute({ label: 'b', value: -1 }), Rejection);
+    });
+
+    assertEquals(ambient.lines.length, 4);
+    assertEquals(ambient.lines.map(withoutTime), byHand.lines.map(withoutTime));
+  },
+);
+
+Deno.test('with no ambient trace an operation runs silently', async () => {
+  const Double = operation({ name: 'Numbers.Double', process: (value: number) => value * 2 });
+
+  assertEquals(await Double.execute(4), 8);
+});
+
+Deno.test('nested operations share the ambient trace', async () => {
+  const { trace, logged } = tracing();
+  const Child = operation({ name: 'Numbers.Child', process: () => 1 });
+  const Parent = operation({ name: 'Numbers.Parent', process: () => Child.execute(undefined) });
+
+  await runWithTrace(trace, () => Parent.execute(undefined));
+
+  assertEquals(
+    logged().map(({ event, name }) => `${name} ${event}`),
+    [
+      'Numbers.Parent started',
+      'Numbers.Child started',
+      'Numbers.Child completed',
+      'Numbers.Parent completed',
+    ],
+  );
+});
+
+Deno.test("two concurrent chains do not see each other's trace", async () => {
+  const first = tracing('first');
+  const second = tracing('second');
+  const gate = Promise.withResolvers<void>();
+
+  const Child = operation({
+    name: 'Numbers.Child',
+    process: async () => {
+      await gate.promise;
+    },
+  });
+
+  const Parent = operation({ name: 'Numbers.Parent', process: () => Child.execute(undefined) });
+
+  const runs = [
+    runWithTrace(first.trace, () => Parent.execute(undefined)),
+    runWithTrace(second.trace, () => Parent.execute(undefined)),
+  ];
+
+  await Promise.resolve();
+  gate.resolve();
+  await Promise.all(runs);
+
+  const names = (lines: Line[]) => lines.map(({ operation: name, event }) => `${name} ${event}`);
+
+  const expected = [
+    'Numbers.Parent started',
+    'Numbers.Child started',
+    'Numbers.Child completed',
+    'Numbers.Parent completed',
+  ];
+
+  assertEquals(names(first.lines), expected);
+  assertEquals(names(second.lines), expected);
+  assertEquals(new Set(first.lines.map(({ invocationId }) => invocationId)), new Set(['first']));
+  assertEquals(new Set(second.lines.map(({ invocationId }) => invocationId)), new Set(['second']));
+});
+
+function withoutTime(line: Line) {
+  return { ...line, timestamp: undefined };
+}

@@ -1,9 +1,9 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
-import { createSlots } from '@/slots/operations/list.ts';
+import { List } from '@/slots/operations/list.ts';
 
 const root = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
@@ -35,9 +35,9 @@ Deno.test(
     const dir = await Deno.makeTempDir({ dir: root });
 
     try {
-      const Slots = createSlots({ docker, slotsDir: () => dir, trace });
+      const slots = await runWithTrace(trace, () => List.execute({ docker, slotsDir: () => dir }));
 
-      assertEquals(await Slots.execute(), {
+      assertEquals(slots, {
         capacity: null,
         held: { cpus: 0, memoryBytes: 0 },
         holders: [],
@@ -52,8 +52,14 @@ Deno.test(
 
 Deno.test('Slots.List rejects a pool folder it cannot read', async () => {
   const { trace, events } = tracing();
-  const Slots = createSlots({ docker, slotsDir: () => join(root, 'no-slots', 'a\0b'), trace });
-  const rejection = await assertRejects(() => Slots.execute(), Rejection);
+
+  const rejection = await assertRejects(
+    () =>
+      runWithTrace(trace, () =>
+        List.execute({ docker, slotsDir: () => join(root, 'no-slots', 'a\0b') }),
+      ),
+    Rejection,
+  );
 
   assertEquals(rejection.errors, [{ id: 'slot_pool_unusable' }]);
   assertEquals(events, ['started {}', 'rejected {"errors":[{"id":"slot_pool_unusable"}]}']);

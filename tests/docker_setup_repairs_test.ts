@@ -2,10 +2,11 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
 import { attempt, fail, Rejection } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import {} from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
-import { createSetup } from '@/projects/operations/setup.ts';
-import { loadProject } from './helpers/load-project.ts';
+import { Setup } from '@/projects/operations/setup.ts';
+import { Load } from '@/projects/operations/load.ts';
 import { testRoot } from './helpers/test-root.ts';
 import { resultOf } from './helpers/result.ts';
 
@@ -120,7 +121,7 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
     await Deno.writeTextFile(join(project, 'first.example'), 'FIRST=example\n');
     await Deno.writeTextFile(join(project, 'second.example'), 'SECOND=example\n');
 
-    const loaded = await resultOf(() => loadProject(join(project, 'ace.yaml')));
+    const loaded = await resultOf(() => Load.execute({ manifestFile: join(project, 'ace.yaml') }));
     assert(loaded.success);
 
     const requests: ProcessRequest[] = [];
@@ -141,17 +142,19 @@ Deno.test('setup cancelled after its plan copies no environment files', async ()
 
     // The fields of the refusal go to the report, as the command line puts them there.
     const result = await attempt(trace, () =>
-      createSetup({
-        trace,
-        runner: {
-          run: async (request) => {
-            requests.push(request);
+      runWithTrace(trace, () =>
+        Setup.execute({
+          runner: {
+            run: async (request) => {
+              requests.push(request);
 
-            return outcome();
+              return outcome();
+            },
           },
-        },
-        signal: controller.signal,
-      }).execute({ project: loaded.data }),
+          signal: controller.signal,
+          project: loaded.data,
+        }),
+      ),
     );
 
     assertEquals(result, { success: false, errors: [{ id: 'operation_cancelled' }] });
@@ -169,7 +172,7 @@ async function setupFixture(root: string, first = 'FIRST=example\n') {
   await Deno.writeTextFile(join(project, 'first.example'), first);
   await Deno.writeTextFile(join(project, 'second.example'), 'SECOND=example\n');
 
-  const loaded = await resultOf(() => loadProject(join(project, 'ace.yaml')));
+  const loaded = await resultOf(() => Load.execute({ manifestFile: join(project, 'ace.yaml') }));
   assert(loaded.success);
 
   return { project, loaded: loaded.data };
@@ -191,13 +194,15 @@ function runSetup({
 
   // The fields of the refusal go to the report, as the command line puts them there.
   const result = attempt(trace, () =>
-    createSetup({
-      trace,
-      runner: {
-        run: () => Promise.reject(new Rejection(['process_unavailable'])),
-      },
-      signal,
-    }).execute({ project: loaded }),
+    runWithTrace(trace, () =>
+      Setup.execute({
+        runner: {
+          run: () => Promise.reject(new Rejection(['process_unavailable'])),
+        },
+        signal,
+        project: loaded,
+      }),
+    ),
   );
 
   return { result, report };

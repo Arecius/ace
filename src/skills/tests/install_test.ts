@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createInstall } from '@/skills/operations/install.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
+import { Install } from '@/skills/operations/install.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 const skill = await Deno.readTextFile(new URL('../../../skills/ace/SKILL.md', import.meta.url));
@@ -20,7 +20,7 @@ function installing() {
     },
   };
 
-  return { Install: createInstall({ trace }), events, trace };
+  return { events, trace };
 }
 
 // A home folder of its own under the test root; it goes when `run` ends.
@@ -38,12 +38,12 @@ async function withHome(run: (home: string) => Promise<void>): Promise<void> {
 
 Deno.test('Skills.Install writes the skill for both agents, then leaves it as it is', () =>
   withHome(async (home) => {
-    const { Install, events, trace } = installing();
+    const { events, trace } = installing();
     const claude = join(home, '.claude', 'skills', 'ace');
     const codex = join(home, 'codex-home', 'skills', 'ace');
     const input = { home, codexHome: join(home, 'codex-home') };
 
-    assertEquals(await Install.execute(input), {
+    assertEquals(await runWithTrace(trace, () => Install.execute(input)), {
       destinations: [
         { agent: 'claude', path: claude, status: 'installed' },
         { agent: 'codex', path: codex, status: 'installed' },
@@ -58,7 +58,7 @@ Deno.test('Skills.Install writes the skill for both agents, then leaves it as it
     // A copy Ace wrote before and that differs is updated; the other one is left alone.
     await Deno.writeTextFile(join(codex, 'SKILL.md'), '---\nname: ace\n---\nold\n');
 
-    assertEquals(await Install.execute(input), {
+    assertEquals(await runWithTrace(trace, () => Install.execute(input)), {
       destinations: [
         { agent: 'claude', path: claude, status: 'unchanged' },
         { agent: 'codex', path: codex, status: 'updated' },
@@ -70,10 +70,10 @@ Deno.test('Skills.Install writes the skill for both agents, then leaves it as it
 );
 
 Deno.test('Skills.Install rejects a missing home and a root that is not absolute', async () => {
-  const { Install, events } = installing();
+  const { events, trace } = installing();
 
   const homeless = await assertRejects(
-    () => Install.execute({ home: undefined, codexHome: undefined }),
+    () => runWithTrace(trace, () => Install.execute({ home: undefined, codexHome: undefined })),
     Rejection,
   );
 
@@ -82,14 +82,18 @@ Deno.test('Skills.Install rejects a missing home and a root that is not absolute
   assertEquals(events, ['Skills.Install started', 'Skills.Install rejected']);
 
   const relativeHome = await assertRejects(
-    () => Install.execute({ home: 'relative/home', codexHome: undefined }),
+    () =>
+      runWithTrace(trace, () => Install.execute({ home: 'relative/home', codexHome: undefined })),
     Rejection,
   );
 
   assertEquals(relativeHome.errors, [{ id: 'skill_install_root_invalid' }]);
 
   const relativeCodex = await assertRejects(
-    () => Install.execute({ home: join(testRoot, 'never-made'), codexHome: 'relative/codex' }),
+    () =>
+      runWithTrace(trace, () =>
+        Install.execute({ home: join(testRoot, 'never-made'), codexHome: 'relative/codex' }),
+      ),
     Rejection,
   );
 
@@ -100,7 +104,7 @@ Deno.test(
   'Skills.Install rejects what it may not replace, and still installs for the other agent',
   () =>
     withHome(async (home) => {
-      const { Install, events } = installing();
+      const { events, trace } = installing();
       const claude = join(home, '.claude', 'skills', 'ace');
       const codex = join(home, '.codex', 'skills', 'ace');
 
@@ -109,7 +113,7 @@ Deno.test(
       await Deno.writeTextFile(join(claude, 'SKILL.md'), '---\nname: other\n---\n');
 
       const conflict = await assertRejects(
-        () => Install.execute({ home, codexHome: undefined }),
+        () => runWithTrace(trace, () => Install.execute({ home, codexHome: undefined })),
         Rejection,
       );
 
@@ -128,7 +132,7 @@ Deno.test(
       await Deno.writeTextFile(join(home, '.codex', 'skills'), 'not a folder');
 
       const both = await assertRejects(
-        () => Install.execute({ home, codexHome: undefined }),
+        () => runWithTrace(trace, () => Install.execute({ home, codexHome: undefined })),
         Rejection,
       );
 

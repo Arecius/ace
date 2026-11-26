@@ -1,8 +1,8 @@
 import { assertEquals, assertMatch, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createLoad } from '@/projects/operations/load.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
+import { Load } from '@/projects/operations/load.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
@@ -26,7 +26,7 @@ function loading() {
     },
   };
 
-  return { Load: createLoad({ trace }), events };
+  return { trace, events };
 }
 
 async function withProject(
@@ -51,9 +51,9 @@ async function withProject(
   }
 }
 
-async function refusal(root: string, { Load, events } = loading()) {
+async function refusal(root: string, { trace, events } = loading()) {
   const rejection = await assertRejects(
-    () => Load.execute({ manifestFile: join(root, 'ace.yaml') }),
+    () => runWithTrace(trace, () => Load.execute({ manifestFile: join(root, 'ace.yaml') })),
     Rejection,
   );
 
@@ -66,8 +66,11 @@ Deno.test(
   'Projects.Load returns the manifest, its folders and the hash of its definition files',
   async () => {
     await withProject(base, async (root) => {
-      const { Load, events } = loading();
-      const project = await Load.execute({ manifestFile: join(root, 'ace.yaml') });
+      const { trace, events } = loading();
+
+      const project = await runWithTrace(trace, () =>
+        Load.execute({ manifestFile: join(root, 'ace.yaml') }),
+      );
 
       assertEquals(project.manifest.project.id, 'loading-fixture');
       assertEquals(project.manifestPath, join(root, 'ace.yaml'));
@@ -79,7 +82,7 @@ Deno.test(
 
       await Deno.writeTextFile(join(root, 'compose.yaml'), 'services: { web: { image: caddy } }');
 
-      const changed = await loading().Load.execute({ manifestFile: join(root, 'ace.yaml') });
+      const changed = await Load.execute({ manifestFile: join(root, 'ace.yaml') });
 
       assertEquals(changed.hash === project.hash, false);
     });
@@ -92,7 +95,7 @@ Deno.test(
     await withProject(
       base,
       async (root) => {
-        const project = await loading().Load.execute({ manifestFile: join(root, 'ace.yaml') });
+        const project = await Load.execute({ manifestFile: join(root, 'ace.yaml') });
 
         assertEquals(project.unresolvedDefinitions, [join(root, 'compose.yaml')]);
       },
@@ -105,10 +108,10 @@ Deno.test(
   'Projects.Load rejects a file that cannot be read, parsed or matched to the schema',
   async () => {
     await withProject(base, async (root) => {
-      const { Load, events } = loading();
+      const { trace, events } = loading();
 
       const missing = await assertRejects(
-        () => Load.execute({ manifestFile: join(root, 'missing.yaml') }),
+        () => runWithTrace(trace, () => Load.execute({ manifestFile: join(root, 'missing.yaml') })),
         Rejection,
       );
 

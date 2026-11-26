@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection, type RejectionError } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
+import { PlanSetup } from '@/projects/operations/plan-setup.ts';
 import type { Project } from '@/projects/schemas.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
@@ -26,7 +26,7 @@ function planning() {
     },
   };
 
-  return { PlanSetup: createPlanSetup({ trace }), events };
+  return { trace, events };
 }
 
 function projectOf(root: string, repositories: Record<string, Repository>): Project {
@@ -47,8 +47,12 @@ async function withFolder(run: (root: string) => Promise<void>): Promise<void> {
 }
 
 async function errorsOf(project: Project): Promise<{ errors: RejectionError[]; events: string[] }> {
-  const { PlanSetup, events } = planning();
-  const rejection = await assertRejects(() => PlanSetup.execute({ project }), Rejection);
+  const { trace, events } = planning();
+
+  const rejection = await assertRejects(
+    () => runWithTrace(trace, () => PlanSetup.execute({ project })),
+    Rejection,
+  );
 
   return { errors: rejection.errors, events };
 }
@@ -68,9 +72,9 @@ Deno.test('Projects.Setup.Plan lists the repositories and environment files that
       admin: { path: 'admin', remote: 'git@example.com:shop/admin.git', environmentFiles: [] },
     });
 
-    const { PlanSetup, events } = planning();
+    const { trace, events } = planning();
 
-    assertEquals(await PlanSetup.execute({ project }), {
+    assertEquals(await runWithTrace(trace, () => PlanSetup.execute({ project })), {
       repositories: ['admin', 'api'],
       environmentFiles: [join(root, 'api', '.env'), join(root, 'web', '.env')],
     });

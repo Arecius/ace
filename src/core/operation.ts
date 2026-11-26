@@ -1,4 +1,4 @@
-import { logOperation, type Trace } from '@/core/trace.ts';
+import { currentTrace, logOperation, runWithTrace, type Trace } from '@/core/trace.ts';
 
 export type Success<T> = {
   success: true;
@@ -134,7 +134,8 @@ export type Executable<I, O> = {
 type Definition<I, L, O> = {
   // The domain-scoped name, as in the logs: `Stacks.Stop`.
   name: string;
-  trace: Trace;
+  // Given by hand for a caller not yet moved to the ambient trace; removed with the last one.
+  trace?: Trace;
   // The identifiers of this call for the log lines.
   context?: (input: I) => Record<string, unknown>;
   // Every refusal lives here; what it loads reaches `process` as its second argument.
@@ -147,41 +148,47 @@ type Definition<I, L, O> = {
 // The operation returns its data; a refusal is a `Rejection` it raises.
 export function operation<I, O, L = void>({
   name,
-  trace,
+  trace: given,
   context = () => ({}),
   validate,
   process,
 }: Definition<I, L, O>): Executable<I, O> {
   return {
-    async execute(input) {
-      const identifiers = context(input);
-
-      logOperation(trace, name, 'started', identifiers);
-
-      try {
-        const loaded = (validate ? await validate(input) : undefined) as Awaited<L>;
-        const data = await process(input, loaded);
-
-        logOperation(trace, name, 'completed', identifiers);
-
-        return data;
-      } catch (error) {
-        if (error instanceof Rejection) {
-          logOperation(trace, name, 'rejected', {
-            ...identifiers,
-            errors: error.errors,
-          });
-        } else {
-          logOperation(trace, name, 'failed', {
-            ...identifiers,
-            errors: [{ id: 'internal_error' }],
-          });
-        }
-
-        throw error;
-      }
+    execute(input) {
+      // While both forms exist: an operation given its trace by hand makes it the ambient one, so
+      // the operations it calls log to the same trace.
+      return given ? runWithTrace(given, () => run(given, input)) : run(currentTrace(), input);
     },
   };
+
+  async function run(trace: Trace, input: I): Promise<O> {
+    const identifiers = context(input);
+
+    logOperation(trace, name, 'started', identifiers);
+
+    try {
+      const loaded = (validate ? await validate(input) : undefined) as Awaited<L>;
+      const data = await process(input, loaded);
+
+      logOperation(trace, name, 'completed', identifiers);
+
+      return data;
+    } catch (error) {
+      if (error instanceof Rejection) {
+        logOperation(trace, name, 'rejected', {
+          ...identifiers,
+          errors: error.errors,
+        });
+      } else {
+        logOperation(trace, name, 'failed', {
+          ...identifiers,
+          errors: [{ id: 'internal_error' }],
+        });
+      }
+
+      throw error;
+    }
+  }
 }
 
 // The result of a rejection, for a caller that still reads results.

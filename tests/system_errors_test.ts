@@ -4,10 +4,9 @@ import { join } from '@std/path';
 import { isSystemError } from '@/core/system-error.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import type { Trace } from '@/core/trace.ts';
-import { createSlots } from '@/slots/operations/list.ts';
-import { createResolve } from '@/projects/operations/resolve.ts';
-import { loadProject } from './helpers/load-project.ts';
+import { List as SlotsList } from '@/slots/operations/list.ts';
+import { Resolve } from '@/projects/operations/resolve.ts';
+import { Load } from '@/projects/operations/load.ts';
 import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/test-root.ts';
 
@@ -17,16 +16,6 @@ const manifest = [
   'compose: { files: [compose.yaml] }',
   'defaults: { services: [web] }',
 ].join('\n');
-
-function trace(): Trace {
-  return {
-    invocationId: 'invocation',
-    projectId: null,
-    workspaceId: null,
-    report: {},
-    emit: () => {},
-  };
-}
 
 async function withProject(run: (root: string) => Promise<void>): Promise<void> {
   await Deno.mkdir(testRoot, { recursive: true });
@@ -71,14 +60,14 @@ Deno.test('loading a project reports a file it cannot use and lets a defect thro
   await withProject(async (root) => {
     const manifestPath = join(root, 'ace.yaml');
 
-    assertEquals(await resultOf(() => loadProject(join(root, 'missing.yaml'))), {
+    assertEquals(await resultOf(() => Load.execute({ manifestFile: join(root, 'missing.yaml') })), {
       success: false,
       errors: [{ id: 'manifest_invalid' }],
     });
 
     await Deno.writeTextFile(manifestPath, 'project: [unclosed');
 
-    assertEquals(await resultOf(() => loadProject(manifestPath)), {
+    assertEquals(await resultOf(() => Load.execute({ manifestFile: manifestPath })), {
       success: false,
       errors: [{ id: 'manifest_invalid' }],
     });
@@ -86,20 +75,18 @@ Deno.test('loading a project reports a file it cannot use and lets a defect thro
     await Deno.writeTextFile(manifestPath, manifest);
 
     await withDefectOnRead(async () => {
-      await assertRejects(() => loadProject(manifestPath), TypeError, 'defect');
+      await assertRejects(() => Load.execute({ manifestFile: manifestPath }), TypeError, 'defect');
     });
   });
 });
 
 Deno.test('resolving a workspace lets a defect through', async () => {
   await withProject(async (root) => {
-    const resolve = createResolve({ trace: trace() });
-
     const empty = join(root, 'empty');
     await Deno.mkdir(empty);
     await Deno.remove(join(root, 'ace.yaml'));
 
-    assertEquals(await resultOf(() => resolve.execute({ directory: empty })), {
+    assertEquals(await resultOf(() => Resolve.execute({ directory: empty })), {
       success: false,
       errors: [{ id: 'project_required' }],
     });
@@ -107,7 +94,7 @@ Deno.test('resolving a workspace lets a defect through', async () => {
     await Deno.writeTextFile(join(root, 'ace.yaml'), manifest);
 
     await withDefectOnRead(async () => {
-      await assertRejects(() => resolve.execute({ directory: root }), TypeError, 'defect');
+      await assertRejects(() => Resolve.execute({ directory: root }), TypeError, 'defect');
     });
   });
 });
@@ -117,24 +104,22 @@ Deno.test('listing the slots lets a defect in finding their folder through', asy
     command: () => Promise.reject(new Rejection(['docker_unavailable'])),
   } as unknown as Docker;
 
-  const unreadable = createSlots({
+  const unreadable = {
     docker,
     slotsDir: () => join(testRoot, 'no-such-slots', 'a\0b'),
-    trace: trace(),
-  });
+  };
 
-  const broken = createSlots({
+  const broken = {
     docker,
-    slotsDir: () => {
+    slotsDir: (): string => {
       throw new TypeError('defect');
     },
-    trace: trace(),
-  });
+  };
 
-  assertEquals(await resultOf(() => unreadable.execute()), {
+  assertEquals(await resultOf(() => SlotsList.execute(unreadable)), {
     success: false,
     errors: [{ id: 'slot_pool_unusable' }],
   });
 
-  await assertRejects(() => broken.execute(), TypeError, 'defect');
+  await assertRejects(() => SlotsList.execute(broken), TypeError, 'defect');
 });

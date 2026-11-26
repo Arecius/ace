@@ -392,6 +392,24 @@ const CapacitySchema = z.strictObject({
 
 export type EngineCapacity = z.infer<typeof CapacitySchema>;
 
+// The outcome of a Docker call whose refusal the caller lives with; null when Docker could not be
+// run at all (the call raised a rejection).
+export async function tryCommand(
+  docker: Pick<Docker, 'command'>,
+  argv: string[],
+  deadline?: number,
+): Promise<ProcessOutcome | null> {
+  try {
+    return await docker.command(argv, deadline);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return null;
+  }
+}
+
 // The CPUs and memory of the Docker engine (its VM's on macOS), which is what shards share.
 export async function engineCapacity(docker: Docker): Promise<EngineCapacity> {
   const outcome = await docker.command([

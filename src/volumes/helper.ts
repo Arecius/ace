@@ -1,4 +1,4 @@
-import { attempt, reject, rejectTool, unwrap } from '@/core/operation.ts';
+import { reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 
@@ -61,10 +61,30 @@ export async function readBoth<T>(
   first: () => Promise<T>,
   second: () => Promise<T>,
 ): Promise<[T, T]> {
-  const one = await attempt(null, first);
-  const other = await attempt(null, second);
+  let refusal: Rejection | null = null;
 
-  return [unwrap(one), unwrap(other)];
+  const read = async (value: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await value();
+    } catch (error) {
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+
+      refusal ??= error;
+
+      return undefined;
+    }
+  };
+
+  const one = await read(first);
+  const other = await read(second);
+
+  if (refusal) {
+    throw refusal;
+  }
+
+  return [one as T, other as T];
 }
 
 // Kilobytes the volume at /v holds, then kilobytes free on the filesystem it lives on.

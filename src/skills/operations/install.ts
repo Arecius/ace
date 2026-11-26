@@ -1,6 +1,5 @@
 import { isAbsolute, join } from '@std/path';
 import { operation, reject, type RejectionError } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 
 type Agent = 'claude' | 'codex';
 
@@ -38,63 +37,60 @@ const skillFile = new URL('../../../skills/ace/SKILL.md', import.meta.url);
  * @error `skill_install_root_unusable` (`agent`, `root`): the agent's skills folder cannot be made.
  * @error `skill_install_conflict` (`agent`, `path`): the destination holds what Ace did not write.
  */
-export function createInstall({ trace }: { trace: Trace }) {
-  return operation({
-    name: 'Skills.Install',
-    trace,
-    validate,
+export const Install = operation({
+  name: 'Skills.Install',
+  validate,
 
-    async process(_input: InstallInput, { skill, targets }): Promise<SkillInstallOutput> {
-      const destinations: SkillDestination[] = [];
-      const refusals: RejectionError[] = [];
+  async process(_input: InstallInput, { skill, targets }): Promise<SkillInstallOutput> {
+    const destinations: SkillDestination[] = [];
+    const refusals: RejectionError[] = [];
 
-      for (const { agent, path } of targets) {
-        const installed = await installInto({ agent, path, skill });
+    for (const { agent, path } of targets) {
+      const installed = await installInto({ agent, path, skill });
 
-        if ('id' in installed) {
-          refusals.push(installed);
-        } else {
-          destinations.push(installed);
-        }
+      if ('id' in installed) {
+        refusals.push(installed);
+      } else {
+        destinations.push(installed);
       }
-
-      // Known only once every root was tried: one that refuses does not stop the other.
-      if (refusals.length) {
-        return reject(...refusals);
-      }
-
-      return { destinations };
-    },
-  });
-
-  async function validate({
-    home,
-    codexHome,
-  }: InstallInput): Promise<{ skill: string; targets: Target[] }> {
-    if (!home) {
-      return reject('skill_install_home_required');
     }
 
-    const codexRoot = codexHome || join(home, '.codex');
-
-    if (!isAbsolute(home) || !isAbsolute(codexRoot)) {
-      return reject('skill_install_root_invalid');
+    // Known only once every root was tried: one that refuses does not stop the other.
+    if (refusals.length) {
+      return reject(...refusals);
     }
 
-    const skill = await Deno.readTextFile(skillFile).catch(() => null);
+    return { destinations };
+  },
+});
 
-    if (skill === null) {
-      return reject('skill_install_source_missing');
-    }
-
-    return {
-      skill,
-      targets: [
-        { agent: 'claude', path: join(home, '.claude', 'skills', 'ace') },
-        { agent: 'codex', path: join(codexRoot, 'skills', 'ace') },
-      ],
-    };
+async function validate({
+  home,
+  codexHome,
+}: InstallInput): Promise<{ skill: string; targets: Target[] }> {
+  if (!home) {
+    return reject('skill_install_home_required');
   }
+
+  const codexRoot = codexHome || join(home, '.codex');
+
+  if (!isAbsolute(home) || !isAbsolute(codexRoot)) {
+    return reject('skill_install_root_invalid');
+  }
+
+  const skill = await Deno.readTextFile(skillFile).catch(() => null);
+
+  if (skill === null) {
+    return reject('skill_install_source_missing');
+  }
+
+  return {
+    skill,
+    targets: [
+      { agent: 'claude', path: join(home, '.claude', 'skills', 'ace') },
+      { agent: 'codex', path: join(codexRoot, 'skills', 'ace') },
+    ],
+  };
 }
 
 // A folder Ace wrote: only SKILL.md, naming the `ace` skill in its frontmatter. Anything else in

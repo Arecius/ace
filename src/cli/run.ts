@@ -1,6 +1,6 @@
 import { fail, failureOf, Rejection, succeed } from '@/core/operation.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
-import type { Trace } from '@/core/trace.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import type { Notice } from '@/core/notice.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
@@ -403,27 +403,29 @@ export async function runCli({
 
     Object.assign(
       envelope,
-      await dispatch({
-        input,
-        cwd,
-        trace,
-        runner,
-        signal,
-        abandon,
-        probe,
-        now,
-        cleanupTimeoutMs,
-        showHistory,
-        warn,
-        ask,
-        notice: (notice: Notice) => {
-          if (!input.json) {
-            stderr(`${renderNotice(notice)}\n`);
-          }
-        },
-        holdsTerminal,
-        inputIsTerminal,
-      }),
+      await runWithTrace(trace, () =>
+        dispatch({
+          input,
+          cwd,
+          trace,
+          runner,
+          signal,
+          abandon,
+          probe,
+          now,
+          cleanupTimeoutMs,
+          showHistory,
+          warn,
+          ask,
+          notice: (notice: Notice) => {
+            if (!input.json) {
+              stderr(`${renderNotice(notice)}\n`);
+            }
+          },
+          holdsTerminal,
+          inputIsTerminal,
+        }),
+      ),
     );
   } catch (error) {
     const permissionDenied =

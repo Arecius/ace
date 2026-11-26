@@ -15,7 +15,7 @@ import type { Parallel } from '@/projects/schemas.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
 import { createDerive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
-import { createSelect } from '@/projects/operations/select.ts';
+import { Select } from '@/projects/operations/select.ts';
 
 type DoctorInput = { directory: string };
 
@@ -90,7 +90,6 @@ export function createDoctor({
   probe?: Probe;
   trace: Trace;
 }) {
-  const Select = createSelect({ trace });
   const Derive = createDerive({ inspection, probe, trace });
 
   return operation({

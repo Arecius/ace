@@ -1,9 +1,9 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { createSetup } from '@/projects/operations/setup.ts';
+import { Setup } from '@/projects/operations/setup.ts';
 import type { Project } from '@/projects/schemas.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
@@ -45,7 +45,7 @@ function setting({ exitCode = 0, signal = new AbortController().signal } = {}) {
     },
   } as unknown as ProcessRunner;
 
-  return { Setup: createSetup({ trace, runner, signal }), events, commands, report };
+  return { trace, dependencies: { runner, signal }, events, commands, report };
 }
 
 function projectOf(root: string, repositories: Record<string, Repository>): Project {
@@ -84,10 +84,10 @@ Deno.test('Projects.Setup clones what is missing and copies the environment file
       api: { path: 'api', remote, environmentFiles },
     });
 
-    const { Setup, events, commands, report } = setting();
+    const { trace, events, commands, report, dependencies } = setting();
     const copied = [join(root, 'api', 'config', '.env'), join(root, 'web', 'config', '.env')];
 
-    assertEquals(await Setup.execute({ project }), {
+    assertEquals(await runWithTrace(trace, () => Setup.execute({ ...dependencies, project })), {
       plan: { repositories: ['api'], environmentFiles: copied },
       cloned: ['api'],
       environmentFiles: copied,
@@ -110,11 +110,14 @@ Deno.test('Projects.Setup clones what is missing and copies the environment file
 
     const again = setting();
 
-    assertEquals(await again.Setup.execute({ project }), {
-      plan: { repositories: [], environmentFiles: [] },
-      cloned: [],
-      environmentFiles: [],
-    });
+    assertEquals(
+      await runWithTrace(again.trace, () => Setup.execute({ ...again.dependencies, project })),
+      {
+        plan: { repositories: [], environmentFiles: [] },
+        cloned: [],
+        environmentFiles: [],
+      },
+    );
 
     assertEquals(again.commands, []);
   }),
@@ -122,9 +125,13 @@ Deno.test('Projects.Setup clones what is missing and copies the environment file
 
 Deno.test('Projects.Setup passes on the rejection of its plan and starts nothing', () =>
   withFolder(async (root) => {
-    const { Setup, events, commands, report } = setting();
+    const { trace, events, commands, report, dependencies } = setting();
     const project = projectOf(root, { api: { path: 'api', environmentFiles: [] } });
-    const rejection = await assertRejects(() => Setup.execute({ project }), Rejection);
+
+    const rejection = await assertRejects(
+      () => runWithTrace(trace, () => Setup.execute({ ...dependencies, project })),
+      Rejection,
+    );
 
     assertEquals(rejection.errors, [{ id: 'source_missing' }]);
     assertEquals(commands, []);
@@ -141,7 +148,12 @@ Deno.test('Projects.Setup passes on the rejection of its plan and starts nothing
     const outside = projectOf(root, { api: { path: '../api', remote, environmentFiles: [] } });
 
     assertEquals(
-      (await assertRejects(() => setting().Setup.execute({ project: outside }), Rejection)).errors,
+      (
+        await assertRejects(
+          () => Setup.execute({ ...setting().dependencies, project: outside }),
+          Rejection,
+        )
+      ).errors,
       [{ id: 'repository_path_invalid' }],
     );
   }),
@@ -149,9 +161,13 @@ Deno.test('Projects.Setup passes on the rejection of its plan and starts nothing
 
 Deno.test('Projects.Setup rejects with what Git said when a clone fails', () =>
   withFolder(async (root) => {
-    const { Setup, report } = setting({ exitCode: 128 });
+    const { trace, report, dependencies } = setting({ exitCode: 128 });
     const project = projectOf(root, { api: { path: 'api', remote, environmentFiles } });
-    const rejection = await assertRejects(() => Setup.execute({ project }), Rejection);
+
+    const rejection = await assertRejects(
+      () => runWithTrace(trace, () => Setup.execute({ ...dependencies, project })),
+      Rejection,
+    );
 
     assertEquals(rejection.errors, [{ id: 'source_missing' }]);
 
@@ -174,7 +190,8 @@ Deno.test('Projects.Setup rejects an environment file whose source is missing or
     await Deno.remove(source);
 
     assertEquals(
-      (await assertRejects(() => setting().Setup.execute({ project }), Rejection)).errors,
+      (await assertRejects(() => Setup.execute({ ...setting().dependencies, project }), Rejection))
+        .errors,
       [{ id: 'source_missing' }],
     );
 
@@ -182,7 +199,10 @@ Deno.test('Projects.Setup rejects an environment file whose source is missing or
 
     const folder = setting();
 
-    const invalid = await assertRejects(() => folder.Setup.execute({ project }), Rejection);
+    const invalid = await assertRejects(
+      () => runWithTrace(folder.trace, () => Setup.execute({ ...folder.dependencies, project })),
+      Rejection,
+    );
 
     assertEquals(invalid.errors, [{ id: 'source_path_invalid' }]);
     assertEquals(invalid.fields, { setup: { cloned: [], environmentFiles: [] } });
@@ -195,7 +215,8 @@ Deno.test('Projects.Setup rejects an environment file it is not allowed to read'
     await Deno.chmod(join(root, 'web', '.env.example'), 0o000);
 
     assertEquals(
-      (await assertRejects(() => setting().Setup.execute({ project }), Rejection)).errors,
+      (await assertRejects(() => Setup.execute({ ...setting().dependencies, project }), Rejection))
+        .errors,
       [{ id: 'permission_required' }],
     );
   }),
@@ -207,8 +228,12 @@ Deno.test('Projects.Setup rejects a cancelled run before it copies anything', ()
 
     controller.abort();
 
-    const { Setup, report, events } = setting({ signal: controller.signal });
-    const rejection = await assertRejects(() => Setup.execute({ project }), Rejection);
+    const { trace, report, events, dependencies } = setting({ signal: controller.signal });
+
+    const rejection = await assertRejects(
+      () => runWithTrace(trace, () => Setup.execute({ ...dependencies, project })),
+      Rejection,
+    );
 
     assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(rejection.fields, { setup: { cloned: [], environmentFiles: [] } });
@@ -237,7 +262,8 @@ Deno.test('Projects.Setup names a file the system could not use apart from a mis
     });
 
     assertEquals(
-      (await assertRejects(() => setting().Setup.execute({ project }), Rejection)).errors,
+      (await assertRejects(() => Setup.execute({ ...setting().dependencies, project }), Rejection))
+        .errors,
       [{ id: 'setup_file_failed' }],
     );
   }),
@@ -277,7 +303,7 @@ Deno.test('Projects.Setup closes the source file when it cannot be examined', ()
       }),
       async () => {
         const rejection = await assertRejects(
-          () => setting().Setup.execute({ project }),
+          () => Setup.execute({ ...setting().dependencies, project }),
           Rejection,
         );
 
@@ -305,7 +331,7 @@ Deno.test('Projects.Setup keeps the reason of a failed copy when the partial fil
         }),
         async () => {
           const rejection = await assertRejects(
-            () => setting().Setup.execute({ project }),
+            () => Setup.execute({ ...setting().dependencies, project }),
             Rejection,
           );
 

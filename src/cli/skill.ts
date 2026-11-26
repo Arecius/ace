@@ -1,6 +1,6 @@
 import { attempt, type OperationResult } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import { createInstall, type SkillInstallOutput } from '@/skills/operations/install.ts';
+import { Install, type SkillInstallOutput } from '@/skills/operations/install.ts';
 
 // `ace skill install [--json]`: the skill roots belong to the user, found from the environment.
 export function runSkillInstall({
@@ -12,5 +12,5 @@ export function runSkillInstall({
   codexHome: string | undefined;
   trace: Trace;
 }): Promise<OperationResult<SkillInstallOutput>> {
-  return attempt(trace, () => createInstall({ trace }).execute({ home, codexHome }));
+  return attempt(trace, () => Install.execute({ home, codexHome }));
 }

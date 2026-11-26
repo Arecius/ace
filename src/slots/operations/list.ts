@@ -1,8 +1,12 @@
-import { operation, reject, attempt } from '@/core/operation.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/system-error.ts';
-import type { Trace } from '@/core/trace.ts';
 import { type Docker, engineCapacity } from '@/infrastructure/docker.ts';
 import { hostCapacity, readHolders, type SlotAmount, type SlotHolder } from '@/slots/pool.ts';
+
+export type SlotsInput = {
+  docker: Docker;
+  slotsDir: () => string;
+};
 
 export type SlotsOutput = {
   // The pool every Ace run of the user shares; null when Docker could not say its cpus.
@@ -18,50 +22,52 @@ export type SlotsOutput = {
  * @error `host_cpus_invalid`: ACE_HOST_CPUS is not a number of cpus above zero.
  * @error `slot_pool_unusable`: the pool's folder cannot be found or read.
  */
-export function createSlots({
-  docker,
-  slotsDir,
-  trace,
-}: {
-  docker: Docker;
-  slotsDir: () => string;
-  trace: Trace;
-}) {
-  return operation({
-    name: 'Slots.List',
-    trace,
-    validate,
+export const List = operation({
+  name: 'Slots.List',
+  validate,
 
-    process(_input: void, { capacity, holders }): SlotsOutput {
-      const held = holders.reduce<SlotAmount>(
-        (sum, holder) => ({
-          cpus: sum.cpus + holder.cpus,
-          memoryBytes: sum.memoryBytes + holder.memoryBytes,
-        }),
-        { cpus: 0, memoryBytes: 0 },
-      );
+  process(_input: SlotsInput, { capacity, holders }): SlotsOutput {
+    const held = holders.reduce<SlotAmount>(
+      (sum, holder) => ({
+        cpus: sum.cpus + holder.cpus,
+        memoryBytes: sum.memoryBytes + holder.memoryBytes,
+      }),
+      { cpus: 0, memoryBytes: 0 },
+    );
 
-      return { capacity, held, holders };
-    },
-  });
+    return { capacity, held, holders };
+  },
+});
 
-  async function validate() {
-    const engine = await attempt(null, () => engineCapacity(docker));
-    const capacity = engine.success ? hostCapacity(engine.data) : null;
-    const holders = await readHolders(poolFolder()).catch(onSystemError(null));
+async function validate({ docker, slotsDir }: SlotsInput) {
+  const engine = await sizeOfEngine(docker);
+  const capacity = engine ? hostCapacity(engine) : null;
+  const holders = await readHolders(poolFolder(slotsDir)).catch(onSystemError(null));
 
-    return { capacity, holders: holders ?? reject('slot_pool_unusable') };
-  }
+  return { capacity, holders: holders ?? reject('slot_pool_unusable') };
+}
 
-  function poolFolder(): string {
-    try {
-      return slotsDir();
-    } catch (error) {
-      if (!isSystemError(error)) {
-        throw error;
-      }
-
-      return reject('slot_pool_unusable');
+// Docker's refusal to say its cpus is not a refusal of the listing: the pool then has no capacity.
+async function sizeOfEngine(docker: Docker): Promise<SlotAmount | null> {
+  try {
+    return await engineCapacity(docker);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
     }
+
+    return null;
+  }
+}
+
+function poolFolder(slotsDir: () => string): string {
+  try {
+    return slotsDir();
+  } catch (error) {
+    if (!isSystemError(error)) {
+      throw error;
+    }
+
+    return reject('slot_pool_unusable');
   }
 }

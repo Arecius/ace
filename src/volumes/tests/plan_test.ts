@@ -2,7 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { ComposeSchema } from '@/infrastructure/compose-model.ts';
 import { firstEntryScript, listingScript, sizeScript } from '@/volumes/helper.ts';
-import { createPlan } from '@/volumes/operations/plan.ts';
+import { Plan } from '@/volumes/operations/plan.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { fakeDocker, runs, verbs } from './fake-docker.ts';
 
 const model = ComposeSchema.parse({
@@ -28,7 +29,7 @@ const oldStack = {
 Deno.test('Volumes.Plan says what an import would copy and changes nothing', async () => {
   const fake = fakeDocker(oldStack);
 
-  assertEquals(await createPlan(fake).execute(input), {
+  assertEquals(await runWithTrace(fake.trace, () => Plan.execute({ ...fake.tools, ...input })), {
     volumes: [
       {
         key: 'pgdata',
@@ -99,9 +100,8 @@ Deno.test('Volumes.Plan reports each volume that cannot be copied as a problem',
   ];
 
   for (const [options, problems, imported] of cases) {
-    const plan = await createPlan(fakeDocker({ volumes: ['shop_pgdata'], ...options })).execute(
-      input,
-    );
+    const fake = fakeDocker({ volumes: ['shop_pgdata'], ...options });
+    const plan = await Plan.execute({ ...fake.tools, ...input });
 
     assertEquals(
       plan.problems,
@@ -114,17 +114,22 @@ Deno.test('Volumes.Plan reports each volume that cannot be copied as a problem',
 
 Deno.test('Volumes.Plan rejects a bad source or mapping before Docker is asked', async () => {
   const fake = fakeDocker(oldStack);
-  const Plan = createPlan(fake);
 
   const both = await assertRejects(
-    () => Plan.execute({ ...input, from: 'Shop!', map: { pgdata: 'ghost' } }),
+    () =>
+      runWithTrace(fake.trace, () =>
+        Plan.execute({ ...fake.tools, ...input, from: 'Shop!', map: { pgdata: 'ghost' } }),
+      ),
     Rejection,
   );
 
   assertEquals(both.errors, [{ id: 'volume_source_invalid' }, { id: 'volume_key_unknown' }]);
 
   const own = await assertRejects(
-    () => Plan.execute({ ...input, from: 'ace-shop-feature' }),
+    () =>
+      runWithTrace(fake.trace, () =>
+        Plan.execute({ ...fake.tools, ...input, from: 'ace-shop-feature' }),
+      ),
     Rejection,
   );
 
@@ -139,7 +144,10 @@ Deno.test('Volumes.Plan passes on a refusal of Docker or of a helper container',
     answer: (argv) => (argv[0] === 'ps' ? { exitCode: 1, stderr: 'daemon gone' } : undefined),
   });
 
-  const inspect = await assertRejects(() => createPlan(unlisted).execute(input), Rejection);
+  const inspect = await assertRejects(
+    () => runWithTrace(unlisted.trace, () => Plan.execute({ ...unlisted.tools, ...input })),
+    Rejection,
+  );
 
   assertEquals(inspect.errors, [{ id: 'docker_inspect_failed' }]);
   assertEquals(inspect.details, {
@@ -161,7 +169,10 @@ Deno.test('Volumes.Plan passes on a refusal of Docker or of a helper container',
       answer: (argv) => (runs(argv, sizeScript) ? answer : undefined),
     });
 
-    const rejection = await assertRejects(() => createPlan(failing).execute(input), Rejection);
+    const rejection = await assertRejects(
+      () => runWithTrace(failing.trace, () => Plan.execute({ ...failing.tools, ...input })),
+      Rejection,
+    );
 
     assertEquals(rejection.errors, [{ id: error }]);
   }

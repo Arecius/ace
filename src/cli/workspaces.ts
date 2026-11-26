@@ -6,7 +6,7 @@ import { createCreate } from '@/workspaces/operations/create.ts';
 import { createList } from '@/workspaces/operations/list.ts';
 import { createRemove } from '@/workspaces/operations/remove.ts';
 import { createPrune, type PrunedStack } from '@/workspaces/operations/prune.ts';
-import { createSelect } from '@/projects/operations/select.ts';
+import { Select } from '@/projects/operations/select.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
 import { refuseArguments } from './refusal.ts';
@@ -93,9 +93,7 @@ export async function workspacePath({
     return refuseArguments(trace, nameProblem(name, extra));
   }
 
-  const selected = await attempt(trace, () =>
-    createSelect({ trace }).execute({ directory: cwd, workspace: name }),
-  );
+  const selected = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
 
   return selected.success ? succeed(selected.data.workspaceRoot) : selected;
 }
@@ -125,9 +123,7 @@ export async function removeWorkspace({
   // `default` is never removed, whatever the answer: there is nothing to ask.
   if (name !== 'default' && !confirmed) {
     // A workspace that does not exist is said before the question, not after the yes.
-    const found = await attempt(trace, () =>
-      createSelect({ trace }).execute({ directory: cwd, workspace: name }),
-    );
+    const found = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
 
     if (!found.success) {
       return found;

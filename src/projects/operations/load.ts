@@ -1,7 +1,6 @@
 import { parse } from '@std/yaml';
 import { dirname, resolve, isAbsolute } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import { isSystemError } from '@/core/system-error.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import { ManifestSchema, type Manifest, type Project } from '@/projects/schemas.ts';
@@ -25,122 +24,119 @@ export type LoadInput = { manifestFile: string; definitionDirectory?: string };
  * @error `definition_path_invalid`: a Compose file or environment file leaves the project.
  * @error The identifiers of `validateReferences`, when the manifest names what it does not declare.
  */
-export function createLoad({ trace }: { trace: Trace }) {
-  return operation({
-    name: 'Projects.Load',
-    trace,
-    validate,
+export const Load = operation({
+  name: 'Projects.Load',
+  validate,
 
-    async process(
-      _input: LoadInput,
-      { manifest, manifestPath, directory, root, contents, unresolvedDefinitions },
-    ): Promise<Project> {
-      const encodedContents = new TextEncoder().encode(JSON.stringify(contents));
-      const digest = await crypto.subtle.digest('SHA-256', encodedContents);
-      const hashBytes = new Uint8Array(digest);
-      const hash = Array.from(hashBytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  async process(
+    _input: LoadInput,
+    { manifest, manifestPath, directory, root, contents, unresolvedDefinitions },
+  ): Promise<Project> {
+    const encodedContents = new TextEncoder().encode(JSON.stringify(contents));
+    const digest = await crypto.subtle.digest('SHA-256', encodedContents);
+    const hashBytes = new Uint8Array(digest);
+    const hash = Array.from(hashBytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-      return {
-        manifest,
-        manifestPath,
-        directory,
-        root,
-        hash,
-        unresolvedDefinitions,
-      };
-    },
-  });
+    return {
+      manifest,
+      manifestPath,
+      directory,
+      root,
+      hash,
+      unresolvedDefinitions,
+    };
+  },
+});
 
-  async function validate({ manifestFile, definitionDirectory }: LoadInput) {
-    try {
-      const manifestPath = await canonical(manifestFile);
-      const directory = definitionDirectory ?? dirname(manifestPath);
-      const raw = await Deno.readTextFile(manifestPath);
-      const parsed = ManifestSchema.safeParse(parse(raw));
+async function validate({ manifestFile, definitionDirectory }: LoadInput) {
+  try {
+    const manifestPath = await canonical(manifestFile);
+    const directory = definitionDirectory ?? dirname(manifestPath);
+    const raw = await Deno.readTextFile(manifestPath);
+    const parsed = ManifestSchema.safeParse(parse(raw));
 
-      if (!parsed.success) {
-        return reject('manifest_invalid');
+    if (!parsed.success) {
+      return reject('manifest_invalid');
+    }
+
+    const manifest = parsed.data;
+    const errors = validateReferences(manifest);
+
+    if (errors.length) {
+      return reject(...errors);
+    }
+
+    const root = await canonical(resolve(directory, manifest.compose.projectDirectory));
+    const paths: string[] = [];
+
+    for (const repository of Object.values(manifest.repositories)) {
+      const path = await containedPath(root, repository.path);
+
+      if (!path || paths.some((other) => contains(path, other) || contains(other, path))) {
+        return reject('repository_path_invalid');
       }
 
-      const manifest = parsed.data;
-      const errors = validateReferences(manifest);
+      paths.push(path);
 
-      if (errors.length) {
-        return reject(...errors);
-      }
-
-      const root = await canonical(resolve(directory, manifest.compose.projectDirectory));
-      const paths: string[] = [];
-
-      for (const repository of Object.values(manifest.repositories)) {
-        const path = await containedPath(root, repository.path);
-
-        if (!path || paths.some((other) => contains(path, other) || contains(other, path))) {
+      for (const file of repository.environmentFiles) {
+        if (
+          !(await containedPath(path, file.source)) ||
+          !(await containedPath(path, file.destination))
+        ) {
           return reject('repository_path_invalid');
         }
-
-        paths.push(path);
-
-        for (const file of repository.environmentFiles) {
-          if (
-            !(await containedPath(path, file.source)) ||
-            !(await containedPath(path, file.destination))
-          ) {
-            return reject('repository_path_invalid');
-          }
-        }
       }
-
-      if (manifest.workspaces.mode === 'directory' && paths.length) {
-        return reject('workspace_mode_unsupported');
-      }
-
-      const taskFileErrors = await validateTaskFiles({ manifest, directory, root });
-
-      if (taskFileErrors.length) {
-        return reject(...taskFileErrors);
-      }
-
-      const deployFileErrors = await validateDeployFiles({ manifest, directory, root });
-
-      if (deployFileErrors.length) {
-        return reject(...deployFileErrors);
-      }
-
-      const contents = [raw];
-      const unresolvedDefinitions: string[] = [];
-
-      for (const file of [...manifest.compose.files, ...manifest.compose.environmentFiles]) {
-        const path = await containedPath(root, resolve(directory, file));
-
-        if (!path) {
-          return reject('definition_path_invalid');
-        }
-
-        try {
-          contents.push(await Deno.readTextFile(path));
-        } catch (error) {
-          if (error instanceof Deno.errors.NotFound) {
-            unresolvedDefinitions.push(path);
-          } else {
-            throw error;
-          }
-        }
-      }
-
-      return { manifest, manifestPath, directory, root, contents, unresolvedDefinitions };
-    } catch (error) {
-      if (error instanceof Deno.errors.PermissionDenied) {
-        return reject('permission_required');
-      }
-
-      // A file that cannot be read, or YAML that cannot be parsed. Anything else is a defect.
-      if (isSystemError(error) || error instanceof SyntaxError) {
-        return reject('manifest_invalid');
-      }
-
-      throw error;
     }
+
+    if (manifest.workspaces.mode === 'directory' && paths.length) {
+      return reject('workspace_mode_unsupported');
+    }
+
+    const taskFileErrors = await validateTaskFiles({ manifest, directory, root });
+
+    if (taskFileErrors.length) {
+      return reject(...taskFileErrors);
+    }
+
+    const deployFileErrors = await validateDeployFiles({ manifest, directory, root });
+
+    if (deployFileErrors.length) {
+      return reject(...deployFileErrors);
+    }
+
+    const contents = [raw];
+    const unresolvedDefinitions: string[] = [];
+
+    for (const file of [...manifest.compose.files, ...manifest.compose.environmentFiles]) {
+      const path = await containedPath(root, resolve(directory, file));
+
+      if (!path) {
+        return reject('definition_path_invalid');
+      }
+
+      try {
+        contents.push(await Deno.readTextFile(path));
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) {
+          unresolvedDefinitions.push(path);
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    return { manifest, manifestPath, directory, root, contents, unresolvedDefinitions };
+  } catch (error) {
+    if (error instanceof Deno.errors.PermissionDenied) {
+      return reject('permission_required');
+    }
+
+    // A file that cannot be read, or YAML that cannot be parsed. Anything else is a defect.
+    if (isSystemError(error) || error instanceof SyntaxError) {
+      return reject('manifest_invalid');
+    }
+
+    throw error;
   }
 }
 

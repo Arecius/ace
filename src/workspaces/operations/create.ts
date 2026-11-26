@@ -2,7 +2,7 @@ import { operation, reject, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { createSelect } from '@/projects/operations/select.ts';
+import { Select } from '@/projects/operations/select.ts';
 import { createEnsure } from '@/workspaces/operations/ensure.ts';
 
 type CreateInput = {
@@ -38,7 +38,6 @@ export function createCreate({
   signal: AbortSignal;
   trace: Trace;
 }) {
-  const Select = createSelect({ trace });
   const Ensure = createEnsure({ runner, signal, trace });
 
   return operation({

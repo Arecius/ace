@@ -1,7 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { copyScript, listingScript, reflinkScript } from '@/volumes/helper.ts';
-import { createCopy } from '@/volumes/operations/copy.ts';
+import { Copy } from '@/volumes/operations/copy.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { fakeDocker, runs, verbs } from './fake-docker.ts';
 
 const input = {
@@ -14,9 +15,11 @@ const input = {
 
 Deno.test('Volumes.Copy copies into a new labelled volume and checks both listings', async () => {
   const fake = fakeDocker({ volumes: ['shop_pgdata', 'ace-shop-feature_pgdata'] });
-  const Copy = createCopy(fake);
 
-  assertEquals(await Copy.execute(input), { target: 'ace-shop-feature_pgdata', listing: 'hash-1' });
+  assertEquals(await runWithTrace(fake.trace, () => Copy.execute({ ...fake.tools, ...input })), {
+    target: 'ace-shop-feature_pgdata',
+    listing: 'hash-1',
+  });
 
   assertEquals(verbs(fake.calls), [
     'volume rm',
@@ -40,7 +43,9 @@ Deno.test('Volumes.Copy copies into a new labelled volume and checks both listin
 
   const cloning = fakeDocker();
 
-  await createCopy(cloning).execute({ ...input, reflink: true, labels: { role: 'base' } });
+  await runWithTrace(cloning.trace, () =>
+    Copy.execute({ ...cloning.tools, ...input, reflink: true, labels: { role: 'base' } }),
+  );
 
   assertEquals(verbs(cloning.calls).slice(0, 2), ['volume create', `run ${reflinkScript}`]);
   assertEquals(cloning.calls[0], ['volume', 'create', '--label', 'role=base', input.target]);
@@ -48,10 +53,12 @@ Deno.test('Volumes.Copy copies into a new labelled volume and checks both listin
 
 Deno.test('Volumes.Copy rejects a copy onto its own source before Docker is asked', async () => {
   const fake = fakeDocker();
-  const Copy = createCopy(fake);
 
   for (const invalid of [{ target: input.source }, { image: '' }, { source: '' }]) {
-    const rejection = await assertRejects(() => Copy.execute({ ...input, ...invalid }), Rejection);
+    const rejection = await assertRejects(
+      () => runWithTrace(fake.trace, () => Copy.execute({ ...fake.tools, ...input, ...invalid })),
+      Rejection,
+    );
 
     assertEquals(rejection.errors, [{ id: 'volume_copy_invalid' }]);
   }
@@ -65,7 +72,10 @@ Deno.test('Volumes.Copy passes on what Docker said when it cannot create the vol
     answer: (argv) => (argv[1] === 'create' ? { exitCode: 1, stderr: 'no space' } : undefined),
   });
 
-  const rejection = await assertRejects(() => createCopy(fake).execute(input), Rejection);
+  const rejection = await assertRejects(
+    () => runWithTrace(fake.trace, () => Copy.execute({ ...fake.tools, ...input })),
+    Rejection,
+  );
 
   assertEquals(rejection.errors, [{ id: 'volume_copy_failed' }]);
   assertEquals(rejection.details, {
@@ -84,7 +94,10 @@ Deno.test('Volumes.Copy deletes a copy that failed or lists something else', asy
       runs(argv, listingScript, input.target) ? { stdout: 'hash-2\n' } : undefined,
   });
 
-  const mismatch = await assertRejects(() => createCopy(differing).execute(input), Rejection);
+  const mismatch = await assertRejects(
+    () => runWithTrace(differing.trace, () => Copy.execute({ ...differing.tools, ...input })),
+    Rejection,
+  );
 
   assertEquals(mismatch.errors, [{ id: 'volume_copy_mismatch' }]);
   assertEquals(differing.calls.at(-1), ['volume', 'rm', input.target]);
@@ -94,7 +107,10 @@ Deno.test('Volumes.Copy deletes a copy that failed or lists something else', asy
     answer: (argv) => (runs(argv, listingScript) ? { stdout: '\n' } : undefined),
   });
 
-  const nothing = await assertRejects(() => createCopy(empty).execute(input), Rejection);
+  const nothing = await assertRejects(
+    () => runWithTrace(empty.trace, () => Copy.execute({ ...empty.tools, ...input })),
+    Rejection,
+  );
 
   assertEquals(nothing.errors, [{ id: 'volume_copy_mismatch' }]);
 
@@ -109,7 +125,10 @@ Deno.test('Volumes.Copy deletes a copy that failed or lists something else', asy
       answer: (argv) => (runs(argv, copyScript) ? { exitCode } : undefined),
     });
 
-    const rejection = await assertRejects(() => createCopy(failing).execute(input), Rejection);
+    const rejection = await assertRejects(
+      () => runWithTrace(failing.trace, () => Copy.execute({ ...failing.tools, ...input })),
+      Rejection,
+    );
 
     assertEquals(rejection.errors, [{ id: error }]);
     assertEquals(verbs(failing.calls), ['volume create', `run ${copyScript}`, 'volume rm']);
@@ -120,7 +139,10 @@ Deno.test('Volumes.Copy deletes a copy that failed or lists something else', asy
     answer: (argv) => (runs(argv, listingScript, input.source) ? { exitCode: 127 } : undefined),
   });
 
-  const refused = await assertRejects(() => createCopy(unlisted).execute(input), Rejection);
+  const refused = await assertRejects(
+    () => runWithTrace(unlisted.trace, () => Copy.execute({ ...unlisted.tools, ...input })),
+    Rejection,
+  );
 
   assertEquals(refused.errors, [{ id: 'volume_copy_tool_missing' }]);
   assertEquals(verbs(unlisted.calls), [

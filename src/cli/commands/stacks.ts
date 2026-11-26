@@ -1,6 +1,6 @@
 import { attempt, succeed } from '@/core/operation.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
-import { createPlanSetup } from '@/projects/operations/plan-setup.ts';
+import { PlanSetup } from '@/projects/operations/plan-setup.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createComposeCommand } from '@/stacks/operations/compose-command.ts';
 import { createPruneImages } from '@/stacks/operations/prune-images.ts';
@@ -176,7 +176,7 @@ export async function planUpCommand(call: Call): Promise<Outcome> {
 
   // What `ace up` would clone and copy before Compose reads the files.
   const setup = await attempt(trace, () =>
-    createPlanSetup({ trace }).execute({
+    PlanSetup.execute({
       project: derived.data.project,
     }),
   );

@@ -84,7 +84,10 @@ export function fakeDocker({
     },
   };
 
-  return { docker, inspection, trace, calls, events, existing };
+  // What an operation receives of Docker, apart from its own input.
+  const tools = { docker, inspection };
+
+  return { docker, inspection, tools, trace, calls, events, existing };
 }
 
 // The docker commands in order: the script of a helper container, else the first two words.

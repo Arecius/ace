@@ -4,7 +4,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { createSelect } from '@/projects/operations/select.ts';
+import { Select } from '@/projects/operations/select.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolve-ports.ts';
 import type { Arguments } from '../arguments.ts';
@@ -103,7 +103,7 @@ export function createCall(options: CallOptions): Call {
 
     async select(asked) {
       const selected = await attempt(trace, () =>
-        createSelect({ trace }).execute({ directory: cwd, workspace: asked }),
+        Select.execute({ directory: cwd, workspace: asked }),
       );
 
       if (selected.success) {

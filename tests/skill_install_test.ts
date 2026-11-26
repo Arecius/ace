@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import { createInstall } from '@/skills/operations/install.ts';
+import { Install } from '@/skills/operations/install.ts';
 import { resultOf } from './helpers/result.ts';
 import { denoBinDir, testRoot } from './helpers/test-root.ts';
 
@@ -33,15 +33,7 @@ async function link(target: string, destination: string): Promise<void> {
 }
 
 function install(home: string | undefined, codexHome?: string) {
-  const trace = {
-    invocationId: 'skill',
-    projectId: null,
-    workspaceId: null,
-    report: {},
-    emit() {},
-  };
-
-  return resultOf(() => createInstall({ trace }).execute({ home, codexHome }));
+  return resultOf(() => Install.execute({ home, codexHome }));
 }
 
 const SKILL_TEXT = await Deno.readTextFile(join(SKILL_SOURCE, 'SKILL.md'));

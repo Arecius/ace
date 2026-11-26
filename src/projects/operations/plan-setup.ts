@@ -1,6 +1,5 @@
 import { resolve } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
-import type { Trace } from '@/core/trace.ts';
 import { isSystemError } from '@/core/system-error.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { Project } from '@/projects/schemas.ts';
@@ -14,10 +13,6 @@ export type SetupPlan = {
   environmentFiles: string[];
 };
 
-type PlanSetupDependencies = {
-  trace: Trace;
-};
-
 /**
  * Projects.Setup.Plan: what a setup of the project would do, without doing it.
  *
@@ -27,53 +22,50 @@ type PlanSetupDependencies = {
  * @error `permission_required`: a path cannot be read.
  * @error `setup_file_failed`: the system refused a file operation in any other way.
  */
-export function createPlanSetup({ trace }: PlanSetupDependencies) {
-  return operation({
-    name: 'Projects.Setup.Plan',
-    trace,
-    validate,
+export const PlanSetup = operation({
+  name: 'Projects.Setup.Plan',
+  validate,
 
-    process(_input: PlanSetupInput, plan): SetupPlan {
-      return plan;
-    },
-  });
+  process(_input: PlanSetupInput, plan): SetupPlan {
+    return plan;
+  },
+});
 
-  // Planning only looks, so every refusal is known here, in the order the folders are walked.
-  async function validate({ project }: PlanSetupInput): Promise<SetupPlan> {
-    const repositories: string[] = [];
-    const environmentFiles = new Set<string>();
+// Planning only looks, so every refusal is known here, in the order the folders are walked.
+async function validate({ project }: PlanSetupInput): Promise<SetupPlan> {
+  const repositories: string[] = [];
+  const environmentFiles = new Set<string>();
 
-    const declaredRepositories = Object.entries(project.manifest.repositories).sort(
-      ([left], [right]) => left.localeCompare(right),
-    );
+  const declaredRepositories = Object.entries(project.manifest.repositories).sort(
+    ([left], [right]) => left.localeCompare(right),
+  );
 
-    for (const [key, repository] of declaredRepositories) {
-      const destination = await validateRepositoryPath({
-        projectRoot: project.root,
-        repositoryPath: repository.path,
-      });
+  for (const [key, repository] of declaredRepositories) {
+    const destination = await validateRepositoryPath({
+      projectRoot: project.root,
+      repositoryPath: repository.path,
+    });
 
-      const absent = await missing(destination);
+    const absent = await missing(destination);
 
-      if (absent && !repository.remote) {
-        return reject('source_missing');
-      }
-
-      if (absent) {
-        repositories.push(key);
-      }
-
-      for (const file of repository.environmentFiles) {
-        const target = resolve(destination, file.destination);
-
-        if (await missing(target)) {
-          environmentFiles.add(target);
-        }
-      }
+    if (absent && !repository.remote) {
+      return reject('source_missing');
     }
 
-    return { repositories, environmentFiles: [...environmentFiles] };
+    if (absent) {
+      repositories.push(key);
+    }
+
+    for (const file of repository.environmentFiles) {
+      const target = resolve(destination, file.destination);
+
+      if (await missing(target)) {
+        environmentFiles.add(target);
+      }
+    }
   }
+
+  return { repositories, environmentFiles: [...environmentFiles] };
 }
 
 export async function validateRepositoryPath({

@@ -11,8 +11,8 @@ import { createGit } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/marker.ts';
-import { createRelease } from '@/volumes/operations/release.ts';
-import { createSelect } from '@/projects/operations/select.ts';
+import { Release } from '@/volumes/operations/release.ts';
+import { Select } from '@/projects/operations/select.ts';
 import { removeDisposableFolder } from '@/stacks/lib/root-cleanup.ts';
 
 type RemoveInput = {
@@ -73,8 +73,6 @@ export function createRemove({
   trace: Trace;
 }) {
   const git = createGit({ runner, signal });
-  const Select = createSelect({ trace });
-  const Release = createRelease({ docker, trace });
 
   return operation({
     name: 'Workspaces.Remove',
@@ -104,7 +102,7 @@ export function createRemove({
       }
 
       // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-      const released = await Release.execute({ projectId });
+      const released = await Release.execute({ docker, projectId });
 
       removed.volumes.push(...released.removed);
 
