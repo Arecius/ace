@@ -1,10 +1,10 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
-import type { BuildDependencies } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { newRunCounters } from '@/tasks/lib/runState.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
+import { ignored } from '@/workspaces/lib/ignored.ts';
+import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
 import type { UpInput } from '@/workspaces/operations/up.ts';
 
 type RunStartupTasksInput = UpInput & { context: DerivedContext; completed: string[] };
@@ -23,10 +23,10 @@ export const RunStartupTasks = operation({ name: 'Workspaces.RunStartupTasks', p
 async function process(input: RunStartupTasksInput): Promise<void> {
   const { context, completed } = input;
   const { compose, inspection, lastingDocker, cancel } = input;
+  const { docker, notice = ignored, signal } = input;
   const { report } = currentTrace();
   const runs = newRunCounters();
-  const { docker, notice = () => {}, signal } = input;
-  const sharedBuilds: BuildDependencies = { docker, slotsDir: () => slotPoolDir(), notice, signal };
+  const builds = sharedBuilds({ docker, notice, signal });
 
   for (const task of context.manifest.startup.tasks) {
     let refusal: Rejection | null = null;
@@ -36,7 +36,7 @@ async function process(input: RunStartupTasksInput): Promise<void> {
         compose,
         inspection,
         cleanupDocker: lastingDocker,
-        builds: sharedBuilds,
+        builds,
         cancel,
         runs,
         context,

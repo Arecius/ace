@@ -1,10 +1,12 @@
-import { operation, Rejection } from '@/core/operation.ts';
+import { operation } from '@/core/operation.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Seed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
+import { derivedIfExists } from '@/workspaces/lib/derivedIfExists.ts';
+import { ignored } from '@/workspaces/lib/ignored.ts';
 
 type SeedWorkspaceVolumesInput = {
   compose: Compose;
@@ -30,14 +32,10 @@ export const SeedWorkspaceVolumes = operation({ name: 'Workspaces.SeedVolumes', 
 // empty. A workspace named as a source that does not exist leaves its volumes empty.
 async function process(input: SeedWorkspaceVolumesInput): Promise<SeededVolume[]> {
   const { context } = input;
-  const { compose, docker, lastingDocker, notice = () => {} } = input;
+  const { compose, docker, lastingDocker, notice = ignored } = input;
   const { directory, seedStrategy, confirmSeedCopy } = input;
 
-  const names = new Set(
-    Object.values(context.manifest.resources.volumes).flatMap((volume) =>
-      volume.seed && volume.seed !== context.workspaceName ? [volume.seed] : [],
-    ),
-  );
+  const names = seedSources(context);
 
   if (!names.size) {
     return [];
@@ -72,17 +70,15 @@ async function process(input: SeedWorkspaceVolumesInput): Promise<SeededVolume[]
   });
 }
 
-async function derivedIfExists(
-  { inspection, probe }: SeedWorkspaceVolumesInput,
-  asked: Omit<Parameters<typeof Derive.execute>[0], 'inspection' | 'probe'>,
-): Promise<DerivedContext | null> {
-  try {
-    return await Derive.execute({ inspection, probe, ...asked });
-  } catch (error) {
-    if (error instanceof Rejection && error.errors.some(({ id }) => id === 'workspace_not_found')) {
-      return null;
-    }
+// The other workspaces the volumes are seeded from.
+function seedSources(context: DerivedContext): Set<string> {
+  const names = new Set<string>();
 
-    throw error;
+  for (const { seed } of Object.values(context.manifest.resources.volumes)) {
+    if (seed && seed !== context.workspaceName) {
+      names.add(seed);
+    }
   }
+
+  return names;
 }

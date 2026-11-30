@@ -1,11 +1,10 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { operation, Rejection, rejectWith } from '@/core/operation.ts';
+import { operation, rejectWith } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
 import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
@@ -13,6 +12,10 @@ import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
+import { derivedIfExists } from '@/workspaces/lib/derivedIfExists.ts';
+import { ignored } from '@/workspaces/lib/ignored.ts';
+import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
+import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress.ts';
 import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
@@ -112,73 +115,12 @@ export const branchProblem = '--branch only goes with up -w <name> when it creat
 export const Up = operation({
   name: 'Workspaces.Up',
   validate,
-
-  async process(input: UpInput, selected): Promise<(Started | AlreadyRunning) & UpNotes> {
-    const { compose, docker, inspection, notice = () => {}, signal } = input;
-    const { services, build } = input;
-    const { context, created, resumed } = await reach(input, selected);
-
-    const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created });
-
-    if (isRunning(prepared)) {
-      return prepared;
-    }
-
-    const seeded = await withNotes(prepared, () =>
-      SeedWorkspaceVolumes.execute({ ...input, context }),
-    );
-
-    const started = await withNotes(prepared, () =>
-      unlessRunning(() =>
-        StackUp.execute({
-          compose,
-          docker,
-          inspection,
-          sharedBuilds: { docker, slotsDir: () => slotPoolDir(), notice, signal },
-          context,
-          services,
-          build,
-        }),
-      ),
-    );
-
-    if ('alreadyRunning' in started) {
-      return { ...prepared, ...started };
-    }
-
-    const notes: UpNotes = {
-      ...prepared,
-      ...(started.buildResults ? { builds: started.buildResults } : {}),
-      readinessUnverified: started.readinessUnverified,
-      startupTasks: [],
-    };
-
-    const up = {
-      created,
-      workspaceName: context.workspaceName,
-      projectId: context.manifest.project.id,
-      services: started.services,
-      seeded,
-    };
-
-    if (!context.manifest.startup.tasks.length) {
-      return { ...up, ...notes };
-    }
-
-    // The notes go to the report before the first task, to stay ahead of the keys each task's
-    // notes add there, and so do not travel with the result. They stay there because a task
-    // that fails with a defect puts its notes in the report itself, after these.
-    Object.assign(currentTrace().report, notes);
-
-    await RunStartupTasks.execute({ ...input, context, completed: notes.startupTasks as string[] });
-
-    return up;
-  },
+  process,
 });
 
 // The workspace as it is, or the project a named workspace that does not exist is created in.
 async function validate(input: UpInput): Promise<Selected> {
-  const { inspection, probe, located = () => {} } = input;
+  const { inspection, probe, located = ignored } = input;
   const { directory, workspace, variant, resume } = input;
 
   if (resume) {
@@ -216,6 +158,70 @@ async function validate(input: UpInput): Promise<Selected> {
   return { context, resumed: false };
 }
 
+async function process(
+  input: UpInput,
+  selected: Selected,
+): Promise<(Started | AlreadyRunning) & UpNotes> {
+  const { compose, docker, inspection, notice = ignored, signal } = input;
+  const { services, build } = input;
+  const { context, created, resumed } = await reach(input, selected);
+
+  const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created });
+
+  if (isRunning(prepared)) {
+    return prepared;
+  }
+
+  const seeded = await withNotes(prepared, SeedWorkspaceVolumes.execute({ ...input, context }));
+
+  const started = await withNotes(
+    prepared,
+    unlessRunning(
+      StackUp.execute({
+        compose,
+        docker,
+        inspection,
+        sharedBuilds: sharedBuilds({ docker, notice, signal }),
+        context,
+        services,
+        build,
+      }),
+    ),
+  );
+
+  if ('alreadyRunning' in started) {
+    return { ...prepared, ...started };
+  }
+
+  const notes: UpNotes = {
+    ...prepared,
+    ...(started.buildResults ? { builds: started.buildResults } : {}),
+    readinessUnverified: started.readinessUnverified,
+    startupTasks: [],
+  };
+
+  const up = {
+    created,
+    workspaceName: context.workspaceName,
+    projectId: context.manifest.project.id,
+    services: started.services,
+    seeded,
+  };
+
+  if (!context.manifest.startup.tasks.length) {
+    return { ...up, ...notes };
+  }
+
+  // The notes go to the report before the first task, to stay ahead of the keys each task's
+  // notes add there, and so do not travel with the result. They stay there because a task
+  // that fails with a defect puts its notes in the report itself, after these.
+  Object.assign(currentTrace().report, notes);
+
+  await RunStartupTasks.execute({ ...input, context, completed: notes.startupTasks as string[] });
+
+  return up;
+}
+
 // The workspace to bring up: the one found, the one a call resumes, or the one created now.
 async function reach(input: UpInput, selected: Selected): Promise<Reached & { resumed: boolean }> {
   if ('context' in selected) {
@@ -224,7 +230,7 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
     return { context, created: input.resume?.created === true, resumed };
   }
 
-  const { git, inspection, probe, located = () => {} } = input;
+  const { git, inspection, probe, located = ignored } = input;
   const { directory, workspace, variant, branches } = input;
 
   await Ensure.execute({ git, context: selected.project, name: workspace as string, branches });
@@ -244,64 +250,4 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   located(reached);
 
   return { ...reached, resumed: false };
-}
-
-async function derivedIfExists(
-  { inspection, probe }: UpInput,
-  asked: Omit<Parameters<typeof Derive.execute>[0], 'inspection' | 'probe'>,
-): Promise<DerivedContext | null> {
-  try {
-    return await Derive.execute({ inspection, probe, ...asked });
-  } catch (error) {
-    if (error instanceof Rejection && error.errors.some(({ id }) => id === 'workspace_not_found')) {
-      return null;
-    }
-
-    throw error;
-  }
-}
-
-function isRunning(reached: UpNotes | AlreadyRunning): reached is AlreadyRunning & UpNotes {
-  return 'alreadyRunning' in reached;
-}
-
-// What `run` gives; a refusal of it goes on with the notes of what was done before its own fields.
-async function withNotes<T>(notes: UpNotes, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    if (!(error instanceof Rejection)) {
-      throw error;
-    }
-
-    throw new Rejection(error.errors, {
-      fields: { ...notes, ...error.fields },
-      details: error.details,
-    });
-  }
-}
-
-// What `run` gives, or the running stack when its only refusal is that there is nothing to start,
-// with the fields of that refusal.
-async function unlessRunning<T>(run: () => Promise<T>): Promise<T | (AlreadyRunning & UpNotes)> {
-  try {
-    return await run();
-  } catch (error) {
-    if (!(error instanceof Rejection)) {
-      throw error;
-    }
-
-    const [refusal] = error.errors;
-
-    if (error.errors.length !== 1 || refusal.id !== 'stack_already_running') {
-      throw error;
-    }
-
-    return {
-      alreadyRunning: true,
-      workspace: String(refusal.workspace),
-      services: String(refusal.services).split(','),
-      ...error.fields,
-    };
-  }
 }

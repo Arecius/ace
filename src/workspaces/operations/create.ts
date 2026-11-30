@@ -29,23 +29,15 @@ type Found = { existing: ResolveOutput } | { project: ResolveOutput };
  * @error Those of `Projects.Select` other than `workspace_not_found`, and those of
  *   `Workspaces.Ensure`, pass through.
  */
-
 export const Create = operation({
   name: 'Workspaces.Create',
   validate,
-
-  async process({ git, name, branches }: CreateInput, found): Promise<CreatedWorkspace> {
-    if ('existing' in found) {
-      return { name, workspaceRoot: found.existing.workspaceRoot, created: false };
-    }
-
-    const ensured = await Ensure.execute({ git, context: found.project, name, branches });
-
-    return { name, ...ensured, created: true };
-  },
+  process,
 });
 
-async function validate({ directory, name, branches }: CreateInput): Promise<Found> {
+async function validate(input: CreateInput): Promise<Found> {
+  const { directory, name, branches } = input;
+
   if (name === 'default') {
     return reject('workspace_default_protected');
   }
@@ -66,6 +58,18 @@ async function validate({ directory, name, branches }: CreateInput): Promise<Fou
   }
 
   return { project: await Select.execute({ directory }) };
+}
+
+async function process(input: CreateInput, found: Found): Promise<CreatedWorkspace> {
+  const { git, name, branches } = input;
+
+  if ('existing' in found) {
+    return { name, workspaceRoot: found.existing.workspaceRoot, created: false };
+  }
+
+  const ensured = await Ensure.execute({ git, context: found.project, name, branches });
+
+  return { name, ...ensured, created: true };
 }
 
 async function selectedIfExists(directory: string, name: string): Promise<ResolveOutput | null> {

@@ -3,10 +3,12 @@ import type { PrunedStack } from '@/workspaces/operations/prune.ts';
 // What the user was shown, as long as each stack is still unused in the same way; a stack that
 // went, or that now has containers where it had none (or the reverse), is left alone. Objects
 // that appeared in a shown stack since are not removed, those that went are not asked for.
-export function onlyShown(shown: PrunedStack[], unused: PrunedStack[]) {
+export function onlyShown(
+  shown: PrunedStack[],
+  unused: PrunedStack[],
+): { stacks: PrunedStack[]; skipped: string[] } {
   const stacks: PrunedStack[] = [];
   const skipped: string[] = [];
-  const still = (ids: string[], current: string[]) => ids.filter((id) => current.includes(id));
 
   for (const stack of shown) {
     const now = unused.find(({ composeProject }) => composeProject === stack.composeProject);
@@ -28,4 +30,9 @@ export function onlyShown(shown: PrunedStack[], unused: PrunedStack[]) {
   }
 
   return { stacks, skipped };
+}
+
+// The ids that are still among the current ones.
+function still(ids: string[], current: string[]): string[] {
+  return ids.filter((id) => current.includes(id));
 }

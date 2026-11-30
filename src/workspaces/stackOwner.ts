@@ -7,6 +7,15 @@ import { composeNamePrefix, hasComposeNameShape, slug } from '@/projects/compose
 // `unknown`: no container says where it ran, so nothing says whose it is.
 export type StackOwner = 'leftover' | 'foreign' | 'unknown';
 
+type StackOwnerInput = {
+  project: string;
+  stack: string;
+  // The Compose working-directory label of each container of the stack.
+  workingDirectories: string[];
+  workspacesRoot: string;
+  validWorkspaces: Set<string>;
+};
+
 /**
  * Whose a stack of this project's name shape is. The one rule behind `ace doctor` and
  * `ace workspace prune`; callers leave out the stacks of the checkout's existing workspaces.
@@ -18,20 +27,9 @@ export type StackOwner = 'leftover' | 'foreign' | 'unknown';
  *     from claiming `ace-shop-admin-gone-<hash>`, which ran from `shop-admin-workspaces/gone`.
  *   - Any other stack with containers is `foreign`.
  */
-export function stackOwner({
-  project,
-  stack,
-  workingDirectories,
-  workspacesRoot,
-  validWorkspaces,
-}: {
-  project: string;
-  stack: string;
-  // The Compose working-directory label of each container of the stack.
-  workingDirectories: string[];
-  workspacesRoot: string;
-  validWorkspaces: Set<string>;
-}): StackOwner {
+export function stackOwner(input: StackOwnerInput): StackOwner {
+  const { project, stack, workingDirectories, workspacesRoot, validWorkspaces } = input;
+
   if (!hasComposeNameShape(project, stack)) {
     return 'foreign';
   }
@@ -41,9 +39,7 @@ export function stackOwner({
   }
 
   const workspaceParts = workingDirectories.map((directory) =>
-    directory !== workspacesRoot && contains(workspacesRoot, directory)
-      ? relative(workspacesRoot, directory).split(SEPARATOR)[0]
-      : null,
+    workspaceOf(workspacesRoot, directory),
   );
 
   const [workspace] = workspaceParts;
@@ -63,11 +59,21 @@ export function stackOwner({
  * this is all that can honestly be said about how long a stack has sat there.
  */
 export function newestCreation(created: (string | null | undefined)[]): string | null {
-  const times = created.flatMap((text) => {
-    const time = text ? Date.parse(text) : Number.NaN;
-
-    return Number.isNaN(time) ? [] : [time];
-  });
+  const times = created.flatMap(readableTime);
 
   return times.length ? new Date(Math.max(...times)).toISOString() : null;
+}
+
+// The workspace folder a working directory lies in, under the workspaces root; null elsewhere.
+function workspaceOf(workspacesRoot: string, directory: string): string | null {
+  return directory !== workspacesRoot && contains(workspacesRoot, directory)
+    ? relative(workspacesRoot, directory).split(SEPARATOR)[0]
+    : null;
+}
+
+// A creation time as milliseconds, or nothing when there is none or it cannot be read.
+function readableTime(text: string | null | undefined): number[] {
+  const time = text ? Date.parse(text) : Number.NaN;
+
+  return Number.isNaN(time) ? [] : [time];
 }
