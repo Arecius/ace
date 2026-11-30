@@ -1,12 +1,14 @@
 import { join } from '@std/path';
-import { operation, Rejection, rejectTool, rejectWith } from '@/core/operation.ts';
+import { operation, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
 import { composeProjectName, hasComposeNameShape } from '@/projects/composeName.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { Select } from '@/projects/operations/select.ts';
+import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
+import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
+import { RemoveDockerObjects } from '@/workspaces/operations/removeDockerObjects.ts';
 import { newestCreation, stackOwner } from '@/workspaces/stackOwner.ts';
 
 type PruneInput = {
@@ -95,7 +97,7 @@ export const Prune = operation({
     }
 
     for (const stack of stacks) {
-      await remove(docker, stack);
+      await RemoveDockerObjects.execute({ docker, ...stack });
     }
 
     // A seed snapshot that no remaining workspace uses goes with the volumes.
@@ -142,36 +144,6 @@ async function validate({
   }
 
   return { project, stacks, skipped, onlyVolumes };
-}
-
-// What the user was shown, as long as each stack is still unused in the same way; a stack that
-// went, or that now has containers where it had none (or the reverse), is left alone. Objects
-// that appeared in a shown stack since are not removed, those that went are not asked for.
-function onlyShown(shown: PrunedStack[], unused: PrunedStack[]) {
-  const stacks: PrunedStack[] = [];
-  const skipped: string[] = [];
-  const still = (ids: string[], current: string[]) => ids.filter((id) => current.includes(id));
-
-  for (const stack of shown) {
-    const now = unused.find(({ composeProject }) => composeProject === stack.composeProject);
-
-    if (!now || now.folder !== stack.folder || now.owner !== stack.owner) {
-      skipped.push(stack.composeProject);
-    } else {
-      stacks.push({
-        ...stack,
-        containers: still(stack.containers, now.containers),
-        networks: still(stack.networks, now.networks),
-        volumes: still(stack.volumes, now.volumes),
-        ...(stack.keptVolumes
-          ? { keptVolumes: still(stack.keptVolumes, now.keptVolumes ?? []) }
-          : {}),
-        images: still(stack.images, now.images),
-      });
-    }
-  }
-
-  return { stacks, skipped };
 }
 
 // This checkout's default workspace and its named ones: never pruned.
@@ -329,35 +301,4 @@ async function byStack(
   }
 
   return grouped;
-}
-
-async function remove(docker: Docker, stack: PrunedStack): Promise<void> {
-  const steps: [string[], string[]][] = [
-    [['rm', '--force'], stack.containers],
-    [['network', 'rm'], stack.networks],
-    [['volume', 'rm'], stack.volumes],
-    [['image', 'rm'], stack.images],
-  ];
-
-  for (const [argv, ids] of steps) {
-    await removeAll(docker, argv, ids);
-  }
-}
-
-async function removeAll(docker: Docker, argv: string[], ids: string[]): Promise<void> {
-  for (const id of ids) {
-    const removed = await docker.command([...argv, id]);
-
-    if (!processSucceeded(removed)) {
-      rejectTool('docker', 'docker_remove_failed', removed);
-    }
-  }
-}
-
-function identity(object: Inspection): string {
-  return (object.Name ?? object.Id ?? '').replace(/^\//, '');
-}
-
-function imageNames(object: Inspection): string[] {
-  return object.RepoTags?.length ? object.RepoTags : [object.Id ?? ''];
 }
