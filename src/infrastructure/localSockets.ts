@@ -48,8 +48,9 @@ export async function withFileMutex<T>(path: string, work: () => Promise<T>): Pr
   }
 }
 
-export const fitsSocketPath = (path: string) =>
-  new TextEncoder().encode(path).length <= maxSocketPathBytes;
+export function fitsSocketPath(path: string): boolean {
+  return new TextEncoder().encode(path).length <= maxSocketPathBytes;
+}
 
 // Answers every connection to a listening socket with one line and closes it, until released. The
 // listener never keeps the process alive by itself.
@@ -58,67 +59,84 @@ export function answerConnections(
   line: string,
   afterClose: () => Promise<void>,
 ): () => Promise<void> {
-  let released = false;
-  const answer = new TextEncoder().encode(line);
-
-  // A prober that only checks the holder lives has hung up already; its write fails, harmlessly.
-  const tell = async (connection: Deno.Conn) => {
-    try {
-      await connection.write(answer);
-    } catch {
-      // Nobody is reading.
-    } finally {
-      try {
-        connection.close();
-      } catch {
-        // Already closed.
-      }
-    }
-  };
+  const state = { listener, afterClose, released: false, answer: new TextEncoder().encode(line) };
 
   listener.unref();
-  // A failed accept (macOS fails one for a prober that already hung up) must not end the loop:
-  // leaving it would close the listener, and readers would remove the live holder as stale.
-  (async () => {
-    while (!released) {
-      try {
-        tell(await listener.accept());
-      } catch (error) {
-        if (released || error instanceof Deno.errors.BadResource) {
-          return;
-        }
+  answerLoop(state);
+
+  return () => releaseListener(state);
+}
+
+type ListenerState = {
+  listener: Deno.Listener;
+  afterClose: () => Promise<void>;
+  released: boolean;
+  answer: Uint8Array;
+};
+
+async function tell(state: ListenerState, connection: Deno.Conn): Promise<void> {
+  try {
+    await connection.write(state.answer);
+  } catch {
+    // Nobody is reading.
+  } finally {
+    try {
+      connection.close();
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+async function answerLoop(state: ListenerState): Promise<void> {
+  while (!state.released) {
+    try {
+      tell(state, await state.listener.accept());
+    } catch (error) {
+      if (state.released || error instanceof Deno.errors.BadResource) {
+        return;
       }
     }
-  })();
+  }
+}
 
-  return async () => {
-    if (released) {
-      return;
-    }
+async function releaseListener(state: ListenerState): Promise<void> {
+  if (state.released) {
+    return;
+  }
 
-    released = true;
-    listener.close();
-    await afterClose();
-  };
+  // eslint-disable-next-line no-param-reassign -- shared with the accept loop
+  state.released = true;
+  state.listener.close();
+  await state.afterClose();
 }
 
 export function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve();
+  return new Promise(startPause.bind(null, ms, signal));
+}
 
-      return;
-    }
+type PauseState = {
+  timer: number;
+  signal: AbortSignal | undefined;
+  resolve: () => void;
+  done: () => void;
+};
 
-    let timer = 0;
+function startPause(ms: number, signal: AbortSignal | undefined, resolve: () => void): void {
+  if (signal?.aborted) {
+    resolve();
 
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
+    return;
+  }
 
-    timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done);
-  });
+  const state: PauseState = { timer: 0, signal, resolve, done: () => {} };
+  state.done = finishPause.bind(null, state);
+  state.timer = setTimeout(state.done, ms);
+  signal?.addEventListener('abort', state.done);
+}
+
+function finishPause(state: PauseState): void {
+  clearTimeout(state.timer);
+  state.signal?.removeEventListener('abort', state.done);
+  state.resolve();
 }

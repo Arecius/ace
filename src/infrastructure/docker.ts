@@ -102,289 +102,362 @@ function rejectionOf(error: unknown): Rejection {
 }
 
 export function createDocker({ runner, signal }: { runner: ProcessRunner; signal: AbortSignal }) {
-  const environment = hostEnvironment();
+  const deps = { runner, signal, environment: hostEnvironment() };
 
-  // The HTTP response headers confirm a live subscription before the producer starts.
-  // dial-stdio uses the same Docker context/host/TLS transport as Compose.
-  function watchCreates(project: string, operation: string, name: string) {
-    const controller = new AbortController();
-    let healthy = true;
-    let stopping = false;
-    let id: string | undefined;
-    let pending = '';
-    let head: Uint8Array = new Uint8Array(0);
-    let body: ((bytes: Uint8Array) => Uint8Array | null) | undefined;
-    let destroyed = false;
-    let acknowledge!: (ready: boolean) => void;
+  return {
+    command: (...args: Tail<Parameters<typeof command>>) => command(deps, ...args),
+    inspect: (...args: Tail<Parameters<typeof inspect>>) => inspect(deps, ...args),
+    watchCreates: (...args: Tail<Parameters<typeof watchCreates>>) => watchCreates(deps, ...args),
+  };
+}
 
-    const ready = new Promise<boolean>((resolve) => {
-      acknowledge = resolve;
-    });
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
+type DockerDependencies = {
+  runner: ProcessRunner;
+  signal: AbortSignal;
+  environment: Record<string, string>;
+};
 
-    const decoder = new TextDecoder();
-    let observed!: () => void;
+// The HTTP response headers confirm a live subscription before the producer starts.
+// dial-stdio uses the same Docker context/host/TLS transport as Compose.
+type WatchState = {
+  controller: AbortController;
+  healthy: boolean;
+  stopping: boolean;
+  id: string | undefined;
+  pending: string;
+  head: Uint8Array;
+  body: ((bytes: Uint8Array) => Uint8Array | null) | undefined;
+  destroyed: boolean;
+  acknowledge: (ready: boolean) => void;
+  observed: () => void;
+  decoder: TextDecoder;
+  name: string;
+  operation: string;
+  project: string;
+};
 
-    const created = new Promise<void>((resolve) => {
-      observed = resolve;
-    });
+function watchCreates(deps: DockerDependencies, project: string, operation: string, name: string) {
+  const { runner, environment } = deps;
 
-    const finished = runDocker(runner, {
-      argv: ['system', 'dial-stdio'],
-      cwd: Deno.cwd(),
-      env: environment,
-      stdin: new TextEncoder().encode(
-        `GET /events?filters=${encodeURIComponent(
-          JSON.stringify({
-            type: ['container'],
-            event: ['create', 'destroy'],
-            container: [name],
-            label: [`dev.ace.operation=${operation}`, `com.docker.compose.project=${project}`],
-          }),
-        )} HTTP/1.0\r\nHost: docker\r\n\r\n`,
-      ),
-      output: 'capture',
-      timeoutMs: null,
-      terminationGraceMs: 0,
-      signal: controller.signal,
-      onOutput(bytes, source) {
-        if (source !== 'stdout') {
-          return;
-        }
+  const state: WatchState = {
+    controller: new AbortController(),
+    healthy: true,
+    stopping: false,
+    id: undefined,
+    pending: '',
+    head: new Uint8Array(0),
+    body: undefined,
+    destroyed: false,
+    acknowledge: () => {},
+    observed: () => {},
+    decoder: new TextDecoder(),
+    name,
+    operation,
+    project,
+  };
 
-        let received = bytes;
+  const ready = new Promise<boolean>((resolve) => {
+    state.acknowledge = resolve;
+  });
 
-        if (!body) {
-          head = new Uint8Array([...head, ...bytes]);
-          const end = new TextDecoder('latin1').decode(head).indexOf('\r\n\r\n');
+  const created = new Promise<void>((resolve) => {
+    state.observed = resolve;
+  });
 
-          if (end < 0) {
-            if (head.length > 16384) {
-              healthy = false;
-              acknowledge(false);
-              controller.abort();
-            }
+  const finished = runDocker(runner, {
+    argv: ['system', 'dial-stdio'],
+    cwd: Deno.cwd(),
+    env: environment,
+    stdin: new TextEncoder().encode(
+      `GET /events?filters=${encodeURIComponent(
+        JSON.stringify({
+          type: ['container'],
+          event: ['create', 'destroy'],
+          container: [name],
+          label: [`dev.ace.operation=${operation}`, `com.docker.compose.project=${project}`],
+        }),
+      )} HTTP/1.0\r\nHost: docker\r\n\r\n`,
+    ),
+    output: 'capture',
+    timeoutMs: null,
+    terminationGraceMs: 0,
+    signal: state.controller.signal,
+    onOutput: receiveWatchOutput.bind(null, state),
+  }).then(watchFinished.bind(null, state), watchFailed.bind(null, state));
 
-            return;
-          }
+  return {
+    created,
+    ready,
+    get destroyed() {
+      return state.destroyed;
+    },
+    get id() {
+      return state.id;
+    },
+    get healthy() {
+      return state.healthy;
+    },
+    stop: (deadline?: number) => stopWatch(state, finished, deadline),
+  };
+}
 
-          const response = readResponseHead(
-            new TextDecoder('latin1').decode(head.subarray(0, end)),
-          );
+function receiveWatchOutput(
+  state: WatchState,
+  bytes: Uint8Array,
+  source: 'stdout' | 'stderr',
+): void {
+  const current = state;
 
-          // Some daemons answer an HTTP/1.0 request with a chunked HTTP/1.1 response.
-          healthy &&= response.ok && ['', 'chunked'].includes(response.transferEncoding);
-          acknowledge(healthy);
-          received = head.subarray(end + 4);
-          head = new Uint8Array(0);
-
-          if (!healthy) {
-            controller.abort();
-
-            return;
-          }
-
-          body = response.transferEncoding === 'chunked' ? createChunkedDecoder() : (data) => data;
-        }
-
-        const data = body(received);
-
-        if (data === null) {
-          healthy = false;
-          observed();
-          controller.abort();
-
-          return;
-        }
-
-        pending += decoder.decode(data, { stream: true });
-
-        const lines = pending.split('\n');
-        pending = lines.pop()!;
-
-        for (const line of lines.filter((entry) => entry.trim())) {
-          try {
-            const event = JSON.parse(line);
-            const attributes = event.Actor?.Attributes;
-
-            if (
-              (event.Action === 'create' || event.Action === 'destroy') &&
-              attributes?.name === name &&
-              attributes['dev.ace.operation'] === operation &&
-              attributes['com.docker.compose.project'] === project &&
-              attributes['dev.ace.standin'] !== 'true' &&
-              typeof event.Actor.ID === 'string' &&
-              event.Actor.ID
-            ) {
-              if (event.Action === 'create') {
-                if (id && id !== event.Actor.ID) {
-                  healthy = false;
-                }
-
-                id = event.Actor.ID;
-                observed();
-              } else if (event.Actor.ID === id) {
-                destroyed = true;
-              }
-            }
-          } catch {
-            healthy = false;
-            acknowledge(false);
-            observed();
-          }
-        }
-      },
-    }).then(
-      (outcome) => {
-        if (!stopping || (!outcome.cancelled && !processSucceeded(outcome))) {
-          healthy = false;
-        }
-
-        acknowledge(false);
-        observed();
-      },
-      () => {
-        healthy = false;
-        acknowledge(false);
-        observed();
-      },
-    );
-
-    return {
-      created,
-      ready,
-      get destroyed() {
-        return destroyed;
-      },
-      get id() {
-        return id;
-      },
-      get healthy() {
-        return healthy;
-      },
-      async stop(deadline = Date.now() + 20000) {
-        stopping = true;
-        controller.abort();
-        acknowledge(false);
-        let timer: number | undefined;
-
-        try {
-          const stopped = await Promise.race([
-            finished.then(() => true),
-            new Promise<boolean>((resolve) => {
-              timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
-            }),
-          ]);
-
-          healthy &&= stopped;
-        } finally {
-          clearTimeout(timer);
-        }
-
-        return healthy && !pending.trim();
-      },
-    };
+  if (source !== 'stdout') {
+    return;
   }
 
-  async function command(argv: string[], deadline?: number): Promise<ProcessOutcome> {
-    const remaining = deadline === undefined ? 30000 : deadline - Date.now();
+  let received = bytes;
 
-    if (remaining <= 0) {
-      reject('operation_timeout');
+  if (!current.body) {
+    current.head = new Uint8Array([...current.head, ...bytes]);
+    const end = new TextDecoder('latin1').decode(current.head).indexOf('\r\n\r\n');
+
+    if (end < 0) {
+      if (current.head.length > 16384) {
+        current.healthy = false;
+        current.acknowledge(false);
+        current.controller.abort();
+      }
+
+      return;
     }
 
-    const controller = new AbortController();
+    const response = readResponseHead(
+      new TextDecoder('latin1').decode(current.head.subarray(0, end)),
+    );
 
-    const childSignal =
-      deadline === undefined ? signal : AbortSignal.any([signal, controller.signal]);
+    // Some daemons answer an HTTP/1.0 request with a chunked HTTP/1.1 response.
+    current.healthy &&= response.ok && ['', 'chunked'].includes(response.transferEncoding);
+    current.acknowledge(current.healthy);
+    received = current.head.subarray(end + 4);
+    current.head = new Uint8Array(0);
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!current.healthy) {
+      current.controller.abort();
 
-    // Null when the deadline came before Docker answered.
-    const expired = new Promise<null>((done) => {
-      if (deadline !== undefined) {
-        timer = setTimeout(() => {
-          controller.abort();
-          done(null);
-        }, remaining);
-      }
-    });
+      return;
+    }
 
-    let result: ProcessOutcome | Rejection | null;
+    current.body =
+      response.transferEncoding === 'chunked' ? createChunkedDecoder() : (data) => data;
+  }
 
+  const data = current.body(received);
+
+  if (data === null) {
+    current.healthy = false;
+    current.observed();
+    current.controller.abort();
+
+    return;
+  }
+
+  current.pending += current.decoder.decode(data, { stream: true });
+
+  const lines = current.pending.split('\n');
+  current.pending = lines.pop()!;
+
+  for (const line of lines.filter((entry) => entry.trim())) {
     try {
-      result = await Promise.race([
-        runDocker(runner, {
-          argv,
-          cwd: Deno.cwd(),
-          env: environment,
-          stdin: 'closed',
-          output: 'capture',
-          captureBytes: DockerReadCaptureBytes,
-          timeoutMs: remaining,
-          signal: childSignal,
-        }).catch(rejectionOf),
-        expired,
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+      const event = JSON.parse(line);
+      const attributes = event.Actor?.Attributes;
 
-    if (deadline !== undefined && Date.now() >= deadline) {
-      controller.abort();
+      if (
+        (event.Action === 'create' || event.Action === 'destroy') &&
+        attributes?.name === current.name &&
+        attributes['dev.ace.operation'] === current.operation &&
+        attributes['com.docker.compose.project'] === current.project &&
+        attributes['dev.ace.standin'] !== 'true' &&
+        typeof event.Actor.ID === 'string' &&
+        event.Actor.ID
+      ) {
+        if (event.Action === 'create') {
+          if (current.id && current.id !== event.Actor.ID) {
+            current.healthy = false;
+          }
 
-      reject('operation_timeout');
-    }
-
-    if (result === null) {
-      reject('operation_timeout');
-    }
-
-    if (result instanceof Rejection) {
-      throw result;
-    }
-
-    const outcome = result;
-
-    if (outcome.cancelled) {
-      reject('operation_cancelled');
-    }
-
-    if (outcome.timedOut) {
-      reject('operation_timeout');
-    }
-
-    return outcome.truncated ? unreadable(outcome) : outcome;
-  }
-
-  async function inspect(
-    kind: 'container' | 'volume' | 'network' | 'image',
-    id: string,
-    deadline?: number,
-  ): Promise<Inspection | null> {
-    const outcome = await command(
-      [kind, 'inspect', '--format', inspectTemplates[kind], id],
-      deadline,
-    );
-
-    if (!processSucceeded(outcome)) {
-      const missing =
-        /no such (object|container|volume|network|image)|((?:object|container|volume|network|image) .+ not found)/i.test(
-          outcome.stderr,
-        );
-
-      if (missing) {
-        return null;
+          current.id = event.Actor.ID;
+          current.observed();
+        } else if (event.Actor.ID === current.id) {
+          current.destroyed = true;
+        }
       }
-
-      rejectTool('docker', 'docker_inspect_failed', outcome);
+    } catch {
+      current.healthy = false;
+      current.acknowledge(false);
+      current.observed();
     }
+  }
+}
 
-    const parsed = InspectionSchema.safeParse(parseJson(outcome.stdout));
+function watchFinished(state: WatchState, outcome: ProcessOutcome): void {
+  const current = state;
 
-    return parsed.success && parsed.data.length === 1 ? parsed.data[0] : unreadable(outcome);
+  if (!current.stopping || (!outcome.cancelled && !processSucceeded(outcome))) {
+    current.healthy = false;
   }
 
-  return { command, inspect, watchCreates };
+  current.acknowledge(false);
+  current.observed();
+}
+
+function watchFailed(state: WatchState): void {
+  const current = state;
+  current.healthy = false;
+  current.acknowledge(false);
+  current.observed();
+}
+
+async function stopWatch(
+  state: WatchState,
+  finished: Promise<void>,
+  deadline = Date.now() + 20000,
+): Promise<boolean> {
+  const current = state;
+  current.stopping = true;
+  current.controller.abort();
+  current.acknowledge(false);
+  let timer: number | undefined;
+
+  try {
+    const stopped = await Promise.race([
+      finished.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+      }),
+    ]);
+
+    current.healthy &&= stopped;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return current.healthy && !current.pending.trim();
+}
+
+async function command(
+  deps: DockerDependencies,
+  argv: string[],
+  deadline?: number,
+): Promise<ProcessOutcome> {
+  const { runner, signal, environment } = deps;
+
+  const remaining = deadline === undefined ? 30000 : deadline - Date.now();
+
+  if (remaining <= 0) {
+    reject('operation_timeout');
+  }
+
+  const controller = new AbortController();
+
+  const childSignal =
+    deadline === undefined ? signal : AbortSignal.any([signal, controller.signal]);
+
+  const timeout: CommandTimeout = { timer: undefined, controller, deadline, remaining };
+  const expired = new Promise<null>(startCommandTimeout.bind(null, timeout));
+
+  let result: ProcessOutcome | Rejection | null;
+
+  try {
+    result = await Promise.race([
+      runDocker(runner, {
+        argv,
+        cwd: Deno.cwd(),
+        env: environment,
+        stdin: 'closed',
+        output: 'capture',
+        captureBytes: DockerReadCaptureBytes,
+        timeoutMs: remaining,
+        signal: childSignal,
+      }).catch(rejectionOf),
+      expired,
+    ]);
+  } finally {
+    clearTimeout(timeout.timer);
+  }
+
+  if (deadline !== undefined && Date.now() >= deadline) {
+    controller.abort();
+
+    reject('operation_timeout');
+  }
+
+  if (result === null) {
+    reject('operation_timeout');
+  }
+
+  if (result instanceof Rejection) {
+    throw result;
+  }
+
+  const outcome = result;
+
+  if (outcome.cancelled) {
+    reject('operation_cancelled');
+  }
+
+  if (outcome.timedOut) {
+    reject('operation_timeout');
+  }
+
+  return outcome.truncated ? unreadable(outcome) : outcome;
+}
+
+type CommandTimeout = {
+  timer: ReturnType<typeof setTimeout> | undefined;
+  controller: AbortController;
+  deadline: number | undefined;
+  remaining: number;
+};
+
+function startCommandTimeout(timeout: CommandTimeout, done: (value: null) => void): void {
+  const state = timeout;
+
+  if (state.deadline !== undefined) {
+    state.timer = setTimeout(expireCommand.bind(null, state.controller, done), state.remaining);
+  }
+}
+
+function expireCommand(controller: AbortController, done: (value: null) => void): void {
+  controller.abort();
+  done(null);
+}
+
+async function inspect(
+  deps: DockerDependencies,
+  kind: 'container' | 'volume' | 'network' | 'image',
+  id: string,
+  deadline?: number,
+): Promise<Inspection | null> {
+  const outcome = await command(
+    deps,
+    [kind, 'inspect', '--format', inspectTemplates[kind], id],
+    deadline,
+  );
+
+  if (!processSucceeded(outcome)) {
+    const missing =
+      /no such (object|container|volume|network|image)|((?:object|container|volume|network|image) .+ not found)/i.test(
+        outcome.stderr,
+      );
+
+    if (missing) {
+      return null;
+    }
+
+    rejectTool('docker', 'docker_inspect_failed', outcome);
+  }
+
+  const parsed = InspectionSchema.safeParse(parseJson(outcome.stdout));
+
+  return parsed.success && parsed.data.length === 1 ? parsed.data[0] : unreadable(outcome);
 }
 
 export type Docker = ReturnType<typeof createDocker>;
@@ -467,26 +540,35 @@ function classify(inspection: Inspection): {
   };
 }
 
+type DelayState = {
+  signal: AbortSignal;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: () => void;
+};
+
 function delay(ms: number, waitSignal: AbortSignal): Promise<void> {
   if (ms <= 0 || waitSignal.aborted) {
     return Promise.resolve();
   }
 
-  return new Promise((resolvePromise) => {
-    let timer: ReturnType<typeof setTimeout>;
+  return new Promise(startDelay.bind(null, ms, waitSignal));
+}
 
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolvePromise();
-    };
+function startDelay(ms: number, signal: AbortSignal, resolve: () => void): void {
+  const state: DelayState = { signal, timer: 0, resolve };
+  const onAbort = abortDelay.bind(null, state);
+  state.timer = setTimeout(finishDelay.bind(null, state, onAbort), ms);
+  signal.addEventListener('abort', onAbort, { once: true });
+}
 
-    timer = setTimeout(() => {
-      waitSignal.removeEventListener('abort', onAbort);
-      resolvePromise();
-    }, ms);
+function abortDelay(state: DelayState): void {
+  clearTimeout(state.timer);
+  state.resolve();
+}
 
-    waitSignal.addEventListener('abort', onAbort, { once: true });
-  });
+function finishDelay(state: DelayState, onAbort: () => void): void {
+  state.signal.removeEventListener('abort', onAbort);
+  state.resolve();
 }
 
 /**
@@ -494,113 +576,121 @@ function delay(ms: number, waitSignal: AbortSignal): Promise<void> {
  * top of {@link createDocker}'s `command`/`inspect` rather than duplicating
  * subprocess plumbing.
  */
-export function createDockerInspection({
-  docker,
-  signal,
-}: {
-  docker: Docker;
-  signal: AbortSignal;
-}) {
-  async function listByLabel(
-    kind: 'container' | 'volume' | 'network' | 'image',
-    label: string,
-  ): Promise<Inspection[]> {
-    const listArgv: Record<typeof kind, string[]> = {
-      container: ['ps', '--all', '--quiet', '--filter', `label=${label}`],
-      volume: ['volume', 'ls', '--quiet', '--filter', `label=${label}`],
-      network: ['network', 'ls', '--quiet', '--filter', `label=${label}`],
-      image: ['image', 'ls', '--quiet', '--no-trunc', '--filter', `label=${label}`],
-    };
+export function createDockerInspection(input: { docker: Docker; signal: AbortSignal }) {
+  const { docker, signal } = input;
 
-    const listed = await docker.command(listArgv[kind]);
+  const deps = { docker, signal };
 
-    if (!processSucceeded(listed)) {
-      rejectTool('docker', 'docker_inspect_failed', listed);
-    }
+  return {
+    listByLabel: (...args: Tail<Parameters<typeof listByLabel>>) => listByLabel(deps, ...args),
+    waitForReady: (...args: Tail<Parameters<typeof waitForReady>>) => waitForReady(deps, ...args),
+  };
+}
 
-    // An image with several tags is listed once per tag.
-    const ids = [
-      ...new Set(
-        listed.stdout
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean),
-      ),
-    ];
+type DockerInspectionDependencies = { docker: Docker; signal: AbortSignal };
 
-    const inspections: Inspection[] = [];
+async function listByLabel(
+  deps: DockerInspectionDependencies,
+  kind: 'container' | 'volume' | 'network' | 'image',
+  label: string,
+): Promise<Inspection[]> {
+  const { docker } = deps;
 
-    for (const id of ids) {
-      const inspected = await docker.inspect(kind, id);
+  const listArgv: Record<typeof kind, string[]> = {
+    container: ['ps', '--all', '--quiet', '--filter', `label=${label}`],
+    volume: ['volume', 'ls', '--quiet', '--filter', `label=${label}`],
+    network: ['network', 'ls', '--quiet', '--filter', `label=${label}`],
+    image: ['image', 'ls', '--quiet', '--no-trunc', '--filter', `label=${label}`],
+  };
 
-      if (inspected) {
-        inspections.push(inspected);
-      }
-    }
+  const listed = await docker.command(listArgv[kind]);
 
-    return inspections;
+  if (!processSucceeded(listed)) {
+    rejectTool('docker', 'docker_inspect_failed', listed);
   }
 
-  async function waitForReady({
-    containerId,
-    expectation,
-    timeoutMs = 120000,
-    pollIntervalMs = 500,
-  }: {
+  // An image with several tags is listed once per tag.
+  const ids = [
+    ...new Set(
+      listed.stdout
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  const inspections: Inspection[] = [];
+
+  for (const id of ids) {
+    const inspected = await docker.inspect(kind, id);
+
+    if (inspected) {
+      inspections.push(inspected);
+    }
+  }
+
+  return inspections;
+}
+
+async function waitForReady(
+  deps: DockerInspectionDependencies,
+  input: {
     containerId: string;
     expectation: 'daemon' | 'oneshot';
     timeoutMs?: number;
     pollIntervalMs?: number;
-  }): Promise<Readiness> {
-    const deadline = performance.now() + timeoutMs;
+  },
+): Promise<Readiness> {
+  const { containerId, expectation, timeoutMs = 120000, pollIntervalMs = 500 } = input;
 
-    // eslint-disable-next-line no-constant-condition -- bounded by the deadline check below
-    while (true) {
-      if (signal.aborted) {
-        reject('operation_cancelled');
+  const { docker, signal } = deps;
+
+  const deadline = performance.now() + timeoutMs;
+
+  // eslint-disable-next-line no-constant-condition -- bounded by the deadline check below
+  while (true) {
+    if (signal.aborted) {
+      reject('operation_cancelled');
+    }
+
+    const inspected = await docker.inspect('container', containerId);
+
+    if (inspected) {
+      const status = classify(inspected);
+
+      if (status.health === 'healthy') {
+        return { state: 'ready', exitCode: status.exitCode };
       }
 
-      const inspected = await docker.inspect('container', containerId);
-
-      if (inspected) {
-        const status = classify(inspected);
-
-        if (status.health === 'healthy') {
-          return { state: 'ready', exitCode: status.exitCode };
-        }
-
-        if (status.health === 'unhealthy') {
-          reject('readiness_unhealthy');
-        }
-
-        if (status.health === 'none') {
-          if (expectation === 'oneshot' && !status.running) {
-            return status.exitCode === 0
-              ? { state: 'exited', exitCode: status.exitCode }
-              : reject('task_failed');
-          }
-
-          if (expectation === 'daemon' && status.running) {
-            return { state: 'unverified', exitCode: status.exitCode };
-          }
-        }
+      if (status.health === 'unhealthy') {
+        reject('readiness_unhealthy');
       }
 
-      const remaining = deadline - performance.now();
+      if (status.health === 'none') {
+        if (expectation === 'oneshot' && !status.running) {
+          return status.exitCode === 0
+            ? { state: 'exited', exitCode: status.exitCode }
+            : reject('task_failed');
+        }
 
-      if (remaining <= 0) {
-        reject('readiness_timeout');
-      }
-
-      await delay(Math.min(pollIntervalMs, remaining), signal);
-
-      if (performance.now() >= deadline) {
-        reject('readiness_timeout');
+        if (expectation === 'daemon' && status.running) {
+          return { state: 'unverified', exitCode: status.exitCode };
+        }
       }
     }
-  }
 
-  return { listByLabel, waitForReady };
+    const remaining = deadline - performance.now();
+
+    if (remaining <= 0) {
+      reject('readiness_timeout');
+    }
+
+    await delay(Math.min(pollIntervalMs, remaining), signal);
+
+    if (performance.now() >= deadline) {
+      reject('readiness_timeout');
+    }
+  }
 }
 
 export type DockerInspection = ReturnType<typeof createDockerInspection>;

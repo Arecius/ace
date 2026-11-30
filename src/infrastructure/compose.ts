@@ -17,59 +17,60 @@ export type ComposeInvocation = {
 };
 
 // Runs Compose for an invocation somebody else built: the command itself and the rendered model.
-export function createComposeCommands({
-  runner,
-  signal,
-}: {
-  runner: ProcessRunner;
-  signal: AbortSignal;
-}) {
-  function stepEvents(): (bytes: Uint8Array, source: 'stdout' | 'stderr') => void {
-    const decoder = new TextDecoder();
-    let pending = '';
+export function createComposeCommands(input: { runner: ProcessRunner; signal: AbortSignal }) {
+  const { runner, signal } = input;
 
-    return (bytes, source) => {
-      if (source !== 'stderr') {
-        return;
-      }
+  const deps = { runner, signal };
 
-      const lines = (pending + decoder.decode(bytes, { stream: true })).split('\n');
+  return {
+    command: (...args: Tail<Parameters<typeof command>>) => command(deps, ...args),
+    normalize: (...args: Tail<Parameters<typeof normalize>>) => normalize(deps, ...args),
+  };
+}
 
-      pending = lines.pop()!;
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
+type ComposeDependencies = { runner: ProcessRunner; signal: AbortSignal };
 
-      for (const line of lines.filter((text) => text.trim())) {
-        const trace = currentTrace();
+type StepEventState = { decoder: TextDecoder; pending: string };
 
-        trace.emit({
-          timestamp: new Date().toISOString(),
-          level: 'info',
-          event: 'compose_step',
-          invocationId: trace.invocationId,
-          correlationId: trace.invocationId,
-          transactionId: null,
-          operation: 'Compose',
-          projectId: trace.projectId,
-          workspaceId: trace.workspaceId,
-          context: { line },
-        });
-      }
-    };
+function stepEvents(): (bytes: Uint8Array, source: 'stdout' | 'stderr') => void {
+  return emitStepEvents.bind(null, { decoder: new TextDecoder(), pending: '' });
+}
+
+function emitStepEvents(
+  state: StepEventState,
+  bytes: Uint8Array,
+  source: 'stdout' | 'stderr',
+): void {
+  const current = state;
+
+  if (source !== 'stderr') {
+    return;
   }
 
-  async function command({
-    invocation,
-    argv,
-    stream = false,
-    output = stream ? 'stream' : 'capture',
-    stdin = 'closed',
-    timeoutMs = 120000,
-    linePrefix,
-    until,
-    beforeInterrupt,
-    onInterrupt,
-    captureBytes,
-    steps = false,
-  }: {
+  const lines = (current.pending + current.decoder.decode(bytes, { stream: true })).split('\n');
+  current.pending = lines.pop()!;
+
+  for (const line of lines.filter((text) => text.trim())) {
+    const trace = currentTrace();
+    trace.emit({
+      timestamp: new Date().toISOString(),
+      level: 'info',
+      event: 'compose_step',
+      invocationId: trace.invocationId,
+      correlationId: trace.invocationId,
+      transactionId: null,
+      operation: 'Compose',
+      projectId: trace.projectId,
+      workspaceId: trace.workspaceId,
+      context: { line },
+    });
+  }
+}
+
+async function command(
+  deps: ComposeDependencies,
+  input: {
     invocation: Omit<ComposeInvocation, 'model'>;
     argv: string[];
     stream?: boolean;
@@ -87,60 +88,78 @@ export function createComposeCommands({
     // Compose's lines on standard error (`Container … Started`) go out as `compose_step` events
     // while it runs, for a command whose output is otherwise only read at its end.
     steps?: boolean;
-  }): Promise<ProcessOutcome> {
-    const outcome = await runDocker(runner, {
-      argv: [...invocation.prefix, ...argv],
-      cwd: invocation.directory,
-      env: invocation.environment,
-      stdin,
-      output,
-      timeoutMs,
-      signal: until ? AbortSignal.any([signal, until]) : signal,
-      ...(linePrefix === undefined ? {} : { linePrefix }),
-      ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
-      ...(onInterrupt === undefined ? {} : { onInterrupt }),
-      ...(captureBytes === undefined ? {} : { captureBytes }),
-      ...(steps ? { onOutput: stepEvents() } : {}),
-    });
+  },
+): Promise<ProcessOutcome> {
+  const {
+    invocation,
+    argv,
+    stream = false,
+    output = stream ? 'stream' : 'capture',
+    stdin = 'closed',
+    timeoutMs = 120000,
+    linePrefix,
+    until,
+    beforeInterrupt,
+    onInterrupt,
+    captureBytes,
+    steps = false,
+  } = input;
 
-    if (outcome.cancelled) {
-      reject('operation_cancelled');
-    }
+  const { runner, signal } = deps;
 
-    if (outcome.timedOut) {
-      reject('operation_timeout');
-    }
+  const outcome = await runDocker(runner, {
+    argv: [...invocation.prefix, ...argv],
+    cwd: invocation.directory,
+    env: invocation.environment,
+    stdin,
+    output,
+    timeoutMs,
+    signal: until ? AbortSignal.any([signal, until]) : signal,
+    ...(linePrefix === undefined ? {} : { linePrefix }),
+    ...(beforeInterrupt === undefined ? {} : { beforeInterrupt }),
+    ...(onInterrupt === undefined ? {} : { onInterrupt }),
+    ...(captureBytes === undefined ? {} : { captureBytes }),
+    ...(steps ? { onOutput: stepEvents() } : {}),
+  });
 
-    return outcome;
+  if (outcome.cancelled) {
+    reject('operation_cancelled');
   }
 
-  async function normalize(invocation: Omit<ComposeInvocation, 'model'>): Promise<ComposeModel> {
-    const outcome = await command({
-      invocation,
-      argv: ['config', '--format', 'json'],
-      captureBytes: DockerReadCaptureBytes,
-    });
-
-    if (outcome.truncated) {
-      reject('compose_output_invalid');
-    }
-
-    if (!processSucceeded(outcome)) {
-      rejectTool('docker compose', 'compose_failed', outcome, {
-        childExitCode: outcome.exitCode,
-      });
-    }
-
-    let parsed;
-
-    try {
-      parsed = ComposeSchema.safeParse(JSON.parse(outcome.stdout));
-    } catch {
-      reject('compose_output_invalid');
-    }
-
-    return parsed.success ? parsed.data : reject('compose_output_invalid');
+  if (outcome.timedOut) {
+    reject('operation_timeout');
   }
 
-  return { command, normalize };
+  return outcome;
+}
+
+async function normalize(
+  deps: ComposeDependencies,
+  invocation: Omit<ComposeInvocation, 'model'>,
+): Promise<ComposeModel> {
+  const outcome = await command(deps, {
+    invocation,
+    argv: ['config', '--format', 'json'],
+    captureBytes: DockerReadCaptureBytes,
+  });
+
+  if (outcome.truncated) {
+    reject('compose_output_invalid');
+  }
+
+  if (!processSucceeded(outcome)) {
+    rejectTool('docker compose', 'compose_failed', outcome, {
+      childExitCode: outcome.exitCode,
+    });
+  }
+
+  let parsed;
+
+  try {
+    parsed = ComposeSchema.safeParse(JSON.parse(outcome.stdout));
+  } catch {
+    reject('compose_output_invalid');
+  }
+
+  return parsed.success ? parsed.data : reject('compose_output_invalid');
 }

@@ -62,743 +62,839 @@ async function missingOrEmpty(path: string): Promise<boolean> {
 function parseRemoteTags(listing: string): Map<string, string> {
   const lines = listing.split('\n').filter(Boolean);
 
-  return new Map(
-    lines.map((line) => {
-      const [commit, name] = line.split('\t');
+  return new Map(lines.map(parseRemoteTag));
+}
 
-      return [name.replace(/^refs\/tags\//, '').replace(/\^\{\}$/, ''), commit];
-    }),
-  );
+function parseRemoteTag(line: string): [string, string] {
+  const [commit, name] = line.split('\t');
+
+  return [name.replace(/^refs\/tags\//, '').replace(/\^\{\}$/, ''), commit];
 }
 
 // Nobody is there to answer a prompt, and a deadline must not be spent waiting for one.
-const withoutPrompts = () => ({ ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' });
+function withoutPrompts() {
+  return { ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' };
+}
 
 export type Git = ReturnType<typeof createGit>;
 
-export function createGit({ runner, signal }: GitDependencies) {
-  async function run(
-    cwd: string,
-    argv: string[],
-    timeoutMs = 30000,
-    group = false,
-    env = hostEnvironment(),
-  ): Promise<ProcessOutcome> {
-    const outcome = await runner.run({
-      executable: 'git',
-      argv,
-      cwd,
-      env,
-      stdin: 'closed',
-      output: 'capture',
-      timeoutMs,
-      signal,
-      group,
-    });
+export function createGit(deps: GitDependencies) {
+  return {
+    worktree: (...args: Tail<Parameters<typeof worktree>>) => worktree(deps, ...args),
+    clone: (...args: Tail<Parameters<typeof clone>>) => clone(deps, ...args),
+    worktrees: (...args: Tail<Parameters<typeof worktrees>>) => worktrees(deps, ...args),
+    removeWorktree: (...args: Tail<Parameters<typeof removeWorktree>>) =>
+      removeWorktree(deps, ...args),
+    status: (...args: Tail<Parameters<typeof status>>) => status(deps, ...args),
+    currentBranch: (...args: Tail<Parameters<typeof currentBranch>>) =>
+      currentBranch(deps, ...args),
+    unpublishedCommits: (...args: Tail<Parameters<typeof unpublishedCommits>>) =>
+      unpublishedCommits(deps, ...args),
+    checkoutTop: (...args: Tail<Parameters<typeof checkoutTop>>) => checkoutTop(deps, ...args),
+    fetchOrigin: (...args: Tail<Parameters<typeof fetchOrigin>>) => fetchOrigin(deps, ...args),
+    originTags: (...args: Tail<Parameters<typeof originTags>>) => originTags(deps, ...args),
+    originUrl: (...args: Tail<Parameters<typeof originUrl>>) => originUrl(deps, ...args),
+    deployTags: (...args: Tail<Parameters<typeof deployTags>>) => deployTags(deps, ...args),
+    pushTag: (...args: Tail<Parameters<typeof pushTag>>) => pushTag(deps, ...args),
+    recordPendingTag: (...args: Tail<Parameters<typeof recordPendingTag>>) =>
+      recordPendingTag(deps, ...args),
+    pendingTags: (...args: Tail<Parameters<typeof pendingTags>>) => pendingTags(deps, ...args),
+    createLocalTag: (...args: Tail<Parameters<typeof createLocalTag>>) =>
+      createLocalTag(deps, ...args),
+    localDeployTags: (...args: Tail<Parameters<typeof localDeployTags>>) =>
+      localDeployTags(deps, ...args),
+    dropPendingTag: (...args: Tail<Parameters<typeof dropPendingTag>>) =>
+      dropPendingTag(deps, ...args),
+    refFormatValid: (...args: Tail<Parameters<typeof refFormatValid>>) =>
+      refFormatValid(deps, ...args),
+    refExists: (...args: Tail<Parameters<typeof refExists>>) => refExists(deps, ...args),
+    branchOnOrigin: (...args: Tail<Parameters<typeof branchOnOrigin>>) =>
+      branchOnOrigin(deps, ...args),
+    commitOf: (...args: Tail<Parameters<typeof commitOf>>) => commitOf(deps, ...args),
+    buildFiles: (...args: Tail<Parameters<typeof buildFiles>>) => buildFiles(deps, ...args),
+    onOrigin: (...args: Tail<Parameters<typeof onOrigin>>) => onOrigin(deps, ...args),
+    localTagsHolding: (...args: Tail<Parameters<typeof localTagsHolding>>) =>
+      localTagsHolding(deps, ...args),
+    reachableFrom: (...args: Tail<Parameters<typeof reachableFrom>>) =>
+      reachableFrom(deps, ...args),
+    describe: (...args: Tail<Parameters<typeof describe>>) => describe(deps, ...args),
+    fileMode: (...args: Tail<Parameters<typeof fileMode>>) => fileMode(deps, ...args),
+    folderExists: (...args: Tail<Parameters<typeof folderExists>>) => folderExists(deps, ...args),
+    detachedWorktree: (...args: Tail<Parameters<typeof detachedWorktree>>) =>
+      detachedWorktree(deps, ...args),
+  };
+}
 
-    if (outcome.cancelled) {
-      reject('operation_cancelled');
-    }
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
 
-    if (outcome.timedOut) {
-      reject('operation_timeout');
-    }
+const pendingPrefix = 'refs/ace/pending/';
 
-    return outcome;
+async function runGit(
+  deps: GitDependencies,
+  cwd: string,
+  argv: string[],
+  timeoutMs = 30000,
+  group = false,
+  env = hostEnvironment(),
+): Promise<ProcessOutcome> {
+  const { runner, signal } = deps;
+
+  const outcome = await runner.run({
+    executable: 'git',
+    argv,
+    cwd,
+    env,
+    stdin: 'closed',
+    output: 'capture',
+    timeoutMs,
+    signal,
+    group,
+  });
+
+  if (outcome.cancelled) {
+    reject('operation_cancelled');
   }
 
-  async function execute(
-    cwd: string,
-    argv: string[],
-    timeoutMs?: number,
-    group?: boolean,
-    env?: Record<string, string>,
-  ): Promise<string> {
-    const outcome = await run(cwd, argv, timeoutMs, group, env);
-
-    return processSucceeded(outcome)
-      ? outcome.stdout.trim()
-      : rejectTool('git', 'git_failed', outcome);
+  if (outcome.timedOut) {
+    reject('operation_timeout');
   }
 
-  async function probe(cwd: string, argv: string[]): Promise<string | null> {
-    const outcome = await run(cwd, [...argv.slice(0, -1), '--quiet', ...argv.slice(-1)]);
+  return outcome;
+}
 
-    if (processSucceeded(outcome)) {
-      return outcome.stdout.trim();
-    }
+async function execute(
+  deps: GitDependencies,
+  cwd: string,
+  argv: string[],
+  timeoutMs?: number,
+  group?: boolean,
+  env?: Record<string, string>,
+): Promise<string> {
+  const outcome = await runGit(deps, cwd, argv, timeoutMs, group, env);
 
-    return outcome.exitCode === 1 && !outcome.signal
-      ? null
-      : rejectTool('git', 'git_failed', outcome);
+  return processSucceeded(outcome)
+    ? outcome.stdout.trim()
+    : rejectTool('git', 'git_failed', outcome);
+}
+
+async function probe(deps: GitDependencies, cwd: string, argv: string[]): Promise<string | null> {
+  const outcome = await runGit(deps, cwd, [...argv.slice(0, -1), '--quiet', ...argv.slice(-1)]);
+
+  if (processSucceeded(outcome)) {
+    return outcome.stdout.trim();
   }
 
-  async function worktree({
-    primaryPath,
-    workspacePath,
-    branch,
-    baseRef,
-  }: {
+  return outcome.exitCode === 1 && !outcome.signal
+    ? null
+    : rejectTool('git', 'git_failed', outcome);
+}
+
+async function worktree(
+  deps: GitDependencies,
+  input: {
     primaryPath: string;
     workspacePath: string;
     branch: string;
     baseRef: string;
-  }): Promise<GitRepository> {
-    if (
-      !branch ||
-      branch.startsWith('-') ||
-      branch.includes('\0') ||
-      baseRef.startsWith('-') ||
-      baseRef.includes('\0')
-    ) {
-      reject('branch_invalid');
+  },
+): Promise<GitRepository> {
+  const { primaryPath, workspacePath, branch, baseRef } = input;
+
+  if (
+    !branch ||
+    branch.startsWith('-') ||
+    branch.includes('\0') ||
+    baseRef.startsWith('-') ||
+    baseRef.includes('\0')
+  ) {
+    reject('branch_invalid');
+  }
+
+  await refined(
+    'branch_invalid',
+    execute.bind(null, deps, primaryPath, ['check-ref-format', '--branch', branch]),
+  );
+
+  const topLevel = await execute(deps, primaryPath, [
+    '-C',
+    primaryPath,
+    'rev-parse',
+    '--show-toplevel',
+  ]);
+
+  if (topLevel !== primaryPath) {
+    reject('source_missing');
+  }
+
+  const localBranch = await probe(deps, primaryPath, [
+    '-C',
+    primaryPath,
+    'show-ref',
+    '--verify',
+    `refs/heads/${branch}`,
+  ]);
+
+  const remoteBranch = await probe(deps, primaryPath, [
+    '-C',
+    primaryPath,
+    'show-ref',
+    '--verify',
+    `refs/remotes/origin/${branch}`,
+  ]);
+
+  const localExists = localBranch !== null;
+  const remoteExists = remoteBranch !== null;
+  let selectedBase = baseRef;
+
+  if (!localExists && !remoteExists && !selectedBase) {
+    const remoteHead = await probe(deps, primaryPath, [
+      '-C',
+      primaryPath,
+      'symbolic-ref',
+      'refs/remotes/origin/HEAD',
+    ]);
+
+    if (remoteHead === null) {
+      reject('base_ref_unresolved');
     }
 
-    await refined('branch_invalid', () =>
-      execute(primaryPath, ['check-ref-format', '--branch', branch]),
-    );
+    selectedBase = remoteHead;
+  }
 
-    const topLevel = await execute(primaryPath, [
+  let baseTarget = selectedBase;
+
+  if (localExists) {
+    baseTarget = branch;
+  } else if (remoteExists) {
+    baseTarget = `origin/${branch}`;
+  }
+
+  const base = await refined(
+    'base_ref_unresolved',
+    execute.bind(null, deps, primaryPath, [
       '-C',
       primaryPath,
       'rev-parse',
-      '--show-toplevel',
-    ]);
-
-    if (topLevel !== primaryPath) {
-      reject('source_missing');
-    }
-
-    const localBranch = await probe(primaryPath, [
-      '-C',
-      primaryPath,
-      'show-ref',
       '--verify',
-      `refs/heads/${branch}`,
-    ]);
+      `${baseTarget}^{commit}`,
+    ]),
+  );
 
-    const remoteBranch = await probe(primaryPath, [
-      '-C',
-      primaryPath,
-      'show-ref',
-      '--verify',
-      `refs/remotes/origin/${branch}`,
-    ]);
-
-    const localExists = localBranch !== null;
-    const remoteExists = remoteBranch !== null;
-    let selectedBase = baseRef;
-
-    if (!localExists && !remoteExists && !selectedBase) {
-      const remoteHead = await probe(primaryPath, [
-        '-C',
-        primaryPath,
-        'symbolic-ref',
-        'refs/remotes/origin/HEAD',
-      ]);
-
-      if (remoteHead === null) {
-        reject('base_ref_unresolved');
-      }
-
-      selectedBase = remoteHead;
-    }
-
-    let baseTarget = selectedBase;
-
-    if (localExists) {
-      baseTarget = branch;
-    } else if (remoteExists) {
-      baseTarget = `origin/${branch}`;
-    }
-
-    const base = await refined('base_ref_unresolved', () =>
-      execute(primaryPath, ['-C', primaryPath, 'rev-parse', '--verify', `${baseTarget}^{commit}`]),
-    );
-
-    // A folder deleted by hand leaves its worktree registered, which makes Git refuse the path;
-    // pruning only forgets worktrees whose folder is gone.
-    if (await missingOrEmpty(workspacePath)) {
-      await execute(primaryPath, ['-C', primaryPath, 'worktree', 'prune']);
-    }
-
-    let args = ['-C', primaryPath, 'worktree', 'add', '-b', branch, workspacePath, base];
-
-    if (localExists) {
-      args = ['-C', primaryPath, 'worktree', 'add', workspacePath, branch];
-    } else if (remoteExists) {
-      args = [
-        '-C',
-        primaryPath,
-        'worktree',
-        'add',
-        '--track',
-        '-b',
-        branch,
-        workspacePath,
-        `origin/${branch}`,
-      ];
-    }
-
-    try {
-      await execute(primaryPath, args);
-    } catch (error) {
-      if (!(error instanceof Rejection)) {
-        throw error;
-      }
-
-      const stderr = error.details?.stderr ?? '';
-
-      if (/already exists/i.test(stderr)) {
-        throw refine(error, 'workspace_path_exists');
-      }
-
-      // Only a branch that is checked out in another worktree is `branch_in_use`; any other
-      // refusal stays Git's own `git_failed` with its message.
-      throw /already (checked out|used by worktree)/i.test(stderr)
-        ? refine(error, 'branch_in_use')
-        : error;
-    }
-
-    return {
-      primaryPath,
-      workspacePath,
-      branch,
-      baseCommit: base,
-    };
+  // A folder deleted by hand leaves its worktree registered, which makes Git refuse the path;
+  // pruning only forgets worktrees whose folder is gone.
+  if (await missingOrEmpty(workspacePath)) {
+    await execute(deps, primaryPath, ['-C', primaryPath, 'worktree', 'prune']);
   }
 
-  // The folders of every worktree registered to a repository, its own checkout included.
-  async function worktrees(primaryPath: string): Promise<string[]> {
-    const listed = await run(primaryPath, [
+  let args = ['-C', primaryPath, 'worktree', 'add', '-b', branch, workspacePath, base];
+
+  if (localExists) {
+    args = ['-C', primaryPath, 'worktree', 'add', workspacePath, branch];
+  } else if (remoteExists) {
+    args = [
       '-C',
       primaryPath,
       'worktree',
-      'list',
-      '--porcelain',
-      '-z',
-    ]);
+      'add',
+      '--track',
+      '-b',
+      branch,
+      workspacePath,
+      `origin/${branch}`,
+    ];
+  }
 
-    if (!processSucceeded(listed)) {
-      rejectTool('git', 'git_failed', listed);
+  try {
+    await execute(deps, primaryPath, args);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
     }
 
-    return listed.stdout
-      .split('\0')
-      .filter((field) => field.startsWith('worktree '))
-      .map((field) => field.slice('worktree '.length));
-  }
+    const stderr = error.details?.stderr ?? '';
 
-  async function clone({
-    remote,
-    destination,
-  }: {
-    remote: string;
-    destination: string;
-  }): Promise<void> {
-    if (!remote || remote.includes('\0')) {
-      reject('source_missing');
+    if (/already exists/i.test(stderr)) {
+      throw refine(error, 'workspace_path_exists');
     }
 
-    await refined('source_missing', () =>
-      execute(dirname(destination), ['clone', '--', remote, destination]),
-    );
-  }
-
-  // Git refuses a worktree with modified or untracked files unless force is passed explicitly, and
-  // a locked one unless it is passed twice.
-  async function removeWorktree(
-    repository: string,
-    path: string,
-    { force = false, locked = false }: { force?: boolean; locked?: boolean } = {},
-  ): Promise<void> {
-    if (!isAbsolute(repository) || !isAbsolute(path)) {
-      reject('repository_path_invalid');
-    }
-
-    const mounts = await cleanupMounts(path);
-
-    if (mounts.length) {
-      rejectWithOutput('permission_denied', { stderr: mounts.join('\n'), exitCode: null });
-    }
-
-    try {
-      await execute(repository, [
-        '-C',
-        repository,
-        'worktree',
-        'remove',
-        ...(force ? ['--force'] : []),
-        ...(locked ? ['--force'] : []),
-        path,
-      ]);
-    } catch (refusal) {
-      if (!(refusal instanceof Rejection)) {
-        throw refusal;
-      }
-
-      // Git can delete its registration before failing to unlink root-written contents.
-      // After the caller cleared that exact folder, an absent and unregistered worktree is
-      // already removed. Never prune other runs' registrations to repair this one.
-      const absent = await Deno.lstat(path).then(
-        () => false,
-        (error) => error instanceof Deno.errors.NotFound,
-      );
-
-      if (absent && (await unregistered(repository, path))) {
-        return;
-      }
-
-      throw refusal;
-    }
-  }
-
-  // Whether the repository could be read and no longer lists this worktree.
-  async function unregistered(repository: string, path: string): Promise<boolean> {
-    try {
-      return !(await worktrees(repository)).includes(path);
-    } catch (error) {
-      if (!(error instanceof Rejection)) {
-        throw error;
-      }
-
-      return false;
-    }
-  }
-
-  // Uncommitted or untracked changes in a checkout, one `XY path` entry each (git's short status
-  // format), except untracked files whose path is exactly one of `ignore` (relative to the
-  // checkout, such as copied env files). The output is read raw and NUL-separated: a trimmed
-  // listing loses the leading space of ` M path`, and `--porcelain` text quotes odd paths.
-  async function status(
-    path: string,
-    { ignore = [] }: { ignore?: string[] } = {},
-  ): Promise<string[]> {
-    const listed = await run(path, [
-      '-C',
-      path,
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=all',
-    ]);
-
-    if (!processSucceeded(listed)) {
-      rejectTool('git', 'git_failed', listed);
-    }
-
-    const tokens = listed.stdout.split('\0').filter(Boolean);
-    const entries: string[] = [];
-
-    for (let index = 0; index < tokens.length; index += 1) {
-      const entry = tokens[index];
-
-      entries.push(entry);
-
-      // A rename or copy is followed by the path it came from, which has no status of its own.
-      if (/[RC]/.test(entry.slice(0, 2))) {
-        index += 1;
-      }
-    }
-
-    const copies = ignore.map((file) => normalize(file));
-
-    return entries.filter((entry) => !(entry.startsWith('?? ') && copies.includes(entry.slice(3))));
-  }
-
-  // The branch a checkout is on; empty when HEAD is detached.
-  function currentBranch(path: string): Promise<string> {
-    return execute(path, ['-C', path, 'branch', '--show-current']);
-  }
-
-  // Commits of the checked-out branch that no other branch, local or remote, contains.
-  async function unpublishedCommits(path: string): Promise<number> {
-    const branch = await execute(path, ['-C', path, 'branch', '--show-current']);
-
-    const counted = await execute(path, [
-      '-C',
-      path,
-      'rev-list',
-      '--count',
-      'HEAD',
-      '--not',
-      ...(branch ? [`--exclude=${branch}`] : []),
-      '--branches',
-      '--remotes',
-    ]);
-
-    return Number(counted);
-  }
-
-  // The top of the checkout holding a folder; null when the folder is in no Git repository.
-  async function checkoutTop(path: string): Promise<string | null> {
-    const listed = await run(path, ['-C', path, 'rev-parse', '--show-toplevel']);
-
-    return processSucceeded(listed) ? listed.stdout.trim() : null;
-  }
-
-  // Pruning drops the tracking refs of branches origin deleted, so they stop counting as published.
-  function fetchOrigin(path: string): Promise<string> {
-    return execute(path, ['-C', path, 'fetch', '--prune', 'origin'], slowGitTimeoutMs);
-  }
-
-  // Where `origin` points, as the checkout has it.
-  function originUrl(path: string): Promise<string> {
-    return execute(path, ['-C', path, 'remote', 'get-url', 'origin']);
-  }
-
-  // Each tag of `origin` with the commit it holds.
-  async function originTags(path: string): Promise<Map<string, string>> {
-    const listed = await execute(
-      path,
-      ['-C', path, 'ls-remote', '--tags', 'origin'],
-      slowGitTimeoutMs,
-    );
-
-    return parseRemoteTags(listed);
-  }
-
-  // The deploy tags `origin` holds, read from origin itself. In its own group, as `pushTag` is, so
-  // SSH has no terminal to prompt on.
-  async function deployTags(path: string): Promise<Map<string, string>> {
-    const listed = await execute(
-      path,
-      ['-C', path, 'ls-remote', '--tags', 'origin', 'refs/tags/deploy/*'],
-      tagTimeoutMs,
-      true,
-      withoutPrompts(),
-    );
-
-    return parseRemoteTags(listed);
-  }
-
-  // A deploy tag the push missed is kept in its repository under `refs/ace/pending/`, so `ace
-  // deploys` shows it until origin has it. `git tag`, a fetch and a push never see these refs.
-  const pendingPrefix = 'refs/ace/pending/';
-
-  async function recordPendingTag(path: string, tag: string, commit: string): Promise<void> {
-    await execute(path, ['-C', path, 'update-ref', `${pendingPrefix}${tag}`, commit]);
-  }
-
-  async function pendingTags(path: string): Promise<Map<string, string>> {
-    const listed = await execute(path, [
-      '-C',
-      path,
-      'for-each-ref',
-      '--format=%(refname) %(objectname)',
-      `${pendingPrefix}deploy/`,
-    ]);
-
-    const pending = new Map<string, string>();
-
-    for (const line of listed.split('\n').filter(Boolean)) {
-      const [ref, commit] = line.split(' ');
-
-      pending.set(ref.slice(pendingPrefix.length), commit);
-    }
-
-    return pending;
-  }
-
-  // `tags: local`: the outcome tag is made here and never pushed. `git tag` refuses a name that
-  // exists, so nothing is moved.
-  async function createLocalTag(path: string, tag: string, commit: string): Promise<void> {
-    await execute(path, ['-C', path, 'tag', tag, commit]);
-  }
-
-  // This checkout's own deploy tags, with the commit each names.
-  async function localDeployTags(path: string): Promise<Map<string, string>> {
-    const listed = await execute(path, [
-      '-C',
-      path,
-      'for-each-ref',
-      '--format=%(refname:strip=2) %(objectname) %(*objectname)',
-      'refs/tags/deploy/',
-    ]);
-
-    const tags = new Map<string, string>();
-
-    for (const line of listed.split('\n').filter(Boolean)) {
-      const [tag, object, peeled] = line.split(' ');
-
-      tags.set(tag, peeled || object);
-    }
-
-    return tags;
-  }
-
-  async function dropPendingTag(path: string, tag: string): Promise<void> {
-    await execute(path, ['-C', path, 'update-ref', '-d', `${pendingPrefix}${tag}`]);
-  }
-
-  // Git's own status lines for this tag in `push --porcelain`: `To <url>`, then flag, tab,
-  // `<from>:<to>`, tab, summary. A pre-push hook writes to the same stdout before Git does and can
-  // print anything, so only what follows the last `To` line counts.
-  function tagStatusLines(stdout: string, tag: string): string[] {
-    const lines = stdout.split('\n');
-    const start = lines.findLastIndex((line) => line.startsWith('To '));
-
-    if (start === -1) {
-      return [];
-    }
-
-    return lines.slice(start + 1).filter((line) => {
-      const fields = line.split('\t');
-
-      return (
-        fields.length === 3 && fields[0].length === 1 && fields[1].endsWith(`:refs/tags/${tag}`)
-      );
-    });
-  }
-
-  // The one thing Ace pushes. The refspec makes no local tag and nothing forces it. Git refuses a
-  // tag that exists at another commit, but calls one at this commit up to date and exits 0, which
-  // only the porcelain `=` line tells apart from a push; that form also puts the refusal on stdout.
-  // The two other options keep `push.followTags` and `push.recurseSubmodules` from adding to it.
-  // In its own group, so a Ctrl-C at the terminal stays with Ace, which decides.
-  async function pushTag(path: string, commit: string, tag: string): Promise<void> {
-    const pushed = await run(
-      path,
-      [
-        '-C',
-        path,
-        'push',
-        '--porcelain',
-        '--no-follow-tags',
-        '--recurse-submodules=no',
-        'origin',
-        `${commit}:refs/tags/${tag}`,
-      ],
-      tagTimeoutMs,
-      true,
-      withoutPrompts(),
-    );
-
-    const lines = tagStatusLines(pushed.stdout, tag);
-
-    if (!processSucceeded(pushed)) {
-      const refusals = lines.filter((line) => line.startsWith('!\t'));
-      const stderr = [...refusals, pushed.stderr].join('\n');
-
-      rejectTool('git', 'git_failed', { ...pushed, stderr });
-    }
-
-    if (lines.some((line) => line.startsWith('=\t'))) {
-      rejectWithOutput(
-        'git_failed',
-        {
-          stderr: `origin already has ${tag} at this commit, so nothing was pushed.`,
-          exitCode: 0,
-        },
-        'git',
-      );
-    }
-  }
-
-  async function refFormatValid(path: string, ref: string): Promise<boolean> {
-    const checked = await run(path, ['-C', path, 'check-ref-format', '--allow-onelevel', ref]);
-
-    return processSucceeded(checked);
-  }
-
-  async function refExists(path: string, ref: string): Promise<boolean> {
-    const found = await probe(path, ['-C', path, 'show-ref', '--verify', ref]);
-
-    return found !== null;
-  }
-
-  // The full sha a revision names; null when it names no commit.
-  async function commitOf(path: string, revision: string): Promise<string | null> {
-    const checked = await run(path, [
-      '-C',
-      path,
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      `${revision}^{commit}`,
-    ]);
-
-    return processSucceeded(checked) ? checked.stdout.trim() : null;
-  }
-
-  // The files Git sees under a folder, for an image build's inputs: each tracked file with the blob
-  // its index holds, and the paths that differ from it in the working tree (changed, deleted or
-  // untracked and not ignored). Null when the folder is not in a Git repository.
-  async function buildFiles(
-    path: string,
-  ): Promise<{ tracked: string[]; changed: string[] } | null> {
-    const tracked = await run(path, ['-C', path, 'ls-files', '-z', '--stage', '--', '.']);
-
-    if (!processSucceeded(tracked)) {
-      return null;
-    }
-
-    const changed = await run(path, [
-      '-C',
-      path,
-      'ls-files',
-      '-z',
-      '--modified',
-      '--deleted',
-      '--others',
-      '--exclude-standard',
-      '--',
-      '.',
-    ]);
-
-    if (!processSucceeded(changed)) {
-      return null;
-    }
-
-    const entries = (output: string) => output.split('\0').filter(Boolean);
-
-    return {
-      tracked: entries(tracked.stdout),
-      changed: [...new Set(entries(changed.stdout))],
-    };
-  }
-
-  // Whether `origin` has this branch as of the last fetch. The symbolic origin/HEAD only points at
-  // one, and a name that merely starts with this one is another branch.
-  async function branchOnOrigin(path: string, branch: string): Promise<boolean> {
-    const name = `refs/remotes/origin/${branch}`;
-
-    const listed = await execute(path, [
-      '-C',
-      path,
-      'for-each-ref',
-      '--format=%(refname) %(symref)',
-      name,
-    ]);
-
-    return listed.split('\n').some((line) => line.trim() === name);
-  }
-
-  async function containedBy(path: string, commit: string, prefix: string): Promise<boolean> {
-    const listed = await execute(path, [
-      '-C',
-      path,
-      'for-each-ref',
-      '--count=1',
-      `--contains=${commit}`,
-      prefix,
-    ]);
-
-    return listed !== '';
-  }
-
-  // Whether a branch of `origin` contains the commit, as of the last fetch.
-  function onOrigin(path: string, commit: string): Promise<boolean> {
-    return containedBy(path, commit, 'refs/remotes/origin/');
-  }
-
-  // The plain names of the local tags whose history holds the commit.
-  async function localTagsHolding(path: string, commit: string): Promise<string[]> {
-    const listed = await execute(path, [
-      '-C',
-      path,
-      'for-each-ref',
-      '--format=%(refname:strip=2)',
-      `--contains=${commit}`,
-      'refs/tags/',
-    ]);
-
-    return listed.split('\n').filter(Boolean);
-  }
-
-  // Whether one of these commits has this one in its history. A tag of origin that was never
-  // fetched has no local objects, and is skipped rather than an error.
-  async function reachableFrom(path: string, commit: string, commits: string[]): Promise<boolean> {
-    const counted = await execute(path, [
-      '-C',
-      path,
-      'rev-list',
-      '--count',
-      '--ignore-missing',
-      commit,
-      '--not',
-      ...new Set(commits),
-    ]);
-
-    return counted === '0';
-  }
-
-  function describe(path: string, commit: string): Promise<string> {
-    return execute(path, [
-      '-C',
-      path,
-      'describe',
-      '--tags',
-      '--always',
-      '--exclude',
-      'deploy/*',
-      commit,
-    ]);
-  }
-
-  // The mode of a file at a commit (`100755`), or null when the commit has no such file.
-  async function fileMode(path: string, commit: string, file: string): Promise<string | null> {
-    const listed = await execute(path, ['-C', path, 'ls-tree', commit, '--', file]);
-
-    const [mode, type] = listed.split(/\s+/);
-
-    return type === 'blob' ? mode : null;
-  }
-
-  // Whether a commit has a folder, or a link standing for one.
-  async function folderExists(path: string, commit: string, folder: string): Promise<boolean> {
-    const listed = await execute(path, ['-C', path, 'ls-tree', commit, '--', folder]);
-
-    const [mode, type] = listed.split(/\s+/);
-
-    return type === 'tree' || mode === '120000';
-  }
-
-  // `worktree add` checks out in a child process, which would outlive it and go on writing the
-  // folder; its own process group ends them together.
-  async function detachedWorktree(
-    primaryPath: string,
-    path: string,
-    commit: string,
-  ): Promise<void> {
-    await execute(
-      primaryPath,
-      ['-C', primaryPath, 'worktree', 'add', '--detach', path, commit],
-      slowGitTimeoutMs,
-      true,
-    );
+    // Only a branch that is checked out in another worktree is `branch_in_use`; any other
+    // refusal stays Git's own `git_failed` with its message.
+    throw /already (checked out|used by worktree)/i.test(stderr)
+      ? refine(error, 'branch_in_use')
+      : error;
   }
 
   return {
-    worktree,
-    clone,
-    worktrees,
-    removeWorktree,
-    status,
-    currentBranch,
-    unpublishedCommits,
-    checkoutTop,
-    fetchOrigin,
-    originTags,
-    originUrl,
-    deployTags,
-    pushTag,
-    recordPendingTag,
-    pendingTags,
-    createLocalTag,
-    localDeployTags,
-    dropPendingTag,
-    refFormatValid,
-    refExists,
-    branchOnOrigin,
-    commitOf,
-    buildFiles,
-    onOrigin,
-    localTagsHolding,
-    reachableFrom,
-    describe,
-    fileMode,
-    folderExists,
-    detachedWorktree,
+    primaryPath,
+    workspacePath,
+    branch,
+    baseCommit: base,
   };
+}
+
+// The folders of every worktree registered to a repository, its own checkout included.
+async function worktrees(deps: GitDependencies, primaryPath: string): Promise<string[]> {
+  const listed = await runGit(deps, primaryPath, [
+    '-C',
+    primaryPath,
+    'worktree',
+    'list',
+    '--porcelain',
+    '-z',
+  ]);
+
+  if (!processSucceeded(listed)) {
+    rejectTool('git', 'git_failed', listed);
+  }
+
+  return listed.stdout
+    .split('\0')
+    .filter((field) => field.startsWith('worktree '))
+    .map((field) => field.slice('worktree '.length));
+}
+
+async function clone(
+  deps: GitDependencies,
+  input: {
+    remote: string;
+    destination: string;
+  },
+): Promise<void> {
+  const { remote, destination } = input;
+
+  if (!remote || remote.includes('\0')) {
+    reject('source_missing');
+  }
+
+  await refined(
+    'source_missing',
+    execute.bind(null, deps, dirname(destination), ['clone', '--', remote, destination]),
+  );
+}
+
+// Git refuses a worktree with modified or untracked files unless force is passed explicitly, and
+// a locked one unless it is passed twice.
+async function removeWorktree(
+  deps: GitDependencies,
+  repository: string,
+  path: string,
+  { force = false, locked = false }: { force?: boolean; locked?: boolean } = {},
+): Promise<void> {
+  if (!isAbsolute(repository) || !isAbsolute(path)) {
+    reject('repository_path_invalid');
+  }
+
+  const mounts = await cleanupMounts(path);
+
+  if (mounts.length) {
+    rejectWithOutput('permission_denied', { stderr: mounts.join('\n'), exitCode: null });
+  }
+
+  try {
+    await execute(deps, repository, [
+      '-C',
+      repository,
+      'worktree',
+      'remove',
+      ...(force ? ['--force'] : []),
+      ...(locked ? ['--force'] : []),
+      path,
+    ]);
+  } catch (refusal) {
+    if (!(refusal instanceof Rejection)) {
+      throw refusal;
+    }
+
+    // Git can delete its registration before failing to unlink root-written contents.
+    // After the caller cleared that exact folder, an absent and unregistered worktree is
+    // already removed. Never prune other runs' registrations to repair this one.
+    const absent = await Deno.lstat(path).then(
+      () => false,
+      (error) => error instanceof Deno.errors.NotFound,
+    );
+
+    if (absent && (await unregistered(deps, repository, path))) {
+      return;
+    }
+
+    throw refusal;
+  }
+}
+
+// Whether the repository could be read and no longer lists this worktree.
+async function unregistered(
+  deps: GitDependencies,
+  repository: string,
+  path: string,
+): Promise<boolean> {
+  try {
+    return !(await worktrees(deps, repository)).includes(path);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return false;
+  }
+}
+
+// Uncommitted or untracked changes in a checkout, one `XY path` entry each (git's short status
+// format), except untracked files whose path is exactly one of `ignore` (relative to the
+// checkout, such as copied env files). The output is read raw and NUL-separated: a trimmed
+// listing loses the leading space of ` M path`, and `--porcelain` text quotes odd paths.
+async function status(
+  deps: GitDependencies,
+  path: string,
+  { ignore = [] }: { ignore?: string[] } = {},
+): Promise<string[]> {
+  const listed = await runGit(deps, path, [
+    '-C',
+    path,
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--untracked-files=all',
+  ]);
+
+  if (!processSucceeded(listed)) {
+    rejectTool('git', 'git_failed', listed);
+  }
+
+  const tokens = listed.stdout.split('\0').filter(Boolean);
+  const entries: string[] = [];
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const entry = tokens[index];
+
+    entries.push(entry);
+
+    // A rename or copy is followed by the path it came from, which has no status of its own.
+    if (/[RC]/.test(entry.slice(0, 2))) {
+      index += 1;
+    }
+  }
+
+  const copies = ignore.map((file) => normalize(file));
+
+  return entries.filter((entry) => !(entry.startsWith('?? ') && copies.includes(entry.slice(3))));
+}
+
+// The branch a checkout is on; empty when HEAD is detached.
+function currentBranch(deps: GitDependencies, path: string): Promise<string> {
+  return execute(deps, path, ['-C', path, 'branch', '--show-current']);
+}
+
+// Commits of the checked-out branch that no other branch, local or remote, contains.
+async function unpublishedCommits(deps: GitDependencies, path: string): Promise<number> {
+  const branch = await execute(deps, path, ['-C', path, 'branch', '--show-current']);
+
+  const counted = await execute(deps, path, [
+    '-C',
+    path,
+    'rev-list',
+    '--count',
+    'HEAD',
+    '--not',
+    ...(branch ? [`--exclude=${branch}`] : []),
+    '--branches',
+    '--remotes',
+  ]);
+
+  return Number(counted);
+}
+
+// The top of the checkout holding a folder; null when the folder is in no Git repository.
+async function checkoutTop(deps: GitDependencies, path: string): Promise<string | null> {
+  const listed = await runGit(deps, path, ['-C', path, 'rev-parse', '--show-toplevel']);
+
+  return processSucceeded(listed) ? listed.stdout.trim() : null;
+}
+
+// Pruning drops the tracking refs of branches origin deleted, so they stop counting as published.
+function fetchOrigin(deps: GitDependencies, path: string): Promise<string> {
+  return execute(deps, path, ['-C', path, 'fetch', '--prune', 'origin'], slowGitTimeoutMs);
+}
+
+// Where `origin` points, as the checkout has it.
+function originUrl(deps: GitDependencies, path: string): Promise<string> {
+  return execute(deps, path, ['-C', path, 'remote', 'get-url', 'origin']);
+}
+
+// Each tag of `origin` with the commit it holds.
+async function originTags(deps: GitDependencies, path: string): Promise<Map<string, string>> {
+  const listed = await execute(
+    deps,
+    path,
+    ['-C', path, 'ls-remote', '--tags', 'origin'],
+    slowGitTimeoutMs,
+  );
+
+  return parseRemoteTags(listed);
+}
+
+// The deploy tags `origin` holds, read from origin itself. In its own group, as `pushTag` is, so
+// SSH has no terminal to prompt on.
+async function deployTags(deps: GitDependencies, path: string): Promise<Map<string, string>> {
+  const listed = await execute(
+    deps,
+    path,
+    ['-C', path, 'ls-remote', '--tags', 'origin', 'refs/tags/deploy/*'],
+    tagTimeoutMs,
+    true,
+    withoutPrompts(),
+  );
+
+  return parseRemoteTags(listed);
+}
+
+async function recordPendingTag(
+  deps: GitDependencies,
+  path: string,
+  tag: string,
+  commit: string,
+): Promise<void> {
+  await execute(deps, path, ['-C', path, 'update-ref', `${pendingPrefix}${tag}`, commit]);
+}
+
+async function pendingTags(deps: GitDependencies, path: string): Promise<Map<string, string>> {
+  const listed = await execute(deps, path, [
+    '-C',
+    path,
+    'for-each-ref',
+    '--format=%(refname) %(objectname)',
+    `${pendingPrefix}deploy/`,
+  ]);
+
+  const pending = new Map<string, string>();
+
+  for (const line of listed.split('\n').filter(Boolean)) {
+    const [ref, commit] = line.split(' ');
+
+    pending.set(ref.slice(pendingPrefix.length), commit);
+  }
+
+  return pending;
+}
+
+// `tags: local`: the outcome tag is made here and never pushed. `git tag` refuses a name that
+// exists, so nothing is moved.
+async function createLocalTag(
+  deps: GitDependencies,
+  path: string,
+  tag: string,
+  commit: string,
+): Promise<void> {
+  await execute(deps, path, ['-C', path, 'tag', tag, commit]);
+}
+
+// This checkout's own deploy tags, with the commit each names.
+async function localDeployTags(deps: GitDependencies, path: string): Promise<Map<string, string>> {
+  const listed = await execute(deps, path, [
+    '-C',
+    path,
+    'for-each-ref',
+    '--format=%(refname:strip=2) %(objectname) %(*objectname)',
+    'refs/tags/deploy/',
+  ]);
+
+  const tags = new Map<string, string>();
+
+  for (const line of listed.split('\n').filter(Boolean)) {
+    const [tag, object, peeled] = line.split(' ');
+
+    tags.set(tag, peeled || object);
+  }
+
+  return tags;
+}
+
+async function dropPendingTag(deps: GitDependencies, path: string, tag: string): Promise<void> {
+  await execute(deps, path, ['-C', path, 'update-ref', '-d', `${pendingPrefix}${tag}`]);
+}
+
+// Git's own status lines for this tag in `push --porcelain`: `To <url>`, then flag, tab,
+// `<from>:<to>`, tab, summary. A pre-push hook writes to the same stdout before Git does and can
+// print anything, so only what follows the last `To` line counts.
+function tagStatusLines(stdout: string, tag: string): string[] {
+  const lines = stdout.split('\n');
+  const start = lines.findLastIndex((line) => line.startsWith('To '));
+
+  if (start === -1) {
+    return [];
+  }
+
+  return lines.slice(start + 1).filter((line) => matchesTagStatus(line, tag));
+}
+
+function matchesTagStatus(line: string, tag: string): boolean {
+  const fields = line.split('\t');
+
+  return fields.length === 3 && fields[0].length === 1 && fields[1].endsWith(`:refs/tags/${tag}`);
+}
+
+// The one thing Ace pushes. The refspec makes no local tag and nothing forces it. Git refuses a
+// tag that exists at another commit, but calls one at this commit up to date and exits 0, which
+// only the porcelain `=` line tells apart from a push; that form also puts the refusal on stdout.
+// The two other options keep `push.followTags` and `push.recurseSubmodules` from adding to it.
+// In its own group, so a Ctrl-C at the terminal stays with Ace, which decides.
+async function pushTag(
+  deps: GitDependencies,
+  path: string,
+  commit: string,
+  tag: string,
+): Promise<void> {
+  const pushed = await runGit(
+    deps,
+    path,
+    [
+      '-C',
+      path,
+      'push',
+      '--porcelain',
+      '--no-follow-tags',
+      '--recurse-submodules=no',
+      'origin',
+      `${commit}:refs/tags/${tag}`,
+    ],
+    tagTimeoutMs,
+    true,
+    withoutPrompts(),
+  );
+
+  const lines = tagStatusLines(pushed.stdout, tag);
+
+  if (!processSucceeded(pushed)) {
+    const refusals = lines.filter((line) => line.startsWith('!\t'));
+    const stderr = [...refusals, pushed.stderr].join('\n');
+
+    rejectTool('git', 'git_failed', { ...pushed, stderr });
+  }
+
+  if (lines.some((line) => line.startsWith('=\t'))) {
+    rejectWithOutput(
+      'git_failed',
+      {
+        stderr: `origin already has ${tag} at this commit, so nothing was pushed.`,
+        exitCode: 0,
+      },
+      'git',
+    );
+  }
+}
+
+async function refFormatValid(deps: GitDependencies, path: string, ref: string): Promise<boolean> {
+  const checked = await runGit(deps, path, [
+    '-C',
+    path,
+    'check-ref-format',
+    '--allow-onelevel',
+    ref,
+  ]);
+
+  return processSucceeded(checked);
+}
+
+async function refExists(deps: GitDependencies, path: string, ref: string): Promise<boolean> {
+  const found = await probe(deps, path, ['-C', path, 'show-ref', '--verify', ref]);
+
+  return found !== null;
+}
+
+// The full sha a revision names; null when it names no commit.
+async function commitOf(
+  deps: GitDependencies,
+  path: string,
+  revision: string,
+): Promise<string | null> {
+  const checked = await runGit(deps, path, [
+    '-C',
+    path,
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `${revision}^{commit}`,
+  ]);
+
+  return processSucceeded(checked) ? checked.stdout.trim() : null;
+}
+
+// The files Git sees under a folder, for an image build's inputs: each tracked file with the blob
+// its index holds, and the paths that differ from it in the working tree (changed, deleted or
+// untracked and not ignored). Null when the folder is not in a Git repository.
+async function buildFiles(
+  deps: GitDependencies,
+  path: string,
+): Promise<{ tracked: string[]; changed: string[] } | null> {
+  const tracked = await runGit(deps, path, ['-C', path, 'ls-files', '-z', '--stage', '--', '.']);
+
+  if (!processSucceeded(tracked)) {
+    return null;
+  }
+
+  const changed = await runGit(deps, path, [
+    '-C',
+    path,
+    'ls-files',
+    '-z',
+    '--modified',
+    '--deleted',
+    '--others',
+    '--exclude-standard',
+    '--',
+    '.',
+  ]);
+
+  if (!processSucceeded(changed)) {
+    return null;
+  }
+
+  return {
+    tracked: splitEntries(tracked.stdout),
+    changed: [...new Set(splitEntries(changed.stdout))],
+  };
+}
+
+// Whether `origin` has this branch as of the last fetch. The symbolic origin/HEAD only points at
+// one, and a name that merely starts with this one is another branch.
+async function branchOnOrigin(
+  deps: GitDependencies,
+  path: string,
+  branch: string,
+): Promise<boolean> {
+  const name = `refs/remotes/origin/${branch}`;
+
+  const listed = await execute(deps, path, [
+    '-C',
+    path,
+    'for-each-ref',
+    '--format=%(refname) %(symref)',
+    name,
+  ]);
+
+  return listed.split('\n').some((line) => line.trim() === name);
+}
+
+async function containedBy(
+  deps: GitDependencies,
+  path: string,
+  commit: string,
+  prefix: string,
+): Promise<boolean> {
+  const listed = await execute(deps, path, [
+    '-C',
+    path,
+    'for-each-ref',
+    '--count=1',
+    `--contains=${commit}`,
+    prefix,
+  ]);
+
+  return listed !== '';
+}
+
+// Whether a branch of `origin` contains the commit, as of the last fetch.
+function onOrigin(deps: GitDependencies, path: string, commit: string): Promise<boolean> {
+  return containedBy(deps, path, commit, 'refs/remotes/origin/');
+}
+
+// The plain names of the local tags whose history holds the commit.
+async function localTagsHolding(
+  deps: GitDependencies,
+  path: string,
+  commit: string,
+): Promise<string[]> {
+  const listed = await execute(deps, path, [
+    '-C',
+    path,
+    'for-each-ref',
+    '--format=%(refname:strip=2)',
+    `--contains=${commit}`,
+    'refs/tags/',
+  ]);
+
+  return listed.split('\n').filter(Boolean);
+}
+
+// Whether one of these commits has this one in its history. A tag of origin that was never
+// fetched has no local objects, and is skipped rather than an error.
+async function reachableFrom(
+  deps: GitDependencies,
+  path: string,
+  commit: string,
+  commits: string[],
+): Promise<boolean> {
+  const counted = await execute(deps, path, [
+    '-C',
+    path,
+    'rev-list',
+    '--count',
+    '--ignore-missing',
+    commit,
+    '--not',
+    ...new Set(commits),
+  ]);
+
+  return counted === '0';
+}
+
+function describe(deps: GitDependencies, path: string, commit: string): Promise<string> {
+  return execute(deps, path, [
+    '-C',
+    path,
+    'describe',
+    '--tags',
+    '--always',
+    '--exclude',
+    'deploy/*',
+    commit,
+  ]);
+}
+
+// The mode of a file at a commit (`100755`), or null when the commit has no such file.
+async function fileMode(
+  deps: GitDependencies,
+  path: string,
+  commit: string,
+  file: string,
+): Promise<string | null> {
+  const listed = await execute(deps, path, ['-C', path, 'ls-tree', commit, '--', file]);
+
+  const [mode, type] = listed.split(/\s+/);
+
+  return type === 'blob' ? mode : null;
+}
+
+// Whether a commit has a folder, or a link standing for one.
+async function folderExists(
+  deps: GitDependencies,
+  path: string,
+  commit: string,
+  folder: string,
+): Promise<boolean> {
+  const listed = await execute(deps, path, ['-C', path, 'ls-tree', commit, '--', folder]);
+
+  const [mode, type] = listed.split(/\s+/);
+
+  return type === 'tree' || mode === '120000';
+}
+
+// `worktree add` checks out in a child process, which would outlive it and go on writing the
+// folder; its own process group ends them together.
+async function detachedWorktree(
+  deps: GitDependencies,
+  primaryPath: string,
+  path: string,
+  commit: string,
+): Promise<void> {
+  await execute(
+    deps,
+    primaryPath,
+    ['-C', primaryPath, 'worktree', 'add', '--detach', path, commit],
+    slowGitTimeoutMs,
+    true,
+  );
+}
+
+function splitEntries(output: string): string[] {
+  return output.split('\0').filter(Boolean);
 }

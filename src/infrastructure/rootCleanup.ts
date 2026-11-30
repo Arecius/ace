@@ -21,29 +21,7 @@ export async function cleanupMounts(folder: string): Promise<string[]> {
       return [folder];
     }
 
-    const mounts = lines.map((line) => {
-      if (linux) {
-        const fields = line.split(' ');
-
-        if (fields.length < 10 || fields.indexOf('-') < 6 || !/^\d+$/.test(fields[0])) {
-          throw new Error('Unreadable mount table');
-        }
-
-        return fields[4].replace(/\\([0-7]{3})/g, (_, octal: string) =>
-          String.fromCharCode(parseInt(octal, 8)),
-        );
-      }
-
-      // Darwin mount output has no machine-readable mode. Ambiguous or escaped entries
-      // fail closed rather than guessing which host folder is mounted.
-      const match = line.match(/^.+ on (\/.*) \([^\n]*\)$/);
-
-      if (!match || line.includes('\\') || line.split(' on ').length !== 2) {
-        throw new Error('Unreadable mount table');
-      }
-
-      return match[1];
-    });
+    const mounts = lines.map((line) => mountPath(line, linux));
 
     if (mounts.some((path) => !isAbsolute(path))) {
       return [folder];
@@ -55,30 +33,54 @@ export async function cleanupMounts(folder: string): Promise<string[]> {
   }
 }
 
+function mountPath(line: string, linux: boolean): string {
+  if (linux) {
+    const fields = line.split(' ');
+
+    if (fields.length < 10 || fields.indexOf('-') < 6 || !/^\d+$/.test(fields[0])) {
+      throw new Error('Unreadable mount table');
+    }
+
+    return fields[4].replace(/\\([0-7]{3})/g, (_, octal: string) =>
+      String.fromCharCode(parseInt(octal, 8)),
+    );
+  }
+
+  // Darwin mount output has no machine-readable mode. Ambiguous or escaped entries
+  // fail closed rather than guessing which host folder is mounted.
+  const match = line.match(/^.+ on (\/.*) \([^\n]*\)$/);
+
+  if (!match || line.includes('\\') || line.split(' on ').length !== 2) {
+    throw new Error('Unreadable mount table');
+  }
+
+  return match[1];
+}
+
 // List exact remaining paths without following links. An unreadable directory is itself a
 // remaining path; its children cannot be enumerated reliably with the host's permissions.
 export async function remainingPaths(folder: string): Promise<string[]> {
   const paths: string[] = [];
   const boundaries = await cleanupMounts(folder);
 
-  async function walk(path: string): Promise<void> {
-    try {
-      const info = await Deno.lstat(path);
-      paths.push(path);
-
-      if (info.isDirectory && !boundaries.includes(path)) {
-        for await (const entry of Deno.readDir(path)) {
-          await walk(join(path, entry.name));
-        }
-      }
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound) && !paths.includes(path)) {
-        paths.push(path);
-      }
-    }
-  }
-
-  await walk(folder);
+  await walk(folder, paths, boundaries);
 
   return paths.sort();
+}
+
+async function walk(path: string, paths: string[], boundaries: string[]): Promise<void> {
+  try {
+    const info = await Deno.lstat(path);
+    paths.push(path);
+
+    if (info.isDirectory && !boundaries.includes(path)) {
+      for await (const entry of Deno.readDir(path)) {
+        await walk(join(path, entry.name), paths, boundaries);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound) && !paths.includes(path)) {
+      paths.push(path);
+    }
+  }
 }
