@@ -27,19 +27,18 @@ function moveListing(volumes: VolumePlan[]): string {
     .join('');
 }
 
-// -f answers yes; a script without -f (or with --json) gets no.
+// -f answers yes; a terminal answers yes or no; null when there is nobody to ask (a script without
+// -f, or --json), which is not a no.
 export async function askedToContinue(
   input: Arguments,
   question: Question,
   message: string,
-): Promise<OperationResult<boolean>> {
+): Promise<OperationResult<boolean | null>> {
   if (input.force) {
     return succeed(true);
   }
 
-  const answer = await question(`${message}Are you sure you want to continue? [y/N]: `);
-
-  return answer.success ? succeed(answer.data === true) : answer;
+  return question(`${message}Are you sure you want to continue? [y/N]: `);
 }
 
 // `ace volume import --from <project> [--map old=new] [--move] [--dry-run] [-f]`.
@@ -93,7 +92,11 @@ export async function importVolumes({
       return confirmed;
     }
 
-    if (!confirmed.data) {
+    if (confirmed.data === false) {
+      return fail('volume_move_declined');
+    }
+
+    if (confirmed.data === null) {
       const { report } = trace;
 
       report.volumes = planned.data;

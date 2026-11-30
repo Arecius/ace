@@ -219,6 +219,33 @@ Deno.test('stack_start_conflict and confirmation_required are refusals with plai
   );
 });
 
+Deno.test(
+  'a no on a terminal ends as a decline (3), apart from the refusals for no terminal (2)',
+  () => {
+    for (const declined of [
+      'confirmation_declined',
+      'volume_seed_declined',
+      'volume_move_declined',
+    ]) {
+      assertEquals(exitCode(fail(declined)), 3);
+      assertEquals(render(fail(declined)).includes('no terminal'), false);
+    }
+
+    for (const refused of [
+      'confirmation_required',
+      'volume_seed_confirmation_required',
+      'volume_move_confirmation_required',
+    ]) {
+      assertEquals(exitCode(fail(refused)), 2);
+    }
+
+    assertEquals(
+      render(fail('confirmation_declined')),
+      'confirmation_declined: You answered no, so nothing was removed.\n',
+    );
+  },
+);
+
 Deno.test('every identifier with a message is returned by some code in src', async () => {
   const text = await Deno.readTextFile(new URL('../src/cli/output.ts', import.meta.url));
 

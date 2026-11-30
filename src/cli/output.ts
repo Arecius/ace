@@ -160,6 +160,7 @@ const messages: Record<string, string> = {
     'The workspace has data volumes. Pass --delete-data to delete them with the workspace.',
   confirmation_required:
     'ace workspace remove and ace workspace prune ask you to confirm, and there is no terminal to ask on. Pass -f to confirm (workspace remove also takes --yes).',
+  confirmation_declined: 'You answered no, so nothing was removed.',
   interactive_json_not_allowed:
     'Interactive execution cannot share output with a JSON channel; drop --json.',
   volume_unknown: 'A declared volume is absent from the effective Compose model.',
@@ -197,6 +198,7 @@ const messages: Record<string, string> = {
   compose_command_failed: 'docker compose ended with an error; its own output is above.',
   volume_move_confirmation_required:
     '--move deletes the old volumes after copying them, and there is no terminal to ask on. Pass -f to confirm it.',
+  volume_move_declined: 'You answered no, so no volume was copied or deleted.',
   volume_source_invalid:
     '--from must name another Compose project (the old stack, for example the folder name it ran from), not this workspace.',
   volume_key_unknown: '--map names a volume key the Compose file does not declare.',
@@ -219,6 +221,8 @@ const messages: Record<string, string> = {
     "A volume with `seed` must be the workspace's own (scope: workspace), and seed names a workspace.",
   volume_seed_confirmation_required:
     "Seeding needs a full copy, which stops the source workspace's service until it is done. Run it on a terminal to confirm, or pass -f.",
+  volume_seed_declined:
+    'You answered no, so the volumes were not copied and the stack was not started.',
   volume_reflink_unavailable:
     "A reflink clone does not work here: Docker's filesystem has no reflinks, or the image's cp lacks --reflink. Leave out --seed-strategy reflink.",
   volume_overlay_unavailable:

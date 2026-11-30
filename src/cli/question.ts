@@ -16,12 +16,15 @@ export function createQuestion({
   input,
   inputIsTerminal,
   ask,
+  hold = () => () => {},
   runner,
   signal,
 }: {
   input: Arguments;
   inputIsTerminal: () => boolean;
   ask: (question: string) => void;
+  // Keeps the working line off the terminal until the answer is read.
+  hold?: () => () => void;
   runner: ProcessRunner;
   signal: AbortSignal;
 }): Question {
@@ -30,20 +33,24 @@ export function createQuestion({
       return succeed(null);
     }
 
-    ask(question);
+    // Held before the question is written and until the answer is read, so the working line
+    // neither shares a line with the question nor redraws over the typed answer.
+    const release = hold();
 
-    const reading = runner.run({
-      executable: '/bin/sh',
-      argv: ['-c', readLine],
-      cwd: '/',
-      env: { PATH: '/usr/bin:/bin' },
-      stdin: 'inherit',
-      output: 'capture',
-      timeoutMs: null,
-      signal,
-    });
+    const read = await attempt(null, async () => {
+      ask(question);
 
-    const read = await attempt(null, () => reading);
+      return runner.run({
+        executable: '/bin/sh',
+        argv: ['-c', readLine],
+        cwd: '/',
+        env: { PATH: '/usr/bin:/bin' },
+        stdin: 'inherit',
+        output: 'capture',
+        timeoutMs: null,
+        signal,
+      });
+    }).finally(release);
 
     if (!read.success) {
       return read;

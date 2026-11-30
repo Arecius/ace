@@ -31,6 +31,8 @@ export type CallOptions = {
   showHistory: (history: Parameters<typeof renderDeployHistory>[0]) => void;
   warn: (warning: string) => void;
   ask: (question: string) => void;
+  // Keeps the working line off the terminal until the returned function is called.
+  hold: () => () => void;
   // A line of what Ace is doing, for a person; --json carries the same in its result.
   notice: NoticeSink;
   holdsTerminal: () => Promise<boolean>;
@@ -63,7 +65,7 @@ export type Call = CallOptions & {
 export type Handler = (call: Call) => Outcome | Promise<Outcome>;
 
 export function createCall(options: CallOptions): Call {
-  const { input, cwd, trace, runner, signal, probe, ask, inputIsTerminal } = options;
+  const { input, cwd, trace, runner, signal, probe, ask, hold, inputIsTerminal } = options;
   const [command, action, ...operands] = input.command;
   let operation = 'CLI.Execute';
   let projectId: string | null = null;
@@ -89,7 +91,7 @@ export function createCall(options: CallOptions): Call {
     command,
     action,
     operands,
-    question: createQuestion({ input, inputIsTerminal, ask, runner, signal }),
+    question: createQuestion({ input, inputIsTerminal, ask, hold, runner, signal }),
     complete,
     names,
     refuse: (problem) => complete(refuseArguments(trace, problem)),

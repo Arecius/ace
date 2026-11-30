@@ -1,6 +1,7 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import { fakeStack } from './helpers/fakeDocker.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { createProject, envelope, fixtureProjectName, runAce } from './helpers/derivedProject.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -316,4 +317,66 @@ Deno.test('workspace prune says which volumes of a stack of unknown owner it kep
 
   assertEquals(again.stdout, `Removed ${idle}: volumes ${idle}_records\n`);
   assertEquals(Object.keys(stack.objects), []);
+});
+
+// What a person on a terminal sees: the question, then the answer. Docker is read once, whether or
+// not -f was given, and a no is a no, not a missing terminal.
+async function pruning(answer: string | null, ...flags: string[]) {
+  const { base, project } = await createProject('prune-ask');
+  const gone = 'ace-shop-gone-aaaaaaaa';
+
+  const stack = fakeStack({
+    containers: [container(gone, join(base, 'shop-workspaces', 'gone'))],
+  });
+
+  const runner: ProcessRunner = {
+    run: (request: ProcessRequest) =>
+      request.executable === '/bin/sh' && request.argv.at(-1)?.includes('read -r answer')
+        ? Promise.resolve(outcome({ stdout: answer ?? '' }))
+        : stack.runner.run(request),
+  };
+
+  const ran = await runAce({
+    args: ['workspace', 'prune', ...flags],
+    cwd: project,
+    runner,
+    inputIsTerminal: true,
+  });
+
+  const scans = stack.requests.filter(
+    ({ argv }) => argv[0] === 'ps' && argv.includes(`label=${stackLabel}`),
+  ).length;
+
+  return { ...ran, stack, gone, scans, text: `${ran.stdout}${ran.stderr}` };
+}
+
+Deno.test(
+  'workspace prune answered no on a terminal says it was declined and removes nothing',
+  async () => {
+    const { code, text, stack, gone, scans } = await pruning('n\n');
+
+    assertEquals(code, 3, text);
+    assertStringIncludes(text, 'confirmation_declined: You answered no, so nothing was removed.');
+    assertEquals(text.includes('no terminal'), false);
+    assertEquals(stack.containers.has(`${gone}-web-1`), true);
+    assertEquals(scans, 1);
+  },
+);
+
+Deno.test('workspace prune answered yes reads Docker once and removes what it listed', async () => {
+  const { code, text, stack, gone, scans } = await pruning('y\n');
+
+  assertEquals(code, 0, text);
+  assertStringIncludes(text, 'Are you sure you want to continue? [y/N]: ');
+  assertEquals(stack.containers.has(`${gone}-web-1`), false);
+  assertEquals(scans, 1);
+});
+
+Deno.test('workspace prune -f reads Docker once and asks nothing', async () => {
+  const { code, text, stack, gone, scans } = await pruning(null, '-f');
+
+  assertEquals(code, 0, text);
+  assertEquals(text.includes('Are you sure'), false);
+  assertEquals(stack.containers.has(`${gone}-web-1`), false);
+  assertEquals(scans, 1);
 });

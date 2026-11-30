@@ -1,10 +1,13 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertRejects } from '@std/assert';
+import { succeed } from '@/core/operation.ts';
 import { join } from '@std/path';
+import type { Arguments } from '@/cli/arguments.ts';
+import { createQuestion } from '@/cli/question.ts';
 import { runCli } from '@/cli/run.ts';
 import { plainStyle } from '@/cli/style.ts';
 import { createWorking } from '@/cli/working.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
+import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { createProject, testRoot } from './helpers/derivedProject.ts';
 
 const erase = '\r\x1b[2K';
@@ -100,6 +103,72 @@ Deno.test('the working line is not drawn while a program holds the terminal, or 
   at(9000);
   line.tick();
   assertEquals(written, [`${erase}⠋ Working… 0s`, erase, `${erase}⠙ Working… 2s`, erase]);
+});
+
+// A question on a terminal, wired as run.ts does: what it writes passes the working line first.
+function asking(read: (tick: () => void) => Promise<string>) {
+  const { line, written, at } = working();
+
+  const question = createQuestion({
+    input: { json: false } as Arguments,
+    inputIsTerminal: () => true,
+    ask: (text) => {
+      line.wrote(text);
+      written.push(text);
+    },
+    hold: () => line.hold(),
+    runner: {
+      run: async () => outcome({ stdout: await read(() => line.tick()) }),
+    },
+    signal: new AbortController().signal,
+  });
+
+  return { line, written, at, question };
+}
+
+Deno.test(
+  'a question erases the working line, keeps it away while it waits and releases it after',
+  async () => {
+    const { line, written, at, question } = asking((tick) => {
+      // The person takes a long while to answer: the line must not come back over the question.
+      at(9000);
+      tick();
+      at(20000);
+      tick();
+
+      return Promise.resolve('n\n');
+    });
+
+    at(500);
+    line.tick();
+    assertEquals(written, [`${erase}⠋ Working… 0s`]);
+
+    const answer = await question('Remove workspace feature? [y/N]: ');
+
+    assertEquals(answer, succeed(false));
+
+    // Erased before the question, which then stands alone on its line; nothing drew meanwhile.
+    assertEquals(written, [`${erase}⠋ Working… 0s`, erase, 'Remove workspace feature? [y/N]: ']);
+
+    // Quiet again after the answer, then the line returns.
+    at(20399);
+    line.tick();
+    assertEquals(written.length, 3);
+
+    at(20400);
+    line.tick();
+    assertEquals(written[3], `${erase}⠙ Working… 20s`);
+  },
+);
+
+Deno.test('a question releases the working line when reading the answer fails', async () => {
+  const { line, written, at, question } = asking(() => Promise.reject(new Error('read failed')));
+
+  await assertRejects(() => question('Continue? [y/N]: '), Error, 'read failed');
+
+  at(1000);
+  line.tick();
+  assertEquals(written, ['Continue? [y/N]: ', `${erase}⠋ Working… 1s`]);
 });
 
 function slow(runner: ProcessRunner, slowed: (argv: string[]) => boolean, ms: number) {

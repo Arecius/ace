@@ -68,7 +68,7 @@ export async function deployCommand(call: Call): Promise<Outcome> {
 // `ace ops` and `ace plan ops`. Ops run from the project's checkout, whichever workspace they are
 // started in, and a plan reads what a run would read.
 export async function opsCommand(call: Call): Promise<Outcome> {
-  const { input, command, operands, trace, runner, signal, ask } = call;
+  const { input, command, operands, trace, runner, signal, ask, hold } = call;
   const { holdsTerminal, inputIsTerminal, refuse, complete } = call;
   const planning = command === 'plan';
   const [environment, task, ...rest] = planning ? operands : input.command.slice(1);
@@ -109,7 +109,7 @@ export async function opsCommand(call: Call): Promise<Outcome> {
   return complete(
     await (planning
       ? planOps({ ...target, inputIsTerminal })
-      : runOps({ ...target, runner, signal, ask, holdsTerminal, inputIsTerminal })),
+      : runOps({ ...target, runner, signal, ask, hold, holdsTerminal, inputIsTerminal })),
   );
 }
 

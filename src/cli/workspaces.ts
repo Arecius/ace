@@ -1,4 +1,4 @@
-import { type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
@@ -138,6 +138,11 @@ export async function removeWorkspace({
       return answer;
     }
 
+    // A terminal that said no is not "no terminal": nothing is removed, and the answer says so.
+    if (answer.data === false) {
+      return fail('confirmation_declined');
+    }
+
     confirmed = answer.data === true;
   }
 
@@ -234,6 +239,11 @@ export async function pruneWorkspaces({
     images: input.all === true,
   };
 
+  // -f is the yes, so the one scan is the one that removes.
+  if (input.force === true) {
+    return attempt(trace, () => Prune.execute({ ...request, apply: true, confirmed: true }));
+  }
+
   const listed = await attempt(trace, () =>
     Prune.execute({ ...request, apply: false, confirmed: false }),
   );
@@ -242,23 +252,27 @@ export async function pruneWorkspaces({
     return listed;
   }
 
-  let confirmed = input.force === true;
-
-  // Asked on the terminal, as `docker system prune` does; -f answers yes. A script without -f gets
+  // Asked on the terminal, as `docker system prune` does. A script without -f gets
   // `confirmation_required` and the listing in the report.
-  if (!confirmed) {
-    const answer = await question(
-      `${pruneListing(listed.data)}Are you sure you want to continue? [y/N]: `,
-    );
+  const answer = await question(
+    `${pruneListing(listed.data)}Are you sure you want to continue? [y/N]: `,
+  );
 
-    if (!answer.success) {
-      return answer;
-    }
-
-    confirmed = answer.data === true;
+  if (!answer.success) {
+    return answer;
   }
 
+  if (answer.data === false) {
+    return fail('confirmation_declined');
+  }
+
+  // What was shown is what goes: the listing is applied as it is, with no second scan of Docker.
   return attempt(trace, () =>
-    Prune.execute({ ...request, apply: true, confirmed, shown: listed.data.stacks }),
+    Prune.execute({
+      ...request,
+      apply: true,
+      confirmed: answer.data === true,
+      listed: listed.data,
+    }),
   );
 }
