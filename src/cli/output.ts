@@ -40,6 +40,7 @@ const messages: Record<string, string> = {
   workspace_not_found: 'The selected workspace does not exist.',
   manifest_invalid: 'The manifest is invalid. Check the documented schema and file paths.',
   dependency_cycle: 'Remove the dependency cycle from the project definition.',
+  reference_unknown: 'A referenced entry is absent from the project definition.',
   service_unknown: 'A referenced service is absent from the effective Compose model.',
   task_unknown: 'The requested task is not declared in the manifest.',
   permission_required:

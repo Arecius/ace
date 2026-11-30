@@ -67,7 +67,7 @@ function checkedSource(source: string, path: string): string {
       `new Deno.Command('/bin/sh', {\n    args: ['-c', 'test -r "$0" && test -x "$0"', path],`,
     ],
     'cli/ops.ts': [`new Deno.Command('/bin/sh', {\n    args: ['-c', terminalGroups],`],
-    'cli/question.ts': [`executable: '/bin/sh',\n      argv: ['-c', readLine],`],
+    'cli/question.ts': [`executable: '/bin/sh',\n        argv: ['-c', readLine],`],
     'deploys/operations/deploy.ts': [
       `executable: '/bin/sh',\n        argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
     ],
