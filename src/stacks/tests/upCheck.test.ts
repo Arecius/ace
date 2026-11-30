@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { UpCheck } from '@/stacks/operations/up.ts';
+import { UpCheck } from '@/stacks/operations/upCheck.ts';
 import { container, contextOf, fakeCompose, fakeInspection, modelOf, tracing } from './fakes.ts';
 
 const context = contextOf();

@@ -1,4 +1,4 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 
 // Ace's own pinned dotenv grammar. Values are always literal: no `$` expansion, no command
 // substitution. Single quotes keep their content verbatim; double quotes understand only
@@ -6,7 +6,7 @@ import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 const assignment = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
 const doubleEscapes: Record<string, string> = { n: '\n', '"': '"', '\\': '\\' };
 
-export function parseDotenv(text: string): OperationResult<Record<string, string>> {
+export function parseDotenv(text: string): Record<string, string> {
   const values: Record<string, string> = {};
 
   const lines = text
@@ -19,13 +19,13 @@ export function parseDotenv(text: string): OperationResult<Record<string, string
     const value = match ? parseValue(match[2].trim()) : null;
 
     if (!match || value === null) {
-      return fail('dotenv_malformed');
+      return reject('dotenv_malformed');
     }
 
     values[match[1]] = value;
   }
 
-  return succeed(values);
+  return values;
 }
 
 function parseValue(text: string): string | null {

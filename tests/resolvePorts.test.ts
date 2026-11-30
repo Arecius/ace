@@ -461,9 +461,20 @@ Deno.test('the default probe sees a port held on 0.0.0.0 as taken', async () => 
 Deno.test('the default probe reports a released port as free', async () => {
   // The port is one this test held and released itself, so nobody takes it between the choice
   // and the hold; a port another program holds on another address is skipped, not the probe's doing.
-  const port = releasedPort();
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const port = releasedPort();
 
-  assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), true);
+    if (await probeFreeOnAllInterfaces(port, 'tcp')) {
+      return;
+    }
+
+    // If the port is still free everywhere right after the probe said busy, the probe itself failed.
+    if (bindsEverywhere(port, ['tcp'])) {
+      assertEquals(false, true, `probe reported free port ${port} as busy`);
+    }
+  }
+
+  throw new Error('another process took every released port before the probe ran');
 });
 
 function releasedPort(): number {

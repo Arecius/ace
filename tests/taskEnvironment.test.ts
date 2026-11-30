@@ -1,6 +1,6 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
+import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { parseDotenv } from '@/core/dotenv.ts';
 import {
   environmentArguments,
@@ -21,10 +21,7 @@ Deno.test('parseDotenv keeps dollar signs and command substitution literal', () 
     ['A=a$b', `B=\${HOME}`, 'C="x$(whoami)y"', "D='$USER'", 'E=`id`'].join('\n'),
   );
 
-  assertEquals(
-    parsed,
-    succeed({ A: 'a$b', B: `\${HOME}`, C: 'x$(whoami)y', D: '$USER', E: '`id`' }),
-  );
+  assertEquals(parsed, { A: 'a$b', B: `\${HOME}`, C: 'x$(whoami)y', D: '$USER', E: '`id`' });
 });
 
 Deno.test('parseDotenv accepts blank lines, comments, export and quoted values', () => {
@@ -47,21 +44,18 @@ Deno.test('parseDotenv accepts blank lines, comments, export and quoted values',
     ].join('\n'),
   );
 
-  assertEquals(
-    parsed,
-    succeed({
-      PLAIN: 'value',
-      HASH: 'a#b',
-      EMPTY: '',
-      SPACED: 'padded',
-      EXPORTED: 'yes',
-      SINGLE: 'keeps \\n and "quotes"',
-      DOUBLE: 'line\nbreak "quoted" back\\slash',
-      EQUALS: 'host=db;port=5432',
-      CRLF: 'windows',
-      DUP: 'second',
-    }),
-  );
+  assertEquals(parsed, {
+    PLAIN: 'value',
+    HASH: 'a#b',
+    EMPTY: '',
+    SPACED: 'padded',
+    EXPORTED: 'yes',
+    SINGLE: 'keeps \\n and "quotes"',
+    DOUBLE: 'line\nbreak "quoted" back\\slash',
+    EQUALS: 'host=db;port=5432',
+    CRLF: 'windows',
+    DUP: 'second',
+  });
 });
 
 Deno.test('parseDotenv rejects malformed assignments', () => {
@@ -74,7 +68,11 @@ Deno.test('parseDotenv rejects malformed assignments', () => {
     "OPEN='unterminated",
     'TRAIL="quoted" junk',
   ]) {
-    assertEquals(parseDotenv(line), fail('dotenv_malformed'), line);
+    assertEquals(
+      assertThrows(() => parseDotenv(line), Rejection).errors,
+      [{ id: 'dotenv_malformed' }],
+      line,
+    );
   }
 });
 

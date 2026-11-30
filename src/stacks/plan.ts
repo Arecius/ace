@@ -1,4 +1,4 @@
-import { reject } from '@/core/operation.ts';
+import { reject, Rejection } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { closure } from '@/core/graph.ts';
 import type { ComposeModel } from '@/infrastructure/composeModel.ts';
@@ -43,21 +43,33 @@ function hasBuildOwnerCycle(manifest: Manifest): boolean {
     ]),
   );
 
-  const result = closure(Object.keys(owners), owners);
+  try {
+    closure(Object.keys(owners), owners);
 
-  return !result.success && result.errors.some(({ id }) => id === 'dependency_cycle');
+    return false;
+  } catch (error) {
+    if (error instanceof Rejection) {
+      return error.errors.some(({ id }) => id === 'dependency_cycle');
+    }
+
+    throw error;
+  }
 }
 
 function validateComposeDependencies(model: ComposeModel): string | null {
-  const dependencies = closure(Object.keys(model.services), serviceDependencies(model));
+  try {
+    closure(Object.keys(model.services), serviceDependencies(model));
 
-  if (dependencies.success) {
     return null;
-  }
+  } catch (error) {
+    if (error instanceof Rejection) {
+      return error.errors.some(({ id }) => id === 'dependency_cycle')
+        ? 'dependency_cycle'
+        : 'service_unknown';
+    }
 
-  return dependencies.errors.some(({ id }) => id === 'dependency_cycle')
-    ? 'dependency_cycle'
-    : 'service_unknown';
+    throw error;
+  }
 }
 
 function validateModelReferences(
@@ -145,13 +157,6 @@ function repositoryRoots(runtime: string[], buildSources: string[], manifest: Ma
   return [...new Set(sources)];
 }
 
-// The services or repositories a closure reaches; a cycle or an unknown reference is a rejection.
-function closureOf(roots: string[], graph: Record<string, string[]>): string[] {
-  const reached = closure(roots, graph);
-
-  return reached.success ? reached.data : reject(...reached.errors);
-}
-
 export function plan(manifest: Manifest, model: ComposeModel, roots: string[]): Plan {
   const modelError = validateModelReferences(manifest, model, roots);
 
@@ -159,10 +164,10 @@ export function plan(manifest: Manifest, model: ComposeModel, roots: string[]): 
     return reject(modelError);
   }
 
-  const runtime = closureOf(roots, serviceDependencies(model));
+  const runtime = closure(roots, serviceDependencies(model));
   const ownership = buildOwnership(runtime, manifest, model);
 
-  const repositories = closureOf(
+  const repositories = closure(
     repositoryRoots(runtime, ownership.sources, manifest),
     Object.fromEntries(
       Object.entries(manifest.repositories).map(([key, repository]) => [key, repository.requires]),

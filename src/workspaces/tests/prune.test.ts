@@ -5,7 +5,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { Prune, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { fakeDocker, named, withProject } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -67,6 +67,7 @@ function pruning(
     apply: false,
     confirmed: true,
     shown: undefined as PrunedStack[] | undefined,
+    listed: undefined as PruneOutput | undefined,
   };
 
   return {
@@ -273,6 +274,65 @@ Deno.test('Workspaces.Prune applies the stacks that were shown and skips those t
       calls.filter((call) => call.includes('fresh')),
       [],
     );
+  }),
+);
+
+const scans = (calls: string[]) => calls.filter((call) => call.startsWith('list '));
+
+Deno.test('Workspaces.Prune with a yes and nothing listed first reads Docker once', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const { prune, calls } = pruning(primary, await holdings(feature, root));
+    const { stacks } = await prune({ apply: true, confirmed: true });
+
+    assertEquals(
+      stacks.map(({ composeProject }) => composeProject),
+      [gone, left, idle],
+    );
+
+    assertEquals(scans(calls), listings);
+  }),
+);
+
+Deno.test('Workspaces.Prune applies the listing it gave without reading Docker again', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const { prune, calls } = pruning(primary, await holdings(feature, root));
+    const listed = await prune({ volumes: true });
+    const applied = await prune({ volumes: true, apply: true, confirmed: true, listed });
+
+    assertEquals(applied.stacks, listed.stacks);
+
+    // One read of each kind, all of them from the listing; the removals follow what was shown.
+    assertEquals(scans(calls), listings);
+
+    assertEquals(
+      calls.filter((call) => !call.startsWith('list ') && !call.startsWith('volume ls')),
+      [
+        'rm --force gone-web-1',
+        'network rm gone_default',
+        'volume rm gone_db',
+        'rm --force left-web-1',
+        'network rm left_default',
+        'volume rm left_db',
+        'network rm idle_default',
+        'volume rm idle_db',
+      ],
+    );
+  }),
+);
+
+Deno.test('Workspaces.Prune removes nothing from a listing without a yes', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const { prune, calls } = pruning(primary, await holdings(feature, root));
+    const listed = await prune();
+
+    const rejection = await assertRejects(
+      () => prune({ apply: true, confirmed: false, listed }),
+      Rejection,
+    );
+
+    assertEquals(rejection.errors, [{ id: 'confirmation_required' }]);
+    assertEquals(rejection.fields, { prune: listed.stacks });
+    assertEquals(calls, listings);
   }),
 );
 

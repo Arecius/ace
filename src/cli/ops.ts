@@ -49,10 +49,12 @@ export async function runOps({
   environment,
   task,
   ask,
+  hold,
   holdsTerminal,
   inputIsTerminal,
 }: OpsCommand & {
   ask: (question: string) => void;
+  hold: () => () => void;
   holdsTerminal: () => Promise<boolean>;
   inputIsTerminal: () => boolean;
 }): Promise<OperationResult<unknown>> {
@@ -95,7 +97,15 @@ export async function runOps({
       return refused;
     }
 
-    const question = createQuestion({ input, inputIsTerminal, ask, runner, signal: cancelled });
+    const question = createQuestion({
+      input,
+      inputIsTerminal,
+      ask,
+      hold,
+      runner,
+      signal: cancelled,
+    });
+
     const answer = await question(`Run ${task} on ${environment}? [y/N] `);
 
     if (!answer.success) {

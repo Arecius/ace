@@ -102,7 +102,14 @@ Deno.test('Stacks.Build builds what no earlier build holds, and says so', () =>
       [{ id: 'build_finished', services: ['app'], seconds: 0 }],
     );
 
-    assertEquals(events, ['Stacks.Build started', 'Stacks.Build completed']);
+    assertEquals(events, [
+      'Stacks.Build started',
+      'Stacks.ListBuilds started',
+      'Stacks.ListBuilds completed',
+      'Stacks.HoldCpus started',
+      'Stacks.HoldCpus completed',
+      'Stacks.Build completed',
+    ]);
   }),
 );
 
@@ -180,7 +187,12 @@ Deno.test(
       );
 
       assertEquals(listing.errors, [{ id: 'image_list_failed' }]);
-      assertEquals(refused.events, ['Stacks.Build started', 'Stacks.Build rejected']);
+      assertEquals(refused.events, [
+        'Stacks.Build started',
+        'Stacks.ListBuilds started',
+        'Stacks.ListBuilds rejected',
+        'Stacks.Build rejected',
+      ]);
 
       const hash = await inputHash(context(folder), model('.'), 'app');
       const untaggable = building(folder, { listing: `${hash}-7s\n`, exits: { 'image tag': 1 } });
@@ -220,6 +232,13 @@ Deno.test('Stacks.Build passes on what the build rejects with', () =>
     );
 
     assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
-    assertEquals(events, ['Stacks.Build started', 'Stacks.Build rejected']);
+    assertEquals(events, [
+      'Stacks.Build started',
+      'Stacks.ListBuilds started',
+      'Stacks.ListBuilds completed',
+      'Stacks.HoldCpus started',
+      'Stacks.HoldCpus completed',
+      'Stacks.Build rejected',
+    ]);
   }),
 );

@@ -1,0 +1,80 @@
+import { operation, reject } from '@/core/operation.ts';
+import type { Docker } from '@/infrastructure/docker.ts';
+import { listingScript, readBoth, runHelper } from '@/volumes/helper.ts';
+import { baseLabel, roleLabel, upperLabel } from '@/volumes/operations/seed.ts';
+import { createOverlay, createVolume, removeVolumes } from '@/volumes/overlaySupport.ts';
+
+type LayerInput = {
+  docker: Docker;
+  composeProject: string;
+  key: string;
+  target: string;
+  base: string;
+  image: string;
+};
+
+// The upper volume's two folders, its top one owned and moded like the base's top: overlay
+// shows the upper's top folder, and Postgres refuses a data folder with the wrong owner.
+export const upperScript =
+  'mkdir -p /u/upper /u/work && chown "$(stat -c %u:%g /b)" /u/upper && ' +
+  'chmod "$(stat -c %a /b)" /u/upper';
+
+/** Builds and verifies an overlay.
+ * @returns Nothing.
+ * @error `volume_copy_mismatch`: overlay and base differ.
+ * @error `volume_copy_failed`: a volume or helper failed.
+ * @error `volume_copy_tool_missing`: a helper lacks a tool.
+ * @error `docker_inspect_failed`: a mountpoint could not be read.
+ */
+export const LayerOverlay = operation({ name: 'Volumes.LayerOverlay', process: layerOverlay });
+
+// The workspace's volume as an overlay over the base, and checks it lists what the base does.
+async function layerOverlay({
+  docker,
+  composeProject,
+  key,
+  target,
+  base,
+  image,
+}: LayerInput): Promise<void> {
+  const upper = `${composeProject}_${key}_seedupper`;
+
+  await createVolume({ docker }, upper, [
+    '--label',
+    `com.docker.compose.project=${composeProject}`,
+    '--label',
+    `${roleLabel}=upper`,
+    '--label',
+    `${baseLabel}=${base}`,
+  ]);
+
+  const listing = (volume: string) =>
+    runHelper(docker, { image, mounts: [`${volume}:/v:ro`], script: listingScript });
+
+  try {
+    await runHelper(docker, {
+      image,
+      mounts: [`${base}:/b:ro`, `${upper}:/u`],
+      script: upperScript,
+    });
+
+    await createOverlay({ docker }, target, base, upper, {
+      'com.docker.compose.project': composeProject,
+      'com.docker.compose.volume': key,
+      [upperLabel]: upper,
+    });
+
+    const [before, after] = await readBoth(
+      () => listing(base),
+      () => listing(target),
+    );
+
+    if (before.trim() !== after.trim()) {
+      reject('volume_copy_mismatch');
+    }
+  } catch (error) {
+    await removeVolumes({ docker }, [target, upper]);
+
+    throw error;
+  }
+}

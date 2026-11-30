@@ -1,5 +1,5 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { type OperationResult, succeed } from '@/core/operation.ts';
+import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
@@ -113,8 +113,14 @@ export async function runUp({
     return confirmed;
   }
 
-  if (!confirmed.data) {
+  // Nobody to ask keeps the refusal; a terminal that said no ends it as declined, with the same
+  // report.
+  if (confirmed.data === null) {
     return refused;
+  }
+
+  if (!confirmed.data) {
+    return fail('volume_seed_declined');
   }
 
   // The refused call seeded some volumes first; the second one skips those, so they are added to

@@ -146,9 +146,12 @@ Deno.test('ace up asks before a seed stops a running source, and a yes goes on',
 
 Deno.test('ace up starts nothing when the seed question is answered no', async () => {
   const { up, stack, pauses, started, target } = await seeding('up-seed-no', 'n\n');
-  const { code, stderr } = await up([]);
+  const { code, stdout, stderr } = await up([]);
 
-  assertEquals(code, 2);
+  // A no on a terminal is a decline, not "run it on a terminal".
+  assertEquals(code, 3);
+  assertEquals(stdout.includes('volume_seed_declined: '), true, stdout);
+  assertEquals(`${stdout}${stderr}`.includes('Run it on a terminal'), false);
   assertEquals(stderr.split(question).length, 2);
   assertEquals(pauses, []);
   assertEquals(`volume:${target}` in stack.objects, false);
@@ -266,7 +269,7 @@ Deno.test('a declined seed question does not save the variant that was asked for
   const { up, base } = await seeding('up-seed-variant', 'n\n', { withVariant: true });
   const { code } = await up(['--variant', 'online']);
 
-  assertEquals(code, 2);
+  assertEquals(code, 3);
 
   assertEquals(
     await Deno.stat(join(base, 'shop-workspaces', 'feature', '.ace', 'variant.json')).catch(

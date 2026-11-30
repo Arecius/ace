@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { probeFreeOnAllInterfaces } from '@/stacks/operations/resolvePorts.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
-import { bindsEverywhere, portFreeEverywhere } from './helpers/ports.ts';
+import { bindsEverywhere } from './helpers/ports.ts';
 import {
   createProject,
   createRepositoryProject,
@@ -101,34 +101,70 @@ Deno.test('a project without repositories gets its definition files and nothing 
 
 // ── a real UDP socket ─────────────────────────────────────────────────────
 
-Deno.test('the default probe sees a real UDP listener and leaves nothing bound', async () => {
-  const port = portFreeEverywhere(['udp']);
-  const listener = Deno.listenDatagram({ hostname: '127.0.0.1', port, transport: 'udp' });
-
-  try {
-    assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), false);
-  } finally {
-    listener.close();
+// A port is chosen by binding it: port 0 hands out one nobody holds on 127.0.0.1, and the test
+// keeps that socket, so no program can take the port between the choice and the hold. The probe
+// also checks `0.0.0.0` and `::`, where another program (a browser's QUIC socket, a sync daemon)
+// may hold the same number. Then the scenario is not about the probe, and it is tried again on
+// another port: `scenario` says so by returning false.
+async function onOwnPort(scenario: () => Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (await scenario()) {
+      return;
+    }
   }
 
-  // Probing binds and releases: the port is free again, and nothing the probe opened still holds it.
-  assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
-  assertEquals(bindsEverywhere(port, ['udp']), true);
+  throw new Error('no port stayed free on every interface after 20 tries');
+}
+
+Deno.test('the default probe sees a real UDP listener and leaves nothing bound', async () => {
+  await onOwnPort(async () => {
+    const listener = Deno.listenDatagram({ hostname: '127.0.0.1', port: 0, transport: 'udp' });
+    const { port } = listener.addr as Deno.NetAddr;
+
+    try {
+      assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), false);
+    } finally {
+      listener.close();
+    }
+
+    if (!bindsEverywhere(port, ['udp'])) {
+      return false;
+    }
+
+    // Probing binds and releases: the port is free again, and nothing the probe opened still holds it.
+    assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
+    assertEquals(bindsEverywhere(port, ['udp']), true);
+
+    return true;
+  });
 });
 
 Deno.test('the default probe keeps tcp and udp apart for one port number', async () => {
-  const port = portFreeEverywhere(['tcp', 'udp']);
-  const listener = Deno.listen({ hostname: '127.0.0.1', port });
+  await onOwnPort(async () => {
+    const listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+    const { port } = listener.addr as Deno.NetAddr;
 
-  try {
-    assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), false);
-    assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
-  } finally {
-    listener.close();
-  }
+    try {
+      // The same number is held by another program for UDP: nothing to tell apart.
+      if (!bindsEverywhere(port, ['udp'])) {
+        return false;
+      }
 
-  assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), true);
-  assertEquals(bindsEverywhere(port, ['tcp', 'udp']), true);
+      assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), false);
+      assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
+    } finally {
+      listener.close();
+    }
+
+    if (!bindsEverywhere(port, ['tcp', 'udp'])) {
+      return false;
+    }
+
+    assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), true);
+    assertEquals(bindsEverywhere(port, ['tcp', 'udp']), true);
+
+    return true;
+  });
 });
 
 // ── doctor ────────────────────────────────────────────────────────────────

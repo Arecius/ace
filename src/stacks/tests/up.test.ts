@@ -136,7 +136,14 @@ Deno.test(
     ]);
 
     assertEquals(stack.trace.report, {});
-    assertEquals(stack.events, ['Stacks.Up started', 'Stacks.Up completed']);
+    assertEquals(stack.events, [
+      'Stacks.Up started',
+      'Stacks.Launch started',
+      'Stacks.Launch completed',
+      'Stacks.AwaitReady started',
+      'Stacks.AwaitReady completed',
+      'Stacks.Up completed',
+    ]);
   },
 );
 

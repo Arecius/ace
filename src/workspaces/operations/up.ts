@@ -4,23 +4,19 @@ import { currentTrace } from '@/core/trace.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { Setup, type SetupInventory } from '@/projects/operations/setup.ts';
+import { type SetupInventory } from '@/projects/operations/setup.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
-import { Seed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
+import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
-import {
-  Up as StackUp,
-  UpCheck,
-  type ServiceReadiness,
-  variantChanged,
-} from '@/stacks/operations/up.ts';
-import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
+import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
+import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
-import { newRunCounters } from '@/tasks/lib/runState.ts';
-import { addNotes, Run } from '@/tasks/operations/run.ts';
+import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
+import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
+import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
 
 export type UpInput = {
   runner: ProcessRunner;
@@ -122,13 +118,15 @@ export const Up = operation({
     const { services, build } = input;
     const { context, created, resumed } = await reach(input, selected);
 
-    const prepared = resumed ? {} : await prepare(input, context, created);
+    const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created });
 
     if (isRunning(prepared)) {
       return prepared;
     }
 
-    const seeded = await withNotes(prepared, () => seedVolumes(input, context));
+    const seeded = await withNotes(prepared, () =>
+      SeedWorkspaceVolumes.execute({ ...input, context }),
+    );
 
     const started = await withNotes(prepared, () =>
       unlessRunning(() =>
@@ -172,7 +170,7 @@ export const Up = operation({
     // that fails with a defect puts its notes in the report itself, after these.
     Object.assign(currentTrace().report, notes);
 
-    await runStartupTasks(input, context, notes.startupTasks as string[]);
+    await RunStartupTasks.execute({ ...input, context, completed: notes.startupTasks as string[] });
 
     return up;
   },
@@ -248,37 +246,6 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   return { ...reached, resumed: false };
 }
 
-// The running stack when there is nothing to do; otherwise sets the project up and gives the
-// notes of that.
-async function prepare(
-  { compose, inspection, runner, signal, services, build }: UpInput,
-  context: DerivedContext,
-  created: boolean,
-): Promise<UpNotes | (AlreadyRunning & UpNotes)> {
-  let checked: UpNotes = {};
-
-  // A stack that is already running has nothing to set up or start: say so before touching
-  // anything. --build still builds, and Compose then recreates what the new images changed;
-  // another variant re-renders the stack, and Compose recreates what it changed.
-  if (!created && !build && !variantChanged(context)) {
-    checked = await unlessRunning(() =>
-      UpCheck.execute({ compose, inspection, context, services }),
-    );
-
-    if (isRunning(checked)) {
-      return checked;
-    }
-  }
-
-  // Clone what is missing and copy the env files that do not exist yet, before Compose reads
-  // them.
-  const { cloned, environmentFiles } = await withNotes(checked, () =>
-    Setup.execute({ runner, signal, project: context.project }),
-  );
-
-  return { ...checked, setup: { cloned, environmentFiles } };
-}
-
 async function derivedIfExists(
   { inspection, probe }: UpInput,
   asked: Omit<Parameters<typeof Derive.execute>[0], 'inspection' | 'probe'>,
@@ -292,120 +259,6 @@ async function derivedIfExists(
 
     throw error;
   }
-}
-
-// Volumes ace.yaml seeds from another workspace, copied before Compose first creates them
-// empty. A workspace named as a source that does not exist leaves its volumes empty.
-async function seedVolumes(input: UpInput, context: DerivedContext): Promise<SeededVolume[]> {
-  const { compose, docker, lastingDocker, notice = () => {} } = input;
-  const { directory, seedStrategy, confirmSeedCopy } = input;
-
-  const names = new Set(
-    Object.values(context.manifest.resources.volumes).flatMap((volume) =>
-      volume.seed && volume.seed !== context.workspaceName ? [volume.seed] : [],
-    ),
-  );
-
-  if (!names.size) {
-    return [];
-  }
-
-  const { model } = await compose.prepare({ context, saveVariant: false });
-  const sources: Record<string, string> = {};
-
-  for (const name of names) {
-    const source = await derivedIfExists(input, {
-      directory,
-      workspace: name,
-      variant: undefined,
-    });
-
-    if (source) {
-      sources[name] = source.composeProject;
-    }
-  }
-
-  return Seed.execute({
-    docker,
-    restartDocker: lastingDocker,
-    notice,
-    composeProject: context.composeProject,
-    workspaceName: context.workspaceName,
-    manifest: context.manifest,
-    model,
-    sources,
-    strategy: seedStrategy,
-    confirmCopy: confirmSeedCopy,
-  });
-}
-
-// Startup tasks run in order on every up, once the stack is up; the first failure stops the
-// rest and is the error of `up`.
-// `completed` is the list the report holds: it grows as the tasks finish.
-async function runStartupTasks(
-  input: UpInput,
-  context: DerivedContext,
-  completed: string[],
-): Promise<void> {
-  const { compose, inspection, lastingDocker, cancel } = input;
-  const { report } = currentTrace();
-  const runs = newRunCounters();
-  const { docker, notice = () => {}, signal } = input;
-  const sharedBuilds: BuildDependencies = { docker, slotsDir: () => slotPoolDir(), notice, signal };
-
-  for (const task of context.manifest.startup.tasks) {
-    let refusal: Rejection | null = null;
-
-    try {
-      const { notes } = await Run.execute({
-        compose,
-        inspection,
-        cleanupDocker: lastingDocker,
-        builds: sharedBuilds,
-        cancel,
-        runs,
-        context,
-        task,
-        forwarded: [],
-      });
-
-      addNotes(report, notes);
-    } catch (error) {
-      if (!(error instanceof Rejection)) {
-        throw error;
-      }
-
-      refusal = error;
-      // The task's notes come first among its fields.
-      addNotes(report, error.fields);
-    }
-
-    // The task's own report fields are about that task, not about this `up`.
-    delete report.completed;
-    delete report.halted;
-
-    if (refusal) {
-      throw new Rejection(refusal.errors, {
-        fields: { ...heldFields(report, refusal.fields), startupFailed: task },
-        details: refusal.details,
-      });
-    }
-
-    completed.push(task);
-  }
-}
-
-// The fields of a refusal as the report now holds them: the lists a task adds to keep what the
-// earlier tasks put in them, and the keys deleted from the report stay out.
-function heldFields(
-  report: Record<string, unknown>,
-  fields: Record<string, unknown>,
-): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.keys(fields)
-      .filter((key) => key in report)
-      .map((key) => [key, report[key]]),
-  );
 }
 
 function isRunning(reached: UpNotes | AlreadyRunning): reached is AlreadyRunning & UpNotes {

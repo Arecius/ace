@@ -87,6 +87,20 @@ function errorText(error: string | RejectionError | null): string {
   return [id, ...Object.values(parameters)].join(':');
 }
 
+// Why a volume cannot be copied, in the words a person reads in the import plan. The full
+// explanation of each identifier is what a refused import prints.
+const volumeProblemText: Record<string, string> = {
+  volume_source_missing: 'no old volume matches this one',
+  volume_copy_image_missing: 'the service image is not on this machine',
+  volume_in_use: 'a container uses it',
+  volume_not_empty: 'the workspace volume already holds other data',
+  disk_space_insufficient: 'not enough free disk',
+};
+
+function volumeProblem(error: RejectionError): string {
+  return volumeProblemText[error.id] ?? errorText(error);
+}
+
 // Columns padded to the widest cell as the terminal shows it; each row starts with two spaces.
 function table(rows: string[][]): string[] {
   const widths = rows[0]?.map((_, column) =>
@@ -725,7 +739,7 @@ function createViews(envelope: Envelope, style: Style) {
         `${heading} ${stack.composeProject} (${held.join(', ')})`,
         `  ${style.dim(
           stack.measured
-            ? `Created on ${stack.measured.slice(0, 10)} (newest of these) and no container uses it. Ace cannot tell whose it is.`
+            ? `Created on ${stack.measured.slice(0, 10)} UTC (newest of these) and no container uses it. Ace cannot tell whose it is.`
             : 'Docker gave no creation date, and no container uses it. Ace cannot tell whose it is.',
         )}`,
       );
@@ -848,7 +862,7 @@ function createViews(envelope: Envelope, style: Style) {
       }
 
       if (volume.problem) {
-        return style.bad(errorText(volume.problem));
+        return style.bad(volumeProblem(volume.problem));
       }
 
       return applied ? '' : style.dim('would copy');
@@ -868,7 +882,7 @@ function createViews(envelope: Envelope, style: Style) {
       ...(unmatched.length ? [style.dim(`Not taken by any volume: ${unmatched.join(', ')}`)] : []),
       ...(applied ? [] : [style.dim(`Needs ${megabytes(neededKb)}, free ${megabytes(freeKb)}.`)]),
       ...(!applied && problems.length
-        ? [style.bad(`Refused: ${problems.map(errorText).join(', ')}`)]
+        ? [style.bad(`Refused: ${problems.map(volumeProblem).join(', ')}`)]
         : []),
     ];
   }

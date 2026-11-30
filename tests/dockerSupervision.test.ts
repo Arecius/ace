@@ -47,7 +47,7 @@ const hostScripts = [
   { path: 'deploys/lib/checks.ts', pattern: /export function checkoutRun\([\s\S]*?\n}\n/ },
   // runScript runs a user-provided host deploy script. Supervising it would require parent-death
   // handling coordinated with deploy worktree cleanup and tag publication.
-  { path: 'deploys/operations/deploy.ts', pattern: /\nfunction runScript\([\s\S]*?\n}\n/ },
+  { path: 'deploys/operations/runScript.ts', pattern: /\nfunction runScript\([\s\S]*?\n}\n/ },
 ];
 
 function checkedSource(source: string, path: string): string {
@@ -67,9 +67,11 @@ function checkedSource(source: string, path: string): string {
       `new Deno.Command('/bin/sh', {\n    args: ['-c', 'test -r "$0" && test -x "$0"', path],`,
     ],
     'cli/ops.ts': [`new Deno.Command('/bin/sh', {\n    args: ['-c', terminalGroups],`],
-    'cli/question.ts': [`executable: '/bin/sh',\n      argv: ['-c', readLine],`],
+    'cli/question.ts': [`executable: '/bin/sh',\n        argv: ['-c', readLine],`],
     'deploys/operations/deploy.ts': [
       `executable: '/bin/sh',\n        argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
+    ],
+    'deploys/operations/prepareWorktree.ts': [
       `executable: '/bin/sh',\n    argv: shellStart([probe]),`,
     ],
   };
@@ -78,7 +80,7 @@ function checkedSource(source: string, path: string): string {
     assert(source.includes(`const readLine = 'IFS= read -r answer && printf %s "$answer"';`));
   }
 
-  if (path === 'deploys/operations/deploy.ts') {
+  if (path === 'deploys/operations/prepareWorktree.ts') {
     // The allowed shell runs this generated file. Pin its contents as well as its argv.
     assertEquals(
       source.match(/await Deno\.writeTextFile\(probe,[\s\S]*?\);/g),
@@ -108,7 +110,7 @@ Deno.test('the supervision guard rejects shorthand and computed executable prope
 });
 
 Deno.test('the supervision guard checks the generated host probe script', async () => {
-  const path = 'deploys/operations/deploy.ts';
+  const path = 'deploys/operations/prepareWorktree.ts';
   const source = await Deno.readTextFile(new URL(`../src/${path}`, import.meta.url));
   assert(!bypassesSupervision(checkedSource(source, path)));
   const changed = source.replace("'#!/bin/sh\\n'", "'#!/bin/sh\\ndocker version\\n'");

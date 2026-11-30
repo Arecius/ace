@@ -71,16 +71,10 @@ export function planTask(
 
   // The dependencies of the shard setup and teardown run once with the task's own, before any
   // shard, and the requested task stays last.
-  const closed = closure(
+  const order = closure(
     [...shardSteps.flatMap((id) => manifest.tasks[id]?.dependsOn ?? []), taskId],
     graph,
   );
-
-  if (!closed.success) {
-    reject(...closed.errors);
-  }
-
-  const order = closed.data;
 
   const builds = new Set<string>();
   const repositories = new Set<string>();

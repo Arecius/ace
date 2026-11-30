@@ -1,28 +1,20 @@
-import { fail, type OperationResult, succeed } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 
-export function closure(
-  roots: string[],
-  graph: Record<string, string[]>,
-): OperationResult<string[]> {
+export function closure(roots: string[], graph: Record<string, string[]>): string[] {
   const visited = new Set<string>();
   const stack: string[] = [];
-  let error: 'dependency_cycle' | 'reference_unknown' | undefined;
 
   function visit(key: string): void {
-    if (error || visited.has(key)) {
+    if (visited.has(key)) {
       return;
     }
 
     if (stack.includes(key)) {
-      error = 'dependency_cycle';
-
-      return;
+      reject('dependency_cycle');
     }
 
     if (!Object.hasOwn(graph, key)) {
-      error = 'reference_unknown';
-
-      return;
+      reject('reference_unknown');
     }
 
     stack.push(key);
@@ -39,7 +31,7 @@ export function closure(
     visit(root);
   }
 
-  return error ? fail(error) : succeed([...visited]);
+  return [...visited];
 }
 
 export function cyclePath(roots: string[], graph: Record<string, string[]>): string[] | null {

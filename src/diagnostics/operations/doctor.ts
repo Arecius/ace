@@ -5,13 +5,16 @@ import type { Docker, DockerInspection, Inspection } from '@/infrastructure/dock
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { type HelpWarning, helpWarnings } from '@/deploys/lib/opsChecks.ts';
-import type { Parallel } from '@/projects/schemas.ts';
+import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
 import { listNamedWorkspaces, readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { newestCreation, stackOwner } from '@/workspaces/stackOwner.ts';
+import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
+import { collectUnknown, workingDirectories, unknownStacks } from '@/diagnostics/lib/stacks.ts';
+import { stackOwner } from '@/workspaces/stackOwner.ts';
+
+import type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
 
 export type DoctorInput = {
   docker: Docker;
@@ -27,55 +30,7 @@ const workingDirectoryLabel = 'com.docker.compose.project.working_dir';
 
 type Project = NonNullable<DoctorOutput['project']>;
 
-// `message` is the tool's own words, or the error when the tool could not be run at all.
-type Tool = { available: boolean; version: string | null; message: string | RejectionError | null };
-
-export type DoctorOutput = {
-  // The exit code of the last Compose that refused to render a workspace's stack; absent when
-  // none refused.
-  composeExitCode?: number | null;
-  tools: { docker: Tool; compose: Tool; git: Tool };
-  // `null` outside a project: only the tools are checked there.
-  project: null | {
-    id: string | null;
-    manifest: { valid: boolean; error: RejectionError | null };
-    workspaces: { name: string; path: string; isolation: 'ok' | RejectionError[] }[];
-    // `command` removes the containers and network; `deleteDataCommand` removes the volumes.
-    orphans: {
-      composeProject: string;
-      containers: number;
-      command: string;
-      volumes: string[];
-      deleteDataCommand: string | null;
-    }[];
-    // Always empty: a stack with no container has an unknown owner and is in `ownerUnknown`. Kept
-    // so a script reading the key still finds it.
-    leftoverVolumes: {
-      composeProject: string;
-      volumes: string[];
-      deleteDataCommand: string;
-      note: string;
-    }[];
-    // Stacks of this project's name shape with no container and not a workspace of this checkout:
-    // nothing on them says whose they are. `measured` is the newest creation time among their
-    // volumes and networks (a Docker record); Ace cannot tell they are unused or that they are
-    // this checkout's. `ace workspace prune` lists them and removes them on a yes.
-    ownerUnknown: {
-      composeProject: string;
-      volumes: string[];
-      networks: string[];
-      measured: string | null;
-    }[];
-    invalidMarkers: { folder: string; error: RejectionError }[];
-    // Why the named workspaces could not be listed; absent when they could. Orphans are not
-    // looked for then: every workspace would look like one.
-    workspacesRefusal?: RejectionError;
-    // Scripts with no help, for a person to add it. They never fail the check.
-    helpWarnings: HelpWarning[];
-    // Tasks that run as shards, with their parallel block as the manifest resolves it.
-    parallelTasks: { task: string; parallel: Parallel }[];
-  };
-};
+export type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
 
 /**
  * Diagnostics.Doctor: reports and changes nothing: tool versions, then, inside a project, its
@@ -195,17 +150,7 @@ async function process({
     inspection.listByLabel('container', workingDirectoryLabel),
   );
 
-  const directories = new Map<string, string[]>();
-
-  for (const container of containers instanceof Rejection ? [] : containers) {
-    const labels = container.Config?.Labels ?? {};
-    const stack = labels['com.docker.compose.project'];
-    const ranFrom = labels[workingDirectoryLabel];
-
-    if (stack) {
-      directories.set(stack, [...(directories.get(stack) ?? []), ...(ranFrom ? [ranFrom] : [])]);
-    }
-  }
+  const directories = workingDirectories(containers instanceof Rejection ? [] : containers);
 
   const ownerOf = (stack: string) =>
     stackOwner({
@@ -257,46 +202,24 @@ async function process({
     }
   }
 
-  const objects = new Map<string, { volumes: Inspection[]; networks: Inspection[] }>();
+  let objects = new Map<string, { volumes: Inspection[]; networks: Inspection[] }>();
 
   for (const kind of ['volume', 'network'] as const) {
     const listedObjects = await refusalOr(() =>
       inspection.listByLabel(kind, 'com.docker.compose.project'),
     );
 
-    for (const object of listedObjects instanceof Rejection ? [] : listedObjects) {
-      const stack = object.Labels?.['com.docker.compose.project'];
-
-      if (
-        stack &&
-        !existing.has(stack) &&
-        directories.get(stack) === undefined &&
-        ownerOf(stack) === 'unknown'
-      ) {
-        const held = objects.get(stack) ?? { volumes: [], networks: [] };
-
-        held[kind === 'volume' ? 'volumes' : 'networks'].push(object);
-        objects.set(stack, held);
-      }
-    }
+    objects = collectUnknown(
+      objects,
+      listedObjects instanceof Rejection ? [] : listedObjects,
+      kind,
+      existing,
+      directories,
+      ownerOf,
+    );
   }
 
-  const ownerUnknown: Project['ownerUnknown'] = [...objects]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([composeProject, { volumes, networks }]) => {
-      const volumeNames = volumes.flatMap(({ Name }) => (Name ? [Name] : [])).sort();
-      const networkNames = networks.flatMap(({ Name }) => (Name ? [Name] : [])).sort();
-
-      return {
-        composeProject,
-        volumes: volumeNames,
-        networks: networkNames,
-        measured: newestCreation([
-          ...volumes.map((v) => v.CreatedAt),
-          ...networks.map((n) => n.Created),
-        ]),
-      };
-    });
+  const ownerUnknown = unknownStacks(objects);
 
   return {
     ...refused,
@@ -318,7 +241,9 @@ async function process({
   };
 }
 
-async function tool(run: () => ReturnType<Docker['command']>): Promise<Tool> {
+async function tool(
+  run: () => ReturnType<Docker['command']>,
+): Promise<DoctorOutput['tools']['docker']> {
   let outcome;
 
   try {
@@ -334,25 +259,6 @@ async function tool(run: () => ReturnType<Docker['command']>): Promise<Tool> {
   return processSucceeded(outcome)
     ? { available: true, version: outcome.stdout.trim(), message: null }
     : { available: false, version: null, message: outcome.stderr.trim() };
-}
-
-// Outside a project only the tools are checked; a project that cannot be read says why.
-function unusableProject(error: RejectionError): DoctorOutput['project'] {
-  if (error.id === 'project_required') {
-    return null;
-  }
-
-  return {
-    id: null,
-    manifest: { valid: false, error },
-    workspaces: [],
-    orphans: [],
-    leftoverVolumes: [],
-    ownerUnknown: [],
-    invalidMarkers: [],
-    helpWarnings: [],
-    parallelTasks: [],
-  };
 }
 
 // What `run` gives, or the refusal it raised: doctor reports a refusal, it does not stop at one.

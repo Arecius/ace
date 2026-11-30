@@ -1,0 +1,56 @@
+import { operation } from '@/core/operation.ts';
+import type { Compose } from '@/stacks/compose.ts';
+import type { DockerInspection } from '@/infrastructure/docker.ts';
+import { selectRoots } from '@/stacks/lib/upPlanning.ts';
+import { plan } from '@/stacks/plan.ts';
+import { listOwned, refuseOnlyRunning, refuseRunningStack } from '@/stacks/runningStack.ts';
+import type { DerivedContext } from '@/stacks/operations/derive.ts';
+
+type UpCheckInput = {
+  compose: Compose;
+  inspection: DockerInspection;
+  context: DerivedContext;
+  services: string[];
+};
+
+type UpCheckOutput = { childExitCode?: number | null };
+
+/**
+ * Stacks.UpCheck: whether `ace up` would find nothing to do, asked before it sets anything up.
+ * Anything that keeps the question from being answered (a Compose file that needs a missing env
+ * file, Docker not answering) is left for `ace up` itself to report.
+ *
+ * @returns The exit code of a Compose that refused to render the stack, as `childExitCode`, when
+ *   that kept the question from being answered; nothing otherwise.
+ * @error `stack_already_running` (`workspace`, `services`): every service `up` would start is
+ *   already running, or finished successfully when it is a one-shot.
+ */
+export const UpCheck = operation({
+  name: 'Stacks.UpCheck',
+  validate,
+  process: (_input: UpCheckInput, unanswered) => unanswered,
+});
+
+async function validate({
+  compose,
+  inspection,
+  context,
+  services,
+}: UpCheckInput): Promise<UpCheckOutput> {
+  // Nothing of this workspace exists yet: there is nothing to find running, and Compose must
+  // not read the project's files before `ace up` has set them up.
+  const owned = await listOwned(inspection, context);
+
+  if (!owned || owned.length === 0) {
+    return {};
+  }
+
+  const fields = await refuseOnlyRunning(async () => {
+    const { model } = await compose.prepare({ context });
+    const { runtime } = plan(context.manifest, model, selectRoots(context, services));
+
+    await refuseRunningStack({ context, inspection, model, runtime });
+  });
+
+  return 'childExitCode' in fields ? { childExitCode: fields.childExitCode as number | null } : {};
+}

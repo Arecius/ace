@@ -418,6 +418,7 @@ export async function runCli({
           showHistory,
           warn,
           ask,
+          hold: () => working.hold(),
           notice: (notice: Notice) => {
             if (!input.json) {
               stderr(`${renderNotice(notice)}\n`);

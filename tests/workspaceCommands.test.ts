@@ -759,8 +759,11 @@ Deno.test('workspace remove asks on the streams it was given and obeys the answe
     inputIsTerminal: true,
   });
 
-  assertEquals(refused.code, 2);
+  // A no on a terminal is a decline, not a missing terminal.
+  assertEquals(refused.code, 3);
   assertEquals(refused.stderr.includes('Remove workspace feature? [y/N]: '), true);
+  assertEquals(refused.stdout.includes('confirmation_declined: '), true, refused.stdout);
+  assertEquals(`${refused.stdout}${refused.stderr}`.includes('no terminal'), false);
   assertEquals((await Deno.stat(kept.workspace)).isDirectory, true);
 
   const removed = await runAce({

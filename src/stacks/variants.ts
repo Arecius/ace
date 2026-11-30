@@ -110,7 +110,8 @@ export async function readVariant(
   }
 }
 
-// Saves the variant the stack is rendered with; a stack without one leaves no file.
+// Saves the variant the stack is rendered with; a stack without one leaves no file. A file that
+// already says the same is not written again, so its time keeps saying when the variant changed.
 export async function writeVariant({
   workspaceRoot,
   composeProject,
@@ -137,6 +138,18 @@ export async function writeVariant({
     null,
     2,
   )}\n`;
+
+  const saved = await Deno.readTextFile(file).catch((error) => {
+    if (!(error instanceof Deno.errors.NotFound)) {
+      throw error;
+    }
+
+    return null;
+  });
+
+  if (saved === text) {
+    return;
+  }
 
   await Deno.mkdir(dirname(file), { recursive: true });
   await Deno.writeTextFile(file, text);
