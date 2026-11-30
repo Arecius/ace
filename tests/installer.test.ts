@@ -49,8 +49,14 @@ async function sh(args: string[], env: Record<string, string>, cwd = TEST_ROOT):
 }
 
 // Runs the installer of a checkout copy, so `deno task compile` writes dist/ inside the test root.
-async function install(checkout: string, args: string[], env: Record<string, string>) {
-  return sh([join(checkout, 'scripts', 'install.sh'), ...args], {
+// `script` is the path inside the checkout: the root `install` or the older `scripts/install.sh`.
+async function install(
+  checkout: string,
+  args: string[],
+  env: Record<string, string>,
+  script = 'install',
+) {
+  return sh([join(checkout, script), ...args], {
     HOME: join(TEST_ROOT, 'home'),
     PATH,
     DENO_DIR: await dependencyCache(),
@@ -80,7 +86,7 @@ async function copyCheckout(base: string): Promise<string> {
   const copy = join(base, 'ace checkout');
   await Deno.mkdir(copy, { recursive: true });
 
-  for (const item of ['bin', 'scripts', 'skills', 'src', 'deno.json', 'deno.lock']) {
+  for (const item of ['bin', 'install', 'scripts', 'skills', 'src', 'deno.json', 'deno.lock']) {
     const cp = await new Deno.Command('/bin/sh', {
       args: ['-c', `cp -R "$1" "$2"`, 'cp', join(PROJECT, item), join(copy, item)],
     }).output();
@@ -185,6 +191,55 @@ Deno.test(
         assert((await Deno.stat(installed)).mtime! > before!, 'the binary was replaced');
       });
 
+      await t.step('the dist/ace built above is reused without Deno', async () => {
+        const distBefore = await Deno.readFile(join(checkout, 'dist', 'ace'));
+        const before = (await Deno.stat(join(checkout, 'dist', 'ace'))).mtime;
+
+        // PATH has no deno, so a compile would fail.
+        const result = await install(checkout, [], {
+          ACE_INSTALL_PREFIX: prefix,
+          PATH: '/bin:/usr/bin',
+        });
+
+        assertEquals(result.code, 0, result.output);
+        assertStringIncludes(result.output, 'using existing dist/ace (pass --build to rebuild)');
+        assertStringIncludes(result.output, 'deno not found (needed only to build Ace');
+        assert(!result.output.includes('compiling'), result.output);
+        assertEquals(await Deno.readFile(join(checkout, 'dist', 'ace')), distBefore);
+        assertEquals((await Deno.stat(join(checkout, 'dist', 'ace'))).mtime, before);
+        assertEquals((await runInstalled(installed, ['--help'], elsewhere)).code, 0);
+      });
+
+      await t.step('the older scripts/install.sh runs the same installer', async () => {
+        const result = await install(
+          checkout,
+          [],
+          { ACE_INSTALL_PREFIX: prefix, PATH: '/bin:/usr/bin' },
+          join('scripts', 'install.sh'),
+        );
+
+        assertEquals(result.code, 0, result.output);
+        assertStringIncludes(result.output, 'using existing dist/ace');
+        assertStringIncludes(result.output, `installed ${installed}`);
+      });
+
+      await t.step('--build compiles again even though dist/ace exists', async () => {
+        const before = (await Deno.stat(join(checkout, 'dist', 'ace'))).mtime;
+
+        const result = await install(checkout, ['--build'], { ACE_INSTALL_PREFIX: prefix });
+
+        assertEquals(result.code, 0, result.output);
+        assertStringIncludes(result.output, 'compiling');
+        assert(!result.output.includes('using existing dist/ace'), result.output);
+        assertStringIncludes(result.output, 'deno found (');
+        assert(
+          (await Deno.stat(join(checkout, 'dist', 'ace'))).mtime! > before!,
+          'dist/ace was compiled again',
+        );
+
+        assertEquals((await runInstalled(installed, ['--help'], elsewhere)).code, 0);
+      });
+
       await t.step(
         '--prefix wins over ACE_INSTALL_PREFIX and replaces a link to an Ace checkout',
         async () => {
@@ -270,8 +325,8 @@ Deno.test('[installer] missing deno fails with exit 1', async () => {
   const checkout = await copyCheckout(base);
   const prefix = join(base, 'local', 'bin');
 
-  // A PATH with no deno.
-  const result = await install(checkout, [], { ACE_INSTALL_PREFIX: prefix, PATH: '/nonexistent' });
+  // A PATH with system tools only, no deno.
+  const result = await install(checkout, [], { ACE_INSTALL_PREFIX: prefix, PATH: '/bin:/usr/bin' });
 
   assertEquals(result.code, 1);
   assertStringIncludes(result.output, 'deno');
@@ -280,27 +335,153 @@ Deno.test('[installer] missing deno fails with exit 1', async () => {
   await Deno.remove(base, { recursive: true });
 });
 
-Deno.test('[installer] unsupported deno version fails with exit 1', async () => {
-  const base = await fresh('bad-version');
+Deno.test('[installer] missing deno is fine when dist/ace already exists', async () => {
+  const base = await fresh('no-deno-prebuilt');
   const checkout = await copyCheckout(base);
   const prefix = join(base, 'local', 'bin');
 
-  // A fake deno that reports an unsupported version.
-  const fakeDeno = join(base, 'fake-deno');
-  await Deno.writeTextFile(fakeDeno, '#!/bin/sh\necho "deno 3.0.0"\nexit 0');
-  await Deno.chmod(fakeDeno, 0o755);
+  await Deno.mkdir(join(checkout, 'dist'), { recursive: true });
+  await Deno.writeTextFile(join(checkout, 'dist', 'ace'), `#!/bin/sh\n# ${MARKER}\n`);
+  await Deno.chmod(join(checkout, 'dist', 'ace'), 0o755);
 
-  const result = await install(checkout, [], {
-    ACE_INSTALL_PREFIX: prefix,
-    ACE_DENO: fakeDeno,
-  });
+  const result = await install(checkout, [], { ACE_INSTALL_PREFIX: prefix, PATH: '/bin:/usr/bin' });
 
-  assertEquals(result.code, 1);
-  assertStringIncludes(result.output, 'unsupported Deno version');
-  assert(await missing(prefix));
+  assertEquals(result.code, 0, result.output);
+  assertStringIncludes(result.output, 'deno not found (needed only to build Ace');
+  assertStringIncludes(result.output, 'https://deno.com');
+  assertStringIncludes(result.output, 'using existing dist/ace');
+  assertEquals(
+    await Deno.readFile(join(prefix, 'ace')),
+    await Deno.readFile(join(checkout, 'dist', 'ace')),
+  );
 
   await Deno.remove(base, { recursive: true });
 });
+
+// A fake deno that prints a version and, for `task compile`, writes a stub dist/ace.
+async function fakeDeno(base: string, version: string): Promise<string> {
+  const path = join(base, 'fake-deno');
+
+  const script = [
+    '#!/bin/sh',
+    `case "$1" in --version) echo "deno ${version} (stable, release, fake)"; exit 0 ;; esac`,
+    `mkdir -p dist && printf '#!/bin/sh\\n# ${MARKER}\\n' > dist/ace && chmod +x dist/ace`,
+    '',
+  ].join('\n');
+
+  await Deno.writeTextFile(path, script);
+  await Deno.chmod(path, 0o755);
+
+  return path;
+}
+
+Deno.test('[installer] any Deno version is accepted, newer ones too', async () => {
+  const base = await fresh('any-version');
+
+  try {
+    for (const version of ['2.9.0', '3.0.0', '1.46.3']) {
+      const checkout = await copyCheckout(join(base, version));
+      const prefix = join(base, version, 'local', 'bin');
+
+      const result = await install(checkout, [], {
+        ACE_INSTALL_PREFIX: prefix,
+        ACE_DENO: await fakeDeno(join(base, version), version),
+      });
+
+      assertEquals(result.code, 0, result.output);
+      assertStringIncludes(result.output, `deno found (${version})`);
+      assert(!result.output.includes('unsupported'), result.output);
+      assertStringIncludes(result.output, 'compiling');
+      assert((await Deno.lstat(join(prefix, 'ace'))).isFile);
+    }
+  } finally {
+    await Deno.remove(base, { recursive: true });
+  }
+});
+
+// A fake docker that answers `--version` and, when asked, `compose version`.
+async function fakeDocker(dir: string, compose: boolean): Promise<void> {
+  await Deno.mkdir(dir, { recursive: true });
+
+  const composeLine = compose
+    ? 'echo "Docker Compose version v2.29.1"; exit 0'
+    : 'echo "docker: unknown command: docker compose" >&2; exit 1';
+
+  await Deno.writeTextFile(
+    join(dir, 'docker'),
+    [
+      '#!/bin/sh',
+      'case "$1" in',
+      '  --version) echo "Docker version 27.0.3, build 7d4bcd8"; exit 0 ;;',
+      `  compose) ${composeLine} ;;`,
+      '  *) sleep 600 ;;',
+      'esac',
+      '',
+    ].join('\n'),
+  );
+
+  await Deno.chmod(join(dir, 'docker'), 0o755);
+}
+
+Deno.test(
+  '[installer] reports docker and deno availability and never fails over docker',
+  async () => {
+    const base = await fresh('status');
+    const checkout = await copyCheckout(base);
+    const prefix = join(base, 'local', 'bin');
+    const bin = join(base, 'bin');
+
+    await Deno.mkdir(join(checkout, 'dist'), { recursive: true });
+    await Deno.writeTextFile(join(checkout, 'dist', 'ace'), `#!/bin/sh\n# ${MARKER}\n`);
+    await Deno.chmod(join(checkout, 'dist', 'ace'), 0o755);
+
+    try {
+      const missingDocker = await install(checkout, [], {
+        ACE_INSTALL_PREFIX: prefix,
+        PATH: '/bin:/usr/bin',
+      });
+
+      assertEquals(missingDocker.code, 0, missingDocker.output);
+      assertStringIncludes(missingDocker.output, 'docker not found (required to run stacks');
+      assertStringIncludes(missingDocker.output, 'https://docs.docker.com/get-docker/');
+      assertStringIncludes(missingDocker.output, 'deno not found');
+      assert(
+        !missingDocker.output.includes('WARNING') ||
+          missingDocker.output.includes('is not on PATH'),
+      );
+
+      await fakeDocker(bin, true);
+
+      const withDocker = await install(checkout, [], {
+        ACE_INSTALL_PREFIX: prefix,
+        PATH: `${bin}:${DENO_BIN_DIR}:/bin:/usr/bin`,
+      });
+
+      assertEquals(withDocker.code, 0, withDocker.output);
+      assertStringIncludes(withDocker.output, 'docker found (27.0.3)');
+      assertStringIncludes(withDocker.output, 'deno found (');
+      assert(!withDocker.output.includes('compose plugin'), withDocker.output);
+      assert(!withDocker.output.includes('docker not found'), withDocker.output);
+
+      // Docker without the Compose plugin: still installs, and says what is missing.
+      await fakeDocker(bin, false);
+
+      const noCompose = await install(checkout, [], {
+        ACE_INSTALL_PREFIX: prefix,
+        PATH: `${bin}:/bin:/usr/bin`,
+      });
+
+      assertEquals(noCompose.code, 0, noCompose.output);
+      assertStringIncludes(noCompose.output, 'docker found (27.0.3)');
+      assertStringIncludes(
+        noCompose.output,
+        'docker compose plugin not found (needed to run stacks',
+      );
+    } finally {
+      await Deno.remove(base, { recursive: true });
+    }
+  },
+);
 
 Deno.test('[installer] a relative destination fails with exit 1', async () => {
   const base = await fresh('relative-prefix');

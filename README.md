@@ -53,11 +53,12 @@ need more than one copy of the same project running at once.
 
 ### 1. Install
 
-You need Docker with the Compose plugin, Git, and Deno 2.4.5 to build. macOS or Linux.
+You need Docker with the Compose plugin and Git, plus [Deno](https://deno.com) to build Ace. macOS
+or Linux.
 
 ```sh
 git clone <this repository> ace
-ace/scripts/install.sh     # builds ace and puts it in ~/.local/bin
+cd ace && ./install        # builds ace and puts it in ~/.local/bin
 ace --help
 ```
 
@@ -140,7 +141,7 @@ Every command with its options is in [Commands](guide/commands.md).
 export PATH=/path/to/deno-2.4.5:$PATH
 deno task test          # the whole suite; it needs no Docker
 deno task check         # type-check src and tests
-deno task compile       # build the single executable into dist/ace (what install.sh installs)
+deno task compile       # build the single executable into dist/ace (what ./install installs)
 bin/ace --help          # run straight from the checkout, without compiling
 npm install && deno task lint && npm run format:check   # lint also checks the layer order and the fixtures
 ```
@@ -153,6 +154,7 @@ plus real Git. They run the same on Linux and macOS.
 
 ```
 bin/ace                    launcher for running from the checkout (shell script)
+install                    the installer (scripts/install.sh calls it)
 scripts/                   install.sh, install-smoke.sh, test.sh
 skills/ace/SKILL.md        the skill `ace skill install` installs
 guide/                     the documentation this README links to
