@@ -2,10 +2,14 @@ import { operation, reject } from '@/core/operation.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
+type ResolvedEndpoint = { endpoint: string; url: string };
+
 type OpenInput = {
   context: DerivedContext;
   endpoint: string | null;
 };
+
+export type Opener = { executable: string; env: Record<string, string> };
 
 // Parent desktop-session variables xdg-open needs to reach the user's session; PATH lets the
 // script resolve its helpers and the browser. They are forwarded only when present.
@@ -16,33 +20,6 @@ const linuxSessionVariables = [
   'XDG_RUNTIME_DIR',
   'PATH',
 ];
-
-export type Opener = { executable: string; env: Record<string, string> };
-
-// Platform-aware opener by absolute path, matching the launcher's run grant; never a PATH lookup.
-// The platform and parent environment are injectable so each branch is testable on any host.
-export function resolveOpener(
-  os: typeof Deno.build.os = Deno.build.os,
-  read: (key: string) => string | undefined = (key) => Deno.env.get(key),
-): Opener | null {
-  if (os === 'darwin') {
-    return { executable: '/usr/bin/open', env: {} };
-  }
-
-  if (os === 'linux') {
-    const env = Object.fromEntries(
-      linuxSessionVariables.flatMap((key) => {
-        const value = read(key);
-
-        return value === undefined ? [] : [[key, value]];
-      }),
-    );
-
-    return { executable: '/usr/bin/xdg-open', env };
-  }
-
-  return null;
-}
 
 /**
  * Stacks.Open: resolves the URL of the named endpoint, or of the default one. Opening a browser
@@ -56,10 +33,10 @@ export function resolveOpener(
 export const Open = operation({
   name: 'Stacks.Open',
   validate,
-  process: (_input: OpenInput, resolved) => resolved,
+  process,
 });
 
-function validate({ context, endpoint: named }: OpenInput) {
+function validate({ context, endpoint: named }: OpenInput): ResolvedEndpoint {
   const endpoint = named ?? context.manifest.defaults.endpoint;
 
   if (!endpoint || !Object.hasOwn(context.manifest.endpoints, endpoint)) {
@@ -69,4 +46,39 @@ function validate({ context, endpoint: named }: OpenInput) {
   const url = context.environment[endpointVariableName(endpoint)];
 
   return url ? { endpoint, url } : reject('endpoint_unavailable');
+}
+
+function process(_input: OpenInput, resolved: ResolvedEndpoint): ResolvedEndpoint {
+  return resolved;
+}
+
+// Platform-aware opener by absolute path, matching the launcher's run grant; never a PATH lookup.
+// The platform and parent environment are injectable so each branch is testable on any host.
+export function resolveOpener(
+  os: typeof Deno.build.os = Deno.build.os,
+  read: (key: string) => string | undefined = (key) => Deno.env.get(key),
+): Opener | null {
+  if (os === 'darwin') {
+    return { executable: '/usr/bin/open', env: {} };
+  }
+
+  if (os === 'linux') {
+    return { executable: '/usr/bin/xdg-open', env: sessionEnvironment(read) };
+  }
+
+  return null;
+}
+
+function sessionEnvironment(read: (key: string) => string | undefined): Record<string, string> {
+  const present: [string, string][] = [];
+
+  for (const key of linuxSessionVariables) {
+    const value = read(key);
+
+    if (value !== undefined) {
+      present.push([key, value]);
+    }
+  }
+
+  return Object.fromEntries(present);
 }

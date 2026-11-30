@@ -4,6 +4,7 @@ import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts'
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { fitsSocketPath } from '@/infrastructure/localSockets.ts';
 import { slotPoolDir, socketPathTooLong } from '@/slots/pool.ts';
+import { outputLines } from '@/stacks/lib/outputLines.ts';
 
 // Serialize owner admission with down's live-owner check and teardown. Runs release the mutex
 // once their owner is registered, so pulls, tasks and shard teardowns never hold it.
@@ -35,12 +36,32 @@ export async function withRunAdmission<T>(project: string, work: () => Promise<T
 type RunRegistration = { project: string; task: string; cancel: () => void };
 type LiveRun = { path: string; task: string };
 
-// Like slot holders, a run's socket becomes unconnectable on process death, including SIGKILL.
-// Its random path remains as local evidence; a missing socket is never proof of a dead owner.
-export async function openRunOwner(registration?: RunRegistration): Promise<{
+type RunOwner = {
   path: string;
   close(preserve: boolean): Promise<void>;
-}> {
+};
+
+// What closing a run's owner has to stop and remove.
+type OpenOwner = {
+  path: string;
+  recordPath: string;
+  listener: Deno.UnixListener;
+  accepting: Promise<void>;
+  connections: Set<Promise<void>>;
+};
+
+// What one file of the owner folder says about a live run; `valid` false when the folder cannot
+// be trusted.
+type RecordRead = { valid: boolean; run: LiveRun | null };
+
+type Recovered = { incomplete: string | null; owner: string | null };
+
+const ignoredRecord: RecordRead = { valid: true, run: null };
+const invalidRecord: RecordRead = { valid: false, run: null };
+
+// Like slot holders, a run's socket becomes unconnectable on process death, including SIGKILL.
+// Its random path remains as local evidence; a missing socket is never proof of a dead owner.
+export async function openRunOwner(registration?: RunRegistration): Promise<RunOwner> {
   const folder = slotPoolDir();
   const path = join(folder, `r-${crypto.randomUUID().slice(0, 8)}.sock`);
 
@@ -57,74 +78,96 @@ export async function openRunOwner(registration?: RunRegistration): Promise<{
     : `${path}.json`;
 
   if (registration) {
-    const temporary = `${recordPath}.tmp`;
-
-    try {
-      await Deno.writeTextFile(
-        temporary,
-        JSON.stringify({ project: registration.project, task: registration.task }),
-        { mode: 0o600, createNew: true },
-      );
-
-      await Deno.rename(temporary, recordPath);
-    } catch (error) {
-      listener.close();
-      await Deno.remove(temporary).catch(() => {});
-      await Deno.remove(path).catch(() => {});
-      throw error;
-    }
+    await writeRunRecord(registration, { path, recordPath, listener });
   }
 
   const connections = new Set<Promise<void>>();
+  const accepting = acceptConnections(listener, connections, registration);
+  const owner: OpenOwner = { path, recordPath, listener, accepting, connections };
 
-  const accepting = (async () => {
-    try {
-      for await (const connection of listener) {
-        const handling = (async () => {
-          const timer = setTimeout(() => connection.close(), 1000);
+  return { path, close: (preserve) => closeRunOwner(owner, preserve) };
+}
 
-          try {
-            const message = new Uint8Array(1);
+// Registers the run under its owner socket; a failure takes the socket down with it.
+async function writeRunRecord(
+  registration: RunRegistration,
+  socket: { path: string; recordPath: string; listener: Deno.UnixListener },
+): Promise<void> {
+  const { path, recordPath, listener } = socket;
+  const temporary = `${recordPath}.tmp`;
 
-            if ((await connection.read(message)) === 1 && message[0] === 1) {
-              registration?.cancel();
-            }
-          } catch {
-            // A liveness probe closes without a message; cancellation is explicit.
-          } finally {
-            clearTimeout(timer);
+  try {
+    await Deno.writeTextFile(
+      temporary,
+      JSON.stringify({ project: registration.project, task: registration.task }),
+      { mode: 0o600, createNew: true },
+    );
 
-            try {
-              connection.close();
-            } catch {
-              /* Already closed by the read deadline. */
-            }
-          }
-        })();
+    await Deno.rename(temporary, recordPath);
+  } catch (error) {
+    listener.close();
+    await Deno.remove(temporary).catch(() => {});
+    await Deno.remove(path).catch(() => {});
+    throw error;
+  }
+}
 
-        connections.add(handling);
-        handling.finally(() => connections.delete(handling));
-      }
-    } catch (error) {
-      if (!(error instanceof Deno.errors.BadResource)) {
-        throw error;
-      }
+async function acceptConnections(
+  listener: Deno.UnixListener,
+  connections: Set<Promise<void>>,
+  registration?: RunRegistration,
+): Promise<void> {
+  try {
+    for await (const connection of listener) {
+      const handling = handleConnection(connection, registration);
+
+      connections.add(handling);
+      handling.finally(() => connections.delete(handling));
     }
-  })();
+  } catch (error) {
+    if (!(error instanceof Deno.errors.BadResource)) {
+      throw error;
+    }
+  }
+}
 
-  return {
-    path,
-    async close(preserve) {
-      listener.close();
-      await accepting;
-      await Promise.all(connections);
+// A byte of 1 asks the run to cancel; a bare connection is a liveness probe.
+async function handleConnection(
+  connection: Deno.UnixConn,
+  registration?: RunRegistration,
+): Promise<void> {
+  const timer = setTimeout(() => connection.close(), 1000);
 
-      if (!preserve) {
-        await Deno.remove(path).catch(() => {});
-        await Deno.remove(recordPath).catch(() => {});
-      }
-    },
-  };
+  try {
+    const message = new Uint8Array(1);
+
+    if ((await connection.read(message)) === 1 && message[0] === 1) {
+      registration?.cancel();
+    }
+  } catch {
+    // A liveness probe closes without a message; cancellation is explicit.
+  } finally {
+    clearTimeout(timer);
+
+    try {
+      connection.close();
+    } catch {
+      /* Already closed by the read deadline. */
+    }
+  }
+}
+
+async function closeRunOwner(owner: OpenOwner, preserve: boolean): Promise<void> {
+  const { path, recordPath, listener, accepting, connections } = owner;
+
+  listener.close();
+  await accepting;
+  await Promise.all(connections);
+
+  if (!preserve) {
+    await Deno.remove(path).catch(() => {});
+    await Deno.remove(recordPath).catch(() => {});
+  }
 }
 
 function ownerPath(path: string): boolean {
@@ -159,82 +202,80 @@ export async function liveTaskRuns(docker: Docker, project: string): Promise<Liv
   const folder = slotPoolDir();
   await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
 
-  async function readRecord(name: string): Promise<boolean> {
-    const matched = /^(r-[0-9a-f]{8}\.sock)(?:\.(.+))?\.json$/.exec(name);
-
-    if (!matched) {
-      return true;
-    }
-
-    const scoped = matched[2];
-
-    if (scoped && scoped !== encodeURIComponent(project)) {
-      return true;
-    }
-
-    const path = join(folder, matched[1]);
-    let record: { project?: unknown; task?: unknown } | null = null;
-
-    try {
-      record = JSON.parse(await Deno.readTextFile(join(folder, name)));
-    } catch (error) {
-      if (error instanceof Deno.errors.NotFound) {
-        return true;
-      }
-
-      // Legacy malformed records have no trustworthy workspace identity. Isolate them;
-      // Docker labels below still discover their containers. Scoped records fail closed.
-      if (!scoped && error instanceof SyntaxError) {
-        return true;
-      }
-
-      return false;
-    }
-
-    if (scoped && (record?.project !== project || typeof record.task !== 'string')) {
-      return false;
-    }
-
-    if (
-      record?.project === project &&
-      typeof record.task === 'string' &&
-      !(await deadOwner(path))
-    ) {
-      runs.set(path, record.task);
-    }
-
-    return true;
-  }
-
   for await (const entry of Deno.readDir(folder)) {
-    if (!(await readRecord(entry.name))) {
+    const read = await readRunRecord(folder, project, entry.name);
+
+    if (!read.valid) {
       return reject('run_owner_invalid');
     }
+
+    if (read.run) {
+      runs.set(read.run.path, read.run.task);
+    }
   }
 
-  const deadline = Date.now() + 20000;
+  for (const { path, task } of await containerRuns(docker, project)) {
+    runs.set(path, task);
+  }
 
-  const listed = await docker.command(
-    [
-      'ps',
-      '--all',
-      '--quiet',
-      '--filter',
-      `label=com.docker.compose.project=${project}`,
-      '--filter',
-      'label=dev.ace.operation',
-    ],
-    deadline,
-  );
+  return [...runs].map(([path, task]) => ({ path, task }));
+}
+
+async function readRunRecord(folder: string, project: string, name: string): Promise<RecordRead> {
+  const matched = /^(r-[0-9a-f]{8}\.sock)(?:\.(.+))?\.json$/.exec(name);
+
+  if (!matched) {
+    return ignoredRecord;
+  }
+
+  const scoped = matched[2];
+
+  if (scoped && scoped !== encodeURIComponent(project)) {
+    return ignoredRecord;
+  }
+
+  const path = join(folder, matched[1]);
+  let record: { project?: unknown; task?: unknown } | null = null;
+
+  try {
+    record = JSON.parse(await Deno.readTextFile(join(folder, name)));
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return ignoredRecord;
+    }
+
+    // Legacy malformed records have no trustworthy workspace identity. Isolate them;
+    // Docker labels below still discover their containers. Scoped records fail closed.
+    if (!scoped && error instanceof SyntaxError) {
+      return ignoredRecord;
+    }
+
+    return invalidRecord;
+  }
+
+  if (scoped && (record?.project !== project || typeof record.task !== 'string')) {
+    return invalidRecord;
+  }
+
+  if (record?.project === project && typeof record.task === 'string' && !(await deadOwner(path))) {
+    return { valid: true, run: { path, task: record.task } };
+  }
+
+  return ignoredRecord;
+}
+
+// The runs whose containers Docker still has, found by their labels.
+async function containerRuns(docker: Docker, project: string): Promise<LiveRun[]> {
+  const deadline = Date.now() + 20000;
+  const listed = await docker.command(operationContainersArgv(project), deadline);
 
   if (!processSucceeded(listed)) {
     return rejectTool('docker', 'docker_inspect_failed', listed);
   }
 
-  for (const id of listed.stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)) {
+  const runs: LiveRun[] = [];
+
+  for (const id of outputLines(listed.stdout)) {
     const container = await docker.inspect('container', id, deadline);
     const labels = container?.Config?.Labels ?? {};
     const run = labels['dev.ace.operation'];
@@ -247,11 +288,24 @@ export async function liveTaskRuns(docker: Docker, project: string): Promise<Liv
       owner &&
       !(await deadOwner(owner))
     ) {
-      runs.set(owner, labels['dev.ace.task'] ?? run);
+      runs.push({ path: owner, task: labels['dev.ace.task'] ?? run });
     }
   }
 
-  return [...runs].map(([path, task]) => ({ path, task }));
+  return runs;
+}
+
+// The containers of the project that a run (a task, a pull, a teardown) made.
+function operationContainersArgv(project: string): string[] {
+  return [
+    'ps',
+    '--all',
+    '--quiet',
+    '--filter',
+    `label=com.docker.compose.project=${project}`,
+    '--filter',
+    'label=dev.ace.operation',
+  ];
 }
 
 // Ask only the exact owner sockets discovered for this workspace. The owning process uses its
@@ -262,40 +316,14 @@ export async function cancelTaskRuns(runs: LiveRun[], timeoutMs = 30000): Promis
       reject('run_owner_invalid');
     }
 
-    try {
-      const connection = await Deno.connect({ transport: 'unix', path: run.path });
-
-      try {
-        await connection.write(new Uint8Array([1]));
-      } finally {
-        connection.close();
-      }
-    } catch {
-      // It may have ended since discovery; the bounded wait below verifies that.
-    }
+    await askToCancel(run.path);
   }
 
   const deadline = Date.now() + timeoutMs;
   let pending = runs;
 
   while (pending.length) {
-    const live: LiveRun[] = [];
-
-    for (const run of pending) {
-      try {
-        await Deno.lstat(run.path);
-
-        if (!(await deadOwner(run.path))) {
-          live.push(run);
-        }
-      } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) {
-          live.push(run);
-        }
-      }
-    }
-
-    pending = live;
+    pending = await stillLive(pending);
 
     if (!pending.length) {
       return;
@@ -314,6 +342,40 @@ export async function cancelTaskRuns(runs: LiveRun[], timeoutMs = 30000): Promis
   }
 }
 
+async function askToCancel(path: string): Promise<void> {
+  try {
+    const connection = await Deno.connect({ transport: 'unix', path });
+
+    try {
+      await connection.write(new Uint8Array([1]));
+    } finally {
+      connection.close();
+    }
+  } catch {
+    // It may have ended since discovery; the bounded wait below verifies that.
+  }
+}
+
+async function stillLive(runs: LiveRun[]): Promise<LiveRun[]> {
+  const live: LiveRun[] = [];
+
+  for (const run of runs) {
+    try {
+      await Deno.lstat(run.path);
+
+      if (!(await deadOwner(run.path))) {
+        live.push(run);
+      }
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) {
+        live.push(run);
+      }
+    }
+  }
+
+  return live;
+}
+
 export async function recoverTaskRuns(
   docker: Docker,
   project: string,
@@ -321,94 +383,22 @@ export async function recoverTaskRuns(
   earlier: string[],
 ): Promise<void> {
   const deadline = Date.now() + 20000;
-
-  const listed = await tryCommand(
-    docker,
-    [
-      'ps',
-      '--all',
-      '--quiet',
-      '--filter',
-      `label=com.docker.compose.project=${project}`,
-      '--filter',
-      'label=dev.ace.operation',
-    ],
-    deadline,
-  );
-
+  const listed = await tryCommand(docker, operationContainersArgv(project), deadline);
   const pending: string[] = [];
   const owners = new Set<string>();
-
-  async function removeOne(id: string): Promise<string | null> {
-    const inspected = await tryInspect(docker, 'container', id, deadline);
-
-    if (!inspected) {
-      return id;
-    }
-
-    const container = inspected.inspection;
-    const labels = container?.Config?.Labels ?? {};
-    const owner = labels['dev.ace.owner'];
-    const run = labels['dev.ace.operation'];
-
-    if (
-      !container?.Id ||
-      labels['com.docker.compose.project'] !== project ||
-      !run ||
-      !owner ||
-      !(await deadOwner(owner))
-    ) {
-      return null;
-    }
-
-    // Re-inspect the immutable ID immediately before removal, just as the run's final sweep does.
-    const containerId = container.Id;
-    const verified = await tryInspect(docker, 'container', containerId, deadline);
-
-    if (!verified) {
-      return container.Id;
-    }
-
-    const current = verified.inspection;
-    const currentLabels = current?.Config?.Labels ?? {};
-
-    if (!current) {
-      return null;
-    }
-
-    if (
-      current.Id !== container.Id ||
-      currentLabels['com.docker.compose.project'] !== project ||
-      currentLabels['dev.ace.operation'] !== run ||
-      currentLabels['dev.ace.owner'] !== owner
-    ) {
-      return null;
-    }
-
-    const currentId = current.Id;
-
-    const removed = await tryCommand(docker, ['rm', '--force', currentId], deadline);
-
-    if (!removed || !processSucceeded(removed)) {
-      return current.Name ?? current.Id;
-    }
-
-    owners.add(owner);
-
-    return null;
-  }
 
   if (!listed || !processSucceeded(listed)) {
     pending.push(project);
   } else {
-    for (const id of listed.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)) {
-      const incomplete = await removeOne(id);
+    for (const id of outputLines(listed.stdout)) {
+      const recovered = await recoverOne(docker, project, id, deadline);
 
-      if (incomplete) {
-        pending.push(incomplete);
+      if (recovered.incomplete) {
+        pending.push(recovered.incomplete);
+      }
+
+      if (recovered.owner) {
+        owners.add(recovered.owner);
       }
     }
   }
@@ -425,4 +415,73 @@ export async function recoverTaskRuns(
     await Deno.remove(`${owner}.${encodeURIComponent(project)}.json`).catch(() => {});
     await Deno.remove(owner).catch(() => {});
   }
+}
+
+// Removes the container of a run whose owner is dead: `incomplete` says what is left of it, and
+// `owner` the dead owner whose records go once everything is removed.
+async function recoverOne(
+  docker: Docker,
+  project: string,
+  id: string,
+  deadline: number,
+): Promise<Recovered> {
+  const inspected = await tryInspect(docker, 'container', id, deadline);
+
+  if (!inspected) {
+    return unfinished(id);
+  }
+
+  const container = inspected.inspection;
+  const labels = container?.Config?.Labels ?? {};
+  const owner = labels['dev.ace.owner'];
+  const run = labels['dev.ace.operation'];
+
+  if (
+    !container?.Id ||
+    labels['com.docker.compose.project'] !== project ||
+    !run ||
+    !owner ||
+    !(await deadOwner(owner))
+  ) {
+    return unfinished(null);
+  }
+
+  // Re-inspect the immutable ID immediately before removal, just as the run's final sweep does.
+  const containerId = container.Id;
+  const verified = await tryInspect(docker, 'container', containerId, deadline);
+
+  if (!verified) {
+    return unfinished(container.Id);
+  }
+
+  const current = verified.inspection;
+  const currentLabels = current?.Config?.Labels ?? {};
+
+  if (!current) {
+    return unfinished(null);
+  }
+
+  if (
+    current.Id !== container.Id ||
+    currentLabels['com.docker.compose.project'] !== project ||
+    currentLabels['dev.ace.operation'] !== run ||
+    currentLabels['dev.ace.owner'] !== owner
+  ) {
+    return unfinished(null);
+  }
+
+  const currentId = current.Id;
+
+  const removed = await tryCommand(docker, ['rm', '--force', currentId], deadline);
+
+  if (!removed || !processSucceeded(removed)) {
+    return unfinished(current.Name ?? current.Id);
+  }
+
+  return { incomplete: null, owner };
+}
+
+// A container that stays, or that is none of this cleanup's business, when `incomplete` is null.
+function unfinished(incomplete: string | null): Recovered {
+  return { incomplete, owner: null };
 }

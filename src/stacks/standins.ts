@@ -1,6 +1,7 @@
 import { rejectWith } from '@/core/operation.ts';
 import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
+import { outputLines } from '@/stacks/lib/outputLines.ts';
 
 // A process can die after creating a name holder. Only these never-started, labelled containers
 // of the selected Compose project are recovered; ordinary task containers belong to their runs.
@@ -12,36 +13,25 @@ export async function removeStandins(
   earlier: string[],
   deadline = Date.now() + 20000,
 ): Promise<void> {
-  const pending: string[] = [];
+  const pending = await removeLabelled(docker, project, deadline);
 
-  async function removeOne(id: string): Promise<string | null> {
-    const inspected = await tryInspect(docker, 'container', id, deadline);
-
-    if (!inspected) {
-      return id;
-    }
-
-    const container = inspected.inspection;
-    const labels = container?.Config?.Labels ?? {};
-
-    if (
-      labels['com.docker.compose.project'] !== project ||
-      labels['dev.ace.standin'] !== 'true' ||
-      !labels['dev.ace.operation']
-    ) {
-      return null;
-    }
-
-    if (!container?.Id) {
-      return id;
-    }
-
-    const containerId = container.Id;
-
-    const removed = await tryCommand(docker, ['rm', '--force', containerId], deadline);
-
-    return removed && processSucceeded(removed) ? null : (container.Name ?? container.Id);
+  if (pending.length) {
+    rejectWith('cleanup_incomplete', {
+      cleanupComplete: false,
+      cleanupPending: [...earlier, ...pending],
+    });
   }
+}
+
+// What is left of the project's stand-ins: the ones that could not be removed or, when they could
+// not even be listed, the label that finds them.
+async function removeLabelled(
+  docker: Docker,
+  project: string,
+  deadline: number,
+): Promise<string[]> {
+  const labels = `com.docker.compose.project=${project},dev.ace.standin=true`;
+  const pending: string[] = [];
 
   try {
     const listed = await tryCommand(
@@ -59,13 +49,10 @@ export async function removeStandins(
     );
 
     if (!listed || !processSucceeded(listed)) {
-      pending.push(`com.docker.compose.project=${project},dev.ace.standin=true`);
+      pending.push(labels);
     } else {
-      for (const id of listed.stdout
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)) {
-        const incomplete = await removeOne(id);
+      for (const id of outputLines(listed.stdout)) {
+        const incomplete = await removeOne(docker, project, id, deadline);
 
         if (incomplete) {
           pending.push(incomplete);
@@ -73,13 +60,43 @@ export async function removeStandins(
       }
     }
   } catch {
-    pending.push(`com.docker.compose.project=${project},dev.ace.standin=true`);
+    pending.push(labels);
   }
 
-  if (pending.length) {
-    rejectWith('cleanup_incomplete', {
-      cleanupComplete: false,
-      cleanupPending: [...earlier, ...pending],
-    });
+  return pending;
+}
+
+// Null when the stand-in is gone or was not one; otherwise what is left of it.
+async function removeOne(
+  docker: Docker,
+  project: string,
+  id: string,
+  deadline: number,
+): Promise<string | null> {
+  const inspected = await tryInspect(docker, 'container', id, deadline);
+
+  if (!inspected) {
+    return id;
   }
+
+  const container = inspected.inspection;
+  const labels = container?.Config?.Labels ?? {};
+
+  if (
+    labels['com.docker.compose.project'] !== project ||
+    labels['dev.ace.standin'] !== 'true' ||
+    !labels['dev.ace.operation']
+  ) {
+    return null;
+  }
+
+  if (!container?.Id) {
+    return id;
+  }
+
+  const containerId = container.Id;
+
+  const removed = await tryCommand(docker, ['rm', '--force', containerId], deadline);
+
+  return removed && processSucceeded(removed) ? null : (container.Name ?? container.Id);
 }

@@ -16,6 +16,8 @@ import {
 import { type Probe, ResolvePorts } from '@/stacks/operations/resolvePorts.ts';
 import { Select, type SelectInput } from '@/projects/operations/select.ts';
 
+type SelectedWorkspace = Awaited<ReturnType<typeof Select.execute>>;
+
 type DeriveInput = SelectInput & {
   inspection: DockerInspection;
   probe?: Probe;
@@ -58,82 +60,10 @@ export type DerivedContext = {
 export const Derive = operation({
   name: 'Stacks.Derive',
   validate,
-
-  async process(
-    { inspection, probe, variant: asked, changeVariant = false }: DeriveInput,
-    selected,
-  ): Promise<DerivedContext> {
-    const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } =
-      selected;
-
-    const containers = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
-    );
-
-    const running = runningVariant(containers, await readVariant(workspaceRoot, composeProject));
-    const variant = asked ?? running ?? noVariant;
-
-    // A project may publish nothing; there is then nothing to resolve.
-    const { ports, environment: portEnvironment } = Object.keys(manifest.ports).length
-      ? await ResolvePorts.execute({
-          inspection,
-          probe,
-          ports: manifest.ports,
-          composeProject,
-          containers,
-        })
-      : { ports: [], environment: {} };
-
-    const urls = endpointUrlVariables(manifest, ports);
-
-    const variables = resolveVariables(
-      { ...manifest.variables, ...variantVariables(manifest, variant) },
-      {
-        namespace: composeProject,
-        workspace: workspaceName,
-        project: manifest.project.id,
-        ports: Object.fromEntries(ports.map(({ key, port }) => [key, String(port)])),
-        urls: Object.fromEntries(
-          Object.keys(manifest.endpoints).map((key) => [key, urls[endpointVariableName(key)]]),
-        ),
-      },
-    );
-
-    // Known only once Docker said what runs, and refused after everything else, as before.
-    if (!changeVariant && running && !sameVariant(variant, running)) {
-      return reject({
-        id: 'variant_mismatch',
-        running: describeVariant(running, { values: false }),
-        asked: describeVariant(variant, { values: false }),
-      });
-    }
-
-    return {
-      project,
-      manifest,
-      projectRoot,
-      workspaceName,
-      workspaceRoot,
-      composeProject,
-      ports,
-      variant,
-      runningVariant: running,
-      environment: {
-        ACE_PROJECT_ID: manifest.project.id,
-        ACE_WORKSPACE: workspaceName,
-        ACE_NAMESPACE: composeProject,
-        ACE_WORKSPACE_ROOT: project.root,
-        ...portEnvironment,
-        ...urls,
-        ...variables,
-        ...variant.set,
-      },
-    };
-  },
+  process,
 });
 
-async function validate(input: DeriveInput) {
+async function validate(input: DeriveInput): Promise<SelectedWorkspace> {
   const selected = await Select.execute(input);
 
   if (input.variant?.name && !selected.manifest.variants[input.variant.name]) {
@@ -141,4 +71,74 @@ async function validate(input: DeriveInput) {
   }
 
   return selected;
+}
+
+async function process(input: DeriveInput, selected: SelectedWorkspace): Promise<DerivedContext> {
+  const { inspection, probe, variant: asked, changeVariant = false } = input;
+  const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } = selected;
+
+  const containers = await inspection.listByLabel(
+    'container',
+    `com.docker.compose.project=${composeProject}`,
+  );
+
+  const running = runningVariant(containers, await readVariant(workspaceRoot, composeProject));
+  const variant = asked ?? running ?? noVariant;
+
+  // A project may publish nothing; there is then nothing to resolve.
+  const { ports, environment: portEnvironment } = Object.keys(manifest.ports).length
+    ? await ResolvePorts.execute({
+        inspection,
+        probe,
+        ports: manifest.ports,
+        composeProject,
+        containers,
+      })
+    : { ports: [], environment: {} };
+
+  const urls = endpointUrlVariables(manifest, ports);
+
+  const variables = resolveVariables(
+    { ...manifest.variables, ...variantVariables(manifest, variant) },
+    {
+      namespace: composeProject,
+      workspace: workspaceName,
+      project: manifest.project.id,
+      ports: Object.fromEntries(ports.map(({ key, port }) => [key, String(port)])),
+      urls: Object.fromEntries(
+        Object.keys(manifest.endpoints).map((key) => [key, urls[endpointVariableName(key)]]),
+      ),
+    },
+  );
+
+  // Known only once Docker said what runs, and refused after everything else, as before.
+  if (!changeVariant && running && !sameVariant(variant, running)) {
+    return reject({
+      id: 'variant_mismatch',
+      running: describeVariant(running, { values: false }),
+      asked: describeVariant(variant, { values: false }),
+    });
+  }
+
+  return {
+    project,
+    manifest,
+    projectRoot,
+    workspaceName,
+    workspaceRoot,
+    composeProject,
+    ports,
+    variant,
+    runningVariant: running,
+    environment: {
+      ACE_PROJECT_ID: manifest.project.id,
+      ACE_WORKSPACE: workspaceName,
+      ACE_NAMESPACE: composeProject,
+      ACE_WORKSPACE_ROOT: project.root,
+      ...portEnvironment,
+      ...urls,
+      ...variables,
+      ...variant.set,
+    },
+  };
 }

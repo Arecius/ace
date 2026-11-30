@@ -4,6 +4,7 @@ import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { ensurePoolDir } from '@/slots/pool.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
+import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 
 const budgetMs = 30000;
 
@@ -32,24 +33,21 @@ export function maintenanceHours(
 export function claimMaintenance(dir: string, name: string, hours: number): Promise<boolean> {
   const stamp = join(dir, `${name}.stamp`);
 
-  return withFileMutex(join(dir, `${name}.lock`), async () => {
-    const last = await Deno.stat(stamp).catch((error) => {
-      if (error instanceof Deno.errors.NotFound) {
-        return null;
-      }
+  return withFileMutex(join(dir, `${name}.lock`), () => stampIfDue(stamp, hours));
+}
 
-      throw error;
-    });
+// Stamps this attempt and says it may run, unless the stamp is younger than a quarter of `hours`.
+async function stampIfDue(stamp: string, hours: number): Promise<boolean> {
+  const last = await Deno.stat(stamp).catch(missingAsNull);
 
-    if (last?.mtime && Date.now() - last.mtime.getTime() < (hours * 3600000) / 4) {
-      return false;
-    }
+  if (last?.mtime && Date.now() - last.mtime.getTime() < (hours * 3600000) / 4) {
+    return false;
+  }
 
-    // Stamp attempts, including failures, so an unavailable daemon cannot cause a prune storm.
-    await Deno.writeTextFile(stamp, '', { mode: 0o600 });
+  // Stamp attempts, including failures, so an unavailable daemon cannot cause a prune storm.
+  await Deno.writeTextFile(stamp, '', { mode: 0o600 });
 
-    return true;
-  });
+  return true;
 }
 
 // Best effort, launched alongside a build and joined before its owner exits. There is no detached

@@ -1,9 +1,13 @@
 import { dirname, join } from '@std/path';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
+import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 
 // A stack's variant: a named variant from ace.yaml (null for none) and the --set variables.
 export type StackVariant = { name: string | null; set: Record<string, string> };
+
+// What `writeVariant` needs to say which stack runs which variant.
+type VariantSave = { workspaceRoot: string; composeProject: string; variant: StackVariant };
 
 export const noVariant: StackVariant = { name: null, set: {} };
 
@@ -12,13 +16,15 @@ export function variantActive(variant: StackVariant): boolean {
 }
 
 export function sameVariant(a: StackVariant, b: StackVariant): boolean {
-  const keys = (set: Record<string, string>) => Object.keys(set).sort();
-
   return (
     a.name === b.name &&
-    JSON.stringify(keys(a.set)) === JSON.stringify(keys(b.set)) &&
+    JSON.stringify(sortedKeys(a.set)) === JSON.stringify(sortedKeys(b.set)) &&
     Object.keys(a.set).every((key) => a.set[key] === b.set[key])
   );
+}
+
+function sortedKeys(set: Record<string, string>): string[] {
+  return Object.keys(set).sort();
 }
 
 function parseSet(text: string | undefined): Record<string, string> {
@@ -39,15 +45,15 @@ export function runningVariant(
   containers: Inspection[],
   saved: StackVariant | null,
 ): StackVariant | null {
-  const services = containers.filter(
-    (container) => container.Config?.Labels?.['com.docker.compose.oneoff'] !== 'True',
-  );
-
-  if (!services.length) {
+  if (!containers.some(isServiceContainer)) {
     return null;
   }
 
   return saved ?? noVariant;
+}
+
+function isServiceContainer(container: Inspection): boolean {
+  return container.Config?.Labels?.['com.docker.compose.oneoff'] !== 'True';
 }
 
 // The variables of the named variant, placeholders unfilled; --set values are kept apart because
@@ -112,23 +118,12 @@ export async function readVariant(
 
 // Saves the variant the stack is rendered with; a stack without one leaves no file. A file that
 // already says the same is not written again, so its time keeps saying when the variant changed.
-export async function writeVariant({
-  workspaceRoot,
-  composeProject,
-  variant,
-}: {
-  workspaceRoot: string;
-  composeProject: string;
-  variant: StackVariant;
-}): Promise<void> {
+export async function writeVariant(save: VariantSave): Promise<void> {
+  const { workspaceRoot, composeProject, variant } = save;
   const file = variantFile(workspaceRoot);
 
   if (!variantActive(variant)) {
-    await Deno.remove(file).catch((error) => {
-      if (!(error instanceof Deno.errors.NotFound)) {
-        throw error;
-      }
-    });
+    await Deno.remove(file).catch(missingAsNull);
 
     return;
   }
@@ -139,13 +134,7 @@ export async function writeVariant({
     2,
   )}\n`;
 
-  const saved = await Deno.readTextFile(file).catch((error) => {
-    if (!(error instanceof Deno.errors.NotFound)) {
-      throw error;
-    }
-
-    return null;
-  });
+  const saved = await Deno.readTextFile(file).catch(missingAsNull);
 
   if (saved === text) {
     return;

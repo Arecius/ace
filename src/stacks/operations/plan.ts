@@ -9,6 +9,8 @@ type PlanInput = {
   services: string[];
 };
 
+type ValidatedPlan = { roots: string[] };
+
 /**
  * Stacks.Plan: what `ace up` would start for the derived workspace, with the ports it resolved.
  *
@@ -19,31 +21,10 @@ type PlanInput = {
 export const Plan = operation({
   name: 'Stacks.Plan',
   validate,
-
-  async process({ compose, context }: PlanInput, { roots }) {
-    const { manifest, project, ports } = context;
-
-    if (project.unresolvedDefinitions?.length) {
-      return {
-        roots,
-        runtime: [],
-        builds: [],
-        repositories: [],
-        ports,
-        unresolved: project.unresolvedDefinitions.map((file) => ({
-          id: 'definition_missing',
-          file,
-        })),
-      };
-    }
-
-    const { model } = await compose.prepare({ context });
-
-    return { ...plan(manifest, model, roots), ports };
-  },
+  process,
 });
 
-function validate({ context, services }: PlanInput) {
+function validate({ context, services }: PlanInput): ValidatedPlan {
   const { defaults } = context.manifest;
   const roots = services.length ? services : defaults.services;
 
@@ -52,4 +33,27 @@ function validate({ context, services }: PlanInput) {
   }
 
   return { roots: roots[0] === 'all' ? defaults.services : roots };
+}
+
+async function process(input: PlanInput, { roots }: ValidatedPlan) {
+  const { compose, context } = input;
+  const { manifest, project, ports } = context;
+
+  if (project.unresolvedDefinitions?.length) {
+    return {
+      roots,
+      runtime: [],
+      builds: [],
+      repositories: [],
+      ports,
+      unresolved: project.unresolvedDefinitions.map((file) => ({
+        id: 'definition_missing',
+        file,
+      })),
+    };
+  }
+
+  const { model } = await compose.prepare({ context });
+
+  return { ...plan(manifest, model, roots), ports };
 }

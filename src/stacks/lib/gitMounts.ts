@@ -2,6 +2,21 @@ import { dirname, join, resolve } from '@std/path';
 import type { Manifest } from '@/projects/schemas.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
+
+type Checkout = { root: string; gitDirectory: string | null; alternates: string[] };
+
+type GitMountsRequest = {
+  manifest: Manifest;
+  projectRoot: string;
+  model: ComposeModel;
+  alternatesOnly: boolean;
+};
+
+type WriteGitMountsRequest = Omit<GitMountsRequest, 'alternatesOnly'> & {
+  workspaceRoot: string;
+  alternatesOnly?: boolean;
+};
 
 type GitBind = { type: 'bind'; source: string; target: string; read_only: true };
 
@@ -40,18 +55,11 @@ async function sharedGitDirectory(checkout: string): Promise<string | null> {
 
 // For each service, the Git directories its bind mounts point at but do not contain: a bind that
 // holds a worktree's root lets Git inside the container find `.git`, and then its target.
-async function gitDirectoriesByService({
-  manifest,
-  projectRoot,
-  model,
-  alternatesOnly,
-}: {
-  manifest: Manifest;
-  projectRoot: string;
-  model: ComposeModel;
-  alternatesOnly: boolean;
-}): Promise<Record<string, string[]>> {
-  const checkouts: { root: string; gitDirectory: string | null; alternates: string[] }[] = [];
+async function gitDirectoriesByService(
+  request: GitMountsRequest,
+): Promise<Record<string, string[]>> {
+  const { manifest, projectRoot, model, alternatesOnly } = request;
+  const checkouts: Checkout[] = [];
 
   for (const repository of Object.values(manifest.repositories)) {
     const root = await canonical(resolve(projectRoot, repository.path));
@@ -77,21 +85,9 @@ async function gitDirectoriesByService({
       }
     }
 
-    const directories = checkouts.flatMap(({ root, gitDirectory, alternates }) => {
-      if (!sources.some((source) => contains(source, root))) {
-        return [];
-      }
-
-      const common =
-        gitDirectory && !sources.some((source) => contains(source, gitDirectory))
-          ? [gitDirectory]
-          : [];
-
-      // A repository bind may map to /app: alternates still need their host absolute paths.
-      return [...common, ...alternates];
-    });
-
-    const unique = [...new Set(directories)];
+    const unique = [
+      ...new Set(checkouts.flatMap((checkout) => mountedDirectories(checkout, sources))),
+    ];
 
     if (unique.length) {
       needed[name] = unique;
@@ -101,48 +97,36 @@ async function gitDirectoriesByService({
   return needed;
 }
 
+// The Git directories a service needs for a checkout its binds hold; none when they hold none.
+function mountedDirectories(checkout: Checkout, sources: string[]): string[] {
+  const { root, gitDirectory, alternates } = checkout;
+
+  if (!sources.some((source) => contains(source, root))) {
+    return [];
+  }
+
+  const common =
+    gitDirectory && !sources.some((source) => contains(source, gitDirectory)) ? [gitDirectory] : [];
+
+  // A repository bind may map to /app: alternates still need their host absolute paths.
+  return [...common, ...alternates];
+}
+
 // Writes the Compose file that mounts those Git directories read-only at their own path, or removes
 // it when none is needed. Returns the file to pass to Compose, or `null`.
-export async function writeGitMounts({
-  manifest,
-  projectRoot,
-  workspaceRoot,
-  model,
-  alternatesOnly = false,
-}: {
-  manifest: Manifest;
-  projectRoot: string;
-  workspaceRoot: string;
-  model: ComposeModel;
-  alternatesOnly?: boolean;
-}): Promise<string | null> {
+export async function writeGitMounts(request: WriteGitMountsRequest): Promise<string | null> {
+  const { manifest, projectRoot, workspaceRoot, model, alternatesOnly = false } = request;
   const file = gitMountsFile(workspaceRoot);
   const needed = await gitDirectoriesByService({ manifest, projectRoot, model, alternatesOnly });
 
   if (!Object.keys(needed).length) {
-    await Deno.remove(file).catch((error) => {
-      if (!(error instanceof Deno.errors.NotFound)) {
-        throw error;
-      }
-    });
+    await Deno.remove(file).catch(missingAsNull);
 
     return null;
   }
 
   const services = Object.fromEntries(
-    Object.entries(needed).map(([name, directories]) => [
-      name,
-      {
-        volumes: directories.map(
-          (directory): GitBind => ({
-            type: 'bind',
-            source: directory,
-            target: directory,
-            read_only: true,
-          }),
-        ),
-      },
-    ]),
+    Object.entries(needed).map(([name, directories]) => [name, { volumes: gitBinds(directories) }]),
   );
 
   const text = `${JSON.stringify({ services }, null, 2)}\n`;
@@ -155,58 +139,73 @@ export async function writeGitMounts({
   return file;
 }
 
+function gitBinds(directories: string[]): GitBind[] {
+  return directories.map((directory) => ({
+    type: 'bind',
+    source: directory,
+    target: directory,
+    read_only: true,
+  }));
+}
+
 // Git resolves relative alternates from the object directory containing info/alternates.
 export async function alternateObjectDirectories(
   objects: string,
-  warn: (message: string) => void = (message) => {
-    Deno.stderr.writeSync(new TextEncoder().encode(`${message}\n`));
-  },
+  warn: (message: string) => void = warnOnStderr,
 ): Promise<string[]> {
   const visited = new Set([await canonical(objects)]);
+
+  return alternatesIn(resolve(objects), visited, warn);
+}
+
+function warnOnStderr(message: string): void {
+  Deno.stderr.writeSync(new TextEncoder().encode(`${message}\n`));
+}
+
+// The alternates the directory names, each followed by the ones it names in turn; `visited` keeps
+// a directory from being walked twice.
+async function alternatesIn(
+  directory: string,
+  visited: Set<string>,
+  warn: (message: string) => void,
+): Promise<string[]> {
+  const text = await readText(join(directory, 'info', 'alternates'));
   const directories: string[] = [];
 
-  async function visitEntry(directory: string, entry: string): Promise<void> {
-    if (!entry || entry.startsWith('#')) {
-      return;
-    }
-
-    // Git requests this spelling inside the container, even when the host path is a symlink.
-    const alternate = resolve(directory, entry);
-    const identity = await canonical(alternate);
-
-    if (visited.has(identity)) {
-      return;
-    }
-
-    visited.add(identity);
-
-    const exists = await Deno.stat(alternate).catch((error) => {
-      if (error instanceof Deno.errors.NotFound) {
-        return null;
-      }
-
-      throw error;
-    });
-
-    if (!exists?.isDirectory) {
-      warn(`Warning: skipping missing Git alternate object directory: ${alternate}`);
-
-      return;
-    }
-
-    directories.push(alternate);
-    await visit(alternate);
+  for (const line of text?.split(/\r?\n/) ?? []) {
+    directories.push(...(await alternateOf(directory, line.trim(), visited, warn)));
   }
-
-  async function visit(directory: string): Promise<void> {
-    const text = await readText(join(directory, 'info', 'alternates'));
-
-    for (const line of text?.split(/\r?\n/) ?? []) {
-      await visitEntry(directory, line.trim());
-    }
-  }
-
-  await visit(resolve(objects));
 
   return directories;
+}
+
+async function alternateOf(
+  directory: string,
+  entry: string,
+  visited: Set<string>,
+  warn: (message: string) => void,
+): Promise<string[]> {
+  if (!entry || entry.startsWith('#')) {
+    return [];
+  }
+
+  // Git requests this spelling inside the container, even when the host path is a symlink.
+  const alternate = resolve(directory, entry);
+  const identity = await canonical(alternate);
+
+  if (visited.has(identity)) {
+    return [];
+  }
+
+  visited.add(identity);
+
+  const exists = await Deno.stat(alternate).catch(missingAsNull);
+
+  if (!exists?.isDirectory) {
+    warn(`Warning: skipping missing Git alternate object directory: ${alternate}`);
+
+    return [];
+  }
+
+  return [alternate, ...(await alternatesIn(alternate, visited, warn))];
 }

@@ -1,5 +1,6 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
+import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -8,6 +9,8 @@ type RestartInput = {
   context: DerivedContext;
   services: string[];
 };
+
+type ValidatedRestart = { invocation: ComposeInvocation; declared: string[] };
 
 /**
  * Stacks.Restart: restarts the containers of the named services, or of all, without recreating
@@ -20,26 +23,10 @@ type RestartInput = {
 export const Restart = operation({
   name: 'Stacks.Restart',
   validate,
-
-  async process({ compose, services }: RestartInput, { invocation, declared }) {
-    // Single `docker compose restart [services]` command — no stop/rm/up recreation.
-    const restarted = await compose.command({
-      invocation,
-      argv: ['restart', ...services],
-      steps: true,
-    });
-
-    if (!processSucceeded(restarted)) {
-      return rejectTool('docker compose', 'compose_failed', restarted, {
-        childExitCode: restarted.exitCode,
-      });
-    }
-
-    return { services: services.length ? services : declared };
-  },
+  process,
 });
 
-async function validate({ compose, context, services }: RestartInput) {
+async function validate({ compose, context, services }: RestartInput): Promise<ValidatedRestart> {
   const invocation = await compose.prepare({ context });
   const declared = Object.keys(invocation.model.services);
 
@@ -48,4 +35,23 @@ async function validate({ compose, context, services }: RestartInput) {
   }
 
   return { invocation, declared };
+}
+
+async function process({ compose, services }: RestartInput, loaded: ValidatedRestart) {
+  const { invocation, declared } = loaded;
+
+  // Single `docker compose restart [services]` command — no stop/rm/up recreation.
+  const restarted = await compose.command({
+    invocation,
+    argv: ['restart', ...services],
+    steps: true,
+  });
+
+  if (!processSucceeded(restarted)) {
+    return rejectTool('docker compose', 'compose_failed', restarted, {
+      childExitCode: restarted.exitCode,
+    });
+  }
+
+  return { services: services.length ? services : declared };
 }

@@ -21,6 +21,8 @@ type HoldBuildsInput = {
   owner: SlotOwner;
 };
 
+type Attempt = { listener: Deno.UnixListener } | { other: SlotOwner | null };
+
 /**
  * Stacks.HoldBuilds: waits until no other process builds these hashes, then holds them all, so a
  * copy that waited can reuse what the other built. A hash is held by a socket that answers who
@@ -33,46 +35,44 @@ type HoldBuildsInput = {
  */
 export const HoldBuilds = operation({
   name: 'Stacks.HoldBuilds',
-
-  async process({
-    slotsDir,
-    notice,
-    signal,
-    hashes,
-    owner,
-  }: HoldBuildsInput): Promise<() => Promise<void>> {
-    const releases: (() => Promise<void>)[] = [];
-
-    const releaseAll = async () => {
-      for (const release of releases.reverse()) {
-        await release();
-      }
-    };
-
-    try {
-      for (const hash of [...new Set(hashes)].sort()) {
-        releases.push(
-          await holdBuild({ slotsDir, signal }, hash, owner, (other) =>
-            notice({ id: 'build_identical_waiting', stack: other ? other.stack : null }),
-          ),
-        );
-      }
-    } catch (error) {
-      await releaseAll();
-
-      throw error;
-    }
-
-    return releaseAll;
-  },
+  process,
 });
 
+async function process(request: HoldBuildsInput): Promise<() => Promise<void>> {
+  const { slotsDir, notice, signal, hashes, owner } = request;
+  const releases: (() => Promise<void>)[] = [];
+
+  try {
+    for (const hash of [...new Set(hashes)].sort()) {
+      releases.push(
+        await holdBuild({ slotsDir, signal }, hash, owner, (other) =>
+          notice({ id: 'build_identical_waiting', stack: other ? other.stack : null }),
+        ),
+      );
+    }
+  } catch (error) {
+    await releaseAll(releases);
+
+    throw error;
+  }
+
+  return () => releaseAll(releases);
+}
+
+// Releases from the last one held to the first; each release runs once.
+async function releaseAll(releases: (() => Promise<void>)[]): Promise<void> {
+  for (const release of releases.reverse()) {
+    await release();
+  }
+}
+
 async function holdBuild(
-  { slotsDir, signal }: Pick<HoldBuildsInput, 'slotsDir' | 'signal'>,
+  request: Pick<HoldBuildsInput, 'slotsDir' | 'signal'>,
   hash: string,
   owner: SlotOwner,
   onWait: (other: SlotOwner | null) => void,
 ): Promise<() => Promise<void>> {
+  const { slotsDir, signal } = request;
   const dir = join(slotsDir(), 'builds');
 
   if (!(await ensurePoolDir(dir))) {
@@ -90,19 +90,7 @@ async function holdBuild(
   let told = false;
 
   while (!signal?.aborted) {
-    type Attempt = { listener: Deno.UnixListener } | { other: SlotOwner | null };
-
-    const attempt = await withFileMutex<Attempt>(join(dir, 'builds.lock'), async () => {
-      const other = await askOwner(path);
-
-      if (other.pid !== null) {
-        return { other: other.owner };
-      }
-
-      await Deno.remove(path).catch(() => {});
-
-      return { listener: Deno.listen({ transport: 'unix', path }) };
-    });
+    const attempt = await withFileMutex<Attempt>(join(dir, 'builds.lock'), () => claimOrAsk(path));
 
     if ('listener' in attempt) {
       return answerConnections(
@@ -121,4 +109,17 @@ async function holdBuild(
   }
 
   return reject('operation_cancelled');
+}
+
+// Takes the lock's place when nobody answers at its socket; otherwise says who builds the hash.
+async function claimOrAsk(path: string): Promise<Attempt> {
+  const other = await askOwner(path);
+
+  if (other.pid !== null) {
+    return { other: other.owner };
+  }
+
+  await Deno.remove(path).catch(() => {});
+
+  return { listener: Deno.listen({ transport: 'unix', path }) };
 }

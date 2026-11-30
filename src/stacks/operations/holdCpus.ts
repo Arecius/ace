@@ -27,54 +27,40 @@ type HoldCpusInput = {
  */
 export const HoldCpus = operation({
   name: 'Stacks.HoldCpus',
-
-  async process({
-    docker,
-    slotsDir,
-    notice,
-    signal,
-    context,
-    services,
-    owner,
-    wait,
-  }: HoldCpusInput): Promise<() => Promise<void>> {
-    const engine = await engineCapacityIfKnown(docker);
-
-    if (!engine) {
-      return async () => {};
-    }
-
-    const pool = hostCapacity(engine);
-
-    const wanted = services.reduce(
-      (sum, service) => sum + (context.manifest.services[service]?.buildCpus ?? 2),
-      0,
-    );
-
-    try {
-      const lease = await acquireSlots(slotsDir(), {
-        cpus: Math.min(wanted, pool.cpus),
-        capacity: { cpus: pool.cpus },
-        ...(signal ? { signal } : {}),
-        owner,
-        wait,
-        onWait: (held) =>
-          notice({ id: 'build_slot_waiting', held: held.cpus, capacity: pool.cpus }),
-      });
-
-      return lease.release;
-    } catch (error) {
-      if (
-        error instanceof Rejection &&
-        error.errors.some(({ id }) => id === 'slot_wait_cancelled')
-      ) {
-        return reject('operation_cancelled');
-      }
-
-      throw error;
-    }
-  },
+  process,
 });
+
+async function process(request: HoldCpusInput): Promise<() => Promise<void>> {
+  const { docker, slotsDir, notice, signal, context, services, owner, wait } = request;
+  const engine = await engineCapacityIfKnown(docker);
+
+  if (!engine) {
+    return async () => {};
+  }
+
+  const pool = hostCapacity(engine);
+
+  const wanted = wantedCpus(context, services);
+
+  try {
+    const lease = await acquireSlots(slotsDir(), {
+      cpus: Math.min(wanted, pool.cpus),
+      capacity: { cpus: pool.cpus },
+      ...(signal ? { signal } : {}),
+      owner,
+      wait,
+      onWait: (held) => notice({ id: 'build_slot_waiting', held: held.cpus, capacity: pool.cpus }),
+    });
+
+    return lease.release;
+  } catch (error) {
+    if (error instanceof Rejection && error.errors.some(({ id }) => id === 'slot_wait_cancelled')) {
+      return reject('operation_cancelled');
+    }
+
+    throw error;
+  }
+}
 
 // The engine's capacity; null when Docker refuses to say.
 async function engineCapacityIfKnown(docker: Docker): Promise<EngineCapacity | null> {
@@ -87,4 +73,11 @@ async function engineCapacityIfKnown(docker: Docker): Promise<EngineCapacity | n
 
     throw error;
   }
+}
+
+function wantedCpus(context: DerivedContext, services: string[]): number {
+  return services.reduce(
+    (sum, service) => sum + (context.manifest.services[service]?.buildCpus ?? 2),
+    0,
+  );
 }

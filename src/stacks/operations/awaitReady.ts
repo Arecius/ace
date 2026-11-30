@@ -28,42 +28,37 @@ type AwaitReadyInput = {
  */
 export const AwaitReady = operation({
   name: 'Stacks.AwaitReady',
+  process,
+});
 
-  async process({
-    inspection,
-    composeProject,
-    model,
-    runtime,
-    timeoutMs,
-    pollIntervalMs,
-  }: AwaitReadyInput): Promise<ServiceReadiness[]> {
-    const deadline = performance.now() + timeoutMs;
+async function process(request: AwaitReadyInput): Promise<ServiceReadiness[]> {
+  const { inspection, composeProject, model, runtime, timeoutMs, pollIntervalMs } = request;
+  const deadline = performance.now() + timeoutMs;
 
-    const owned = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
-    );
+  const owned = await inspection.listByLabel(
+    'container',
+    `com.docker.compose.project=${composeProject}`,
+  );
 
-    const oneShots = oneShotServices(model);
-    const services: ServiceReadiness[] = [];
+  const oneShots = oneShotServices(model);
+  const services: ServiceReadiness[] = [];
 
-    for (const service of runtime) {
-      const container = containerOfService(owned, service);
+  for (const service of runtime) {
+    const container = containerOfService(owned, service);
 
-      if (!container?.Id) {
-        return reject('container_missing');
-      }
-
-      const ready = await inspection.waitForReady({
-        containerId: container.Id,
-        expectation: oneShots.has(service) ? 'oneshot' : 'daemon',
-        timeoutMs: Math.max(0, deadline - performance.now()),
-        pollIntervalMs,
-      });
-
-      services.push({ service, containerId: container.Id, state: ready.state });
+    if (!container?.Id) {
+      return reject('container_missing');
     }
 
-    return services;
-  },
-});
+    const ready = await inspection.waitForReady({
+      containerId: container.Id,
+      expectation: oneShots.has(service) ? 'oneshot' : 'daemon',
+      timeoutMs: Math.max(0, deadline - performance.now()),
+      pollIntervalMs,
+    });
+
+    services.push({ service, containerId: container.Id, state: ready.state });
+  }
+
+  return services;
+}
