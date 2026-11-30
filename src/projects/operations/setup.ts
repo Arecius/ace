@@ -41,83 +41,88 @@ export const Setup = operation({
   name: 'Projects.Setup',
   validate,
 
-  async process({ project, runner, signal }: SetupInput, plan): Promise<SetupResult> {
-    const trace = currentTrace();
-    const git = createGit({ runner, signal });
-
-    trace.emit({
-      timestamp: new Date().toISOString(),
-      level: 'info',
-      event: 'planned',
-      invocationId: trace.invocationId,
-      correlationId: trace.invocationId,
-      transactionId: null,
-      operation: 'Projects.Setup',
-      projectId: trace.projectId,
-      workspaceId: trace.workspaceId,
-      context: { plan },
-    });
-
-    const cloned: string[] = [];
-    const environmentFiles: string[] = [];
-    const plannedEnvironmentFiles = new Set(plan.environmentFiles);
-
-    try {
-      for (const [key, repository] of Object.entries(project.manifest.repositories).sort(
-        ([left], [right]) => left.localeCompare(right),
-      )) {
-        let destination = await validateRepositoryPath({
-          projectRoot: project.root,
-          repositoryPath: repository.path,
-        });
-
-        if (plan.repositories.includes(key)) {
-          await Deno.mkdir(dirname(destination), { recursive: true });
-          await git.clone({ remote: repository.remote!, destination });
-
-          destination = await validateRepositoryPath({
-            projectRoot: project.root,
-            repositoryPath: repository.path,
-          });
-
-          cloned.push(key);
-        }
-
-        rejectWhenCancelled(signal);
-
-        for (const file of repository.environmentFiles) {
-          const source = join(destination, file.source);
-          const target = join(destination, file.destination);
-
-          if (plannedEnvironmentFiles.has(target)) {
-            rejectWhenCancelled(signal);
-
-            const copied = await copyEnvironment({
-              repositoryRoot: destination,
-              source,
-              destination: target,
-              signal,
-            });
-
-            if (copied) {
-              environmentFiles.push(target);
-            }
-          }
-        }
-      }
-
-      // A copy that finished as cancellation arrived stays in the inventory.
-      rejectWhenCancelled(signal);
-
-      return { plan, cloned, environmentFiles };
-    } catch (error) {
-      return rejectWithInventory(error, { cloned, environmentFiles });
-    }
-  },
+  process,
 });
 
 function validate({ project }: SetupInput): Promise<SetupPlan> {
   return PlanSetup.execute({ project });
+}
+
+async function process(
+  { project, runner, signal }: SetupInput,
+  plan: Awaited<ReturnType<typeof validate>>,
+): Promise<SetupResult> {
+  const trace = currentTrace();
+  const git = createGit({ runner, signal });
+
+  trace.emit({
+    timestamp: new Date().toISOString(),
+    level: 'info',
+    event: 'planned',
+    invocationId: trace.invocationId,
+    correlationId: trace.invocationId,
+    transactionId: null,
+    operation: 'Projects.Setup',
+    projectId: trace.projectId,
+    workspaceId: trace.workspaceId,
+    context: { plan },
+  });
+
+  const cloned: string[] = [];
+  const environmentFiles: string[] = [];
+  const plannedEnvironmentFiles = new Set(plan.environmentFiles);
+
+  try {
+    for (const [key, repository] of Object.entries(project.manifest.repositories).sort(
+      ([left], [right]) => left.localeCompare(right),
+    )) {
+      let destination = await validateRepositoryPath({
+        projectRoot: project.root,
+        repositoryPath: repository.path,
+      });
+
+      if (plan.repositories.includes(key)) {
+        await Deno.mkdir(dirname(destination), { recursive: true });
+        await git.clone({ remote: repository.remote!, destination });
+
+        destination = await validateRepositoryPath({
+          projectRoot: project.root,
+          repositoryPath: repository.path,
+        });
+
+        cloned.push(key);
+      }
+
+      rejectWhenCancelled(signal);
+
+      for (const file of repository.environmentFiles) {
+        const source = join(destination, file.source);
+        const target = join(destination, file.destination);
+
+        if (plannedEnvironmentFiles.has(target)) {
+          rejectWhenCancelled(signal);
+
+          const copied = await copyEnvironment({
+            repositoryRoot: destination,
+            source,
+            destination: target,
+            signal,
+          });
+
+          if (copied) {
+            environmentFiles.push(target);
+          }
+        }
+      }
+    }
+
+    // A copy that finished as cancellation arrived stays in the inventory.
+    rejectWhenCancelled(signal);
+
+    return { plan, cloned, environmentFiles };
+  } catch (error) {
+    return rejectWithInventory(error, { cloned, environmentFiles });
+  }
 }
 
 function rejectWhenCancelled(signal: AbortSignal): void {
@@ -143,17 +148,14 @@ function rejectWithInventory(error: unknown, setup: SetupInventory): never {
 }
 
 // Whether the file was copied; false when the destination already exists.
-async function copyEnvironment({
-  repositoryRoot,
-  source,
-  destination,
-  signal,
-}: {
+async function copyEnvironment(inputData: {
   repositoryRoot: string;
   source: string;
   destination: string;
   signal: AbortSignal;
 }): Promise<boolean> {
+  const { repositoryRoot, source, destination, signal } = inputData;
+
   const validatedSource = await validateEnvironmentSource({ repositoryRoot, source });
   const validatedParent = await validateDestinationParent({ repositoryRoot, destination });
   const input = await openSource(validatedSource);
@@ -223,13 +225,12 @@ async function validateEnvironmentSource(input: {
 }
 
 // The real path of a plain file inside the repository, or `null` when it is anything else.
-async function containedSource({
-  repositoryRoot,
-  source,
-}: {
+async function containedSource(input: {
   repositoryRoot: string;
   source: string;
 }): Promise<string | null> {
+  const { repositoryRoot, source } = input;
+
   const information = await Deno.lstat(source);
 
   if (information.isSymlink || !information.isFile) {
@@ -241,13 +242,12 @@ async function containedSource({
   return path && contains(await canonical(repositoryRoot), path) ? path : null;
 }
 
-async function validateDestinationParent({
-  repositoryRoot,
-  destination,
-}: {
+async function validateDestinationParent(input: {
   repositoryRoot: string;
   destination: string;
 }): Promise<string> {
+  const { repositoryRoot, destination } = input;
+
   let root: string;
   let parent: string | null;
 

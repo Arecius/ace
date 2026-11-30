@@ -185,8 +185,17 @@ function canonicalCommand(words: string[]): string[] {
   return words;
 }
 
+// Keeps every option the parser did not know, as typed without its value; the parser keeps it too.
+function recordUnknownOption(argument: string, unknownOptions: string[]): boolean {
+  if (argument.startsWith('-')) {
+    unknownOptions.push(argument.split('=')[0]);
+  }
+
+  return true;
+}
+
 export function parseArguments(given: string[]): Success<Arguments> | ArgumentsRefusal {
-  let unknownOption: string | null = null;
+  const unknownOptions: string[] = [];
   const args = separateExecCommand(given);
 
   const parsed = parseArgs(args, {
@@ -216,16 +225,11 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     ],
     alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach', a: 'all' },
     '--': true,
-    unknown: (argument) => {
-      if (argument.startsWith('-') && unknownOption === null) {
-        [unknownOption] = argument.split('=');
-      }
-
-      return true;
-    },
+    unknown: (argument) => recordUnknownOption(argument, unknownOptions),
   });
 
   const result = ArgumentsSchema.safeParse(parsed);
+  const [unknownOption = null] = unknownOptions;
 
   if (unknownOption !== null) {
     return refuse(`Unknown option ${unknownOption}.`, parsed._);

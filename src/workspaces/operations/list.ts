@@ -1,9 +1,10 @@
 import { join } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 
 type ListInput = { inspection: DockerInspection; directory: string };
@@ -13,6 +14,12 @@ export type WorkspaceEntry = {
   path: string;
   // `unknown` when Docker could not be asked.
   stack: 'running' | 'stopped' | 'none' | 'unknown';
+};
+
+// What the validation found: the manifest and the folder of each workspace, `default` first.
+type Loaded = {
+  manifest: ResolveOutput['manifest'];
+  folders: { name: string; path: string }[];
 };
 
 /**
@@ -25,39 +32,11 @@ export type WorkspaceEntry = {
 export const List = operation({
   name: 'Workspaces.List',
   validate,
-
-  async process({ inspection }: ListInput, { manifest, folders }) {
-    const entries: WorkspaceEntry[] = [];
-
-    for (const { name, path } of folders) {
-      const composeProject = await composeProjectName({
-        project: manifest.project.id,
-        workspace: name,
-        folder: await canonical(path),
-      });
-
-      const containers = await containersOf(inspection, composeProject);
-
-      let stack: WorkspaceEntry['stack'] = 'unknown';
-
-      if (containers) {
-        stack = 'none';
-
-        if (containers.length) {
-          stack = containers.some((container) => container.State?.Status === 'running')
-            ? 'running'
-            : 'stopped';
-        }
-      }
-
-      entries.push({ name, path, stack });
-    }
-
-    return entries;
-  },
+  process,
 });
 
-async function validate({ directory }: ListInput) {
+async function validate(input: ListInput): Promise<Loaded> {
+  const { directory } = input;
   const { manifest, projectRoot } = await Select.execute({ directory });
   const named = await listNamedWorkspaces({ manifest, projectRoot });
 
@@ -69,8 +48,46 @@ async function validate({ directory }: ListInput) {
   return { manifest, folders };
 }
 
+async function process(input: ListInput, loaded: Loaded): Promise<WorkspaceEntry[]> {
+  const { inspection } = input;
+  const { manifest, folders } = loaded;
+  const entries: WorkspaceEntry[] = [];
+
+  for (const { name, path } of folders) {
+    const composeProject = await composeProjectName({
+      project: manifest.project.id,
+      workspace: name,
+      folder: await canonical(path),
+    });
+
+    const containers = await containersOf(inspection, composeProject);
+
+    entries.push({ name, path, stack: stackState(containers) });
+  }
+
+  return entries;
+}
+
+// What Docker holds for a stack, from its containers; unknown when Docker could not be asked.
+function stackState(containers: Inspection[] | null): WorkspaceEntry['stack'] {
+  if (!containers) {
+    return 'unknown';
+  }
+
+  if (!containers.length) {
+    return 'none';
+  }
+
+  return containers.some((container) => container.State?.Status === 'running')
+    ? 'running'
+    : 'stopped';
+}
+
 // The containers of a stack; null when Docker could not be asked.
-async function containersOf(inspection: DockerInspection, composeProject: string) {
+async function containersOf(
+  inspection: DockerInspection,
+  composeProject: string,
+): Promise<Inspection[] | null> {
   try {
     return await inspection.listByLabel(
       'container',

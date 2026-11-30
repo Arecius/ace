@@ -28,15 +28,12 @@ type UpCheckOutput = { childExitCode?: number | null };
 export const UpCheck = operation({
   name: 'Stacks.UpCheck',
   validate,
-  process: (_input: UpCheckInput, unanswered) => unanswered,
+  process,
 });
 
-async function validate({
-  compose,
-  inspection,
-  context,
-  services,
-}: UpCheckInput): Promise<UpCheckOutput> {
+async function validate(input: UpCheckInput): Promise<UpCheckOutput> {
+  const { inspection, context } = input;
+
   // Nothing of this workspace exists yet: there is nothing to find running, and Compose must
   // not read the project's files before `ace up` has set them up.
   const owned = await listOwned(inspection, context);
@@ -45,12 +42,20 @@ async function validate({
     return {};
   }
 
-  const fields = await refuseOnlyRunning(async () => {
-    const { model } = await compose.prepare({ context });
-    const { runtime } = plan(context.manifest, model, selectRoots(context, services));
-
-    await refuseRunningStack({ context, inspection, model, runtime });
-  });
+  const fields = await refuseOnlyRunning(() => findRunning(input));
 
   return 'childExitCode' in fields ? { childExitCode: fields.childExitCode as number | null } : {};
+}
+
+function process(_input: UpCheckInput, unanswered: UpCheckOutput): UpCheckOutput {
+  return unanswered;
+}
+
+// Refuses when every service `up` would start is already settled.
+async function findRunning(input: UpCheckInput): Promise<void> {
+  const { compose, inspection, context, services } = input;
+  const { model } = await compose.prepare({ context });
+  const { runtime } = plan(context.manifest, model, selectRoots(context, services));
+
+  await refuseRunningStack({ context, inspection, model, runtime });
 }

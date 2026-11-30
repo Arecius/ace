@@ -1,0 +1,141 @@
+import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
+import {
+  list,
+  names,
+  services,
+  type Service,
+  table,
+  title,
+  type View,
+} from '@/cli/human/shared.ts';
+
+type Report = {
+  setup?: { cloned: string[]; environmentFiles: string[] };
+  startupTasks?: string[];
+};
+
+// What `ace up` says when there was nothing to do.
+function alreadyUp(view: View): string[] {
+  const { data, style } = view;
+  const running = (data.services as string[]).join(', ');
+
+  return [
+    `${title(view)} is already ${style.good(
+      'up',
+    )} (services: ${running}). Nothing was started and no setup or startup task ran; ${style.action(
+      'ace restart',
+    )} restarts it.`,
+  ];
+}
+
+export function renderUp(view: View): string[] {
+  const { envelope, data, style } = view;
+
+  if (data.alreadyRunning) {
+    return alreadyUp(view);
+  }
+
+  const report = envelope.report as Report;
+
+  const lines = [
+    `${title(view)} is ${style.good('up')}`,
+    ...services(data.services as Service[], style),
+  ];
+
+  if (data.created) {
+    lines.unshift(`Created workspace ${style.bold(String(data.workspaceName))}.`);
+  }
+
+  if (report.setup?.cloned.length) {
+    lines.push(`Cloned: ${list(report.setup.cloned)}`);
+  }
+
+  if (report.setup?.environmentFiles.length) {
+    lines.push(`Copied: ${style.dim(list(report.setup.environmentFiles))}`);
+  }
+
+  if (report.startupTasks?.length) {
+    lines.push(`Startup tasks: ${list(report.startupTasks)}`);
+  }
+
+  return lines;
+}
+
+export function renderPlanUp(view: View): string[] {
+  const { data, style } = view;
+  const ports = data.ports as { key: string; port: number }[];
+  const setup = data.setup as { repositories: string[]; environmentFiles: string[] };
+
+  return [
+    `ace up would start: ${style.bold(list(data.runtime as string[]))}`,
+    ...table([
+      [
+        style.dim('ports'),
+        names(
+          ports.map(({ key, port }) => `${key} → ${port}`),
+          style,
+        ),
+      ],
+      [style.dim('builds'), names(data.builds as string[], style)],
+      [style.dim('clone'), names(setup.repositories, style)],
+      [style.dim('copy'), names(setup.environmentFiles, style)],
+    ]),
+  ];
+}
+
+export function renderStatus(view: View): string[] {
+  const { data, style } = view;
+  const variant = data.variant as StackVariant | undefined;
+
+  return [
+    title(view),
+    ...(variant && variantActive(variant)
+      ? [`${style.dim('variant')} ${describeVariant(variant)}`]
+      : []),
+    ...services(data.services as Service[], style),
+  ];
+}
+
+export function renderDown(view: View): string[] {
+  const { data, style } = view;
+  const preserved = data.preservedVolumes as string[];
+  const missing = data.missingVolumes as string[];
+  const deleted = (data.deletedVolumes as string[] | undefined) ?? [];
+  const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
+
+  const lines = [`${title(view)} is ${style.dim('down')}`];
+
+  if (deleted.length) {
+    lines.push(`Deleted volumes: ${style.dim(list(deleted))}`);
+  }
+
+  if (notRemoved.length) {
+    lines.push(`${style.pending('Volumes not removed:')} ${list(notRemoved)}`);
+  }
+
+  if (preserved.length) {
+    lines.push(`Kept volumes: ${style.dim(list(preserved))}`);
+  }
+
+  if (missing.length) {
+    lines.push(`${style.pending('Volumes not found:')} ${list(missing)}`);
+  }
+
+  return lines;
+}
+
+export function renderOpened(view: View): string[] {
+  return [`Opened ${view.style.action(String(view.data.url))}`];
+}
+
+export function renderRestarted(view: View): string[] {
+  return [`Restarted ${list(view.data.services as string[])}.`];
+}
+
+export function renderStopped(view: View): string[] {
+  return [`Stopped ${list(view.data.services as string[])}.`];
+}
+
+export function renderLogsNotice(view: View): string[] {
+  return view.data.truncated ? [view.style.pending('(output cut at the size limit)')] : [];
+}

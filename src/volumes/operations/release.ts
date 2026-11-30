@@ -21,18 +21,7 @@ export const Release = operation({
   name: 'Volumes.Release',
   validate,
 
-  async process({ docker }: ReleaseInput, { doomed }) {
-    const removed: string[] = [];
-    const notRemoved: string[] = [];
-
-    for (const volume of doomed) {
-      const gone = await docker.command(['volume', 'rm', volume.name]);
-
-      (processSucceeded(gone) ? removed : notRemoved).push(volume.name);
-    }
-
-    return { removed, notRemoved };
-  },
+  process,
 });
 
 async function validate({ docker, projectId, composeProject }: ReleaseInput) {
@@ -53,6 +42,19 @@ async function validate({ docker, projectId, composeProject }: ReleaseInput) {
   );
 
   return { doomed: [...ownUppers, ...unusedBases] };
+}
+
+async function process({ docker }: ReleaseInput, { doomed }: Awaited<ReturnType<typeof validate>>) {
+  const removed: string[] = [];
+  const notRemoved: string[] = [];
+
+  for (const volume of doomed) {
+    const gone = await docker.command(['volume', 'rm', volume.name]);
+
+    (processSucceeded(gone) ? removed : notRemoved).push(volume.name);
+  }
+
+  return { removed, notRemoved };
 }
 
 async function seedVolumes({ docker }: Pick<ReleaseInput, 'docker'>): Promise<SeedVolume[]> {

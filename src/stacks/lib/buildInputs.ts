@@ -38,85 +38,130 @@ type IgnoreRule = { include: boolean; pattern: string; match: RegExp };
 // Docker uses Go filepath patterns, plus **, rooted at the context. A rule also applies to a
 // path's parents; later ! rules can include children of an excluded directory.
 function ignoreRules(text: string): IgnoreRule[] {
-  return text
-    .replace(/^\uFEFF/, '')
-    .split('\n')
-    .flatMap((line) => {
-      if (line.startsWith('#') || !line.trim()) {
-        return [];
-      }
+  const rules: IgnoreRule[] = [];
 
-      const include = line.trim().startsWith('!');
-      const value = (include ? line.trim().slice(1) : line).trim();
+  for (const line of text.replace(/^\uFEFF/, '').split('\n')) {
+    const rule = parseIgnoreRule(line);
 
-      if (!value) {
-        throw new Error('invalid Docker ignore pattern');
-      }
+    if (rule) {
+      rules.push(rule);
+    }
+  }
 
-      const cleaned = normalize(value);
-      const pattern = cleaned.replace(/^\//, '').replace(/\/$/, '');
+  return rules;
+}
 
-      if (!pattern || pattern === '!') {
-        throw new Error('invalid Docker ignore pattern');
-      }
+// Null for a line that says nothing: a comment, a blank or the context itself.
+function parseIgnoreRule(line: string): IgnoreRule | null {
+  if (line.startsWith('#') || !line.trim()) {
+    return null;
+  }
 
-      if (pattern === '.') {
-        return [];
-      }
+  const include = line.trim().startsWith('!');
+  const value = (include ? line.trim().slice(1) : line).trim();
 
-      let expression = '^';
+  if (!value) {
+    throw new Error('invalid Docker ignore pattern');
+  }
 
-      for (let i = 0; i < pattern.length; i += 1) {
-        const char = pattern[i];
+  const cleaned = normalize(value);
+  const pattern = cleaned.replace(/^\//, '').replace(/\/$/, '');
 
-        if (char === '*' && pattern[i + 1] === '*') {
-          i += 1;
+  if (!pattern || pattern === '!') {
+    throw new Error('invalid Docker ignore pattern');
+  }
 
-          if (pattern[i + 1] === '/') {
-            i += 1;
-          }
+  if (pattern === '.') {
+    return null;
+  }
 
-          const suffix = pattern.slice(i + 1);
-          const literalSuffix = i === 1 && !/[*?\\[\]]/.test(suffix);
+  let expression = '^';
 
-          expression +=
-            i === pattern.length - 1 || (literalSuffix && pattern[2] !== '/') ? '.*' : '(?:.*/)?';
-        } else if (char === '*') {
-          expression += '[^/]*';
-        } else if (char === '?') {
-          expression += '[^/]';
-        } else if (char === '\\') {
-          i += 1;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const token = expressionToken(pattern, i);
 
-          if (i === pattern.length || /[a-z0-9]/i.test(pattern[i])) {
-            throw new Error('invalid Docker ignore escape');
-          }
+    expression += token.text;
+    i = token.last;
+  }
 
-          expression += pattern[i].replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-        } else if (char === '[') {
-          const end = pattern.indexOf(']', i + 1);
-          const content = pattern.slice(i + 1, end);
+  return { include, pattern, match: new RegExp(`${expression}$`, 'u') };
+}
 
-          // Simple Go character classes have the same grammar here. Escaped or nested classes
-          // need a Go parser; refuse sharing rather than treating them as different patterns.
-          if (end === -1 || !content || /[\\[]/.test(content)) {
-            throw new Error('unsupported Docker ignore character class');
-          }
+// The regular expression of what starts at `start`, and the index of the last character it took.
+type Token = { text: string; last: number };
 
-          expression += pattern.slice(i, end + 1);
-          i = end;
-        } else if (char === '^') {
-          // Moby's regexp compiler treats this differently from a literal filepath pattern.
-          throw new Error('unsupported Docker ignore caret');
-        } else if (char === ']') {
-          throw new Error('invalid Docker ignore character class');
-        } else {
-          expression += char.replace(/[.+()|{}$^]/g, '\\$&');
-        }
-      }
+function expressionToken(pattern: string, start: number): Token {
+  const char = pattern[start];
 
-      return [{ include, pattern, match: new RegExp(`${expression}$`, 'u') }];
-    });
+  if (char === '*' && pattern[start + 1] === '*') {
+    return doubleStar(pattern, start);
+  }
+
+  if (char === '*') {
+    return { text: '[^/]*', last: start };
+  }
+
+  if (char === '?') {
+    return { text: '[^/]', last: start };
+  }
+
+  if (char === '\\') {
+    return escaped(pattern, start);
+  }
+
+  if (char === '[') {
+    return characterClass(pattern, start);
+  }
+
+  if (char === '^') {
+    // Moby's regexp compiler treats this differently from a literal filepath pattern.
+    throw new Error('unsupported Docker ignore caret');
+  }
+
+  if (char === ']') {
+    throw new Error('invalid Docker ignore character class');
+  }
+
+  return { text: char.replace(/[.+()|{}$^]/g, '\\$&'), last: start };
+}
+
+function doubleStar(pattern: string, start: number): Token {
+  let i = start + 1;
+
+  if (pattern[i + 1] === '/') {
+    i += 1;
+  }
+
+  const suffix = pattern.slice(i + 1);
+  const literalSuffix = i === 1 && !/[*?\\[\]]/.test(suffix);
+
+  const text =
+    i === pattern.length - 1 || (literalSuffix && pattern[2] !== '/') ? '.*' : '(?:.*/)?';
+
+  return { text, last: i };
+}
+
+function escaped(pattern: string, start: number): Token {
+  const i = start + 1;
+
+  if (i === pattern.length || /[a-z0-9]/i.test(pattern[i])) {
+    throw new Error('invalid Docker ignore escape');
+  }
+
+  return { text: pattern[i].replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'), last: i };
+}
+
+function characterClass(pattern: string, start: number): Token {
+  const end = pattern.indexOf(']', start + 1);
+  const content = pattern.slice(start + 1, end);
+
+  // Simple Go character classes have the same grammar here. Escaped or nested classes
+  // need a Go parser; refuse sharing rather than treating them as different patterns.
+  if (end === -1 || !content || /[\\[]/.test(content)) {
+    throw new Error('unsupported Docker ignore character class');
+  }
+
+  return { text: pattern.slice(start, end + 1), last: end };
 }
 
 function ignored(path: string, rules: IgnoreRule[]): boolean {
@@ -145,52 +190,79 @@ async function optionalText(path: string): Promise<string | null> {
   }
 }
 
-async function contextFiles(folder: string, rules: IgnoreRule[]): Promise<unknown[]> {
+// Every entry of the context that Docker would send, in a stable order, as a list that says what
+// each holds.
+async function contextFiles(
+  directory: string,
+  prefix: string,
+  rules: IgnoreRule[],
+): Promise<unknown[]> {
+  const entries = (await Array.fromAsync(Deno.readDir(directory))).sort(byName);
   const files: unknown[] = [];
 
-  async function walk(directory: string, prefix: string): Promise<void> {
-    const entries = (await Array.fromAsync(Deno.readDir(directory))).sort((a, b) =>
-      a.name < b.name ? -1 : Number(a.name > b.name),
-    );
-
-    for (const entry of entries) {
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const excluded = ignored(path, rules);
-      const full = join(directory, entry.name);
-
-      const includedChild = rules.some((rule) => {
-        const rulePrefix = rule.pattern.split(/[*?\\[\]]/)[0];
-
-        return rule.include && (rulePrefix.startsWith(`${path}/`) || path.startsWith(rulePrefix));
-      });
-
-      if (!excluded || (entry.isDirectory && includedChild)) {
-        const info = await Deno.lstat(full);
-
-        if (!excluded) {
-          const metadata = [path, (info.mode ?? 0) % 0o10000, info.uid, info.gid];
-
-          if (info.isSymlink) {
-            files.push([...metadata, 'link', await Deno.readLink(full)]);
-          } else if (info.isFile && (info.nlink ?? 1) === 1) {
-            files.push([...metadata, 'file', await sha256(await Deno.readFile(full))]);
-          } else if (info.isDirectory) {
-            files.push([...metadata, 'directory']);
-          } else {
-            throw new Error('unsupported context entry');
-          }
-        }
-
-        if (info.isDirectory) {
-          await walk(full, path);
-        }
-      }
-    }
+  for (const entry of entries) {
+    files.push(...(await contextEntry(directory, prefix, entry, rules)));
   }
 
-  await walk(folder, '');
+  return files;
+}
+
+function byName(a: Deno.DirEntry, b: Deno.DirEntry): number {
+  return a.name < b.name ? -1 : Number(a.name > b.name);
+}
+
+// The entry itself unless it is ignored, then what a directory holds.
+async function contextEntry(
+  directory: string,
+  prefix: string,
+  entry: Deno.DirEntry,
+  rules: IgnoreRule[],
+): Promise<unknown[]> {
+  const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+  const excluded = ignored(path, rules);
+  const full = join(directory, entry.name);
+
+  if (excluded && !(entry.isDirectory && includesChild(rules, path))) {
+    return [];
+  }
+
+  const info = await Deno.lstat(full);
+  const files: unknown[] = excluded ? [] : [await describeEntry(path, full, info)];
+
+  if (info.isDirectory) {
+    files.push(...(await contextFiles(full, path, rules)));
+  }
 
   return files;
+}
+
+// Whether a later ! rule may include something under or at this path.
+function includesChild(rules: IgnoreRule[], path: string): boolean {
+  return rules.some((rule) => isIncludedChildRule(rule, path));
+}
+
+function isIncludedChildRule(rule: IgnoreRule, path: string): boolean {
+  const rulePrefix = rule.pattern.split(/[*?\\[\]]/)[0];
+
+  return rule.include && (rulePrefix.startsWith(`${path}/`) || path.startsWith(rulePrefix));
+}
+
+async function describeEntry(path: string, full: string, info: Deno.FileInfo): Promise<unknown> {
+  const metadata = [path, (info.mode ?? 0) % 0o10000, info.uid, info.gid];
+
+  if (info.isSymlink) {
+    return [...metadata, 'link', await Deno.readLink(full)];
+  }
+
+  if (info.isFile && (info.nlink ?? 1) === 1) {
+    return [...metadata, 'file', await sha256(await Deno.readFile(full))];
+  }
+
+  if (info.isDirectory) {
+    return [...metadata, 'directory'];
+  }
+
+  throw new Error('unsupported context entry');
 }
 
 // The hash of one service's build inputs, or null when they cannot be read.
@@ -210,35 +282,20 @@ export async function inputHash(
 
   const declaredFolder = typeof build.context === 'string' ? build.context : '.';
 
-  // Remote and additional contexts need their own immutable identity. Without one, build.
-  if (
-    /^(?:[a-z][a-z0-9+.-]*:|git@)/i.test(declaredFolder) ||
-    (build.additional_contexts && Object.keys(build.additional_contexts).length) ||
-    (build.args && Object.values(build.args).some((value) => value === null)) ||
-    (build.secrets && Object.keys(build.secrets).length) ||
-    (build.ssh && Object.keys(build.ssh).length)
-  ) {
+  if (needsOwnIdentity(build, declaredFolder)) {
     return null;
   }
 
   try {
     const folder = resolve(context.project.root, declaredFolder);
-    let dockerfile: string | null = null;
-    let ignore: string | null = null;
+    const inputs = await dockerfileInputs(folder, build);
 
-    if (typeof build.dockerfile_inline !== 'string') {
-      const path = resolve(
-        folder,
-        typeof build.dockerfile === 'string' ? build.dockerfile : 'Dockerfile',
-      );
-
-      dockerfile = await sha256(await Deno.readFile(path));
-      ignore = await optionalText(`${path}.dockerignore`);
-      build.dockerfile = relative(folder, path);
+    if (inputs.relativePath !== null) {
+      build.dockerfile = inputs.relativePath;
     }
 
-    ignore ??= await optionalText(join(folder, '.dockerignore'));
-    const files = await contextFiles(folder, ignoreRules(ignore ?? ''));
+    const ignore = inputs.ignore ?? (await optionalText(join(folder, '.dockerignore')));
+    const files = await contextFiles(folder, '', ignoreRules(ignore ?? ''));
     delete build.context;
 
     return (
@@ -249,7 +306,7 @@ export async function inputHash(
             // Compose's service platform also selects the build target, outside build settings.
             platform: model.services[service]?.platform ?? null,
             build,
-            dockerfile,
+            dockerfile: inputs.hash,
             ignore,
             files,
           }),
@@ -261,4 +318,38 @@ export async function inputHash(
     // filesystem entries must never turn a partial inventory into a reusable image tag.
     return null;
   }
+}
+
+// Remote and additional contexts need their own immutable identity. Without one, build.
+function needsOwnIdentity(build: Record<string, unknown>, declaredFolder: string): boolean {
+  return !!(
+    /^(?:[a-z][a-z0-9+.-]*:|git@)/i.test(declaredFolder) ||
+    (build.additional_contexts && Object.keys(build.additional_contexts).length) ||
+    (build.args && Object.values(build.args).some((value) => value === null)) ||
+    (build.secrets && Object.keys(build.secrets).length) ||
+    (build.ssh && Object.keys(build.ssh).length)
+  );
+}
+
+// The Dockerfile's hash, its own ignore rules and its path from the context; all null for an
+// inline Dockerfile.
+type DockerfileInputs = { hash: string | null; ignore: string | null; relativePath: string | null };
+
+async function dockerfileInputs(
+  folder: string,
+  build: Record<string, unknown>,
+): Promise<DockerfileInputs> {
+  if (typeof build.dockerfile_inline === 'string') {
+    return { hash: null, ignore: null, relativePath: null };
+  }
+
+  const path = resolve(
+    folder,
+    typeof build.dockerfile === 'string' ? build.dockerfile : 'Dockerfile',
+  );
+
+  const hash = await sha256(await Deno.readFile(path));
+  const ignore = await optionalText(`${path}.dockerignore`);
+
+  return { hash, ignore, relativePath: relative(folder, path) };
 }

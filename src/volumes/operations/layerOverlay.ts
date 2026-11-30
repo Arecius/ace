@@ -26,17 +26,11 @@ export const upperScript =
  * @error `volume_copy_tool_missing`: a helper lacks a tool.
  * @error `docker_inspect_failed`: a mountpoint could not be read.
  */
-export const LayerOverlay = operation({ name: 'Volumes.LayerOverlay', process: layerOverlay });
+export const LayerOverlay = operation({ name: 'Volumes.LayerOverlay', process });
 
 // The workspace's volume as an overlay over the base, and checks it lists what the base does.
-async function layerOverlay({
-  docker,
-  composeProject,
-  key,
-  target,
-  base,
-  image,
-}: LayerInput): Promise<void> {
+async function process(input: LayerInput): Promise<void> {
+  const { docker, composeProject, key, target, base, image } = input;
   const upper = `${composeProject}_${key}_seedupper`;
 
   await createVolume({ docker }, upper, [
@@ -47,9 +41,6 @@ async function layerOverlay({
     '--label',
     `${baseLabel}=${base}`,
   ]);
-
-  const listing = (volume: string) =>
-    runHelper(docker, { image, mounts: [`${volume}:/v:ro`], script: listingScript });
 
   try {
     await runHelper(docker, {
@@ -65,8 +56,8 @@ async function layerOverlay({
     });
 
     const [before, after] = await readBoth(
-      () => listing(base),
-      () => listing(target),
+      () => listing(docker, image, base),
+      () => listing(docker, image, target),
     );
 
     if (before.trim() !== after.trim()) {
@@ -77,4 +68,8 @@ async function layerOverlay({
 
     throw error;
   }
+}
+
+function listing(docker: Docker, image: string, volume: string): Promise<string> {
+  return runHelper(docker, { image, mounts: [`${volume}:/v:ro`], script: listingScript });
 }

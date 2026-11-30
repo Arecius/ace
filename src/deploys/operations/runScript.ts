@@ -45,8 +45,6 @@ type RunScriptInput = {
   worktree: string;
 };
 
-const interruptions = { cancelled: 'operation_cancelled', timed_out: 'operation_timeout' };
-
 /**
  * Deploys.RunScript: runs the environment's deploy script in the worktree and records its outcome
  * as a tag, as the environment's `tags` asks.
@@ -65,48 +63,51 @@ const interruptions = { cancelled: 'operation_cancelled', timed_out: 'operation_
 export const RunScript = operation({
   name: 'Deploys.RunScript',
 
-  async process(input: RunScriptInput): Promise<DeployOutput> {
-    const { environment, ref, prepared } = input;
-    const { commit, version } = prepared;
-
-    // A script that never starts has no result to tag.
-    if (input.signal.aborted) {
-      return reject('operation_cancelled');
-    }
-
-    const started = input.now();
-    const outcome = await runScript(input);
-    const result = resultOf(outcome);
-    const { exitCode } = outcome;
-    const mode = input.context.manifest.deploy[environment].tags;
-
-    const recorded =
-      mode === 'off' ? null : { mode, tag: deployTagName(environment, started, result) };
-
-    const tag = recorded?.tag ?? null;
-    const output = { environment, ref, commit, version, result, exitCode, tag };
-    const notes: Record<string, unknown> = { childExitCode: exitCode, deploy: output };
-    const tagErrors = recorded ? await recordTag(input, notes, recorded) : [];
-    const fields = { fields: notes };
-
-    if (result === 'failed') {
-      throw new Rejection(['deploy_failed', ...tagErrors], {
-        ...fields,
-        details: { stderr: '', exitCode, truncated: false },
-      });
-    }
-
-    if (result !== 'succeeded') {
-      throw new Rejection([interruptions[result], ...tagErrors], fields);
-    }
-
-    if (tagErrors.length) {
-      throw new Rejection(tagErrors, fields);
-    }
-
-    return output;
-  },
+  process,
 });
+
+async function process(input: RunScriptInput): Promise<DeployOutput> {
+  const { environment, ref, prepared } = input;
+  const interruptions = { cancelled: 'operation_cancelled', timed_out: 'operation_timeout' };
+  const { commit, version } = prepared;
+
+  // A script that never starts has no result to tag.
+  if (input.signal.aborted) {
+    return reject('operation_cancelled');
+  }
+
+  const started = input.now();
+  const outcome = await runScript(input);
+  const result = resultOf(outcome);
+  const { exitCode } = outcome;
+  const mode = input.context.manifest.deploy[environment].tags;
+
+  const recorded =
+    mode === 'off' ? null : { mode, tag: deployTagName(environment, started, result) };
+
+  const tag = recorded?.tag ?? null;
+  const output = { environment, ref, commit, version, result, exitCode, tag };
+  const notes: Record<string, unknown> = { childExitCode: exitCode, deploy: output };
+  const tagErrors = recorded ? await recordTag(input, notes, recorded) : [];
+  const fields = { fields: notes };
+
+  if (result === 'failed') {
+    throw new Rejection(['deploy_failed', ...tagErrors], {
+      ...fields,
+      details: { stderr: '', exitCode, truncated: false },
+    });
+  }
+
+  if (result !== 'succeeded') {
+    throw new Rejection([interruptions[result], ...tagErrors], fields);
+  }
+
+  if (tagErrors.length) {
+    throw new Rejection(tagErrors, fields);
+  }
+
+  return output;
+}
 
 function resultOf(outcome: ProcessOutcome): DeployResult {
   if (outcome.cancelled) {
@@ -120,15 +121,9 @@ function resultOf(outcome: ProcessOutcome): DeployResult {
   return processSucceeded(outcome) ? 'succeeded' : 'failed';
 }
 
-function runScript({
-  runner,
-  signal,
-  prepared,
-  worktree,
-  environment,
-  ref,
-  context,
-}: RunScriptInput) {
+function runScript(input: RunScriptInput): Promise<ProcessOutcome> {
+  const { runner, signal, prepared, worktree, environment, ref, context } = input;
+
   return runner.run({
     executable: '/bin/sh',
     argv: shellStart(prepared.command),
@@ -153,10 +148,12 @@ function runScript({
 // The deploy happened whatever comes of the tag, so a refusal only adds its identifiers and what it
 // found to the notes. A defect has no fields to carry the notes, so they go to the report.
 async function recordTag(
-  { tagGit, cleanupGit, notice, prepared }: RunScriptInput,
+  input: RunScriptInput,
   notes: Record<string, unknown>,
   { mode, tag }: { mode: 'push' | 'local'; tag: string },
 ): Promise<RejectionError[]> {
+  const { tagGit, cleanupGit, notice, prepared } = input;
+
   try {
     await RecordTag.execute({
       tagGit,

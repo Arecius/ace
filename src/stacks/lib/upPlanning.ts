@@ -31,12 +31,21 @@ export function plannedResources(
     name: `${composeProject}-${service}-1`,
   }));
 
-  const owned = (kind: 'volume' | 'network', entries: ComposeModel['volumes']) =>
-    Object.entries(entries)
-      .filter(([, resource]) => !resource.external)
-      .map(([key, resource]) => ({ kind, name: resource.name ?? `${composeProject}_${key}` }));
+  return [
+    ...containers,
+    ...ownedResources('volume', model.volumes, composeProject),
+    ...ownedResources('network', model.networks, composeProject),
+  ];
+}
 
-  return [...containers, ...owned('volume', model.volumes), ...owned('network', model.networks)];
+function ownedResources(
+  kind: 'volume' | 'network',
+  entries: ComposeModel['volumes'],
+  composeProject: string,
+): PlannedResource[] {
+  return Object.entries(entries)
+    .filter(([, resource]) => !resource.external)
+    .map(([key, resource]) => ({ kind, name: resource.name ?? `${composeProject}_${key}` }));
 }
 
 // A running stack asked for a variant other than the one its containers carry.

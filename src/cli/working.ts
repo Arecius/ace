@@ -67,67 +67,93 @@ type WorkingOptions = {
   style: Style;
 };
 
-export function createWorking({ write, now, afterMs, style }: WorkingOptions): Working {
-  const startedAt = now();
-  let quietSince = startedAt;
-  let label = 'Working';
-  let shown = false;
-  let stopped = false;
-  let atLineStart = true;
-  let holds = 0;
-  let frame = 0;
+// What the line knows between one call and the next.
+type WorkingState = {
+  startedAt: number;
+  quietSince: number;
+  label: string;
+  shown: boolean;
+  stopped: boolean;
+  atLineStart: boolean;
+  holds: number;
+  frame: number;
+};
 
-  const erase = () => {
-    if (shown) {
-      write(eraseLine);
-      shown = false;
-    }
+function erase(state: WorkingState, write: (text: string) => void): void {
+  if (state.shown) {
+    write(eraseLine);
+    Object.assign(state, { shown: false });
+  }
+}
+
+// A program gave the terminal back: what it left there is unknown; it ends its lines in practice.
+function release(state: WorkingState, now: () => number): void {
+  Object.assign(state, { holds: state.holds - 1, quietSince: now(), atLineStart: true });
+}
+
+function draw(state: WorkingState, options: WorkingOptions): void {
+  const { write, now, afterMs, style } = options;
+
+  if (
+    state.stopped ||
+    state.holds > 0 ||
+    !state.atLineStart ||
+    now() - state.quietSince < afterMs
+  ) {
+    return;
+  }
+
+  const seconds = Math.floor((now() - state.startedAt) / 1000);
+  const spinner = style.pending(frames[state.frame % frames.length]);
+
+  write(`${eraseLine}${spinner} ${state.label}… ${style.dim(`${seconds}s`)}`);
+
+  Object.assign(state, { frame: state.frame + 1, shown: true });
+}
+
+export function createWorking(options: WorkingOptions): Working {
+  const { write, now } = options;
+  const startedAt = now();
+
+  const state: WorkingState = {
+    startedAt,
+    quietSince: startedAt,
+    label: 'Working',
+    shown: false,
+    stopped: false,
+    atLineStart: true,
+    holds: 0,
+    frame: 0,
   };
 
   return {
     step(operation) {
-      label = labels[operation] ?? label;
+      state.label = labels[operation] ?? state.label;
     },
 
     wrote(text) {
-      erase();
-      quietSince = now();
+      erase(state, write);
+      state.quietSince = now();
 
       if (text) {
-        atLineStart = text.endsWith('\n');
+        state.atLineStart = text.endsWith('\n');
       }
     },
 
     hold() {
-      erase();
-      holds += 1;
+      erase(state, write);
+      state.holds += 1;
 
-      return () => {
-        holds -= 1;
-        quietSince = now();
-        // What the program left on the terminal is unknown; it ends its lines in practice.
-        atLineStart = true;
-      };
+      return () => release(state, now);
     },
 
     tick() {
-      if (stopped || holds > 0 || !atLineStart || now() - quietSince < afterMs) {
-        return;
-      }
-
-      const seconds = Math.floor((now() - startedAt) / 1000);
-
-      write(
-        `${eraseLine}${style.pending(frames[frame % frames.length])} ${label}… ${style.dim(`${seconds}s`)}`,
-      );
-
-      frame += 1;
-      shown = true;
+      draw(state, options);
     },
 
     stop() {
-      erase();
-      stopped = true;
+      erase(state, write);
+      state.stopped = true;
     },
   };
 }

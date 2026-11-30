@@ -18,14 +18,15 @@ type ListBuildsInput = {
 export const ListBuilds = operation({
   name: 'Stacks.ListBuilds',
   context: ({ repository }: ListBuildsInput) => ({ repository }),
-
-  async process({ docker, repository }: ListBuildsInput): Promise<CachedBuilds> {
-    const listed = await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]);
-
-    if (!processSucceeded(listed)) {
-      return reject('image_list_failed');
-    }
-
-    return parseCachedBuilds(listed.stdout);
-  },
+  process,
 });
+
+async function process({ docker, repository }: ListBuildsInput): Promise<CachedBuilds> {
+  const listed = await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]);
+
+  if (!processSucceeded(listed)) {
+    return reject('image_list_failed');
+  }
+
+  return parseCachedBuilds(listed.stdout);
+}

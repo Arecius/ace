@@ -37,7 +37,7 @@ type OpsPlan = {
 export const Plan = operation({
   name: 'Ops.Plan',
   validate,
-  process: (_input: PlanInput, plan) => plan,
+  process,
 });
 
 async function validate(input: PlanInput): Promise<OpsPlan> {
@@ -66,5 +66,9 @@ async function validate(input: PlanInput): Promise<OpsPlan> {
     throw new Rejection(refusals, { fields: { plan } });
   }
 
+  return plan;
+}
+
+function process(_input: PlanInput, plan: OpsPlan): OpsPlan {
   return plan;
 }

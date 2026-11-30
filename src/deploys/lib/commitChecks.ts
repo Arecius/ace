@@ -44,14 +44,11 @@ export type CommitChecks = {
 };
 
 // What a commit has to hold for the deploy to run from it.
-async function checkContents({
-  git,
-  root,
-  definition,
-  inspection,
-  record,
-  commit,
-}: CommitChecks & { definition: Definition; commit: string }): Promise<void> {
+async function checkContents(
+  input: CommitChecks & { definition: Definition; commit: string },
+): Promise<void> {
+  const { git, root, definition, inspection, record, commit } = input;
+
   const { folder } = inspection;
 
   if (folder) {
@@ -119,26 +116,26 @@ async function publishedByTag(
   originTags: Map<string, string> | null,
 ): Promise<boolean> {
   if (originTags) {
-    const commits = [...originTags].flatMap(([name, tagged]) =>
-      isDeployTag(name) ? [] : [tagged],
-    );
+    const commits = [...originTags].flatMap(nonDeployCommit);
 
     return git.reachableFrom(root, commit, commits);
   }
 
   const held = await git.localTagsHolding(root, commit);
 
-  return held.some((name) => !isDeployTag(name));
+  return held.some(isNotDeployTag);
 }
 
 // Published means a branch or a tag of origin reaches the commit, and a deploy tag does not count.
 // Without `originTags` this is a plan, which has only the local tags to go by and says what it
 // could not confirm.
 async function checkPublished(
-  { git, root, inspection, record }: CommitChecks,
+  input: CommitChecks,
   commit: string,
   originTags: Map<string, string> | null,
 ): Promise<void> {
+  const { git, root, inspection, record } = input;
+
   const name = 'commit is on origin';
 
   if (await git.onOrigin(root, commit)) {
@@ -217,4 +214,12 @@ export async function checkCommit(
   if (definition) {
     await checkContents({ ...checks, definition, commit });
   }
+}
+
+function isNotDeployTag(name: string): boolean {
+  return !isDeployTag(name);
+}
+
+function nonDeployCommit([name, tagged]: [string, string]): string[] {
+  return isDeployTag(name) ? [] : [tagged];
 }

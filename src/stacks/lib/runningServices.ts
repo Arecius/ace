@@ -41,14 +41,16 @@ export function settledServices(
   oneShots: Set<string>,
 ): string[] {
   return runtime.filter((service) =>
-    owned.some((container) => {
-      const status = container.State?.Status;
+    owned.some((container) => isSettled(container, service, oneShots)),
+  );
+}
 
-      return (
-        inspectedLabels(container)?.['com.docker.compose.service'] === service &&
-        (status === 'running' ||
-          (oneShots.has(service) && status === 'exited' && container.State?.ExitCode === 0))
-      );
-    }),
+function isSettled(container: Inspection, service: string, oneShots: Set<string>): boolean {
+  const status = container.State?.Status;
+
+  return (
+    inspectedLabels(container)?.['com.docker.compose.service'] === service &&
+    (status === 'running' ||
+      (oneShots.has(service) && status === 'exited' && container.State?.ExitCode === 0))
   );
 }

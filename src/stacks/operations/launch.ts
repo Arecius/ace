@@ -34,50 +34,48 @@ type LaunchInput = {
  */
 export const Launch = operation({
   name: 'Stacks.Launch',
+  process,
+});
 
-  async process({
-    compose,
-    inspection,
-    context,
-    prepared,
-    roots,
-    runtime,
-    conflictRetryMs,
-  }: LaunchInput): Promise<void> {
-    const request = { invocation: prepared, argv: ['up', '-d', ...roots], steps: true };
-    const result = await compose.command(request);
+async function process(request: LaunchInput): Promise<void> {
+  const { compose, prepared, roots, conflictRetryMs } = request;
+  const command = { invocation: prepared, argv: ['up', '-d', ...roots], steps: true };
+  const result = await compose.command(command);
 
-    if (processSucceeded(result)) {
+  if (processSucceeded(result)) {
+    return;
+  }
+
+  if (isNameConflict(result.stderr)) {
+    await refuseOnlyRunning(() => findRunning(request));
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, conflictRetryMs);
+    });
+
+    const again = await tryCompose(compose, command);
+
+    if (again && processSucceeded(again)) {
       return;
     }
 
-    const findRunning = () =>
-      refuseRunningStack({ context, inspection, model: prepared.model, runtime });
+    if (again && isNameConflict(again.stderr)) {
+      await refuseOnlyRunning(() => findRunning(request));
 
-    if (isNameConflict(result.stderr)) {
-      await refuseOnlyRunning(findRunning);
-
-      await new Promise((resolve) => {
-        setTimeout(resolve, conflictRetryMs);
+      rejectTool('docker compose', 'stack_start_conflict', again, {
+        childExitCode: again.exitCode,
       });
-
-      const again = await tryCompose(compose, request);
-
-      if (again && processSucceeded(again)) {
-        return;
-      }
-
-      if (again && isNameConflict(again.stderr)) {
-        await refuseOnlyRunning(findRunning);
-
-        rejectTool('docker compose', 'stack_start_conflict', again, {
-          childExitCode: again.exitCode,
-        });
-      }
     }
+  }
 
-    rejectTool('docker compose', 'compose_failed', result, {
-      childExitCode: result.exitCode,
-    });
-  },
-});
+  rejectTool('docker compose', 'compose_failed', result, {
+    childExitCode: result.exitCode,
+  });
+}
+
+// Refuses when the other `up` has brought the stack up.
+function findRunning(request: LaunchInput): Promise<void> {
+  const { context, inspection, prepared, runtime } = request;
+
+  return refuseRunningStack({ context, inspection, model: prepared.model, runtime });
+}

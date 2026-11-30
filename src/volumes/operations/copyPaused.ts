@@ -23,16 +23,11 @@ type CopyPausedInput = {
  * @error `volume_seed_source_stop_failed`: the source did not stop.
  * @error `volume_seed_source_restart_failed`: the source did not restart.
  */
-export const CopyPaused = operation({ name: 'Volumes.CopyPaused', validate, process: copyPaused });
+export const CopyPaused = operation({ name: 'Volumes.CopyPaused', validate, process });
 
-async function validate({
-  docker,
-  running,
-  confirmCopy,
-  source,
-  image,
-  full = true,
-}: CopyPausedInput) {
+async function validate(input: CopyPausedInput) {
+  const { docker, running, confirmCopy, source, image, full = true } = input;
+
   if (full) {
     if (running.length && !confirmCopy) {
       reject('volume_seed_confirmation_required');
@@ -45,12 +40,9 @@ async function validate({
 // Copies with the source's running service stopped, and starts it again whatever happens. A
 // full copy of a running source takes minutes, so it needs the user's yes first. Returns the
 // containers it stopped and started.
-async function copyPaused({
-  docker,
-  restartDocker,
-  running,
-  copy,
-}: CopyPausedInput): Promise<string[]> {
+async function process(input: CopyPausedInput): Promise<string[]> {
+  const { docker, restartDocker, running, copy } = input;
+
   let resumed = false;
 
   try {

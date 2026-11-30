@@ -49,6 +49,12 @@ type Preflight = {
   planned: Omit<Plan, 'repositories'>;
 };
 
+type ForeignObjectCheck = {
+  composeProject: string;
+  model: ComposeModel;
+  runtime: string[];
+};
+
 /**
  * Stacks.Up: builds what the selected services need, starts them detached and waits until they
  * are ready.
@@ -69,76 +75,13 @@ type Preflight = {
 export const Up = operation({
   name: 'Stacks.Up',
   validate,
-
-  async process(input: UpInput, { prepared, planned }): Promise<UpOutput> {
-    const {
-      compose,
-      inspection,
-      sharedBuilds,
-      context,
-      timeoutMs = 120000,
-      pollIntervalMs = 500,
-      conflictRetryMs = 1000,
-    } = input;
-
-    const { roots, runtime, builds } = planned;
-
-    let buildResults: BuildResult[] | undefined;
-
-    if (builds.length && sharedBuilds) {
-      buildResults = await Build.execute({
-        ...sharedBuilds,
-        context,
-        model: prepared.model,
-        services: builds,
-        build: (services) => composeBuild(compose, prepared, services),
-        force: input.build ?? false,
-      });
-    } else if (builds.length) {
-      await composeBuild(compose, prepared, builds);
-    }
-
-    const services = await withBuilds(buildResults, async () => {
-      await Launch.execute({
-        compose,
-        inspection,
-        context,
-        prepared,
-        roots,
-        runtime,
-        conflictRetryMs,
-      });
-
-      return AwaitReady.execute({
-        inspection,
-        composeProject: context.composeProject,
-        model: prepared.model,
-        runtime,
-        timeoutMs,
-        pollIntervalMs,
-      });
-    });
-
-    return {
-      roots,
-      runtime,
-      builds,
-      services,
-      readinessUnverified: services.some((entry) => entry.state === 'unverified'),
-      ...(buildResults ? { buildResults } : {}),
-    };
-  },
+  process,
 });
 
 // Everything up checks before it creates or starts anything.
-async function validate({
-  compose,
-  docker,
-  inspection,
-  context,
-  services,
-  build,
-}: UpInput): Promise<Preflight> {
+async function validate(input: UpInput): Promise<Preflight> {
+  const { compose, docker, inspection, context, services, build } = input;
+
   if (services.includes('all') && services.length > 1) {
     return reject('arguments_invalid');
   }
@@ -154,28 +97,75 @@ async function validate({
     await refuseRunningStack({ context, inspection, model, runtime });
   }
 
-  await refuseForeignObjects(docker, {
-    composeProject: context.composeProject,
-    model,
-    runtime,
-  });
+  await refuseForeignObjects(docker, { composeProject: context.composeProject, model, runtime });
 
   return { prepared, planned: { roots, runtime, builds } };
 }
 
-// A planned object that already exists under another Compose project is not this workspace's.
-async function refuseForeignObjects(
-  docker: Docker,
-  {
-    composeProject,
-    model,
+async function process(input: UpInput, preflight: Preflight): Promise<UpOutput> {
+  const { roots, runtime, builds } = preflight.planned;
+  const buildResults = await buildImages(input, preflight);
+  const services = await withBuilds(buildResults, () => startStack(input, preflight));
+
+  return {
+    roots,
     runtime,
-  }: {
-    composeProject: string;
-    model: ComposeModel;
-    runtime: string[];
-  },
-): Promise<void> {
+    builds,
+    services,
+    readinessUnverified: services.some((entry) => entry.state === 'unverified'),
+    ...(buildResults ? { buildResults } : {}),
+  };
+}
+
+// The outcome of each shared build; undefined when the images were built without sharing or
+// there was nothing to build.
+async function buildImages(
+  input: UpInput,
+  preflight: Preflight,
+): Promise<BuildResult[] | undefined> {
+  const { compose, sharedBuilds, context } = input;
+  const { prepared, planned } = preflight;
+  const { builds } = planned;
+
+  if (builds.length && sharedBuilds) {
+    return Build.execute({
+      ...sharedBuilds,
+      context,
+      model: prepared.model,
+      services: builds,
+      build: (services) => composeBuild(compose, prepared, services),
+      force: input.build ?? false,
+    });
+  }
+
+  if (builds.length) {
+    await composeBuild(compose, prepared, builds);
+  }
+
+  return undefined;
+}
+
+async function startStack(input: UpInput, preflight: Preflight): Promise<ServiceReadiness[]> {
+  const { compose, inspection, context } = input;
+  const { timeoutMs = 120000, pollIntervalMs = 500, conflictRetryMs = 1000 } = input;
+  const { prepared, planned } = preflight;
+  const { roots, runtime } = planned;
+
+  await Launch.execute({ compose, inspection, context, prepared, roots, runtime, conflictRetryMs });
+
+  return AwaitReady.execute({
+    inspection,
+    composeProject: context.composeProject,
+    model: prepared.model,
+    runtime,
+    timeoutMs,
+    pollIntervalMs,
+  });
+}
+
+// A planned object that already exists under another Compose project is not this workspace's.
+async function refuseForeignObjects(docker: Docker, check: ForeignObjectCheck): Promise<void> {
+  const { composeProject, model, runtime } = check;
   const planned = plannedResources(model, composeProject, runtime);
   const existing: ExistingResource[] = [];
 

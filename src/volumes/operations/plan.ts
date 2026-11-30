@@ -66,77 +66,93 @@ export const Plan = operation({
   name: 'Volumes.Plan',
   validate,
 
-  async process({
-    docker,
-    inspection,
-    composeProject,
-    from,
-    model,
-    map,
-    move,
-  }: PlanInput): Promise<ImportPlan> {
-    const keys = Object.entries(model.volumes)
-      .filter(([, volume]) => !volume.external)
-      .map(([key]) => key);
-
-    // Target key -> source key: the same key unless --map renames it.
-    const sourceKeyOf = Object.fromEntries(keys.map((key) => [key, key]));
-
-    for (const [sourceKey, targetKey] of Object.entries(map)) {
-      sourceKeyOf[targetKey] = sourceKey;
-    }
-
-    const sources = await sourceVolumes({ docker, inspection }, from, Object.values(sourceKeyOf));
-    const volumes: VolumePlan[] = [];
-    let freeKb: number | null = null;
-
-    for (const key of keys) {
-      const { freeKb: free, ...entry } = await planVolume(
-        { docker },
-        key,
-        `${composeProject}_${key}`,
-        sources[sourceKeyOf[key]] ?? null,
-        imageFor(model, key),
-      );
-
-      freeKb = free ?? freeKb;
-      volumes.push(entry);
-    }
-
-    const taken = new Set(Object.values(sourceKeyOf));
-
-    const unmatched = Object.entries(sources)
-      .filter(([key]) => !taken.has(key))
-      .map(([, name]) => name);
-
-    // With --move each source goes once its copy checks out, so only the largest copy is extra.
-    const sizes = volumes.map((volume) => volume.usedKb ?? 0);
-
-    const neededKb = Math.ceil(
-      (move ? Math.max(0, ...sizes) : sizes.reduce((a, b) => a + b, 0)) * 1.1,
-    );
-
-    const problems = volumes.flatMap((volume) =>
-      volume.problem && volume.problem.id !== 'volume_source_missing' ? [volume.problem.id] : [],
-    );
-
-    if (freeKb !== null && neededKb > freeKb) {
-      problems.push('disk_space_insufficient');
-    }
-
-    if (!volumes.some((volume) => volume.source)) {
-      problems.push('volume_source_missing');
-    }
-
-    return {
-      volumes,
-      unmatched,
-      freeKb,
-      neededKb,
-      problems: [...new Set(problems)].map((id) => ({ id })),
-    };
-  },
+  process,
 });
+
+function validate(input: PlanInput) {
+  const { composeProject, from, map, model } = input;
+
+  const errors = new Set<string>();
+
+  if (!namePattern.test(from) || from === composeProject) {
+    errors.add('volume_source_invalid');
+  }
+
+  const targets = Object.keys(model.volumes);
+
+  if (Object.values(map).some((target) => !targets.includes(target))) {
+    errors.add('volume_key_unknown');
+  }
+
+  if (errors.size) {
+    reject(...errors);
+  }
+}
+
+async function process(input: PlanInput): Promise<ImportPlan> {
+  const { docker, inspection, composeProject, from, model, map, move } = input;
+
+  const keys = Object.entries(model.volumes)
+    .filter(([, volume]) => !volume.external)
+    .map(([key]) => key);
+
+  // Target key -> source key: the same key unless --map renames it.
+  const sourceKeyOf = Object.fromEntries(keys.map((key) => [key, key]));
+
+  for (const [sourceKey, targetKey] of Object.entries(map)) {
+    sourceKeyOf[targetKey] = sourceKey;
+  }
+
+  const sources = await sourceVolumes({ docker, inspection }, from, Object.values(sourceKeyOf));
+  const volumes: VolumePlan[] = [];
+  let freeKb: number | null = null;
+
+  for (const key of keys) {
+    const { freeKb: free, ...entry } = await planVolume(
+      { docker },
+      key,
+      `${composeProject}_${key}`,
+      sources[sourceKeyOf[key]] ?? null,
+      imageFor(model, key),
+    );
+
+    freeKb = free ?? freeKb;
+    volumes.push(entry);
+  }
+
+  const taken = new Set(Object.values(sourceKeyOf));
+
+  const unmatched = Object.entries(sources)
+    .filter(([key]) => !taken.has(key))
+    .map(([, name]) => name);
+
+  // With --move each source goes once its copy checks out, so only the largest copy is extra.
+  const sizes = volumes.map((volume) => volume.usedKb ?? 0);
+
+  const neededKb = Math.ceil(
+    (move ? Math.max(0, ...sizes) : sizes.reduce((a, b) => a + b, 0)) * 1.1,
+  );
+
+  const problems = volumes.flatMap((volume) =>
+    volume.problem && volume.problem.id !== 'volume_source_missing' ? [volume.problem.id] : [],
+  );
+
+  if (freeKb !== null && neededKb > freeKb) {
+    problems.push('disk_space_insufficient');
+  }
+
+  if (!volumes.some((volume) => volume.source)) {
+    problems.push('volume_source_missing');
+  }
+
+  return {
+    volumes,
+    unmatched,
+    freeKb,
+    neededKb,
+    problems: [...new Set(problems)].map((id) => ({ id })),
+  };
+}
 
 async function inUse({ docker }: Pick<PlanInput, 'docker'>, volume: string): Promise<boolean> {
   const listed = await docker.command(['ps', '--all', '--quiet', '--filter', `volume=${volume}`]);
@@ -257,24 +273,6 @@ async function planVolume(
   }
 
   return { ...entry, usedKb, freeKb, problem: null };
-}
-
-function validate({ composeProject, from, map, model }: PlanInput) {
-  const errors = new Set<string>();
-
-  if (!namePattern.test(from) || from === composeProject) {
-    errors.add('volume_source_invalid');
-  }
-
-  const targets = Object.keys(model.volumes);
-
-  if (Object.values(map).some((target) => !targets.includes(target))) {
-    errors.add('volume_key_unknown');
-  }
-
-  if (errors.size) {
-    reject(...errors);
-  }
 }
 
 // The image of the first service that mounts the volume key.

@@ -51,17 +51,11 @@ export function shardOutcome(
   const steps = [setup, task, teardown].filter((step) => step instanceof Rejection);
   const errors = distinct(steps.flatMap((step) => step.errors));
 
-  const endedBy = (error: string) => (step: StepEnd | undefined) =>
-    step instanceof Rejection && step.errors.some(({ id }) => id === error);
-
-  const cancelled = endedBy('operation_cancelled');
-  const timedOut = endedBy('operation_timeout');
-
-  if (cancelled(setup) || cancelled(task)) {
+  if (endedBy(setup, 'operation_cancelled') || endedBy(task, 'operation_cancelled')) {
     return { result: 'cancelled', exitCode: null, errors };
   }
 
-  if (timedOut(setup) || timedOut(task)) {
+  if (endedBy(setup, 'operation_timeout') || endedBy(task, 'operation_timeout')) {
     return { result: 'timed_out', exitCode: null, errors };
   }
 
@@ -114,20 +108,6 @@ export async function runShard(
     host,
   } = plan;
 
-  // A step its deadline ended reads as cancelled; it ran out of time.
-  const ranOut = (step: StepEnd, deadline: AbortSignal): StepEnd =>
-    step &&
-    deadline.aborted &&
-    !cancelled.aborted &&
-    step.errors.some(({ id }) => id === 'operation_cancelled')
-      ? renamed(
-          step,
-          step.errors.map((error) =>
-            error.id === 'operation_cancelled' ? 'operation_timeout' : error,
-          ),
-        )
-      : step;
-
   const tag = `${shard}/${count}`;
   const waitStarted = performance.now();
 
@@ -178,22 +158,22 @@ export async function runShard(
     environment: { ...invocation.environment, COMPOSE_IGNORE_ORPHANS: 'true' },
   };
 
-  const step = (name: string | null): StepOptions => ({
-    environment,
-    operation: `${state.operationId}-${shard}${name ? `-${name}` : ''}`,
-    linePrefix: `[${tag}${name ? ` ${name}` : ''}] `,
-    until: AbortSignal.any([cancelled, deadline.signal]),
-  });
-
   try {
     const { shardSetup, shardTeardown } = planned;
 
     const setup = shardSetup
       ? ranOut(
           await endOf(state, () =>
-            runTask(state, context, shardInvocation, shardSetup, step('setup')),
+            runTask(
+              state,
+              context,
+              shardInvocation,
+              shardSetup,
+              stepOptions('setup', environment, state, shard, tag, cancelled, deadline),
+            ),
           ),
           deadline.signal,
+          cancelled,
         )
       : null;
 
@@ -217,8 +197,17 @@ export async function runShard(
           };
 
           ran = ranOut(
-            await endOf(state, () => runTask(state, context, limited, task, step(null))),
+            await endOf(state, () =>
+              runTask(
+                state,
+                context,
+                limited,
+                task,
+                stepOptions(null, environment, state, shard, tag, cancelled, deadline),
+              ),
+            ),
             deadline.signal,
+            cancelled,
           );
         } finally {
           await limits.remove().catch(() => {});
@@ -229,7 +218,7 @@ export async function runShard(
     const teardown = shardTeardown
       ? await endOf(state, () =>
           runTask(state, context, shardInvocation, shardTeardown, {
-            ...step('teardown'),
+            ...stepOptions('teardown', environment, state, shard, tag, cancelled, deadline),
             steps: state.lasting,
             until: undefined,
           }),
@@ -246,4 +235,40 @@ export async function runShard(
     clearTimeout(timer);
     await lease.release();
   }
+}
+
+function endedBy(step: StepEnd | undefined, error: string): boolean {
+  return step instanceof Rejection && step.errors.some(({ id }) => id === error);
+}
+
+// A step its deadline ended reads as cancelled; it ran out of time.
+function ranOut(step: StepEnd, deadline: AbortSignal, cancelled: AbortSignal): StepEnd {
+  return step &&
+    deadline.aborted &&
+    !cancelled.aborted &&
+    step.errors.some(({ id }) => id === 'operation_cancelled')
+    ? renamed(
+        step,
+        step.errors.map((error) =>
+          error.id === 'operation_cancelled' ? 'operation_timeout' : error,
+        ),
+      )
+    : step;
+}
+
+function stepOptions(
+  name: string | null,
+  environment: Record<string, string>,
+  state: RunState,
+  shard: number,
+  tag: string,
+  cancelled: AbortSignal,
+  deadline: AbortController,
+): StepOptions {
+  return {
+    environment,
+    operation: `${state.operationId}-${shard}${name ? `-${name}` : ''}`,
+    linePrefix: `[${tag}${name ? ` ${name}` : ''}] `,
+    until: AbortSignal.any([cancelled, deadline.signal]),
+  };
 }

@@ -77,29 +77,6 @@ export type RunOutput = {
 
 export type SlotWait = { task: string; waitedMs: number };
 
-const pendingOf = (notes: RunNotes) => (notes.cleanupPending as string[] | undefined) ?? [];
-
-function refuseInput({ context, task, forwarded, json = false, shards }: RunInput): void {
-  const { manifest } = context;
-  const definition = manifest.tasks[task];
-
-  if (!definition) {
-    reject('task_unknown');
-  }
-
-  if (shards !== undefined && !definition.parallel) {
-    reject('task_shards_invalid');
-  }
-
-  if (forwarded.length && definition.forwardArgs !== 'append') {
-    reject('task_arguments_not_allowed');
-  }
-
-  if (json && requiresTerminal(manifest, task)) {
-    reject('interactive_json_not_allowed');
-  }
-}
-
 /**
  * Tasks.Run: runs a task after the tasks it depends on, each in a one-off container or inside its
  * running service, and removes what it started. A task with a parallel block runs as shards.
@@ -130,145 +107,9 @@ export const Run = operation({
   name: 'Tasks.Run',
   validate,
 
-  async process(input: RunInput, { invocation, planned }): Promise<RunOutput> {
-    const { cancel = () => {} } = input;
-
-    const state = newRunState(
-      { ...input, cleanupTimeoutMs: input.cleanupTimeoutMs ?? claimDeadlineMs },
-      input.runs,
-      input.task,
-    );
-
-    return withNotes(state, async () => {
-      try {
-        const { context, task, forwarded, shards } = input;
-        const waits = input.wait ?? true;
-        const slotWaits: SlotWait[] = [];
-        const order = planned.tasks.map((entry) => entry.id);
-        const completed: string[] = [];
-        state.notes.task = task;
-        state.notes.order = order;
-        state.notes.completed = completed;
-        state.notes.halted = order;
-        state.notes.cleanupComplete = true;
-
-        await withRunAdmission(context.composeProject, async () => {
-          state.owner = openRunOwner({ project: context.composeProject, task, cancel });
-          await state.owner;
-        });
-
-        await reporting(state, () =>
-          removeStandins(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
-        );
-
-        await reporting(state, () =>
-          recoverTaskRuns(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
-        );
-
-        const started = await startPrerequisites(state, { context, invocation, planned, waits });
-        const built = started.length ? { taskBuilds: started } : {};
-        const target = planned.tasks.find(({ id }) => id === task);
-
-        for (const entry of planned.tasks) {
-          if (entry.id === task && entry.parallel) {
-            const sharded = await runShards(state, {
-              context,
-              invocation,
-              planned,
-              task: entry,
-              flag: shards,
-              forwarded,
-              waits,
-            }).catch((error) => {
-              if (error instanceof Rejection) {
-                state.notes.halted = [];
-              }
-
-              throw error;
-            });
-
-            completed.push(entry.id);
-            state.notes.halted = [];
-
-            return {
-              task,
-              completed,
-              shards: sharded,
-              ...(slotWaits.length ? { slotWaits } : {}),
-              ...built,
-            };
-          }
-
-          const held =
-            context.manifest.tasks[entry.id].cpus === undefined
-              ? null
-              : await holdSlots(state, context, entry, waits).catch((error) => {
-                  if (!(error instanceof Rejection)) {
-                    throw error;
-                  }
-
-                  state.notes.halted = order.slice(order.indexOf(entry.id));
-
-                  if (target?.parallel) {
-                    return notStarted(target, entry.id, shards, forwarded, error);
-                  }
-
-                  throw error;
-                });
-
-          if (held) {
-            slotWaits.push({ task: entry.id, waitedMs: held.waitedMs });
-            state.notes.slotWaits = slotWaits;
-          }
-
-          let failure: StepEnd;
-
-          try {
-            failure = await endOf(state, () => runTask(state, context, invocation, entry));
-          } finally {
-            await held?.release();
-          }
-
-          if (failure) {
-            state.notes.halted = order.slice(order.indexOf(entry.id) + 1);
-
-            // Every step of a plain run carries the run's own label, so one look finds them all.
-            const swept =
-              entry.mode === 'run'
-                ? await sweep(state, context.composeProject, [state.operationId])
-                : new Set<string>();
-
-            const result =
-              swept.size && !failure.errors.some(({ id }) => id === 'cleanup_incomplete')
-                ? renamed(failure, [...failure.errors, 'cleanup_incomplete'])
-                : failure;
-
-            if (swept.size) {
-              state.notes.cleanupComplete = false;
-            }
-
-            if (target?.parallel) {
-              return notStarted(target, entry.id, shards, forwarded, result);
-            }
-
-            throw result;
-          }
-
-          completed.push(entry.id);
-        }
-
-        state.notes.halted = [];
-
-        return { task, completed, ...(slotWaits.length ? { slotWaits } : {}), ...built };
-      } finally {
-        await (await state.owner)?.close(state.notes.cleanupComplete !== true);
-        state.owner = undefined;
-      }
-    });
-  },
+  process,
 });
 
-// The refusals known before anything runs: the input, the Compose model and the plan.
 async function validate(input: RunInput) {
   refuseInput(input);
 
@@ -276,4 +117,171 @@ async function validate(input: RunInput) {
   const invocation = await compose.prepare({ context });
 
   return { invocation, planned: planTask(context.manifest, invocation.model, task, forwarded) };
+}
+
+async function process(
+  input: RunInput,
+  { invocation, planned }: Awaited<ReturnType<typeof validate>>,
+): Promise<RunOutput> {
+  const { cancel = () => {} } = input;
+
+  const state = newRunState(
+    { ...input, cleanupTimeoutMs: input.cleanupTimeoutMs ?? claimDeadlineMs },
+    input.runs,
+    input.task,
+  );
+
+  return withNotes(state, async () => {
+    try {
+      const { context, task, forwarded, shards } = input;
+      const waits = input.wait ?? true;
+      const slotWaits: SlotWait[] = [];
+      const order = planned.tasks.map((entry) => entry.id);
+      const completed: string[] = [];
+      state.notes.task = task;
+      state.notes.order = order;
+      state.notes.completed = completed;
+      state.notes.halted = order;
+      state.notes.cleanupComplete = true;
+
+      await withRunAdmission(context.composeProject, async () => {
+        state.owner = openRunOwner({ project: context.composeProject, task, cancel });
+        await state.owner;
+      });
+
+      await reporting(state, () =>
+        removeStandins(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+      );
+
+      await reporting(state, () =>
+        recoverTaskRuns(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+      );
+
+      const started = await startPrerequisites(state, { context, invocation, planned, waits });
+      const built = started.length ? { taskBuilds: started } : {};
+      const target = planned.tasks.find(({ id }) => id === task);
+
+      for (const entry of planned.tasks) {
+        if (entry.id === task && entry.parallel) {
+          const sharded = await runShards(state, {
+            context,
+            invocation,
+            planned,
+            task: entry,
+            flag: shards,
+            forwarded,
+            waits,
+          }).catch((error) => {
+            if (error instanceof Rejection) {
+              state.notes.halted = [];
+            }
+
+            throw error;
+          });
+
+          completed.push(entry.id);
+          state.notes.halted = [];
+
+          return {
+            task,
+            completed,
+            shards: sharded,
+            ...(slotWaits.length ? { slotWaits } : {}),
+            ...built,
+          };
+        }
+
+        const held =
+          context.manifest.tasks[entry.id].cpus === undefined
+            ? null
+            : await holdSlots(state, context, entry, waits).catch((error) => {
+                if (!(error instanceof Rejection)) {
+                  throw error;
+                }
+
+                state.notes.halted = order.slice(order.indexOf(entry.id));
+
+                if (target?.parallel) {
+                  return notStarted(target, entry.id, shards, forwarded, error);
+                }
+
+                throw error;
+              });
+
+        if (held) {
+          slotWaits.push({ task: entry.id, waitedMs: held.waitedMs });
+          state.notes.slotWaits = slotWaits;
+        }
+
+        let failure: StepEnd;
+
+        try {
+          failure = await endOf(state, () => runTask(state, context, invocation, entry));
+        } finally {
+          await held?.release();
+        }
+
+        if (failure) {
+          state.notes.halted = order.slice(order.indexOf(entry.id) + 1);
+
+          // Every step of a plain run carries the run's own label, so one look finds them all.
+          const swept =
+            entry.mode === 'run'
+              ? await sweep(state, context.composeProject, [state.operationId])
+              : new Set<string>();
+
+          const result =
+            swept.size && !failure.errors.some(({ id }) => id === 'cleanup_incomplete')
+              ? renamed(failure, [...failure.errors, 'cleanup_incomplete'])
+              : failure;
+
+          if (swept.size) {
+            state.notes.cleanupComplete = false;
+          }
+
+          if (target?.parallel) {
+            return notStarted(target, entry.id, shards, forwarded, result);
+          }
+
+          throw result;
+        }
+
+        completed.push(entry.id);
+      }
+
+      state.notes.halted = [];
+
+      return { task, completed, ...(slotWaits.length ? { slotWaits } : {}), ...built };
+    } finally {
+      await (await state.owner)?.close(state.notes.cleanupComplete !== true);
+      state.owner = undefined;
+    }
+  });
+}
+
+function pendingOf(notes: RunNotes): string[] {
+  return (notes.cleanupPending as string[] | undefined) ?? [];
+}
+
+function refuseInput(input: RunInput): void {
+  const { context, task, forwarded, json = false, shards } = input;
+
+  const { manifest } = context;
+  const definition = manifest.tasks[task];
+
+  if (!definition) {
+    reject('task_unknown');
+  }
+
+  if (shards !== undefined && !definition.parallel) {
+    reject('task_shards_invalid');
+  }
+
+  if (forwarded.length && definition.forwardArgs !== 'append') {
+    reject('task_arguments_not_allowed');
+  }
+
+  if (json && requiresTerminal(manifest, task)) {
+    reject('interactive_json_not_allowed');
+  }
 }

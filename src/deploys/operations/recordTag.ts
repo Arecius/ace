@@ -17,11 +17,7 @@ type RecordTagInput = {
   tag: string;
 };
 
-// What stopped a push Git never finished, so it left no words of its own.
-const pushStops: Record<string, string> = {
-  operation_cancelled: 'The push was abandoned at the second cancel.',
-  operation_timeout: `The push hit its deadline of ${tagTimeoutMs / 1000} seconds.`,
-};
+type Tagged = { repository: string; commit: string; tag: string };
 
 /**
  * Deploys.RecordTag: records the outcome of a deploy as a tag. The deploy happened whatever comes
@@ -38,18 +34,20 @@ const pushStops: Record<string, string> = {
 export const RecordTag = operation({
   name: 'Deploys.RecordTag',
 
-  async process({ tagGit, cleanupGit, notice, mode, repository, commit, tag }: RecordTagInput) {
-    if (mode === 'push') {
-      notice({ id: 'deploy_tag_pushing', tag });
-
-      return pushTag(tagGit, cleanupGit, { repository, commit, tag });
-    }
-
-    return keepLocally(cleanupGit, { repository, commit, tag });
-  },
+  process,
 });
 
-type Tagged = { repository: string; commit: string; tag: string };
+async function process(input: RecordTagInput): Promise<void> {
+  const { tagGit, cleanupGit, notice, mode, repository, commit, tag } = input;
+
+  if (mode === 'push') {
+    notice({ id: 'deploy_tag_pushing', tag });
+
+    return pushTag(tagGit, cleanupGit, { repository, commit, tag });
+  }
+
+  return keepLocally(cleanupGit, { repository, commit, tag });
+}
 
 async function keepLocally(git: Git, { repository, commit, tag }: Tagged): Promise<void> {
   try {
@@ -67,6 +65,11 @@ async function keepLocally(git: Git, { repository, commit, tag }: Tagged): Promi
 
 async function pushTag(tagGit: Git, cleanupGit: Git, tagged: Tagged): Promise<void> {
   const { repository, commit, tag } = tagged;
+
+  const pushStops: Record<string, string> = {
+    operation_cancelled: 'The push was abandoned at the second cancel.',
+    operation_timeout: `The push hit its deadline of ${tagTimeoutMs / 1000} seconds.`,
+  };
 
   try {
     await tagGit.pushTag(repository, commit, tag);

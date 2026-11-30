@@ -45,7 +45,7 @@ export type ValidateInput = InspectInput & {
 export const Validate = operation({
   name: 'Deploys.Validate',
   validate,
-  process: (_input: ValidateInput, inspection) => inspection,
+  process,
 });
 
 async function validate({ fetching, ...input }: ValidateInput): Promise<Inspection> {
@@ -58,16 +58,19 @@ async function validate({ fetching, ...input }: ValidateInput): Promise<Inspecti
   return inspection;
 }
 
+function process(_input: ValidateInput, inspection: Inspection): Inspection {
+  return inspection;
+}
+
 // Runs the checks and gives what they found: each check with its identifier, and the first one
 // that failed as `refusal`. It rejects only when Git cannot answer, with Git's own identifier.
-async function inspect({
-  input,
-  fetching,
-}: {
+async function inspect(options: {
   input: InspectInput;
   // `ace deploy` fetches and stops at the first failure; the plan does neither.
   fetching: boolean;
 }): Promise<Inspection> {
+  const { input, fetching } = options;
+
   const { git, context, environment, ref, forwarded } = input;
 
   const definition = Object.hasOwn(context.manifest.deploy, environment)
@@ -90,17 +93,8 @@ async function inspect({
     refusal: null,
   };
 
-  const record: Recorder = (name, given, refusal) => {
-    const error = given === null ? null : rejectionError(given);
-
-    inspection.checks.push({ name, error });
-
-    if (error) {
-      inspection.refusal ??= refusal ?? new Rejection([error]);
-    }
-  };
-
-  const stopped = () => fetching && inspection.refusal !== null;
+  const record: Recorder = recordCheck.bind(null, inspection);
+  const stopped = isStopped.bind(null, fetching, inspection);
 
   record('environment is declared', definition ? null : 'deploy_environment_unknown');
 
@@ -126,4 +120,22 @@ async function inspect({
   inspection.values = await readEnvironment(folder, inspection.environmentFiles, record);
 
   return inspection;
+}
+
+function recordCheck(
+  inspection: Inspection,
+  name: string,
+  given: Parameters<Recorder>[1],
+  refusal?: Rejection,
+): void {
+  const error = given === null ? null : rejectionError(given);
+  inspection.checks.push({ name, error });
+
+  if (error) {
+    Object.assign(inspection, { refusal: inspection.refusal ?? refusal ?? new Rejection([error]) });
+  }
+}
+
+function isStopped(fetching: boolean, inspection: Inspection): boolean {
+  return fetching && inspection.refusal !== null;
 }

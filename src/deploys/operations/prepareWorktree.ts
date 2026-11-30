@@ -33,20 +33,24 @@ type PrepareWorktreeInput = {
 export const PrepareWorktree = operation({
   name: 'Deploys.PrepareWorktree',
 
-  async process(input: PrepareWorktreeInput): Promise<void> {
-    await checkFolderRuns(input);
-    await addWorktree(input);
-  },
+  process,
 });
+
+async function process(input: PrepareWorktreeInput): Promise<void> {
+  await checkFolderRuns(input);
+  await addWorktree(input);
+}
 
 // On a mount that forbids running programs a script stops at the shell's bare refusal, and a
 // deploy that never started would be tagged as failed. A program found on PATH is not affected.
-async function checkFolderRuns({
-  runner,
-  signal,
-  command: [target],
-  folder,
-}: PrepareWorktreeInput): Promise<void> {
+async function checkFolderRuns(input: PrepareWorktreeInput): Promise<void> {
+  const {
+    runner,
+    signal,
+    command: [target],
+    folder,
+  } = input;
+
   if (isAbsolute(target) || !target.includes('/')) {
     return;
   }
@@ -70,7 +74,7 @@ async function checkFolderRuns({
     signal,
   });
 
-  const outcome = await running.finally(() => Deno.remove(probe).catch(() => undefined));
+  const outcome = await running.finally(removeProbe.bind(null, probe));
 
   if (outcome.cancelled) {
     reject('operation_cancelled');
@@ -81,12 +85,9 @@ async function checkFolderRuns({
   }
 }
 
-async function addWorktree({
-  git,
-  repository,
-  worktree,
-  commit,
-}: PrepareWorktreeInput): Promise<void> {
+async function addWorktree(input: PrepareWorktreeInput): Promise<void> {
+  const { git, repository, worktree, commit } = input;
+
   try {
     await git.detachedWorktree(repository, worktree, commit);
   } catch (error) {
@@ -95,5 +96,13 @@ async function addWorktree({
     }
 
     throw error;
+  }
+}
+
+async function removeProbe(probe: string): Promise<void> {
+  try {
+    await Deno.remove(probe);
+  } catch {
+    // Probe cleanup never changes the outcome.
   }
 }

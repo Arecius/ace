@@ -20,6 +20,14 @@ type TaskCommand = {
   signal: AbortSignal;
 };
 
+type RunTaskCommand = TaskCommand & {
+  task: string;
+  cleanupTimeoutMs?: number;
+  // Aborted by a second signal, which gives up the shard teardowns a cancel still runs.
+  abandon: AbortSignal;
+  notice: NoticeSink;
+};
+
 // ACE_NO_WAIT=1 (or any value but empty, 0 or false) is --no-wait for every run of the shell.
 function noWaitFromEnvironment(): boolean {
   const value = (Deno.env.get('ACE_NO_WAIT') ?? '').trim().toLowerCase();
@@ -30,23 +38,10 @@ function noWaitFromEnvironment(): boolean {
 // An ad-hoc exec is user-driven, so it gets the longest timeout a declared task may have.
 const execTimeoutMs = 86400 * 1000;
 
-export async function runTask({
-  input,
-  task,
-  context,
-  trace,
-  runner,
-  signal,
-  abandon,
-  notice,
-  cleanupTimeoutMs,
-}: TaskCommand & {
-  task: string;
-  cleanupTimeoutMs?: number;
-  // Aborted by a second signal, which gives up the shard teardowns a cancel still runs.
-  abandon: AbortSignal;
-  notice: NoticeSink;
-}): Promise<OperationResult<unknown>> {
+export async function runTask(command: RunTaskCommand): Promise<OperationResult<unknown>> {
+  const { input, task, context, trace, runner, signal, abandon, notice, cleanupTimeoutMs } =
+    command;
+
   const cancellation = new AbortController();
   const ending = AbortSignal.any([signal, cancellation.signal]);
   const compose = createCompose({ runner, signal: ending });
@@ -114,9 +109,11 @@ export async function runTask({
 }
 
 export async function runExec(
-  { input, context, trace, runner, signal }: TaskCommand,
-  { inputIsTerminal }: { inputIsTerminal: () => boolean },
+  command: TaskCommand,
+  terminal: { inputIsTerminal: () => boolean },
 ): Promise<OperationResult<unknown>> {
+  const { input, context, trace, runner, signal } = command;
+  const { inputIsTerminal } = terminal;
   const [, service] = input.command;
   const compose = createCompose({ runner, signal });
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });

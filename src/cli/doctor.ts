@@ -7,20 +7,17 @@ import type { Trace } from '@/core/trace.ts';
 import { Doctor, type DoctorOutput } from '@/diagnostics/operations/doctor.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 
-// `ace doctor [--json]`: reads the current directory's project, when there is one.
-export async function runDoctor({
-  cwd,
-  trace,
-  runner,
-  signal,
-  probe,
-}: {
+type DoctorCommand = {
   cwd: string;
   trace: Trace;
   runner: ProcessRunner;
   signal: AbortSignal;
   probe?: Probe;
-}): Promise<OperationResult<DoctorOutput>> {
+};
+
+// `ace doctor [--json]`: reads the current directory's project, when there is one.
+export async function runDoctor(options: DoctorCommand): Promise<OperationResult<DoctorOutput>> {
+  const { cwd, trace, runner, signal, probe } = options;
   const docker = createDocker({ runner, signal });
 
   const checked = await attempt(trace, () =>

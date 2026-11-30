@@ -92,12 +92,9 @@ export async function summaryOf(folder: string, task: OpsTask): Promise<string |
 // What a run and a plan both establish, in the same order. A run stops at the first refusal; a plan
 // shows them all. Every refusal comes before the question, so nobody confirms what cannot start.
 // An environment or a task that is not declared is a rejection: there is nothing to inspect.
-export async function inspectTask({
-  context,
-  environment,
-  task,
-  forwarded,
-}: TaskInput): Promise<Inspection> {
+export async function inspectTask(input: TaskInput): Promise<Inspection> {
+  const { context, environment, task, forwarded } = input;
+
   const definition = findTask(context, environment, task);
   const { environmentFiles } = context.manifest.deploy[environment];
   const folder = sourceFolder(context, context.manifest.deploy[environment]);
@@ -111,11 +108,11 @@ export async function inspectTask({
     }
   }
 
-  const values = await readEnvironment(folder, environmentFiles, (_, error) => {
-    if (error) {
-      refusals.push(renamed(error));
-    }
-  });
+  const values = await readEnvironment(
+    folder,
+    environmentFiles,
+    collectRefusal.bind(null, refusals),
+  );
 
   return {
     definition,
@@ -172,4 +169,14 @@ export async function helpWarnings(context: ResolveOutput): Promise<HelpWarning[
   }
 
   return warnings;
+}
+
+function collectRefusal(
+  refusals: RejectionError[],
+  _name: string,
+  error: RejectionError | null,
+): void {
+  if (error) {
+    refusals.push(renamed(error));
+  }
 }

@@ -41,7 +41,7 @@ type DeployPlan = {
 export const Plan = operation({
   name: 'Deploys.Plan',
   validate,
-  process: (_input: InspectInput, plan) => plan,
+  process,
 });
 
 async function validate(input: InspectInput): Promise<DeployPlan> {
@@ -58,7 +58,7 @@ async function validate(input: InspectInput): Promise<DeployPlan> {
     timeoutSeconds,
   } = inspection;
 
-  const errors = checks.flatMap(({ error }) => (error ? [error] : []));
+  const errors = checks.flatMap(checkErrors);
 
   const plan: DeployPlan = {
     environment: input.environment,
@@ -85,4 +85,12 @@ async function validate(input: InspectInput): Promise<DeployPlan> {
   }
 
   return plan;
+}
+
+function process(_input: InspectInput, plan: DeployPlan): DeployPlan {
+  return plan;
+}
+
+function checkErrors({ error }: Check): NonNullable<Check['error']>[] {
+  return error ? [error] : [];
 }

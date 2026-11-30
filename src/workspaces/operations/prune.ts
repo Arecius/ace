@@ -58,6 +58,17 @@ export type PruneOutput = {
   onlyVolumes?: OnlyVolumes[];
 };
 
+// What the operation gives: the listing, and the seed volumes Docker refused to delete.
+type PruneResult = PruneOutput & { volumesNotRemoved?: string[] };
+
+// What the validation settled: the stacks to list or remove and what was left out of them.
+type Planned = {
+  project: string;
+  stacks: PrunedStack[];
+  skipped: string[];
+  onlyVolumes: OnlyVolumes[];
+};
+
 /**
  * Workspaces.Prune: lists, and with `confirmed` removes, everything of this project that no live
  * workspace of this checkout owns, as `docker system prune` does: the safeguard is the listing and
@@ -81,44 +92,12 @@ export type PruneOutput = {
 export const Prune = operation({
   name: 'Workspaces.Prune',
   validate,
-
-  async process({ docker, volumes, apply }: PruneInput, { project, stacks, skipped, onlyVolumes }) {
-    const notes = {
-      ...(skipped.length ? { skipped } : {}),
-      ...(onlyVolumes.length ? { onlyVolumes } : {}),
-    };
-
-    if (!apply || !stacks.length) {
-      return { stacks, ...notes };
-    }
-
-    for (const stack of stacks) {
-      await RemoveDockerObjects.execute({ docker, ...stack });
-    }
-
-    // A seed snapshot that no remaining workspace uses goes with the volumes.
-    if (volumes) {
-      const { notRemoved } = await Release.execute({ docker, projectId: project });
-
-      if (notRemoved.length) {
-        return { stacks, ...notes, volumesNotRemoved: notRemoved };
-      }
-    }
-
-    return { stacks, ...notes };
-  },
+  process,
 });
 
-async function validate({
-  inspection,
-  directory,
-  volumes,
-  images,
-  apply,
-  confirmed,
-  shown,
-  listed,
-}: PruneInput) {
+async function validate(input: PruneInput): Promise<Planned> {
+  const { inspection, directory, volumes, images } = input;
+  const { apply, confirmed, shown, listed } = input;
   const { manifest, projectRoot } = await Select.execute({ directory });
   const project = manifest.project.id;
 
@@ -150,4 +129,33 @@ async function validate({
   }
 
   return { project, stacks, skipped, onlyVolumes };
+}
+
+async function process(input: PruneInput, planned: Planned): Promise<PruneResult> {
+  const { docker, volumes, apply } = input;
+  const { project, stacks, skipped, onlyVolumes } = planned;
+
+  const notes = {
+    ...(skipped.length ? { skipped } : {}),
+    ...(onlyVolumes.length ? { onlyVolumes } : {}),
+  };
+
+  if (!apply || !stacks.length) {
+    return { stacks, ...notes };
+  }
+
+  for (const stack of stacks) {
+    await RemoveDockerObjects.execute({ docker, ...stack });
+  }
+
+  // A seed snapshot that no remaining workspace uses goes with the volumes.
+  if (volumes) {
+    const { notRemoved } = await Release.execute({ docker, projectId: project });
+
+    if (notRemoved.length) {
+      return { stacks, ...notes, volumesNotRemoved: notRemoved };
+    }
+  }
+
+  return { stacks, ...notes };
 }

@@ -18,22 +18,26 @@ type RemoveDockerObjectsInput = {
  */
 export const RemoveDockerObjects = operation({
   name: 'Workspaces.RemoveDockerObjects',
-  async process({ docker, containers, networks, volumes, images }: RemoveDockerObjectsInput) {
-    const steps: [string[], string[]][] = [
-      [['rm', '--force'], containers],
-      [['network', 'rm'], networks],
-      [['volume', 'rm'], volumes],
-      [['image', 'rm'], images],
-    ];
+  process,
+});
 
-    for (const [argv, ids] of steps) {
-      for (const id of ids) {
-        const removed = await docker.command([...argv, id]);
+async function process(input: RemoveDockerObjectsInput): Promise<void> {
+  const { docker, containers, networks, volumes, images } = input;
 
-        if (!processSucceeded(removed)) {
-          rejectTool('docker', 'docker_remove_failed', removed);
-        }
+  const steps: [string[], string[]][] = [
+    [['rm', '--force'], containers],
+    [['network', 'rm'], networks],
+    [['volume', 'rm'], volumes],
+    [['image', 'rm'], images],
+  ];
+
+  for (const [argv, ids] of steps) {
+    for (const id of ids) {
+      const removed = await docker.command([...argv, id]);
+
+      if (!processSucceeded(removed)) {
+        rejectTool('docker', 'docker_remove_failed', removed);
       }
     }
-  },
-});
+  }
+}

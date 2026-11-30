@@ -15,13 +15,10 @@ const unavailableExit = 75;
 // Returns what the script printed.
 export async function runHelper(
   docker: Docker,
-  {
-    image,
-    mounts,
-    script,
-    deadlineMs = 60000,
-  }: { image: string; mounts: string[]; script: string; deadlineMs?: number },
+  options: { image: string; mounts: string[]; script: string; deadlineMs?: number },
 ): Promise<string> {
+  const { image, mounts, script, deadlineMs = 60000 } = options;
+
   const result = await docker.command(
     [
       'run',
@@ -61,30 +58,27 @@ export async function readBoth<T>(
   first: () => Promise<T>,
   second: () => Promise<T>,
 ): Promise<[T, T]> {
-  let refusal: Rejection | null = null;
-
-  const read = async (value: () => Promise<T>): Promise<T | undefined> => {
-    try {
-      return await value();
-    } catch (error) {
-      if (!(error instanceof Rejection)) {
-        throw error;
-      }
-
-      refusal ??= error;
-
-      return undefined;
-    }
-  };
-
-  const one = await read(first);
-  const other = await read(second);
+  const firstResult = await read(first);
+  const secondResult = await read(second);
+  const refusal = firstResult.refusal ?? secondResult.refusal;
 
   if (refusal) {
     throw refusal;
   }
 
-  return [one as T, other as T];
+  return [firstResult.value as T, secondResult.value as T];
+}
+
+async function read<T>(value: () => Promise<T>): Promise<{ value?: T; refusal?: Rejection }> {
+  try {
+    return { value: await value() };
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return { refusal: error };
+  }
 }
 
 // Kilobytes the volume at /v holds, then kilobytes free on the filesystem it lives on.

@@ -1,0 +1,142 @@
+#!/bin/sh
+# Ace installer: puts one `ace` executable in a user-writable bin directory. The executable holds
+# Deno, Ace and the Ace skill; nothing else is installed. To update, `git pull` and run
+# `./install --build`; afterwards `ace skill install` refreshes the skill copies.
+#
+# Usage: ./install [--prefix <dir>] [--build | --rebuild]
+#
+#   --prefix <dir>      Destination bin directory (default ~/.local/bin). Must be absolute.
+#   --build, --rebuild  Compile even when dist/ace already exists.
+#
+# Without those flags, an existing dist/ace is copied as it is and Deno is not needed.
+#
+# Environment variables:
+#   ACE_INSTALL_PREFIX  Destination bin directory (default ~/.local/bin). Must be absolute.
+#   ACE_DENO            Absolute path to the Deno used to compile (default: deno on PATH).
+#
+# Exit codes: 0 installed, 1 precondition or build failure, 2 destination conflict.
+
+set -eu
+
+_here="$(cd "$(dirname "$0")" && pwd)"
+
+PREFIX=""
+REBUILD=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prefix)
+      shift
+      [ $# -gt 0 ] || { echo "ace install: --prefix requires an argument" >&2; exit 1; }
+      PREFIX="$1"
+      shift
+      ;;
+    --build|--rebuild)
+      REBUILD=1
+      shift
+      ;;
+    *)
+      echo "ace install: unknown argument '$1'" >&2; exit 1
+      ;;
+  esac
+done
+
+_prefix="${PREFIX:-${ACE_INSTALL_PREFIX:-${HOME}/.local/bin}}"
+
+case "$_prefix" in
+  /*) ;;
+  *) echo "ace install: the destination must be an absolute path (got '$_prefix')" >&2; exit 1 ;;
+esac
+
+# ── Deno: only needed to build; any version is accepted ──────────────────────
+_deno=""
+if [ -n "${ACE_DENO:-}" ]; then
+  case "$ACE_DENO" in
+    /*) ;;
+    *) echo "ace install: ACE_DENO must be an absolute path (got '$ACE_DENO')" >&2; exit 1 ;;
+  esac
+  [ -f "$ACE_DENO" ] && [ -x "$ACE_DENO" ] || { echo "ace install: ACE_DENO '$ACE_DENO' is not an executable file" >&2; exit 1; }
+  _deno="$ACE_DENO"
+else
+  _deno="$(command -v deno 2>/dev/null || true)"
+fi
+
+if [ -n "$_deno" ]; then
+  _deno_ver="$("$_deno" --version 2>/dev/null </dev/null | sed -n 's/^deno \([^ ]*\).*/\1/p' | head -1)" || true
+  echo "ace install: deno found (${_deno_ver:-unknown version})"
+else
+  echo "ace install: deno not found (needed only to build Ace; get it at https://deno.com)"
+fi
+
+# ── Docker: only reported; Ace needs it to run stacks, not to be installed ────
+# `docker --version` and `docker compose version` answer offline, so a stopped daemon cannot hang.
+if command -v docker >/dev/null 2>&1; then
+  _docker_ver="$(docker --version 2>/dev/null </dev/null | sed -n 's/^Docker version \([^,]*\).*/\1/p' | head -1)" || true
+  echo "ace install: docker found (${_docker_ver:-unknown version})"
+
+  if ! docker compose version >/dev/null 2>&1 </dev/null; then
+    echo "ace install: docker compose plugin not found (needed to run stacks; see https://docs.docker.com/compose/install/)"
+  fi
+else
+  echo "ace install: docker not found (required to run stacks; get it at https://docs.docker.com/get-docker/)"
+fi
+
+# ── What may be replaced ─────────────────────────────────────────────────────
+# An earlier install: a link to an Ace checkout's launcher, or an executable Ace compiled.
+# Anything else at the destination is left alone.
+_target="$_prefix/ace"
+
+if [ -L "$_target" ]; then
+  _resolved="$(readlink -f "$_target" 2>/dev/null || true)"
+  _checkout="$(dirname "$(dirname "$_resolved")")"
+
+  if [ "$(basename "$_resolved")" != ace ] || [ ! -f "$_checkout/src/cli.ts" ]; then
+    echo "ace install: $_target is a link to something other than an Ace checkout" >&2
+    echo "ace install: remove it, or choose another destination with --prefix" >&2
+    exit 2
+  fi
+elif [ -e "$_target" ]; then
+  # The C locale: under UTF-8, grep never matches past the binary's invalid byte sequences.
+  if [ ! -f "$_target" ] || ! LC_ALL=C grep -q -a 'Ace — isolated Docker Compose workspaces' "$_target"; then
+    echo "ace install: '$_target' already exists and is not Ace" >&2
+    echo "ace install: remove or rename it, or choose another destination with --prefix" >&2
+    exit 2
+  fi
+fi
+
+# ── dist/ace: reuse it when it exists, compile otherwise ──────────────────────
+if [ -z "$REBUILD" ] && [ -f "$_here/dist/ace" ] && [ -x "$_here/dist/ace" ]; then
+  echo "ace install: using existing dist/ace (pass --build to rebuild)"
+else
+  [ -n "$_deno" ] || {
+    echo "ace install: deno is required to build Ace; install it from https://deno.com or set ACE_DENO" >&2
+    exit 1
+  }
+
+  echo "ace install: compiling $_here ..."
+  ( cd "$_here" && "$_deno" task --quiet compile ) || {
+    echo "ace install: deno compile failed" >&2
+    exit 1
+  }
+fi
+
+mkdir -p "$_prefix" || { echo "ace install: cannot create directory '$_prefix'" >&2; exit 1; }
+
+# ── Copy dist/ace next to the destination, then swap it in ────────────────────
+_build="$_prefix/.ace-install.$$"
+trap 'rm -f "$_build"' EXIT INT TERM
+cp "$_here/dist/ace" "$_build"
+
+# Replacing a link removes only the link, never the checkout it points to.
+rm -f "$_target"
+mv "$_build" "$_target"
+trap - EXIT INT TERM
+
+echo "ace install: installed $_target"
+echo "ace install: run 'ace skill install' to install or refresh the Ace skill"
+
+case ":$PATH:" in
+  *":$_prefix:"*) ;;
+  *) echo "ace install: WARNING '$_prefix' is not on PATH; add it to your shell profile:" >&2
+     echo "    export PATH=\"$_prefix:\$PATH\"" >&2
+     ;;
+esac

@@ -3,21 +3,18 @@ import { resolve } from '@std/path';
 import { contains, canonical } from '@/infrastructure/paths.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
-// Reports what would break isolation between workspaces; it changes nothing.
-export async function checkIsolation({
-  manifest,
-  projectRoot,
-  composeProject,
-  model,
-  reservations,
-}: {
+type IsolationCheck = {
   manifest: Manifest;
   // The workspace's project directory: where its manifest's relative paths resolve from.
   projectRoot: string;
   composeProject: string;
   model: ComposeModel;
   reservations: { key: string; host: string; port: number }[];
-}): Promise<string[]> {
+};
+
+// Reports what would break isolation between workspaces; it changes nothing.
+export async function checkIsolation(check: IsolationCheck): Promise<string[]> {
+  const { manifest, projectRoot, composeProject, model, reservations } = check;
   const errors: string[] = [];
 
   // A bind source belongs to the workspace when it is in its project directory or in the checkout

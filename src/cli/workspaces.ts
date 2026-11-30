@@ -49,13 +49,10 @@ function creationProblem(
 
 // `ace workspace create <name> [--branch repo:branch]`: makes the workspace without starting it.
 // An existing workspace is left exactly as it is.
-export async function createWorkspace({
-  input,
-  cwd,
-  trace,
-  runner,
-  signal,
-}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+export async function createWorkspace(
+  command: WorkspaceCommand,
+): Promise<OperationResult<unknown>> {
+  const { input, cwd, trace, runner, signal } = command;
   const [, , name, ...extra] = input.command;
 
   const problem = creationProblem(input, name, extra);
@@ -74,22 +71,15 @@ export async function createWorkspace({
   );
 }
 
-export async function listWorkspaces({
-  cwd,
-  trace,
-  runner,
-  signal,
-}: WorkspaceCommand): Promise<OperationResult<unknown>> {
+export async function listWorkspaces(command: WorkspaceCommand): Promise<OperationResult<unknown>> {
+  const { cwd, trace, runner, signal } = command;
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
 
   return attempt(trace, () => List.execute({ inspection, directory: cwd }));
 }
 
-export async function workspacePath({
-  input,
-  cwd,
-  trace,
-}: WorkspaceCommand): Promise<OperationResult<string>> {
+export async function workspacePath(command: WorkspaceCommand): Promise<OperationResult<string>> {
+  const { input, cwd, trace } = command;
   const [, , name, ...extra] = input.command;
 
   if (!name || extra.length) {
@@ -102,14 +92,10 @@ export async function workspacePath({
 }
 
 // --yes (or Docker's -f) acknowledges the removal; otherwise only a terminal can confirm it.
-export async function removeWorkspace({
-  input,
-  cwd,
-  trace,
-  runner,
-  signal,
-  question,
-}: WorkspaceCommand & { question: Question }): Promise<OperationResult<unknown>> {
+export async function removeWorkspace(
+  command: WorkspaceCommand & { question: Question },
+): Promise<OperationResult<unknown>> {
+  const { input, cwd, trace, runner, signal, question } = command;
   const [, , name, ...extra] = input.command;
 
   // Removal never infers its target: the name is a required positional, as for create.
@@ -217,14 +203,11 @@ function pruneListing({ stacks, onlyVolumes = [] }: PruneOutput): string {
   return text;
 }
 
-export async function pruneWorkspaces({
-  input,
-  cwd,
-  trace,
-  runner,
-  signal,
-  question,
-}: WorkspaceCommand & { question: Question }): Promise<OperationResult<unknown>> {
+export async function pruneWorkspaces(
+  command: WorkspaceCommand & { question: Question },
+): Promise<OperationResult<unknown>> {
+  const { input, cwd, trace, runner, signal, question } = command;
+
   if (input.workspace) {
     return refuseArguments(trace, 'workspace prune covers every workspace: drop -w.');
   }

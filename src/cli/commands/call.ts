@@ -64,27 +64,69 @@ export type Call = CallOptions & {
 
 export type Handler = (call: Call) => Outcome | Promise<Outcome>;
 
+// What the envelope will say, filled in as the command goes.
+type Naming = { operation: string; projectId: string | null; workspace: string | null };
+
+type Selected = { manifest: Manifest; workspaceName: string };
+
+function complete(naming: Naming, result: OperationResult<unknown>): Outcome {
+  const { operation, projectId, workspace } = naming;
+
+  return { operation, result, projectId, workspace };
+}
+
+function renameOperation(naming: Naming, operation: string): void {
+  Object.assign(naming, { operation });
+}
+
+function renameWorkspace(naming: Naming, workspace: string | null): void {
+  Object.assign(naming, { workspace });
+}
+
+function nameProject(naming: Naming, selected: Selected, namesWorkspace = true): void {
+  Object.assign(naming, { projectId: selected.manifest.project.id });
+
+  if (namesWorkspace) {
+    Object.assign(naming, { workspace: selected.workspaceName });
+  }
+}
+
+async function selectWorkspace(
+  naming: Naming,
+  options: CallOptions,
+  asked: string | undefined,
+): Promise<OperationResult<ResolveOutput>> {
+  const { cwd, trace } = options;
+
+  const selected = await attempt(trace, () => Select.execute({ directory: cwd, workspace: asked }));
+
+  if (selected.success) {
+    nameProject(naming, selected.data);
+  }
+
+  return selected;
+}
+
+async function deriveWorkspace(
+  naming: Naming,
+  options: CallOptions,
+  namesWorkspace: boolean,
+): Promise<OperationResult<DerivedContext>> {
+  const { input, cwd, trace, runner, signal, probe } = options;
+
+  const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
+
+  if (derived.success) {
+    nameProject(naming, derived.data, namesWorkspace);
+  }
+
+  return derived;
+}
+
 export function createCall(options: CallOptions): Call {
-  const { input, cwd, trace, runner, signal, probe, ask, hold, inputIsTerminal } = options;
+  const { input, trace, runner, signal, ask, hold, inputIsTerminal } = options;
   const [command, action, ...operands] = input.command;
-  let operation = 'CLI.Execute';
-  let projectId: string | null = null;
-  let workspace: string | null = null;
-
-  function complete(result: OperationResult<unknown>): Outcome {
-    return { operation, result, projectId, workspace };
-  }
-
-  function names(
-    selected: { manifest: Manifest; workspaceName: string },
-    namesWorkspace = true,
-  ): void {
-    projectId = selected.manifest.project.id;
-
-    if (namesWorkspace) {
-      workspace = selected.workspaceName;
-    }
-  }
+  const naming: Naming = { operation: 'CLI.Execute', projectId: null, workspace: null };
 
   return {
     ...options,
@@ -92,38 +134,13 @@ export function createCall(options: CallOptions): Call {
     action,
     operands,
     question: createQuestion({ input, inputIsTerminal, ask, hold, runner, signal }),
-    complete,
-    names,
-    refuse: (problem) => complete(refuseArguments(trace, problem)),
+    complete: (result) => complete(naming, result),
+    names: (selected, namesWorkspace) => nameProject(naming, selected, namesWorkspace),
+    refuse: (problem) => complete(naming, refuseArguments(trace, problem)),
+    select: (asked) => selectWorkspace(naming, options, asked),
+    derive: ({ namesWorkspace = true } = {}) => deriveWorkspace(naming, options, namesWorkspace),
 
-    performs(name) {
-      operation = name;
-    },
-
-    namesWorkspace(name) {
-      workspace = name;
-    },
-
-    async select(asked) {
-      const selected = await attempt(trace, () =>
-        Select.execute({ directory: cwd, workspace: asked }),
-      );
-
-      if (selected.success) {
-        names(selected.data);
-      }
-
-      return selected;
-    },
-
-    async derive({ namesWorkspace = true } = {}) {
-      const derived = await deriveContext({ input, cwd, trace, runner, signal, probe });
-
-      if (derived.success) {
-        names(derived.data, namesWorkspace);
-      }
-
-      return derived;
-    },
+    performs: (operation) => renameOperation(naming, operation),
+    namesWorkspace: (name) => renameWorkspace(naming, name),
   };
 }

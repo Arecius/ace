@@ -25,6 +25,15 @@ type StackCommand = {
   signal: AbortSignal;
 };
 
+type DeriveCommand = {
+  input: Arguments;
+  cwd: string;
+  trace: Trace;
+  runner: ProcessRunner;
+  signal: AbortSignal;
+  probe?: Probe;
+};
+
 export const stackOperations: Record<string, string> = {
   stop: 'Stacks.Stop',
   down: 'Stacks.Down',
@@ -47,21 +56,9 @@ export function requestedVariant(input: Arguments): StackVariant | undefined {
 
 // The context a command works on. Only `ace up` may change the variant of a running stack; it
 // derives in `Workspaces.Up`.
-export function deriveContext({
-  input,
-  cwd,
-  trace,
-  runner,
-  signal,
-  probe,
-}: {
-  input: Arguments;
-  cwd: string;
-  trace: Trace;
-  runner: ProcessRunner;
-  signal: AbortSignal;
-  probe?: Probe;
-}): Promise<OperationResult<DerivedContext>> {
+export function deriveContext(options: DeriveCommand): Promise<OperationResult<DerivedContext>> {
+  const { input, cwd, trace, runner, signal, probe } = options;
+
   const inspection = createDockerInspection({
     docker: createDocker({ runner, signal }),
     signal,
@@ -87,13 +84,8 @@ export function stackArgumentsValid(action: string, operands: string[]): boolean
   return action !== 'logs' || operands.length <= 1;
 }
 
-export async function runStack({
-  input,
-  context,
-  trace,
-  runner,
-  signal,
-}: StackCommand): Promise<OperationResult<unknown>> {
+export async function runStack(command: StackCommand): Promise<OperationResult<unknown>> {
+  const { input, context, trace, runner, signal } = command;
   const [action, ...operands] = input.command;
   const compose = createCompose({ runner, signal });
   const docker = createDocker({ runner, signal });
@@ -147,13 +139,8 @@ export async function runStack({
   return refuseArguments(trace, `Unknown command ${action}.`);
 }
 
-export async function runOpen({
-  input,
-  context,
-  trace,
-  runner,
-  signal,
-}: StackCommand): Promise<OperationResult<unknown>> {
+export async function runOpen(command: StackCommand): Promise<OperationResult<unknown>> {
+  const { input, context, trace, runner, signal } = command;
   const [, endpoint] = input.command;
 
   const resolved = await attempt(trace, () =>
@@ -207,13 +194,8 @@ export async function runOpen({
   return resolved;
 }
 
-export function runRestart({
-  input,
-  context,
-  trace,
-  runner,
-  signal,
-}: StackCommand): Promise<OperationResult<unknown>> {
+export function runRestart(command: StackCommand): Promise<OperationResult<unknown>> {
+  const { input, context, trace, runner, signal } = command;
   const compose = createCompose({ runner, signal });
 
   return attempt(trace, () =>
@@ -225,13 +207,8 @@ export function runRestart({
   );
 }
 
-export function runStart({
-  input,
-  context,
-  trace,
-  runner,
-  signal,
-}: StackCommand): Promise<OperationResult<unknown>> {
+export function runStart(command: StackCommand): Promise<OperationResult<unknown>> {
+  const { input, context, trace, runner, signal } = command;
   const compose = createCompose({ runner, signal });
 
   return attempt(trace, () =>

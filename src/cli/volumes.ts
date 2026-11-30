@@ -42,14 +42,9 @@ export async function askedToContinue(
 }
 
 // `ace volume import --from <project> [--map old=new] [--move] [--dry-run] [-f]`.
-export async function importVolumes({
-  input,
-  context,
-  trace,
-  runner,
-  signal,
-  question,
-}: VolumeCommand): Promise<OperationResult<unknown>> {
+export async function importVolumes(command: VolumeCommand): Promise<OperationResult<unknown>> {
+  const { input, context, trace, runner, signal, question } = command;
+
   if (!input.from) {
     return refuseArguments(trace, 'volume import needs --from <compose project of the old stack>.');
   }

@@ -36,26 +36,6 @@ type DownOutput = {
 // Down removes containers and networks; volumes only on request, and never external ones.
 const downArguments = ['down', '--remove-orphans'];
 
-// Every volume of the stack Compose would delete: those it declares that are not external.
-function ownVolumes({ composeProject }: DerivedContext, model: ComposeModel): string[] {
-  return Object.entries(model.volumes)
-    .filter(([, volume]) => !volume.external)
-    .map(([key, volume]) => volume.name ?? `${composeProject}_${key}`);
-}
-
-function persistentVolumes(
-  { manifest, composeProject }: DerivedContext,
-  model: ComposeModel,
-): string[] {
-  return Object.entries(model.volumes)
-    .filter(([key, volume]) => {
-      const declared = manifest.resources.volumes[key];
-
-      return !volume.external && (declared?.persistent ?? true);
-    })
-    .map(([key, volume]) => volume.name ?? `${composeProject}_${key}`);
-}
-
 /**
  * Stacks.Down: removes the stack's containers and networks, and on request its own volumes and
  * built images. It first clears what interrupted task runs left behind, and with `force` cancels
@@ -76,67 +56,72 @@ function persistentVolumes(
  */
 export const Down = operation({
   name: 'Stacks.Down',
-
-  process: ({ compose, docker, context, force, volumes, rmi }: DownInput): Promise<DownOutput> =>
-    withRunAdmission(context.composeProject, async () => {
-      const invocation = await compose.prepare({ context });
-      const { model } = invocation;
-
-      await endTaskRuns({ docker }, context, force);
-
-      // The volumes there before, so the result can say which ones went.
-      const before = volumes ? await presence({ docker }, ownVolumes(context, model)) : null;
-
-      const removed = await compose.command({
-        invocation,
-        argv: volumes ? [...downArguments, '--volumes'] : downArguments,
-        steps: true,
-      });
-
-      if (!processSucceeded(removed)) {
-        return rejectTool('docker compose', 'compose_failed', removed, {
-          childExitCode: removed.exitCode,
-        });
-      }
-
-      // An overlay seed's upper volume, and a snapshot nothing uses any more, go with the volumes.
-      const released = volumes
-        ? await Release.execute({
-            docker,
-            projectId: context.manifest.project.id,
-            composeProject: context.composeProject,
-          })
-        : { removed: [], notRemoved: [] };
-
-      if (rmi) {
-        await removeBuiltImages({ docker }, context, model);
-      }
-
-      if (before) {
-        const after = await presence({ docker }, before.present);
-
-        return {
-          preservedVolumes: after.present,
-          missingVolumes: [],
-          deletedVolumes: [...after.absent, ...released.removed],
-          ...(released.notRemoved.length ? { volumesNotRemoved: released.notRemoved } : {}),
-        };
-      }
-
-      // Read-only diagnosis: a missing persistent volume is reported, never recreated.
-      const found = await presence({ docker }, persistentVolumes(context, model));
-
-      return {
-        preservedVolumes: found.present,
-        missingVolumes: found.absent,
-        deletedVolumes: [],
-      };
-    }),
+  process,
 });
+
+function process(input: DownInput): Promise<DownOutput> {
+  return withRunAdmission(input.context.composeProject, () => takeDown(input));
+}
+
+async function takeDown(input: DownInput): Promise<DownOutput> {
+  const { compose, docker, context, force, volumes, rmi } = input;
+  const invocation = await compose.prepare({ context });
+  const { model } = invocation;
+
+  await endTaskRuns(docker, context, force);
+
+  // The volumes there before, so the result can say which ones went.
+  const before = volumes ? await presence(docker, ownVolumes(context, model)) : null;
+
+  const removed = await compose.command({
+    invocation,
+    argv: volumes ? [...downArguments, '--volumes'] : downArguments,
+    steps: true,
+  });
+
+  if (!processSucceeded(removed)) {
+    return rejectTool('docker compose', 'compose_failed', removed, {
+      childExitCode: removed.exitCode,
+    });
+  }
+
+  // An overlay seed's upper volume, and a snapshot nothing uses any more, go with the volumes.
+  const released = volumes
+    ? await Release.execute({
+        docker,
+        projectId: context.manifest.project.id,
+        composeProject: context.composeProject,
+      })
+    : { removed: [], notRemoved: [] };
+
+  if (rmi) {
+    await removeBuiltImages(docker, context, model);
+  }
+
+  if (before) {
+    const after = await presence(docker, before.present);
+
+    return {
+      preservedVolumes: after.present,
+      missingVolumes: [],
+      deletedVolumes: [...after.absent, ...released.removed],
+      ...(released.notRemoved.length ? { volumesNotRemoved: released.notRemoved } : {}),
+    };
+  }
+
+  // Read-only diagnosis: a missing persistent volume is reported, never recreated.
+  const found = await presence(docker, persistentVolumes(context, model));
+
+  return {
+    preservedVolumes: found.present,
+    missingVolumes: found.absent,
+    deletedVolumes: [],
+  };
+}
 
 // Refuses while a task run is live, or with `force` cancels it; then removes what dead runs left.
 async function endTaskRuns(
-  { docker }: Pick<DownInput, 'docker'>,
+  docker: Docker,
   context: DerivedContext,
   force?: boolean,
 ): Promise<void> {
@@ -159,7 +144,7 @@ async function endTaskRuns(
 
 // Which of these volumes exist now, and which do not.
 async function presence(
-  { docker }: Pick<DownInput, 'docker'>,
+  docker: Docker,
   names: string[],
 ): Promise<{ present: string[]; absent: string[] }> {
   const present: string[] = [];
@@ -173,7 +158,7 @@ async function presence(
 }
 
 async function removeBuiltImages(
-  { docker }: Pick<DownInput, 'docker'>,
+  docker: Docker,
   context: DerivedContext,
   model: ComposeModel,
 ): Promise<void> {
@@ -198,4 +183,23 @@ async function removeBuiltImages(
       }
     }
   }
+}
+
+// Every volume of the stack Compose would delete: those it declares that are not external.
+function ownVolumes({ composeProject }: DerivedContext, model: ComposeModel): string[] {
+  return Object.entries(model.volumes)
+    .filter(([, volume]) => !volume.external)
+    .map(([key, volume]) => volume.name ?? `${composeProject}_${key}`);
+}
+
+function isPersistent(manifest: DerivedContext['manifest'], key: string): boolean {
+  return manifest.resources.volumes[key]?.persistent ?? true;
+}
+
+function persistentVolumes(context: DerivedContext, model: ComposeModel): string[] {
+  const { manifest, composeProject } = context;
+
+  return Object.entries(model.volumes)
+    .filter(([key, volume]) => !volume.external && isPersistent(manifest, key))
+    .map(([key, volume]) => volume.name ?? `${composeProject}_${key}`);
 }

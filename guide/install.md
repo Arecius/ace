@@ -6,7 +6,7 @@
 
 | You need                                                                     | Why                                                                                                         |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Deno 2.4.5**, to install                                                   | The installer compiles Ace with it. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
+| **Deno** (any version), only to build                                        | The installer compiles Ace with it when there is no `dist/ace` yet. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
 | **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                           |
 | **Git**                                                                      | Only for projects that declare `repositories` (clones and worktrees), and for `ace deploy`.                 |
 | macOS or Linux                                                               | Native Windows is not supported.                                                                            |
@@ -35,18 +35,34 @@ comes before Ace's own message and is not an Ace error.
 
 ```sh
 git clone <this repository> ace
-ace/scripts/install.sh        # builds ace and puts it in ~/.local/bin (pass --prefix <dir> to choose another)
+cd ace
+./install                     # builds ace and puts it in ~/.local/bin (pass --prefix <dir> to choose another)
 export PATH="$HOME/.local/bin:$PATH"   # only if that folder is not on your PATH yet; add it to your shell profile too
 ace --help
 ```
 
-`scripts/install.sh` compiles the checkout with `deno compile` into one executable, `ace`, and
-copies it into `~/.local/bin` (or your `--prefix`). That executable holds the Deno runtime, Ace and
-the Ace skill; nothing else is installed, and it runs without Deno. It is large (about 150 MB). To
-update, `git pull` and run the installer again. The installer replaces an earlier `ace` it
-installed (a compiled `ace`, or the link to a checkout's `bin/ace` that older versions made); it
-refuses anything else at that path. The folder must be on your `PATH`; the installer warns when it
-is not and prints the line to add.
+`./install` does this, in order:
+
+1. Reports whether `deno` and `docker` are available (`ace install: deno found (2.4.5)`,
+   `ace install: docker not found (...)`). Neither is a failure by itself: Docker is only needed to
+   run stacks, and Deno only to build. It reads versions with `docker --version` and
+   `docker compose version`, which do not contact the Docker daemon, so a stopped daemon cannot make
+   the installer wait. If the Compose plugin is missing it says so.
+2. Refuses to replace anything at `<prefix>/ace` that is not Ace (exit 2), before building anything.
+3. Reuses `dist/ace` when it already exists, without Deno (`ace install: using existing dist/ace`).
+   Otherwise it compiles the checkout with `deno compile` into one executable, `dist/ace`; that needs
+   Deno, any version, and the installer exits 1 with a message when it is missing.
+4. Copies `dist/ace` into `~/.local/bin` (or your `--prefix`, or `ACE_INSTALL_PREFIX`).
+
+The executable holds the Deno runtime, Ace and the Ace skill; nothing else is installed, and it runs
+without Deno. It is large (about 150 MB). To update, `git pull` and run `./install --build` (or
+`--rebuild`); without it, the installer reuses the `dist/ace` of the earlier build. You can also hand
+a prebuilt `dist/ace` to a machine without Deno: put it in the checkout's `dist/` folder and run
+`./install`. `scripts/install.sh` still works and runs the same installer.
+
+The installer replaces an earlier `ace` it installed (a compiled `ace`, or the link to a checkout's
+`bin/ace` that older versions made); it refuses anything else at that path. The folder must be on
+your `PATH`; the installer warns when it is not and prints the line to add.
 
 Ace reads and writes files like any other command-line tool; the only programs it may start are
 `git`, `docker`, `/bin/sh` and the browser openers (`/usr/bin/open`, `/usr/bin/xdg-open`). These

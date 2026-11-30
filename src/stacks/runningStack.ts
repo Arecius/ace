@@ -4,15 +4,22 @@ import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { oneShotServices, settledServices } from '@/stacks/lib/runningServices.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
+type RunningStackCheck = {
+  context: DerivedContext;
+  inspection: DockerInspection;
+  model: ComposeModel;
+  runtime: string[];
+};
+
 // The containers of the workspace's Compose project; null when Docker could not be asked.
 export async function listOwned(
   inspection: DockerInspection,
-  { composeProject }: DerivedContext,
+  context: DerivedContext,
 ): Promise<Inspection[] | null> {
   try {
     return await inspection.listByLabel(
       'container',
-      `com.docker.compose.project=${composeProject}`,
+      `com.docker.compose.project=${context.composeProject}`,
     );
   } catch (error) {
     if (!(error instanceof Rejection)) {
@@ -26,17 +33,9 @@ export async function listOwned(
 // Rejects with `stack_already_running` (`workspace`, `services`) when every service `up` would
 // start already has what `up` would give it: a running container, or, for a one-shot service, a
 // container that finished successfully. Reads Docker's state; nothing is written.
-export async function refuseRunningStack({
-  context,
-  inspection,
-  model,
-  runtime,
-}: {
-  context: DerivedContext;
-  inspection: DockerInspection;
-  model: ComposeModel;
-  runtime: string[];
-}): Promise<void> {
+export async function refuseRunningStack(check: RunningStackCheck): Promise<void> {
+  const { context, inspection, model, runtime } = check;
+
   const owned = await inspection.listByLabel(
     'container',
     `com.docker.compose.project=${context.composeProject}`,
