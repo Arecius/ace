@@ -1,5 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import { type Check, type InspectInput, Validate } from '@/deploys/operations/validate.ts';
+import type { Check } from '@/deploys/lib/commitChecks.ts';
+import { type InspectInput, Validate } from '@/deploys/operations/validate.ts';
 import { tagPrefix } from '@/deploys/tags.ts';
 
 type DeployPlan = {

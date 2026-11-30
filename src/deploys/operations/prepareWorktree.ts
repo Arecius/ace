@@ -1,0 +1,99 @@
+import { dirname, isAbsolute, join } from '@std/path';
+import { operation, reject, Rejection } from '@/core/operation.ts';
+import { shellStart } from '@/deploys/lib/checks.ts';
+import type { Git } from '@/infrastructure/git.ts';
+import { type ProcessRunner, processSucceeded } from '@/infrastructure/process.ts';
+
+type PrepareWorktreeInput = {
+  git: Git;
+  runner: ProcessRunner;
+  signal: AbortSignal;
+  repository: string;
+  commit: string;
+  // The command the deploy runs; its first word is what the folder has to be able to run.
+  command: string[];
+  // The temporary folder made for this deploy, and the worktree to make inside it.
+  folder: string;
+  worktree: string;
+};
+
+/**
+ * Deploys.PrepareWorktree: checks that the temporary folder lets programs run, then makes the
+ * detached worktree of the commit the deploy runs from.
+ *
+ * @returns Nothing.
+ * @error `deploy_temp_unavailable`: nothing could be written to the temporary folder.
+ * @error `deploy_temp_not_executable` (`folder`): the temporary folder forbids running programs.
+ * @error `operation_cancelled`: the deploy was cancelled during the check, or while Git made the
+ *   worktree.
+ * @error `deploy_worktree_failed`: Git could not make the worktree; what it said goes in the
+ *   details.
+ * @error What else Git refuses passes through.
+ */
+export const PrepareWorktree = operation({
+  name: 'Deploys.PrepareWorktree',
+
+  async process(input: PrepareWorktreeInput): Promise<void> {
+    await checkFolderRuns(input);
+    await addWorktree(input);
+  },
+});
+
+// On a mount that forbids running programs a script stops at the shell's bare refusal, and a
+// deploy that never started would be tagged as failed. A program found on PATH is not affected.
+async function checkFolderRuns({
+  runner,
+  signal,
+  command: [target],
+  folder,
+}: PrepareWorktreeInput): Promise<void> {
+  if (isAbsolute(target) || !target.includes('/')) {
+    return;
+  }
+
+  const probe = join(folder, 'probe');
+
+  try {
+    await Deno.writeTextFile(probe, '#!/bin/sh\n', { mode: 0o700 });
+  } catch {
+    reject('deploy_temp_unavailable');
+  }
+
+  const running = runner.run({
+    executable: '/bin/sh',
+    argv: shellStart([probe]),
+    cwd: folder,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'closed',
+    output: 'capture',
+    timeoutMs: 10000,
+    signal,
+  });
+
+  const outcome = await running.finally(() => Deno.remove(probe).catch(() => undefined));
+
+  if (outcome.cancelled) {
+    reject('operation_cancelled');
+  }
+
+  if (!processSucceeded(outcome)) {
+    reject({ id: 'deploy_temp_not_executable', folder: dirname(folder) });
+  }
+}
+
+async function addWorktree({
+  git,
+  repository,
+  worktree,
+  commit,
+}: PrepareWorktreeInput): Promise<void> {
+  try {
+    await git.detachedWorktree(repository, worktree, commit);
+  } catch (error) {
+    if (error instanceof Rejection && error.errors[0].id === 'git_failed') {
+      throw new Rejection(['deploy_worktree_failed'], { details: error.details });
+    }
+
+    throw error;
+  }
+}

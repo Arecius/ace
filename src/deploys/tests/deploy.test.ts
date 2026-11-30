@@ -114,6 +114,12 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
       'Deploys.Run started',
       'Deploys.Validate started',
       'Deploys.Validate completed',
+      'Deploys.PrepareWorktree started',
+      'Deploys.PrepareWorktree completed',
+      'Deploys.RunScript started',
+      'Deploys.RunScript completed',
+      'Deploys.RemoveFolder started',
+      'Deploys.RemoveFolder completed',
       'Deploys.Run completed',
     ]);
   }),
