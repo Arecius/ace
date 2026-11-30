@@ -1,7 +1,7 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import {
   cancelTaskRuns,
@@ -10,15 +10,23 @@ import {
   withRunAdmission,
 } from '@/stacks/runOwner.ts';
 import { builtImageName } from '@/stacks/lib/buildNames.ts';
+import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
+import {
+  disconnectProxyFromStack,
+  trySyncProxy,
+  withProxyLock,
+} from '@/stacks/operations/proxySync.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
 type DownInput = {
   compose: Compose;
   docker: Docker;
+  inspection?: DockerInspection;
   context: DerivedContext;
   force?: boolean;
   volumes?: boolean;
@@ -63,21 +71,37 @@ function process(input: DownInput): Promise<DownOutput> {
   return withRunAdmission(input.context.composeProject, () => takeDown(input));
 }
 
+// A stack that routes has the proxy leave its networks before Compose removes them, which Docker
+// refuses while the proxy is on them, under the proxy lock so no sync joins it again in between.
+// The proxy is synced once everything is gone, whether or not the removal ended. A stack without
+// routes never touches the proxy.
 async function takeDown(input: DownInput): Promise<DownOutput> {
-  const { compose, docker, context, force, volumes, rmi } = input;
-  const invocation = await compose.prepare({ context });
-  const { model } = invocation;
+  const { docker, inspection, context } = input;
+  const invocation = await input.compose.prepare({ context });
 
-  await endTaskRuns(docker, context, force);
+  await endTaskRuns(docker, context, input.force);
+
+  try {
+    return await removeStack(input, invocation);
+  } finally {
+    if (inspection && hasProxyRoutes(context)) {
+      await trySyncProxy({ docker, inspection });
+    }
+  }
+}
+
+function hasProxyRoutes(context: DerivedContext): boolean {
+  return proxyRoutesOfContext(context).length > 0;
+}
+
+async function removeStack(input: DownInput, invocation: ComposeInvocation): Promise<DownOutput> {
+  const { docker, context, volumes, rmi } = input;
+  const { model } = invocation;
 
   // The volumes there before, so the result can say which ones went.
   const before = volumes ? await presence(docker, ownVolumes(context, model)) : null;
 
-  const removed = await compose.command({
-    invocation,
-    argv: volumes ? [...downArguments, '--volumes'] : downArguments,
-    steps: true,
-  });
+  const removed = await composeDown(input, invocation);
 
   if (!processSucceeded(removed)) {
     return rejectTool('docker compose', 'compose_failed', removed, {
@@ -117,6 +141,28 @@ async function takeDown(input: DownInput): Promise<DownOutput> {
     missingVolumes: found.absent,
     deletedVolumes: [],
   };
+}
+
+async function composeDown(input: DownInput, invocation: ComposeInvocation) {
+  const { docker, context } = input;
+
+  if (!hasProxyRoutes(context)) {
+    return runComposeDown(input, invocation);
+  }
+
+  return withProxyLock(docker, async () => {
+    await disconnectProxyFromStack(docker, context.composeProject);
+
+    return runComposeDown(input, invocation);
+  });
+}
+
+function runComposeDown({ compose, volumes }: DownInput, invocation: ComposeInvocation) {
+  return compose.command({
+    invocation,
+    argv: volumes ? [...downArguments, '--volumes'] : downArguments,
+    steps: true,
+  });
 }
 
 // Refuses while a task run is live, or with `force` cancels it; then removes what dead runs left.

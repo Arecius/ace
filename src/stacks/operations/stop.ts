@@ -1,11 +1,16 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
+import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import { trySyncProxy } from '@/stacks/operations/proxySync.ts';
 
 type StopInput = {
   compose: Compose;
+  docker?: Docker;
+  inspection?: DockerInspection;
   context: DerivedContext;
   // The services to stop; none means all.
   services: string[];
@@ -37,7 +42,10 @@ async function validate({ compose, context, services }: StopInput): Promise<Vali
   return { invocation, declared };
 }
 
-async function process({ compose, services }: StopInput, loaded: ValidatedStop) {
+async function process(
+  { compose, docker, inspection, context, services }: StopInput,
+  loaded: ValidatedStop,
+) {
   const { invocation, declared } = loaded;
 
   const stopped = await compose.command({
@@ -50,6 +58,10 @@ async function process({ compose, services }: StopInput, loaded: ValidatedStop) 
     return rejectTool('docker compose', 'compose_failed', stopped, {
       childExitCode: stopped.exitCode,
     });
+  }
+
+  if (docker && inspection && proxyRoutesOfContext(context).length > 0) {
+    await trySyncProxy({ docker, inspection });
   }
 
   return { services: services.length ? services : declared };

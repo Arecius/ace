@@ -9,6 +9,12 @@ import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/marker.ts';
 import { Release } from '@/volumes/operations/release.ts';
+import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
+import {
+  disconnectProxyFromStack,
+  trySyncProxy,
+  withProxyLock,
+} from '@/stacks/operations/proxySync.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
@@ -55,6 +61,7 @@ type Loaded = {
   containers: Inspection[];
   networks: Inspection[];
   volumes: Inspection[];
+  hadProxyRoutes: boolean;
 };
 
 // The worktrees a workspace has and what they hold that no branch or remote does.
@@ -150,6 +157,10 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   const containers = await inspection.listByLabel('container', label);
   const networks = await inspection.listByLabel('network', label);
 
+  const hadProxyRoutes = containers.some((container) =>
+    Boolean(container.Config?.Labels?.[proxyRouteLabel]),
+  );
+
   return {
     projectId: manifest.project.id,
     workspaceRoot,
@@ -160,13 +171,14 @@ async function validate(input: RemoveInput): Promise<Loaded> {
     containers,
     networks,
     volumes,
+    hadProxyRoutes,
   };
 }
 
 async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput> {
-  const { docker, runner, git, name, discardSource } = input;
+  const { docker, inspection, runner, git, name, discardSource } = input;
   const { projectId, workspaceRoot, composeProject, worktrees, copies } = loaded;
-  const { containers, networks, volumes, branchesLeft } = loaded;
+  const { containers, networks, volumes, branchesLeft, hadProxyRoutes } = loaded;
 
   const removed: RemoveOutput = {
     name,
@@ -178,12 +190,15 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     branchesLeft,
   };
 
-  for (const [kind, objects] of [
-    ['container', containers],
-    ['network', networks],
-    ['volume', volumes],
-  ] as const) {
-    await removeObjects(docker, kind, objects.map(identity));
+  if (hadProxyRoutes) {
+    // The proxy is on the networks of a stack that routes and Docker will not remove those with it
+    // on; no sync may join it again until they are gone.
+    await withProxyLock(docker, async () => {
+      await disconnectProxyFromStack(docker, composeProject);
+      await removeDockerObjects(docker, loaded);
+    });
+  } else {
+    await removeDockerObjects(docker, loaded);
   }
 
   // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
@@ -204,6 +219,10 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     copies,
     discardSource,
   });
+
+  if (hadProxyRoutes) {
+    await trySyncProxy({ docker, inspection });
+  }
 
   return removed;
 }
@@ -265,6 +284,19 @@ async function leftBranches(
   }
 
   return branchesLeft;
+}
+
+async function removeDockerObjects(
+  docker: Docker,
+  { containers, networks, volumes }: Loaded,
+): Promise<void> {
+  for (const [kind, objects] of [
+    ['container', containers],
+    ['network', networks],
+    ['volume', volumes],
+  ] as const) {
+    await removeObjects(docker, kind, objects.map(identity));
+  }
 }
 
 async function removeObjects(

@@ -8,6 +8,7 @@ import {
 } from '@/infrastructure/process.ts';
 import { writeGitMounts } from '@/stacks/lib/gitMounts.ts';
 import { checkIsolation } from '@/stacks/lib/isolation.ts';
+import { writeProxyMounts } from '@/stacks/lib/proxyMounts.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { writeVariant } from '@/stacks/variants.ts';
 
@@ -105,8 +106,17 @@ async function prepareInvocation(
     prefix.splice(files, 0, '-f', gitMounts);
   }
 
-  // Every later command renders the stack with the variant it was brought up with.
+  // Every later command renders the stack with the variant it was brought up with, and with its
+  // routed endpoints' alias and route label; a look at the model leaves neither behind.
   if (saveVariant) {
+    const proxyMounts = await writeProxyMounts({ context, model });
+
+    if (proxyMounts) {
+      const files = prefix.lastIndexOf('-f') + 2;
+
+      prefix.splice(files, 0, '-f', proxyMounts);
+    }
+
     await writeVariant({
       workspaceRoot: context.workspaceRoot,
       composeProject,

@@ -1,5 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
 import { noVariant, type StackVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -22,7 +23,11 @@ type ServiceStatus = {
 };
 
 // `variant` is the one the stack's containers carry; `name: null` and no `set` when none.
-type StatusOutput = { variant: StackVariant; services: ServiceStatus[] };
+type StatusOutput = {
+  variant: StackVariant;
+  services: ServiceStatus[];
+  endpoints?: ResolvedEndpointInfo[];
+};
 
 /**
  * Stacks.Status: the state of every default service and of every service that has a container.
@@ -44,7 +49,15 @@ async function process({ inspection, context }: StatusInput): Promise<StatusOutp
   const names = [...new Set([...context.manifest.defaults.services, ...observedServices(owned)])];
   const services = names.map((service) => statusOf(service, owned));
 
-  return { variant: context.runningVariant ?? noVariant, services };
+  const endpoints = context.endpoints?.some((endpoint) => endpoint.hasDomain)
+    ? context.endpoints
+    : undefined;
+
+  return {
+    variant: context.runningVariant ?? noVariant,
+    services,
+    ...(endpoints ? { endpoints } : {}),
+  };
 }
 
 function observedServices(containers: Inspection[]): string[] {

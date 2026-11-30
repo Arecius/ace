@@ -7,8 +7,11 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';
 import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { Compose } from '@/stacks/compose.ts';
+import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
+import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
+import { ProxySync } from '@/stacks/operations/proxySync.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
@@ -70,6 +73,8 @@ export type Started = {
   services: ServiceReadiness[];
   // Volumes copied from another workspace before the stack first started.
   seeded: SeededVolume[];
+  // Resolved endpoints when at least one endpoint declares a domain.
+  endpoints?: ResolvedEndpointInfo[];
 };
 
 // As `docker compose up` on a running stack: nothing to do is not a refusal.
@@ -169,6 +174,8 @@ async function process(
   const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created });
 
   if (isRunning(prepared)) {
+    await healProxy(input, context);
+
     return prepared;
   }
 
@@ -190,6 +197,8 @@ async function process(
   );
 
   if ('alreadyRunning' in started) {
+    await healProxy(input, context);
+
     return { ...prepared, ...started };
   }
 
@@ -200,12 +209,17 @@ async function process(
     startupTasks: [],
   };
 
-  const up = {
+  const endpoints = context.endpoints?.some((endpoint) => endpoint.hasDomain)
+    ? context.endpoints
+    : undefined;
+
+  const up: Started = {
     created,
     workspaceName: context.workspaceName,
     projectId: context.manifest.project.id,
     services: started.services,
     seeded,
+    ...(endpoints ? { endpoints } : {}),
   };
 
   if (!context.manifest.startup.tasks.length) {
@@ -220,6 +234,16 @@ async function process(
   await RunStartupTasks.execute({ ...input, context, completed: notes.startupTasks as string[] });
 
   return up;
+}
+
+// A stack that is already up still has its routes in the proxy: a proxy that was stopped or
+// restarted since is brought back by the `up` that has nothing else to do.
+async function healProxy(input: UpInput, context: DerivedContext): Promise<void> {
+  const { docker, inspection } = input;
+
+  if (proxyRoutesOfContext(context).length > 0) {
+    await ProxySync.execute({ docker, inspection, composeProject: context.composeProject });
+  }
 }
 
 // The workspace to bring up: the one found, the one a call resumes, or the one created now.

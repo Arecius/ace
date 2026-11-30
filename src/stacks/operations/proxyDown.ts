@@ -1,0 +1,77 @@
+import { join } from '@std/path';
+import { operation, rejectTool } from '@/core/operation.ts';
+import type { Docker } from '@/infrastructure/docker.ts';
+import { withFileMutex } from '@/infrastructure/localSockets.ts';
+import { processSucceeded } from '@/infrastructure/process.ts';
+import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
+import { proxyContainer, proxyDataVolume } from '@/stacks/lib/proxyConfig.ts';
+import { ensureSecureProxyDir, proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+
+export type ProxyDownInput = {
+  docker: Docker;
+  volumes?: boolean;
+  proxyDir?: string;
+};
+
+export type ProxyDownOutput = {
+  stopped: boolean;
+  removedVolume: boolean;
+};
+
+/**
+ * Proxy.Down: stops and removes the shared Ace proxy container, which leaves the stacks' networks
+ * with it, and with `volumes` also deletes the local CA data volume.
+ *
+ * @returns What was stopped or removed.
+ * @error `proxy_dir_untrusted`: the folder for the proxy's files is a symlink, belongs to another
+ *   user or is not a folder.
+ * @error `proxy_stop_failed`: Docker could not remove the proxy container or data volume.
+ */
+export const ProxyDown = operation({
+  name: 'Proxy.Down',
+  process,
+});
+
+async function process(input: ProxyDownInput): Promise<ProxyDownOutput> {
+  const dir = await ensureSecureProxyDir(input.proxyDir ?? proxyRuntimeDir());
+
+  return withFileMutex(join(dir, 'proxy.lock'), () => takeDown(input, dir));
+}
+
+async function takeDown(input: ProxyDownInput, dir: string): Promise<ProxyDownOutput> {
+  const { docker, volumes = false } = input;
+  const proxy = await docker.inspect('container', proxyContainer);
+  let stopped = false;
+
+  if (proxy) {
+    const removed = await docker.command(['rm', '--force', proxyContainer]);
+
+    if (!processSucceeded(removed)) {
+      rejectTool('docker', 'proxy_stop_failed', removed);
+    }
+
+    stopped = true;
+  }
+
+  await Deno.remove(join(dir, 'caddy', 'Caddyfile')).catch(missingAsNull);
+
+  const removedVolume = volumes ? await removeDataVolume(docker) : false;
+
+  return { stopped, removedVolume };
+}
+
+async function removeDataVolume(docker: Docker): Promise<boolean> {
+  const volume = await docker.inspect('volume', proxyDataVolume);
+
+  if (!volume) {
+    return false;
+  }
+
+  const removed = await docker.command(['volume', 'rm', proxyDataVolume]);
+
+  if (!processSucceeded(removed)) {
+    rejectTool('docker', 'proxy_stop_failed', removed);
+  }
+
+  return true;
+}

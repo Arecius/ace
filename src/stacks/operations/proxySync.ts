@@ -1,0 +1,494 @@
+import { dirname, join, resolve } from '@std/path';
+import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
+import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import { withFileMutex } from '@/infrastructure/localSockets.ts';
+import { processSucceeded } from '@/infrastructure/process.ts';
+import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
+import {
+  decodeContainerRoutes,
+  findRouteConflicts,
+  proxyContainer,
+  proxyDataVolume,
+  proxyImage,
+  proxyManagedLabel,
+  proxyProject,
+  proxyRouteLabel,
+  renderCaddyfile,
+  routesOutsideConflicts,
+  type ProxyRoute,
+  type RouteConflict,
+} from '@/stacks/lib/proxyConfig.ts';
+import { ensureSecureProxyDir, proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+
+export type ProxySyncInput = {
+  docker: Docker;
+  inspection: DockerInspection;
+  proxyDir?: string;
+  // The stack that asked for the sync: a hostname conflict it takes part in is its refusal. A
+  // sync for no stack in particular refuses on any conflict.
+  composeProject?: string;
+};
+
+export type ProxySyncOutput = {
+  status: 'running' | 'stopped';
+  action: 'started' | 'reloaded' | 'unchanged' | 'stopped';
+  routes: ProxyRoute[];
+};
+
+// A network the proxy is on already, or that another stack's teardown just removed: nothing to join.
+const networkSettled = /already exists|not found|no such network/i;
+const portConflictPattern = /port is already allocated|address already in use|bind:/i;
+
+/**
+ * Proxy.Sync: reconciles the shared Ace Caddy proxy with all running stacks that declare proxied
+ * domain endpoints. Starts or reloads Caddy when routes exist, and stops it when none remain. The
+ * proxy joins the one network each routed service has the alias on, and leaves the networks of
+ * stacks that no longer route. A hostname claimed by two stacks is left out of the configuration
+ * for both, and the other routes are served as usual.
+ *
+ * @returns The proxy state, what action was taken, and the routes served.
+ * @error `proxy_host_conflict` (`host`, `stacks`): two running stacks claim the same hostname and
+ *   the sync is for one of them or for none in particular; raised after the other routes were
+ *   applied.
+ * @error `proxy_dir_untrusted`: the folder for the proxy's files is a symlink, belongs to another
+ *   user or is not a folder.
+ * @error `proxy_network_failed`: Docker could not connect the proxy to a stack's network.
+ * @error `proxy_config_invalid`: Caddy rejected the generated configuration.
+ * @error `proxy_port_conflict`: ports 80 or 443 on 127.0.0.1 are already in use.
+ * @error `proxy_start_failed`: Docker could not start the proxy container.
+ * @error `proxy_reload_failed`: Caddy could not reload the updated configuration.
+ * @error `proxy_stop_failed`: Docker could not remove the idle proxy container.
+ */
+export const ProxySync = operation({
+  name: 'Proxy.Sync',
+  process,
+});
+
+// The sync a teardown or a stop ends with: a conflict or a proxy that cannot be reached is the
+// proxy's problem to report on its own, never a reason to leave the teardown half done.
+export async function trySyncProxy(input: ProxySyncInput): Promise<void> {
+  try {
+    await ProxySync.execute(input);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+  }
+}
+
+// Disconnects the proxy from the networks of one stack, so Docker can remove them: it refuses to
+// remove a network with an active endpoint. A proxy that is absent or already out of them is fine.
+export async function disconnectProxyFromStack(
+  docker: Docker,
+  composeProject: string,
+): Promise<void> {
+  const proxy = await docker.inspect('container', proxyContainer);
+
+  for (const network of connectedNetworks(proxy)) {
+    if (network.startsWith(`${composeProject}_`)) {
+      await docker.command(['network', 'disconnect', network, proxyContainer]);
+    }
+  }
+}
+
+function connectedNetworks(proxy: Inspection | null): string[] {
+  return Object.keys(proxy?.NetworkSettings?.Networks ?? {});
+}
+
+function process(input: ProxySyncInput): Promise<ProxySyncOutput> {
+  return underProxyLock(input.docker, input.proxyDir, (dir) => reconcile(input, dir));
+}
+
+/**
+ * Runs `work` holding the lock every proxy sync takes, so nothing else changes which networks the
+ * proxy is on meanwhile. A teardown holds it from the moment the proxy leaves a stack's networks
+ * until Docker has removed them, so no sync reconnects the proxy in between. The lock sits beside
+ * the folder the running proxy mounts its configuration from, and in `proxyDir` or the user's
+ * runtime folder when there is none.
+ *
+ * @error `proxy_dir_untrusted`: the folder for the lock is a symlink, belongs to another user or is
+ *   not a folder.
+ */
+export function withProxyLock<T>(
+  docker: Docker,
+  work: () => Promise<T>,
+  proxyDir?: string,
+): Promise<T> {
+  return underProxyLock(docker, proxyDir, () => work());
+}
+
+type Locked<T> = { held: true; value: T } | { held: false; dir: string };
+
+async function underProxyLock<T>(
+  docker: Docker,
+  proxyDir: string | undefined,
+  work: (dir: string) => Promise<T>,
+): Promise<T> {
+  const first = await lockDirectory(docker, proxyDir);
+
+  const locked = await withFileMutex(join(first, 'proxy.lock'), async (): Promise<Locked<T>> => {
+    // The proxy may have been started again elsewhere while this waited for the lock.
+    const current = await lockDirectory(docker, proxyDir);
+
+    return current === first
+      ? { held: true, value: await work(first) }
+      : { held: false, dir: current };
+  });
+
+  if (locked.held) {
+    return locked.value;
+  }
+
+  return withFileMutex(join(locked.dir, 'proxy.lock'), () => work(locked.dir));
+}
+
+// The folder holding the lock: the parent of the folder the running proxy mounts as /etc/caddy, so
+// the sync and the files it writes there share one lock; else the folder asked for, else the
+// user's runtime folder.
+async function lockDirectory(docker: Docker, proxyDir?: string): Promise<string> {
+  const mounted = proxyDir === undefined ? await mountedParent(docker) : null;
+
+  return ensureSecureProxyDir(mounted ?? proxyDir ?? proxyRuntimeDir());
+}
+
+async function mountedParent(docker: Docker): Promise<string | null> {
+  const source = caddyMountSource(await docker.inspect('container', proxyContainer));
+
+  if (!source) {
+    return null;
+  }
+
+  const parent = dirname(source);
+
+  return (await isDirectory(parent)) ? parent : null;
+}
+
+function caddyMountSource(proxy: Inspection | null): string | null {
+  if (proxy?.State?.Status !== 'running') {
+    return null;
+  }
+
+  return proxy.Mounts?.find((mount) => mount.Destination === '/etc/caddy')?.Source ?? null;
+}
+
+async function reconcile(input: ProxySyncInput, dir: string): Promise<ProxySyncOutput> {
+  const { docker, inspection, composeProject } = input;
+  const containers = await inspection.listByLabel('container', proxyRouteLabel);
+  const allRoutes = decodeContainerRoutes(containers);
+  const conflicts = findRouteConflicts(allRoutes);
+  const routes = routesOutsideConflicts(allRoutes, conflicts);
+  const existing = await docker.inspect('container', proxyContainer);
+  const target = await caddyTarget(existing, join(dir, 'caddy'), input.proxyDir !== undefined);
+
+  const output = routes.length
+    ? await serve({
+        input,
+        proxy: existing,
+        caddyDir: target.caddyDir,
+        mountLost: target.mountLost,
+        routes,
+      })
+    : await stopIdle(docker, existing, target.caddyDir);
+
+  rejectConflicts(conflicts, composeProject);
+
+  return output;
+}
+
+// Refuses the conflicts the sync is answerable for, once what could be served is served.
+function rejectConflicts(conflicts: RouteConflict[], composeProject?: string): void {
+  const answerable = conflicts.filter(
+    ({ stacks }) => composeProject === undefined || stacks.includes(composeProject),
+  );
+
+  if (answerable.length) {
+    reject(
+      ...answerable.map(({ host, stacks }) => ({
+        id: 'proxy_host_conflict',
+        host,
+        stacks: stacks.join(','),
+      })),
+    );
+  }
+}
+
+type Target = { caddyDir: string; mountLost: boolean };
+
+// Where the proxy's configuration folder is on the host, made and checked when it is a new one. A
+// proxy keeps the folder it was started with, so a sync without a folder of its own writes there;
+// when that folder is gone, or a sync asks for another one, the proxy has to be started again on
+// the folder wanted.
+async function caddyTarget(
+  proxy: Inspection | null,
+  defaultCaddyDir: string,
+  explicit: boolean,
+): Promise<Target> {
+  const source = caddyMountSource(proxy);
+  const present = source ? await isDirectory(source) : false;
+
+  if (source && present && !explicit) {
+    return { caddyDir: source, mountLost: false };
+  }
+
+  const caddyDir = await ensureSecureProxyDir(defaultCaddyDir);
+
+  return {
+    caddyDir,
+    mountLost: source !== null && (!present || resolve(source) !== resolve(caddyDir)),
+  };
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await Deno.stat(path)).isDirectory;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return false;
+    }
+
+    throw error;
+  }
+}
+
+type ServeRequest = {
+  input: ProxySyncInput;
+  // The proxy as it is, or null when there is none.
+  proxy: Inspection | null;
+  caddyDir: string;
+  // The proxy's own configuration folder is gone, so it is started again on `caddyDir`.
+  mountLost: boolean;
+  routes: ProxyRoute[];
+};
+
+async function serve(request: ServeRequest): Promise<ProxySyncOutput> {
+  const { input, proxy, caddyDir, mountLost, routes } = request;
+  const { docker } = input;
+  const caddyfilePath = join(caddyDir, 'Caddyfile');
+  const wanted = [...new Set(routes.map(({ network }) => network))].sort();
+  const next = renderCaddyfile(routes);
+  const previous = await readOptionalText(caddyfilePath);
+  const running = !mountLost && proxy?.State?.Status === 'running';
+
+  if (running) {
+    await connectNetworks(docker, wanted, proxy);
+  }
+
+  if (running && previous === next) {
+    await disconnectStaleNetworks(docker, wanted, proxy);
+
+    return { status: 'running', action: 'unchanged', routes };
+  }
+
+  const nextPath = join(caddyDir, 'Caddyfile.next');
+
+  await Deno.writeTextFile(nextPath, next);
+  await validateCaddyfile(docker, running, caddyDir, nextPath);
+  await Deno.rename(nextPath, caddyfilePath);
+
+  if (running) {
+    await reloadProxy(docker, caddyfilePath, previous);
+    await disconnectStaleNetworks(docker, wanted, proxy);
+
+    return { status: 'running', action: 'reloaded', routes };
+  }
+
+  await startProxy(docker, proxy, caddyDir);
+  await connectNetworks(docker, wanted, null);
+
+  return { status: 'running', action: 'started', routes };
+}
+
+// Joins the proxy to every network a served route lives on that it is not on yet.
+async function connectNetworks(
+  docker: Docker,
+  wanted: string[],
+  proxy: Inspection | null,
+): Promise<void> {
+  const connected = new Set(connectedNetworks(proxy));
+
+  for (const network of wanted.filter((name) => !connected.has(name))) {
+    const joined = await docker.command(['network', 'connect', network, proxyContainer]);
+
+    if (!processSucceeded(joined) && !networkSettled.test(joined.stderr)) {
+      rejectTool('docker', 'proxy_network_failed', joined);
+    }
+  }
+}
+
+// Leaves the networks of stacks that serve no route any more; Docker's own `bridge` stays.
+async function disconnectStaleNetworks(
+  docker: Docker,
+  wanted: string[],
+  proxy: Inspection | null,
+): Promise<void> {
+  for (const network of connectedNetworks(proxy)) {
+    if (network !== 'bridge' && !wanted.includes(network)) {
+      await docker.command(['network', 'disconnect', network, proxyContainer]);
+    }
+  }
+}
+
+async function stopIdle(
+  docker: Docker,
+  proxy: Inspection | null,
+  caddyDir: string,
+): Promise<ProxySyncOutput> {
+  await stopIdleProxy(docker, proxy, join(caddyDir, 'Caddyfile'));
+
+  return { status: 'stopped', action: 'stopped', routes: [] };
+}
+
+async function stopIdleProxy(
+  docker: Docker,
+  proxy: Inspection | null,
+  caddyfilePath: string,
+): Promise<void> {
+  if (proxy) {
+    const removed = await docker.command(['rm', '--force', proxyContainer]);
+
+    if (!processSucceeded(removed)) {
+      rejectTool('docker', 'proxy_stop_failed', removed);
+    }
+  }
+
+  await Deno.remove(caddyfilePath).catch(missingAsNull);
+}
+
+async function validateCaddyfile(
+  docker: Docker,
+  running: boolean,
+  caddyDir: string,
+  nextPath: string,
+): Promise<void> {
+  const argv = running
+    ? [
+        'exec',
+        proxyContainer,
+        'caddy',
+        'validate',
+        '--config',
+        '/etc/caddy/Caddyfile.next',
+        '--adapter',
+        'caddyfile',
+      ]
+    : [
+        'run',
+        '--rm',
+        '-v',
+        `${caddyDir}:/etc/caddy:ro`,
+        proxyImage,
+        'caddy',
+        'validate',
+        '--config',
+        '/etc/caddy/Caddyfile.next',
+        '--adapter',
+        'caddyfile',
+      ];
+
+  const validated = await docker.command(argv);
+
+  if (!processSucceeded(validated)) {
+    await Deno.remove(nextPath).catch(missingAsNull);
+    rejectTool('caddy', 'proxy_config_invalid', validated);
+  }
+}
+
+async function reloadProxy(
+  docker: Docker,
+  caddyfilePath: string,
+  previous: string | null,
+): Promise<void> {
+  const reloaded = await docker.command([
+    'exec',
+    proxyContainer,
+    'caddy',
+    'reload',
+    '--config',
+    '/etc/caddy/Caddyfile',
+    '--adapter',
+    'caddyfile',
+  ]);
+
+  if (processSucceeded(reloaded)) {
+    return;
+  }
+
+  // Restore the previous valid config and reload it so running stacks keep serving traffic.
+  if (previous !== null) {
+    await Deno.writeTextFile(caddyfilePath, previous);
+    await docker.command([
+      'exec',
+      proxyContainer,
+      'caddy',
+      'reload',
+      '--config',
+      '/etc/caddy/Caddyfile',
+      '--adapter',
+      'caddyfile',
+    ]);
+  }
+
+  rejectTool('caddy', 'proxy_reload_failed', reloaded);
+}
+
+async function startProxy(
+  docker: Docker,
+  existing: Inspection | null,
+  caddyDir: string,
+): Promise<void> {
+  if (existing) {
+    const removed = await docker.command(['rm', '--force', proxyContainer]);
+
+    if (!processSucceeded(removed)) {
+      rejectTool('docker', 'proxy_stop_failed', removed);
+    }
+  }
+
+  const started = await docker.command([
+    'run',
+    '-d',
+    '--name',
+    proxyContainer,
+    '--restart',
+    'unless-stopped',
+    '--label',
+    `${proxyManagedLabel}=true`,
+    '--label',
+    `com.docker.compose.project=${proxyProject}`,
+    '-p',
+    '127.0.0.1:80:80',
+    '-p',
+    '127.0.0.1:443:443',
+    '-v',
+    `${caddyDir}:/etc/caddy:ro`,
+    '-v',
+    `${proxyDataVolume}:/data`,
+    proxyImage,
+    'caddy',
+    'run',
+    '--config',
+    '/etc/caddy/Caddyfile',
+    '--adapter',
+    'caddyfile',
+  ]);
+
+  if (!processSucceeded(started)) {
+    const id = portConflictPattern.test(started.stderr)
+      ? 'proxy_port_conflict'
+      : 'proxy_start_failed';
+
+    rejectTool('docker', id, started);
+  }
+}
+
+async function readOptionalText(path: string): Promise<string | null> {
+  try {
+    return await Deno.readTextFile(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return null;
+    }
+
+    throw error;
+  }
+}

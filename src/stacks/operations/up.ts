@@ -7,6 +7,8 @@ import { type Plan, plan } from '@/stacks/plan.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import { AwaitReady, type ServiceReadiness } from '@/stacks/operations/awaitReady.ts';
 import { Launch } from '@/stacks/operations/launch.ts';
+import { ProxySync } from '@/stacks/operations/proxySync.ts';
+import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import { inspectedLabels } from '@/stacks/lib/runningServices.ts';
 import { plannedResources, selectRoots, variantChanged } from '@/stacks/lib/upPlanning.ts';
 import { refuseRunningStack } from '@/stacks/runningStack.ts';
@@ -146,14 +148,14 @@ async function buildImages(
 }
 
 async function startStack(input: UpInput, preflight: Preflight): Promise<ServiceReadiness[]> {
-  const { compose, inspection, context } = input;
+  const { compose, docker, inspection, context } = input;
   const { timeoutMs = 120000, pollIntervalMs = 500, conflictRetryMs = 1000 } = input;
   const { prepared, planned } = preflight;
   const { roots, runtime } = planned;
 
   await Launch.execute({ compose, inspection, context, prepared, roots, runtime, conflictRetryMs });
 
-  return AwaitReady.execute({
+  const ready = await AwaitReady.execute({
     inspection,
     composeProject: context.composeProject,
     model: prepared.model,
@@ -161,6 +163,12 @@ async function startStack(input: UpInput, preflight: Preflight): Promise<Service
     timeoutMs,
     pollIntervalMs,
   });
+
+  if (proxyRoutesOfContext(context).length > 0) {
+    await ProxySync.execute({ docker, inspection, composeProject: context.composeProject });
+  }
+
+  return ready;
 }
 
 // A planned object that already exists under another Compose project is not this workspace's.

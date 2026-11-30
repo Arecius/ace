@@ -39,6 +39,10 @@ async function process(input: PlanInput, { roots }: ValidatedPlan) {
   const { compose, context } = input;
   const { manifest, project, ports } = context;
 
+  const endpoints = context.endpoints?.some((endpoint) => endpoint.hasDomain)
+    ? context.endpoints
+    : undefined;
+
   if (project.unresolvedDefinitions?.length) {
     return {
       roots,
@@ -46,6 +50,7 @@ async function process(input: PlanInput, { roots }: ValidatedPlan) {
       builds: [],
       repositories: [],
       ports,
+      ...(endpoints ? { endpoints } : {}),
       unresolved: project.unresolvedDefinitions.map((file) => ({
         id: 'definition_missing',
         file,
@@ -53,7 +58,8 @@ async function process(input: PlanInput, { roots }: ValidatedPlan) {
     };
   }
 
-  const { model } = await compose.prepare({ context });
+  // A look at what `up` would do leaves nothing in the workspace: no variant, no proxy override.
+  const { model } = await compose.prepare({ context, saveVariant: false });
 
-  return { ...plan(manifest, model, roots), ports };
+  return { ...plan(manifest, model, roots), ports, ...(endpoints ? { endpoints } : {}) };
 }

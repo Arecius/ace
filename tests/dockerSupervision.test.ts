@@ -74,6 +74,9 @@ function checkedSource(source: string, path: string): string {
     'deploys/operations/prepareWorktree.ts': [
       `executable: '/bin/sh',\n    argv: shellStart([probe]),`,
     ],
+    'stacks/operations/proxyTrust.ts': [
+      `executable: '/bin/sh',\n    argv: ['-c', plan.script, '--', certPath],`,
+    ],
   };
 
   if (path === 'cli/question.ts') {
@@ -86,6 +89,22 @@ function checkedSource(source: string, path: string): string {
       source.match(/await Deno\.writeTextFile\(probe,[\s\S]*?\);/g),
       [String.raw`await Deno.writeTextFile(probe, '#!/bin/sh\n', { mode: 0o700 });`],
       'the fixed host probe script needs guard review',
+    );
+  }
+
+  if (path === 'stacks/operations/proxyTrust.ts') {
+    // Pin the fixed macOS/Linux trust-store install commands executed by `/bin/sh`.
+    assert(
+      source.includes(
+        `'sudo /usr/bin/security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$1"'`,
+      ) &&
+        source.includes(
+          `'sudo cp "$1" /usr/local/share/ca-certificates/ace-proxy-ca.crt && sudo update-ca-certificates; '`,
+        ) &&
+        source.includes(
+          `'sudo cp "$1" /etc/pki/ca-trust/source/anchors/ace-proxy-ca.crt && sudo update-ca-trust extract; '`,
+        ),
+      'the fixed proxy trust commands need guard review',
     );
   }
 
