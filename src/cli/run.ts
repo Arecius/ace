@@ -20,6 +20,7 @@ import { type CallOptions, createCall, type Handler, type Outcome } from './comm
 import { deployCommand, helpCommand, opsCommand } from './commands/deploys.ts';
 import { doctorCommand, skillCommand } from './commands/misc.ts';
 import { planCommand } from './commands/plan.ts';
+import { proxyCommand } from './commands/proxy.ts';
 import { composeCommand, imagesCommand, stackCommand } from './commands/stacks.ts';
 import { slotsCommand, taskCommand } from './commands/tasks.ts';
 import { volumeCommand } from './commands/volumes.ts';
@@ -156,6 +157,21 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'Show what ace deploy would do, as of the last fetch',
       ],
       ['plan ops <environment> <task> [-- args...]', 'Show what ace ops would run'],
+    ],
+  ],
+  [
+    'Proxy',
+    [
+      ['proxy status', 'Show the shared local proxy state and active domain routes'],
+      ['proxy up', 'Start or reload the shared local proxy from running stacks'],
+      [
+        'proxy down [--volumes]',
+        'Stop the shared local proxy; --volumes deletes its local CA volume too',
+      ],
+      [
+        'proxy trust [--print]',
+        'Trust the local proxy root CA in the system store, or print its path and command',
+      ],
     ],
   ],
   [
@@ -606,6 +622,7 @@ const handlers: Record<string, Handler> = {
   doctor: doctorCommand,
   workspace: workspaceCommand,
   plan: planCommand,
+  proxy: proxyCommand,
 };
 
 // Refuses a command line that does not fit, then hands it to the command it names.

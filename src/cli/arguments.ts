@@ -381,6 +381,7 @@ export const missingFirst: Record<string, string> = {
   plan: 'What to plan is missing: use up, task, deploy or ops.',
   skill: 'The skill action is missing: use install.',
   volume: 'The volume action is missing: use import.',
+  proxy: 'The proxy action is missing: use status, up, down or trust.',
 };
 
 // What is wrong with the command line before any command reads it, or null. The checks run in
@@ -417,6 +418,9 @@ export function commandProblem(
   const listingSlots = command === 'slots';
   const pruningImages = command === 'images' && action === 'prune';
   const importingVolumes = command === 'volume' && action === 'import';
+  const proxying = command === 'proxy';
+  const proxyDown = proxying && action === 'down';
+  const proxyTrust = proxying && action === 'trust';
 
   const creationOptions =
     input.root ||
@@ -472,6 +476,7 @@ export function commandProblem(
 
   // Only these workspace actions exist.
   const workspaceActions = ['create', 'list', 'path', 'remove', 'prune'];
+  const proxyActions = ['status', 'up', 'down', 'trust'];
   const pruning = command === 'workspace' && action === 'prune';
 
   if (command === 'images' && !pruningImages) {
@@ -496,6 +501,18 @@ export function commandProblem(
 
   if (command === 'workspace' && !workspaceActions.includes(action)) {
     return `Unknown workspace action ${action}: use create, list, path, remove or prune.`;
+  }
+
+  if (proxying && !proxyActions.includes(action)) {
+    return `Unknown proxy action ${action}: use status, up, down or trust.`;
+  }
+
+  if (proxying && operands.length) {
+    return `Unexpected argument ${operands[0]}.`;
+  }
+
+  if (proxying && input.workspace) {
+    return 'proxy takes no -w: the proxy is shared across all projects and workspaces.';
   }
 
   if (input.version) {
@@ -530,8 +547,8 @@ export function commandProblem(
     return '--all only goes with workspace prune.';
   }
 
-  if (input.volumes && command !== 'down' && !pruning && !removing) {
-    return '--volumes only goes with down, workspace remove and workspace prune.';
+  if (input.volumes && command !== 'down' && !pruning && !removing && !proxyDown) {
+    return '--volumes only goes with down, workspace remove, workspace prune and proxy down.';
   }
 
   // The removal flags belong to `workspace remove` alone.
@@ -562,8 +579,8 @@ export function commandProblem(
     return 'The command to run is missing after --.';
   }
 
-  if (input.print && !opening) {
-    return '--print only goes with open.';
+  if (input.print && !opening && !proxyTrust) {
+    return '--print only goes with open and proxy trust.';
   }
 
   if ((input.follow || input.tail !== undefined) && !readingLogs) {

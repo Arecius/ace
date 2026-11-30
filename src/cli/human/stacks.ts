@@ -1,4 +1,5 @@
 import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
+import type { Style } from '@/cli/style.ts';
 import {
   list,
   names,
@@ -13,6 +14,30 @@ type Report = {
   setup?: { cloned: string[]; environmentFiles: string[] };
   startupTasks?: string[];
 };
+
+type EndpointEntry = {
+  key: string;
+  url: string;
+  host: string;
+  wildcard?: boolean;
+};
+
+function endpointLines(entries: EndpointEntry[], style: Style): string[] {
+  if (!entries.length) {
+    return [];
+  }
+
+  return [
+    style.bold('Endpoints'),
+    ...table(
+      entries.map(({ key, url, host, wildcard }) => [
+        key,
+        style.action(url),
+        wildcard ? style.dim(`*.${host}`) : '',
+      ]),
+    ),
+  ];
+}
 
 // What `ace up` says when there was nothing to do.
 function alreadyUp(view: View): string[] {
@@ -36,10 +61,12 @@ export function renderUp(view: View): string[] {
   }
 
   const report = envelope.report as Report;
+  const endpoints = (data.endpoints as EndpointEntry[] | undefined) ?? [];
 
   const lines = [
     `${title(view)} is ${style.good('up')}`,
     ...services(data.services as Service[], style),
+    ...endpointLines(endpoints, style),
   ];
 
   if (data.created) {
@@ -64,28 +91,44 @@ export function renderUp(view: View): string[] {
 export function renderPlanUp(view: View): string[] {
   const { data, style } = view;
   const ports = data.ports as { key: string; port: number }[];
+  const endpoints = (data.endpoints as EndpointEntry[] | undefined) ?? [];
   const setup = data.setup as { repositories: string[]; environmentFiles: string[] };
 
-  return [
-    `ace up would start: ${style.bold(list(data.runtime as string[]))}`,
-    ...table([
-      [
-        style.dim('ports'),
-        names(
-          ports.map(({ key, port }) => `${key} → ${port}`),
-          style,
-        ),
-      ],
-      [style.dim('builds'), names(data.builds as string[], style)],
-      [style.dim('clone'), names(setup.repositories, style)],
-      [style.dim('copy'), names(setup.environmentFiles, style)],
-    ]),
+  const rows = [
+    [
+      style.dim('ports'),
+      names(
+        ports.map(({ key, port }) => `${key} → ${port}`),
+        style,
+      ),
+    ],
+    ...(endpoints.length
+      ? [
+          [
+            style.dim('urls'),
+            names(
+              endpoints.map(({ key, url, host, wildcard }) =>
+                wildcard
+                  ? `${key} → ${style.action(url)} ${style.dim(`(*.${host})`)}`
+                  : `${key} → ${style.action(url)}`,
+              ),
+              style,
+            ),
+          ],
+        ]
+      : []),
+    [style.dim('builds'), names(data.builds as string[], style)],
+    [style.dim('clone'), names(setup.repositories, style)],
+    [style.dim('copy'), names(setup.environmentFiles, style)],
   ];
+
+  return [`ace up would start: ${style.bold(list(data.runtime as string[]))}`, ...table(rows)];
 }
 
 export function renderStatus(view: View): string[] {
   const { data, style } = view;
   const variant = data.variant as StackVariant | undefined;
+  const endpoints = (data.endpoints as EndpointEntry[] | undefined) ?? [];
 
   return [
     title(view),
@@ -93,6 +136,7 @@ export function renderStatus(view: View): string[] {
       ? [`${style.dim('variant')} ${describeVariant(variant)}`]
       : []),
     ...services(data.services as Service[], style),
+    ...endpointLines(endpoints, style),
   ];
 }
 

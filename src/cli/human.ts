@@ -13,6 +13,12 @@ import {
 } from '@/cli/human/deploys.ts';
 import { type Data, type View } from '@/cli/human/shared.ts';
 import {
+  renderProxyDown,
+  renderProxyStatus,
+  renderProxySync,
+  renderProxyTrust,
+} from '@/cli/human/proxy.ts';
+import {
   renderDown,
   renderLogsNotice,
   renderOpened,
@@ -102,6 +108,10 @@ const views: Record<string, (view: View) => string[]> = {
   'Slots.List': renderSlots,
   'Stacks.PruneImages': renderImagesPruned,
   'Volumes.Import': renderVolumesImported,
+  'Proxy.Status': renderProxyStatus,
+  'Proxy.Sync': renderProxySync,
+  'Proxy.Down': renderProxyDown,
+  'Proxy.Trust': renderProxyTrust,
 };
 
 // A list as lines: each item behind a dash, its own fields indented under it.

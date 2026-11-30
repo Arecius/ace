@@ -170,7 +170,7 @@ const messages: Record<string, string> = {
   unsupported_platform: 'Opening a browser is supported on macOS and Linux. Use ace open --print.',
   endpoint_unknown: 'The requested endpoint is not declared. Check endpoints in the manifest.',
   endpoint_invalid:
-    'An endpoint is invalid: its port must be a tcp port of its service, its key must match ^[a-z][a-z0-9_-]*$ and give its own ACE_URL_ variable, and defaults.endpoint must name a declared endpoint.',
+    'An endpoint is invalid: its port must be a tcp port of its service, its key must match ^[a-z][a-z0-9_-]*$ and give its own ACE_URL_ variable, its domain (if set) must produce a unique valid hostname compatible with tls/scheme, and defaults.endpoint must name a declared endpoint.',
   port_invalid:
     'Each port needs its own variable, and no two ports may publish the same service, target and protocol.',
   build_owner_invalid: 'A buildOwner must declare a build and share its image with its consumers.',
@@ -180,7 +180,7 @@ const messages: Record<string, string> = {
     'ACE_* names are reserved for Ace: name project variables and port variables otherwise (ACE_PORT_* stays allowed for ports).',
   variable_invalid: 'A project variable has the same name as a port variable; keep one.',
   variable_placeholder_unknown:
-    'A project variable uses an unknown placeholder. Known: {namespace}, {workspace}, {project}, {port.<port key>}, {url.<endpoint key>}.',
+    'A project variable uses an unknown placeholder. Known: {namespace}, {workspace}, {project}, {port.<port key>}, {url.<endpoint key>}, {host.<endpoint key>}.',
   task_repository_ambiguous: 'Set repository on this task; its service maps to several.',
   task_repository_invalid: 'The task repository is not declared in the manifest.',
   task_environment_path_invalid: 'A task environment file path escapes its repository.',
@@ -297,6 +297,22 @@ const messages: Record<string, string> = {
   host_cpus_invalid: 'ACE_HOST_CPUS must be a number of cpus above zero.',
   task_cost_invalid:
     "A task's cpus and memory go on a task without parallel (a parallel block declares its shards' own), and memory needs cpus.",
+  proxy_host_conflict:
+    'Hostname {error.host} is claimed by multiple running stacks ({error.stacks}). Stop one or give each endpoint a distinct host.',
+  proxy_network_failed: 'Docker could not connect the shared Ace proxy to a stack network.',
+  proxy_dir_untrusted:
+    "The folder for the proxy's files is a symlink, belongs to another user or is not a folder. Remove it, or point ACE_PROXY_DIR at a folder only you own.",
+  proxy_config_invalid: 'Caddy rejected the generated proxy configuration.',
+  proxy_port_conflict:
+    'Ports 80 or 443 on 127.0.0.1 are already in use by another process. Stop the conflicting service or set domain: { proxy: false }, then run ace proxy up once the ports are free.',
+  proxy_start_failed: 'Docker could not start the shared Ace proxy container.',
+  proxy_reload_failed: 'Caddy could not reload the updated proxy configuration.',
+  proxy_stop_failed: 'Docker could not stop or remove the shared Ace proxy container or volume.',
+  proxy_ca_missing:
+    'The local proxy root CA does not exist yet. Start a stack with a domain endpoint (ace up) first.',
+  proxy_ca_invalid: 'The exported proxy root CA is not a valid public PEM certificate.',
+  proxy_trust_failed:
+    'Installing the proxy root CA in the system trust store failed. Use ace proxy trust --print to inspect the certificate and command.',
 };
 
 // Writes Ace's output to a standard stream. A reader can go away at any moment, as a closed pipe or
@@ -346,6 +362,12 @@ const exitCodes: Record<number, string[]> = {
     'docker_output_invalid',
     'docker_remove_failed',
     'process_unavailable',
+    'proxy_ca_invalid',
+    'proxy_config_invalid',
+    'proxy_network_failed',
+    'proxy_reload_failed',
+    'proxy_start_failed',
+    'proxy_stop_failed',
   ],
   // The command line, ace.yaml or what they name is wrong: fix it and run again.
   2: [

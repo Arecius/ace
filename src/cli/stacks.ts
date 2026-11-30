@@ -92,7 +92,9 @@ export async function runStack(command: StackCommand): Promise<OperationResult<u
   const inspection = createDockerInspection({ docker, signal });
 
   if (action === 'stop') {
-    return attempt(trace, () => Stop.execute({ compose, context, services: operands }));
+    return attempt(trace, () =>
+      Stop.execute({ compose, docker, inspection, context, services: operands }),
+    );
   }
 
   if (action === 'down') {
@@ -100,6 +102,7 @@ export async function runStack(command: StackCommand): Promise<OperationResult<u
       Down.execute({
         compose,
         docker,
+        inspection,
         context,
         force: input.force,
         volumes: input.volumes,
@@ -210,10 +213,14 @@ export function runRestart(command: StackCommand): Promise<OperationResult<unkno
 export function runStart(command: StackCommand): Promise<OperationResult<unknown>> {
   const { input, context, trace, runner, signal } = command;
   const compose = createCompose({ runner, signal });
+  const docker = createDocker({ runner, signal });
+  const inspection = createDockerInspection({ docker, signal });
 
   return attempt(trace, () =>
     StackStart.execute({
       compose,
+      docker,
+      inspection,
       context,
       services: [...input.command.slice(1), ...input.services],
     }),
