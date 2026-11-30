@@ -11,6 +11,8 @@ export type PlaceholderValues = {
   ports: Record<string, string>;
   // URL by endpoint key.
   urls: Record<string, string>;
+  // Hostname by endpoint key (domain hostname, or 127.0.0.1 when no domain is declared).
+  hosts?: Record<string, string>;
 };
 
 // Whether a value's braces are all placeholders this manifest can fill.
@@ -33,7 +35,7 @@ export function placeholdersKnown(manifest: Manifest, value: string): boolean {
       return key in manifest.ports;
     }
 
-    return kind === 'url' && key in manifest.endpoints;
+    return (kind === 'url' || kind === 'host') && key in manifest.endpoints;
   });
 }
 
@@ -47,6 +49,10 @@ function fill(value: string, values: PlaceholderValues): string {
 
     if (kind === 'url') {
       return values.urls[key];
+    }
+
+    if (kind === 'host') {
+      return values.hosts?.[key] ?? '';
     }
 
     return values[name as 'namespace' | 'workspace' | 'project'];

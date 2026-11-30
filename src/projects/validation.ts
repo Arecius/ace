@@ -1,5 +1,6 @@
 import { printable } from '@/core/text.ts';
 import { cyclePath } from '@/core/graph.ts';
+import { endpointDomainValid, normalizeEndpointDomain, resolveEndpointHost } from './domain.ts';
 import type { Manifest } from './schemas.ts';
 import { placeholdersKnown } from './variables.ts';
 
@@ -11,6 +12,11 @@ const endpointKeyPattern = /^[a-z][a-z0-9_-]*$/;
 // The ACE_URL_* variable an endpoint key is published as.
 export function endpointVariableName(key: string): string {
   return `ACE_URL_${key.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+}
+
+// The ACE_HOST_* variable a domain-backed endpoint key is published as.
+export function endpointHostVariableName(key: string): string {
+  return `ACE_HOST_${key.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
 }
 
 function validateRepositoryReferences(manifest: Manifest, errors: string[]): void {
@@ -218,6 +224,37 @@ function validateManifestReferences(manifest: Manifest, errors: string[]): void 
     new Set(endpointKeys.map(endpointVariableName)).size !== endpointKeys.length
   ) {
     errors.push('endpoint_invalid');
+  }
+
+  validateEndpointDomains(manifest, errors);
+}
+
+// Checks each endpoint's domain pattern, scheme/tls consistency, and hostname uniqueness.
+function validateEndpointDomains(manifest: Manifest, errors: string[]): void {
+  const keys = Object.keys(manifest.endpoints);
+
+  if (keys.some((key) => !endpointDomainValid(manifest, key))) {
+    errors.push('endpoint_invalid');
+
+    return;
+  }
+
+  for (const workspace of ['default', 'workspace']) {
+    const hosts = new Set<string>();
+
+    for (const key of keys) {
+      const domain = normalizeEndpointDomain(manifest.endpoints[key].domain);
+
+      if (domain) {
+        const host = resolveEndpointHost(manifest, key, workspace);
+
+        if (!host || hosts.has(host)) {
+          errors.push('endpoint_invalid');
+        } else {
+          hosts.add(host);
+        }
+      }
+    }
   }
 }
 

@@ -14,6 +14,7 @@ const resource = z
   .object({
     name: z.string().optional(),
     external: z.boolean().optional(),
+    internal: z.boolean().optional(),
     labels: z.record(z.string(), z.string()).optional(),
   })
   .passthrough();
@@ -51,6 +52,7 @@ export const ComposeSchema = z
             )
             .optional(),
           labels: z.record(z.string(), z.string()).optional(),
+          networks: z.record(z.string(), z.unknown()).optional(),
           environment: z
             .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
             .optional(),

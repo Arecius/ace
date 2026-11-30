@@ -35,6 +35,23 @@ const InspectionSchema = z.array(
         })
         .passthrough()
         .optional(),
+      // The networks a container is connected to, by name.
+      NetworkSettings: z
+        .object({ Networks: z.record(z.string(), z.unknown()).nullable().optional() })
+        .passthrough()
+        .optional(),
+      Mounts: z
+        .array(
+          z
+            .object({
+              Type: z.string().optional(),
+              Source: z.string().optional(),
+              Destination: z.string().optional(),
+            })
+            .passthrough(),
+        )
+        .nullable()
+        .optional(),
     })
     .passthrough(),
 );
@@ -45,6 +62,8 @@ const inspectTemplates = {
   container:
     '[{"Id":{{json .Id}},"Name":{{json .Name}},"Config":{"Labels":{{json .Config.Labels}}},' +
     '"HostConfig":{"PortBindings":{{json .HostConfig.PortBindings}}},' +
+    '"NetworkSettings":{"Networks":{{json .NetworkSettings.Networks}}},' +
+    '"Mounts":{{json .Mounts}},' +
     '"State":{"Status":{{json .State.Status}},"ExitCode":{{json .State.ExitCode}}' +
     '{{with index .State "Health"}},"Health":{"Status":{{json .Status}}}{{end}}}}]',
   network:

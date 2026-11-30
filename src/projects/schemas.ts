@@ -133,11 +133,27 @@ const PortSchema = z.strictObject({
   host: z.literal('127.0.0.1').default('127.0.0.1'),
 });
 
+const domainHostPattern = /^[a-z0-9.{}-]+$/;
+
+const EndpointDomainObjectSchema = z.strictObject({
+  host: text.regex(domainHostPattern).optional(),
+  wildcard: z.boolean().default(false),
+  tls: z.boolean().optional(),
+  proxy: z.boolean().default(true),
+});
+
+const EndpointDomainSchema = z.union([
+  z.boolean(),
+  text.regex(domainHostPattern),
+  EndpointDomainObjectSchema,
+]);
+
 const EndpointSchema = z.strictObject({
   service: text,
   port: text,
-  scheme: z.enum(['http', 'https']).default('http'),
+  scheme: z.enum(['http', 'https']).optional(),
   path: text.refine((value) => value.startsWith('/')).default('/'),
+  domain: EndpointDomainSchema.optional(),
 });
 
 export const ManifestSchema = z.strictObject({

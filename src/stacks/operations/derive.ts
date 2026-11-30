@@ -3,7 +3,11 @@ import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { endpointVariableName } from '@/projects/validation.ts';
 import { resolveVariables } from '@/projects/variables.ts';
-import { endpointUrlVariables } from '@/stacks/endpointUrls.ts';
+import {
+  endpointHostVariables,
+  resolveEndpoints,
+  type ResolvedEndpointInfo,
+} from '@/stacks/endpointUrls.ts';
 import {
   describeVariant,
   noVariant,
@@ -37,6 +41,8 @@ export type DerivedContext = {
   workspaceRoot: string;
   composeProject: string;
   ports: { key: string; port: number }[];
+  // Resolved endpoints with URLs, hostnames and proxy flags.
+  endpoints?: ResolvedEndpointInfo[];
   // The variant this command renders the stack with, and the one the running stack was brought up
   // with (null when the stack has no service container).
   variant: StackVariant;
@@ -96,7 +102,13 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       })
     : { ports: [], environment: {} };
 
-  const urls = endpointUrlVariables(manifest, ports);
+  const endpoints = resolveEndpoints(manifest, ports, workspaceName);
+
+  const urls = Object.fromEntries(
+    endpoints.map((endpoint) => [endpointVariableName(endpoint.key), endpoint.url]),
+  );
+
+  const hostEnvironment = endpointHostVariables(endpoints);
 
   const variables = resolveVariables(
     { ...manifest.variables, ...variantVariables(manifest, variant) },
@@ -105,9 +117,8 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       workspace: workspaceName,
       project: manifest.project.id,
       ports: Object.fromEntries(ports.map(({ key, port }) => [key, String(port)])),
-      urls: Object.fromEntries(
-        Object.keys(manifest.endpoints).map((key) => [key, urls[endpointVariableName(key)]]),
-      ),
+      urls: Object.fromEntries(endpoints.map((endpoint) => [endpoint.key, endpoint.url])),
+      hosts: Object.fromEntries(endpoints.map((endpoint) => [endpoint.key, endpoint.host])),
     },
   );
 
@@ -128,6 +139,7 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
     workspaceRoot,
     composeProject,
     ports,
+    endpoints,
     variant,
     runningVariant: running,
     environment: {
@@ -137,6 +149,7 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       ACE_WORKSPACE_ROOT: project.root,
       ...portEnvironment,
       ...urls,
+      ...hostEnvironment,
       ...variables,
       ...variant.set,
     },
