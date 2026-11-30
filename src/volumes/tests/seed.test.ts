@@ -99,8 +99,14 @@ Deno.test('Volumes.Seed clones the source volume the workspace does not have yet
 
   assertEquals(fake.events, [
     'Volumes.Seed started',
+    'Volumes.SeedVolume started',
+    'Volumes.PickSeedStrategy started',
+    'Volumes.PickSeedStrategy completed',
+    'Volumes.CopyPaused started',
     'Volumes.Copy started',
     'Volumes.Copy completed',
+    'Volumes.CopyPaused completed',
+    'Volumes.SeedVolume completed',
     'Volumes.Seed completed',
   ]);
 
