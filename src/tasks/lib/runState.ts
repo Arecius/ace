@@ -78,9 +78,20 @@ export function newRunCounters(): RunCounters {
   };
 }
 
+export type RunStateInput = {
+  compose: Compose;
+  inspection: DockerInspection;
+  cleanupDocker: Docker;
+  cleanupTimeoutMs: number;
+  teardownCompose?: Compose;
+  teardownInspection?: DockerInspection;
+  builds?: BuildDependencies;
+  shardHost?: ShardHost;
+};
+
 // The state of one run, made from the dependencies it was given and the counters it shares.
-export function newRunState(
-  {
+export function newRunState(input: RunStateInput, counters: RunCounters, task: string): RunState {
+  const {
     compose,
     inspection,
     cleanupDocker,
@@ -89,19 +100,8 @@ export function newRunState(
     teardownInspection,
     builds,
     shardHost,
-  }: {
-    compose: Compose;
-    inspection: DockerInspection;
-    cleanupDocker: Docker;
-    cleanupTimeoutMs: number;
-    teardownCompose?: Compose;
-    teardownInspection?: DockerInspection;
-    builds?: BuildDependencies;
-    shardHost?: ShardHost;
-  },
-  counters: RunCounters,
-  task: string,
-): RunState {
+  } = input;
+
   const { runs } = counters;
   runs.next += 1;
 
