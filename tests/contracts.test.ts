@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertThrows } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
 import { closure, cyclePath } from '@/core/graph.ts';
@@ -9,7 +9,7 @@ import {
   processSucceeded,
 } from '@/infrastructure/process.ts';
 import { plan } from '@/stacks/plan.ts';
-import { succeed } from '@/core/operation.ts';
+import { Rejection, succeed } from '@/core/operation.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { resultOf } from './helpers/result.ts';
 
@@ -88,7 +88,7 @@ Deno.test('task diamond executes once and cycles retain exact path', () => {
       check: ['validate'],
       validate: [],
     }),
-    succeed(['validate', 'check', 'prepare', 'test']),
+    ['validate', 'check', 'prepare', 'test'],
   );
 
   assertEquals(
@@ -100,15 +100,13 @@ Deno.test('task diamond executes once and cycles retain exact path', () => {
   );
 
   assertEquals(
-    closure(['alpha'], {
-      alpha: ['beta'],
-      beta: ['alpha'],
-    }),
-    {
-      success: false,
-      errors: [{ id: 'dependency_cycle' }],
-    },
+    assertThrows(() => closure(['alpha'], { alpha: ['beta'], beta: ['alpha'] }), Rejection).errors,
+    [{ id: 'dependency_cycle' }],
   );
+
+  assertEquals(assertThrows(() => closure(['alpha'], { alpha: ['missing'] }), Rejection).errors, [
+    { id: 'reference_unknown' },
+  ]);
 });
 
 Deno.test('containment excludes similarly prefixed siblings', () => {

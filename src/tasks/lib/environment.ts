@@ -10,13 +10,7 @@ export async function loadEnvironmentFiles(paths: string[]): Promise<Environment
   const parsed: Environment[] = [];
 
   for (const path of paths) {
-    const read = parseDotenv(await readEnvironmentFile(path));
-
-    if (!read.success) {
-      reject(...read.errors);
-    }
-
-    parsed.push(read.data);
+    parsed.push(parseDotenv(await readEnvironmentFile(path)));
   }
 
   return parsed;
