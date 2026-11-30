@@ -308,10 +308,6 @@ export async function acquireSlots(dir: string, request: SlotRequest): Promise<S
     return reject('slot_pool_unusable');
   }
 
-  const fits = (held: SlotAmount) =>
-    held.cpus + wanted.cpus <= limit.cpus &&
-    (!budgetsMemory || held.memoryBytes + wanted.memoryBytes <= limit.memoryBytes);
-
   const started = performance.now();
   let reported: SlotAmount | undefined;
 
@@ -325,7 +321,7 @@ export async function acquireSlots(dir: string, request: SlotRequest): Promise<S
       await removeStaleBindings(dir);
       const held = await heldUnits(dir);
 
-      return !waits || fits(held)
+      return !waits || fits(held, wanted, limit, budgetsMemory)
         ? { granted: true as const, release: await addHolder(dir, wanted, owner) }
         : { granted: false as const, held };
     }).catch(onSystemError(undefined));
@@ -378,4 +374,16 @@ export function hostCapacity(engine: SlotAmount, env: SlotPoolEnv = Deno.env): S
   return Number.isFinite(cpus) && cpus > 0
     ? { cpus, memoryBytes: engine.memoryBytes }
     : reject('host_cpus_invalid');
+}
+
+function fits(
+  held: SlotAmount,
+  wanted: SlotAmount,
+  limit: SlotAmount,
+  budgetsMemory: boolean,
+): boolean {
+  return (
+    held.cpus + wanted.cpus <= limit.cpus &&
+    (!budgetsMemory || held.memoryBytes + wanted.memoryBytes <= limit.memoryBytes)
+  );
 }

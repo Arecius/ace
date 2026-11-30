@@ -82,21 +82,29 @@ export const Seed = operation({
   name: 'Volumes.Seed',
   validate,
 
-  async process(input: SeedInput) {
-    const { docker, restartDocker = docker, notice = () => {} } = input;
-    const seeded: SeededVolume[] = [];
-
-    for (const [key, from] of seededKeys(input)) {
-      const target = input.model.volumes[key].name ?? `${input.composeProject}_${key}`;
-
-      if ((await docker.inspect('volume', target)) === null) {
-        seeded.push(await seedAfter({ docker, restartDocker, notice }, seeded, input, key, from));
-      }
-    }
-
-    return seeded;
-  },
+  process,
 });
+
+function validate({ composeProject, workspaceName }: SeedInput) {
+  if (!composeProject || !workspaceName) {
+    reject('volume_seed_invalid');
+  }
+}
+
+async function process(input: SeedInput) {
+  const { docker, restartDocker = docker, notice = () => {} } = input;
+  const seeded: SeededVolume[] = [];
+
+  for (const [key, from] of seededKeys(input)) {
+    const target = input.model.volumes[key].name ?? `${input.composeProject}_${key}`;
+
+    if ((await docker.inspect('volume', target)) === null) {
+      seeded.push(await seedAfter({ docker, restartDocker, notice }, seeded, input, key, from));
+    }
+  }
+
+  return seeded;
+}
 
 // A refusal carries the volumes seeded before it.
 async function seedAfter(
@@ -114,11 +122,5 @@ async function seedAfter(
     }
 
     throw new Rejection(error.errors, { fields: { seeded }, details: error.details });
-  }
-}
-
-function validate({ composeProject, workspaceName }: SeedInput) {
-  if (!composeProject || !workspaceName) {
-    reject('volume_seed_invalid');
   }
 }

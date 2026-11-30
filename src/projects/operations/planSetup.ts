@@ -26,12 +26,9 @@ export const PlanSetup = operation({
   name: 'Projects.Setup.Plan',
   validate,
 
-  process(_input: PlanSetupInput, plan): SetupPlan {
-    return plan;
-  },
+  process,
 });
 
-// Planning only looks, so every refusal is known here, in the order the folders are walked.
 async function validate({ project }: PlanSetupInput): Promise<SetupPlan> {
   const repositories: string[] = [];
   const environmentFiles = new Set<string>();
@@ -68,13 +65,18 @@ async function validate({ project }: PlanSetupInput): Promise<SetupPlan> {
   return { repositories, environmentFiles: [...environmentFiles] };
 }
 
-export async function validateRepositoryPath({
-  projectRoot,
-  repositoryPath,
-}: {
+function process(_input: PlanSetupInput, plan: Awaited<ReturnType<typeof validate>>): SetupPlan {
+  return plan;
+}
+
+// Planning only looks, so every refusal is known here, in the order the folders are walked.
+
+export async function validateRepositoryPath(input: {
   projectRoot: string;
   repositoryPath: string;
 }): Promise<string> {
+  const { projectRoot, repositoryPath } = input;
+
   let root: string;
   let path: string | null;
 

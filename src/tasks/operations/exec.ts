@@ -48,59 +48,9 @@ export const Exec = operation({
   name: 'Tasks.Exec',
   validate,
 
-  async process(input: ExecInput, { invocation }): Promise<void> {
-    const { compose } = input;
-    const environment = environmentArguments(input.environment);
-
-    let outcome: ProcessOutcome;
-
-    try {
-      outcome = await compose.command(
-        input.interactive
-          ? {
-              invocation,
-              argv: ['exec', ...environment, input.service, ...input.argv],
-              stdin: 'inherit',
-              output: 'inherit',
-              timeoutMs: null,
-            }
-          : {
-              invocation,
-              argv: ['exec', '-T', ...environment, input.service, ...input.argv],
-              stream: true,
-              stdin: input.stdin ?? 'closed',
-              timeoutMs: input.timeoutMs,
-              linePrefix: input.linePrefix,
-              until: input.until,
-            },
-      );
-    } catch (error) {
-      if (!(error instanceof Rejection)) {
-        throw error;
-      }
-
-      // design.md §18.1: Ace stops its own exec client but cannot safely terminate what that
-      // process started inside a shared service container, so it never kills the service.
-      const interrupted = error.errors.some(({ id }) => interruptions.includes(id));
-
-      throw interrupted
-        ? new Rejection(error.errors, {
-            fields: { ...error.fields, limitations: ['exec_descendants_not_terminated'] },
-            details: error.details,
-          })
-        : error;
-    }
-
-    if (!processSucceeded(outcome)) {
-      throw new Rejection(['task_failed'], {
-        fields: { childExitCode: outcome.exitCode },
-        details: { stderr: '', exitCode: outcome.exitCode, truncated: false },
-      });
-    }
-  },
+  process,
 });
 
-// The target is running when a container of the derived Compose project runs the service.
 async function validate(input: ExecInput): Promise<{ invocation: Invocation }> {
   const { inspection, service } = input;
   const { invocation, composeProject } = await prepared(input);
@@ -122,6 +72,62 @@ async function validate(input: ExecInput): Promise<{ invocation: Invocation }> {
 
   return { invocation };
 }
+
+async function process(
+  input: ExecInput,
+  { invocation }: Awaited<ReturnType<typeof validate>>,
+): Promise<void> {
+  const { compose } = input;
+  const environment = environmentArguments(input.environment);
+
+  let outcome: ProcessOutcome;
+
+  try {
+    outcome = await compose.command(
+      input.interactive
+        ? {
+            invocation,
+            argv: ['exec', ...environment, input.service, ...input.argv],
+            stdin: 'inherit',
+            output: 'inherit',
+            timeoutMs: null,
+          }
+        : {
+            invocation,
+            argv: ['exec', '-T', ...environment, input.service, ...input.argv],
+            stream: true,
+            stdin: input.stdin ?? 'closed',
+            timeoutMs: input.timeoutMs,
+            linePrefix: input.linePrefix,
+            until: input.until,
+          },
+    );
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    // design.md §18.1: Ace stops its own exec client but cannot safely terminate what that
+    // process started inside a shared service container, so it never kills the service.
+    const interrupted = error.errors.some(({ id }) => interruptions.includes(id));
+
+    throw interrupted
+      ? new Rejection(error.errors, {
+          fields: { ...error.fields, limitations: ['exec_descendants_not_terminated'] },
+          details: error.details,
+        })
+      : error;
+  }
+
+  if (!processSucceeded(outcome)) {
+    throw new Rejection(['task_failed'], {
+      fields: { childExitCode: outcome.exitCode },
+      details: { stderr: '', exitCode: outcome.exitCode, truncated: false },
+    });
+  }
+}
+
+// The target is running when a container of the derived Compose project runs the service.
 
 async function prepared(
   input: ExecInput,

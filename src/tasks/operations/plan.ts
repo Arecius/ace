@@ -22,11 +22,20 @@ type PlanInput = {
 export const Plan = operation({
   name: 'Tasks.Plan',
   validate,
-  process: (_input: PlanInput, planned) => planned,
+  process,
 });
 
-async function validate({ compose, context, task, forwarded }: PlanInput) {
+async function validate(input: PlanInput) {
+  const { compose, context, task, forwarded } = input;
+
   const { model } = await compose.prepare({ context });
 
   return planTask(context.manifest, model, task, forwarded);
+}
+
+function process(
+  _input: PlanInput,
+  planned: Awaited<ReturnType<typeof validate>>,
+): Awaited<ReturnType<typeof validate>> {
+  return planned;
 }

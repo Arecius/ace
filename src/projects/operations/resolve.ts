@@ -39,18 +39,7 @@ export const Resolve = operation({
   name: 'Projects.Resolve',
   validate,
 
-  async process(_input: ResolveInput, resolved): Promise<ResolveOutput> {
-    const { project, projectRoot, workspaceName, workspaceRoot } = resolved;
-    const { manifest } = project;
-
-    const composeProject = await composeProjectName({
-      project: manifest.project.id,
-      workspace: workspaceName,
-      folder: workspaceRoot,
-    });
-
-    return { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject };
-  },
+  process,
 });
 
 async function validate(input: ResolveInput) {
@@ -92,6 +81,22 @@ async function validate(input: ResolveInput) {
   }
 }
 
+async function process(
+  _input: ResolveInput,
+  resolved: Awaited<ReturnType<typeof validate>>,
+): Promise<ResolveOutput> {
+  const { project, projectRoot, workspaceName, workspaceRoot } = resolved;
+  const { manifest } = project;
+
+  const composeProject = await composeProjectName({
+    project: manifest.project.id,
+    workspace: workspaceName,
+    folder: workspaceRoot,
+  });
+
+  return { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject };
+}
+
 // Walks up one folder at a time. The first folder holding a workspace marker is a named workspace
 // rooted there; failing that, the first holding an ace.yaml is the default workspace of the
 // project rooted there. A marker and an ace.yaml in the same folder make a named workspace.
@@ -123,13 +128,12 @@ async function locate(directory: string): Promise<Located> {
 
 // A named workspace reads its own ace.yaml when it has one (the worktree of a monorepo carries it),
 // otherwise the primary's; either way every relative path resolves against the workspace folder.
-async function loadWorkspaceProject({
-  workspaceRoot,
-  projectRoot,
-}: {
+async function loadWorkspaceProject(input: {
   workspaceRoot: string;
   projectRoot: string;
 }): Promise<Project> {
+  const { workspaceRoot, projectRoot } = input;
+
   const own = join(workspaceRoot, 'ace.yaml');
 
   if (await exists(own)) {

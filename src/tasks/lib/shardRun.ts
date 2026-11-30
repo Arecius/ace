@@ -121,20 +121,17 @@ export async function runShards(
   // Once every teardown has run, the steps of each ended shard are looked for once more.
   const ended = results.filter(({ result }) => result === 'cancelled' || result === 'timed_out');
 
-  const labelsOf = (shard: number) =>
-    ['-setup', '', '-teardown'].map((step) => `${state.operationId}-${shard}${step}`);
-
   const incomplete = ended.length
     ? await sweep(
         state,
         context.composeProject,
-        ended.flatMap(({ shard }) => labelsOf(shard)),
+        ended.flatMap(({ shard }) => labelsOf(state.operationId, shard)),
       )
     : new Set<string>();
 
   for (const { shard, errors } of ended) {
     if (
-      labelsOf(shard).some((label) => incomplete.has(label)) &&
+      labelsOf(state.operationId, shard).some((label) => incomplete.has(label)) &&
       !errors.some(({ id }) => id === 'cleanup_incomplete')
     ) {
       errors.push({ id: 'cleanup_incomplete' });
@@ -202,4 +199,8 @@ export function notStarted(
     fields: { ...failure.fields, shards: run },
     details: failure.details,
   });
+}
+
+function labelsOf(operationId: string, shard: number): string[] {
+  return ['-setup', '', '-teardown'].map((step) => `${operationId}-${shard}${step}`);
 }

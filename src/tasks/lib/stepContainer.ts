@@ -57,29 +57,9 @@ export async function runContainer(
 
   state.cleanupDeadlines.delete(operationLabel);
   const watch = state.cleanupDocker.watchCreates(context.composeProject, operationLabel, name);
-  let killedWithoutCreate = false;
-
-  const onInterrupt = () => {
-    killedWithoutCreate ||= !watch.id;
-  };
-
-  const beforeInterrupt = async (exited: Promise<unknown>) => {
-    const deadline = cleanupDeadline(state, operationLabel);
-    // Leave time for SIGTERM/SIGKILL and ID-verified cleanup within the same bound.
-    let timer: number | undefined;
-
-    try {
-      await Promise.race([
-        watch.created.then(() => (watch.id ? undefined : exited)),
-        exited,
-        new Promise<void>((done) => {
-          timer = setTimeout(done, Math.max(0, deadline - Date.now() - 6000));
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  const interruptedWithoutCreate = new Set<boolean>();
+  const onInterrupt = markInterrupt.bind(null, watch, interruptedWithoutCreate);
+  const beforeInterrupt = waitBeforeInterrupt.bind(null, state, operationLabel, watch);
 
   try {
     // Do not submit a create until the daemon acknowledges its live events stream.
@@ -166,7 +146,7 @@ export async function runContainer(
         image,
         watch,
         result,
-        interrupted: () => killedWithoutCreate,
+        interrupted: interruptedWithoutCreate.has.bind(interruptedWithoutCreate, true),
       });
 
       if (!complete) {
@@ -186,5 +166,37 @@ export async function runContainer(
     }
   } finally {
     await watch.stop(state.cleanupDeadlines.get(operationLabel));
+  }
+}
+
+function markInterrupt(
+  watch: ReturnType<RunState['cleanupDocker']['watchCreates']>,
+  interrupted: Set<boolean>,
+): void {
+  if (!watch.id) {
+    interrupted.add(true);
+  }
+}
+
+async function waitBeforeInterrupt(
+  state: RunState,
+  operationLabel: string,
+  watch: ReturnType<RunState['cleanupDocker']['watchCreates']>,
+  exited: Promise<unknown>,
+): Promise<void> {
+  const deadline = cleanupDeadline(state, operationLabel);
+  // Leave time for SIGTERM/SIGKILL and ID-verified cleanup within the same bound.
+  let timer: number | undefined;
+
+  try {
+    await Promise.race([
+      watch.created.then(() => (watch.id ? undefined : exited)),
+      exited,
+      new Promise<void>((done) => {
+        timer = setTimeout(done, Math.max(0, deadline - Date.now() - 6000));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }

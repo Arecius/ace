@@ -41,33 +41,12 @@ export const Install = operation({
   name: 'Skills.Install',
   validate,
 
-  async process(_input: InstallInput, { skill, targets }): Promise<SkillInstallOutput> {
-    const destinations: SkillDestination[] = [];
-    const refusals: RejectionError[] = [];
-
-    for (const { agent, path } of targets) {
-      const installed = await installInto({ agent, path, skill });
-
-      if ('id' in installed) {
-        refusals.push(installed);
-      } else {
-        destinations.push(installed);
-      }
-    }
-
-    // Known only once every root was tried: one that refuses does not stop the other.
-    if (refusals.length) {
-      return reject(...refusals);
-    }
-
-    return { destinations };
-  },
+  process,
 });
 
-async function validate({
-  home,
-  codexHome,
-}: InstallInput): Promise<{ skill: string; targets: Target[] }> {
+async function validate(input: InstallInput): Promise<{ skill: string; targets: Target[] }> {
+  const { home, codexHome } = input;
+
   if (!home) {
     return reject('skill_install_home_required');
   }
@@ -91,6 +70,31 @@ async function validate({
       { agent: 'codex', path: join(codexRoot, 'skills', 'ace') },
     ],
   };
+}
+
+async function process(
+  _input: InstallInput,
+  { skill, targets }: Awaited<ReturnType<typeof validate>>,
+): Promise<SkillInstallOutput> {
+  const destinations: SkillDestination[] = [];
+  const refusals: RejectionError[] = [];
+
+  for (const { agent, path } of targets) {
+    const installed = await installInto({ agent, path, skill });
+
+    if ('id' in installed) {
+      refusals.push(installed);
+    } else {
+      destinations.push(installed);
+    }
+  }
+
+  // Known only once every root was tried: one that refuses does not stop the other.
+  if (refusals.length) {
+    return reject(...refusals);
+  }
+
+  return { destinations };
 }
 
 // A folder Ace wrote: only SKILL.md, naming the `ace` skill in its frontmatter. Anything else in
@@ -137,11 +141,11 @@ async function inspect(path: string): Promise<Existing> {
 }
 
 // Writes the skill into one agent's skills folder; a refusal comes back as its error identifier.
-async function installInto({
-  agent,
-  path,
-  skill,
-}: Target & { skill: string }): Promise<SkillDestination | RejectionError> {
+async function installInto(
+  input: Target & { skill: string },
+): Promise<SkillDestination | RejectionError> {
+  const { agent, path, skill } = input;
+
   const root = join(path, '..');
   const existing = await inspect(path);
 

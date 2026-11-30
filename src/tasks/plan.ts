@@ -79,50 +79,64 @@ export function planTask(
   const builds = new Set<string>();
   const repositories = new Set<string>();
 
-  function planned(id: string, extraArguments: string[]): PlannedTask {
-    const task = manifest.tasks[id];
-
-    if (!task) {
-      return reject('task_unknown');
-    }
-
-    const prerequisites = plan(manifest, model, task.requires);
-    const requirements = plan(manifest, model, [task.service, ...task.requires]);
-
-    requirements.builds.forEach((service) => {
-      builds.add(service);
-    });
-
-    requirements.repositories.forEach((repository) => {
-      repositories.add(repository);
-    });
-
-    const command = commandOf(task, extraArguments.length > 0);
-
-    return {
-      id,
-      service: task.service,
-      mode: task.mode,
-      interactive: task.interactive ?? false,
-      argv: [...command, ...extraArguments],
-      prerequisites: prerequisites.runtime,
-      parallel: task.parallel ?? null,
-    };
-  }
-
   const tasks = [...order.filter((entry) => entry !== taskId), taskId].map((id) =>
-    planned(id, id === taskId ? forwarded : []),
+    planned(id, id === taskId ? forwarded : [], manifest, model, builds, repositories),
   );
-
-  const shardStep = (id: string | undefined): PlannedTask | null =>
-    id === undefined ? null : planned(id, []);
 
   return {
     tasks,
-    shardSetup: shardStep(shardSetup),
-    shardTeardown: shardStep(shardTeardown),
+    shardSetup: shardStep(shardSetup, manifest, model, builds, repositories),
+    shardTeardown: shardStep(shardTeardown, manifest, model, builds, repositories),
     builds: [...builds],
     repositories: [...repositories],
     startupRoots: [...manifest.defaults.services],
   };
+}
+
+function planned(
+  id: string,
+  extraArguments: string[],
+  manifest: Manifest,
+  model: ComposeModel,
+  builds: Set<string>,
+  repositories: Set<string>,
+): PlannedTask {
+  const task = manifest.tasks[id];
+
+  if (!task) {
+    return reject('task_unknown');
+  }
+
+  const prerequisites = plan(manifest, model, task.requires);
+  const requirements = plan(manifest, model, [task.service, ...task.requires]);
+
+  requirements.builds.forEach((service) => {
+    builds.add(service);
+  });
+
+  requirements.repositories.forEach((repository) => {
+    repositories.add(repository);
+  });
+
+  const command = commandOf(task, extraArguments.length > 0);
+
+  return {
+    id,
+    service: task.service,
+    mode: task.mode,
+    interactive: task.interactive ?? false,
+    argv: [...command, ...extraArguments],
+    prerequisites: prerequisites.runtime,
+    parallel: task.parallel ?? null,
+  };
+}
+
+function shardStep(
+  id: string | undefined,
+  manifest: Manifest,
+  model: ComposeModel,
+  builds: Set<string>,
+  repositories: Set<string>,
+): PlannedTask | null {
+  return id === undefined ? null : planned(id, [], manifest, model, builds, repositories);
 }

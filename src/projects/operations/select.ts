@@ -24,12 +24,9 @@ export const Select = operation({
   name: 'Projects.Select',
   validate,
 
-  process(_input: SelectInput, { resolved, folder }): ResolveOutput | Promise<ResolveOutput> {
-    return folder ? Resolve.execute({ directory: folder }) : resolved;
-  },
+  process,
 });
 
-// `folder` is where the selected workspace lives when it is not the one the directory is in.
 async function validate({ directory, workspace }: SelectInput) {
   if (!directory) {
     return reject('directory_required');
@@ -55,3 +52,12 @@ async function validate({ directory, workspace }: SelectInput) {
 
   return { resolved, folder: join(workspacesRoot(manifest, projectRoot), workspace) };
 }
+
+function process(
+  _input: SelectInput,
+  { resolved, folder }: Awaited<ReturnType<typeof validate>>,
+): ResolveOutput | Promise<ResolveOutput> {
+  return folder ? Resolve.execute({ directory: folder }) : resolved;
+}
+
+// `folder` is where the selected workspace lives when it is not the one the directory is in.

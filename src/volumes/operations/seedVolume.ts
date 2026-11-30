@@ -38,7 +38,7 @@ type Holder = { id: string; running: boolean; task: boolean };
  * @error `volume_copy_tool_missing`: a helper lacks a tool.
  * @error `volume_copy_mismatch`: the copied listings differ.
  */
-export const SeedVolume = operation({ name: 'Volumes.SeedVolume', validate, process: seedVolume });
+export const SeedVolume = operation({ name: 'Volumes.SeedVolume', validate, process });
 
 async function validate(input: SeedVolumeInput) {
   const { docker, notice, key, from } = input;
@@ -81,16 +81,12 @@ async function validate(input: SeedVolumeInput) {
   return { entry, sourceProject, source, image, running };
 }
 
-async function seedVolume(
+async function process(
   input: SeedVolumeInput,
-  {
-    entry: validatedEntry,
-    sourceProject,
-    source,
-    image,
-    running,
-  }: Awaited<ReturnType<typeof validate>>,
+  inputData: Awaited<ReturnType<typeof validate>>,
 ): Promise<SeededVolume> {
+  const { entry: validatedEntry, sourceProject, source, image, running } = inputData;
+
   const entry = { ...validatedEntry };
 
   if (!sourceProject || !source || !image) {

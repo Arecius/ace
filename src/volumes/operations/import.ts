@@ -39,48 +39,7 @@ export const Import = operation({
   name: 'Volumes.Import',
   validate,
 
-  async process({ docker, apply, composeProject, move }: ImportInput, plan): Promise<ImportOutput> {
-    const result: ImportOutput = {
-      ...plan,
-      applied: false,
-      copied: [],
-      skipped: [],
-      removed: [],
-      notRemoved: [],
-      keptSources: [],
-    };
-
-    if (!apply) {
-      return result;
-    }
-
-    for (const volume of plan.volumes) {
-      const { source } = volume;
-
-      if (source && volume.image && volume.imported) {
-        // This run neither copied nor checked it: its source stays, whatever --move says.
-        result.skipped.push(volume.target);
-
-        if (move) {
-          result.keptSources.push(source);
-        }
-      } else if (source && volume.image) {
-        await copy({ docker }, composeProject, { ...volume, source, image: volume.image }, result);
-
-        result.copied.push(volume.target);
-
-        if (move) {
-          const removed = await tryCommand(docker, ['volume', 'rm', source]);
-
-          const gone = removed !== null && processSucceeded(removed);
-
-          (gone ? result.removed : result.notRemoved).push(source);
-        }
-      }
-    }
-
-    return { ...result, applied: true };
-  },
+  process,
 });
 
 async function validate(input: ImportInput): Promise<ImportPlan> {
@@ -93,13 +52,63 @@ async function validate(input: ImportInput): Promise<ImportPlan> {
   return plan;
 }
 
+async function process(
+  input: ImportInput,
+  plan: Awaited<ReturnType<typeof validate>>,
+): Promise<ImportOutput> {
+  const { docker, apply, composeProject, move } = input;
+
+  const result: ImportOutput = {
+    ...plan,
+    applied: false,
+    copied: [],
+    skipped: [],
+    removed: [],
+    notRemoved: [],
+    keptSources: [],
+  };
+
+  if (!apply) {
+    return result;
+  }
+
+  for (const volume of plan.volumes) {
+    const { source } = volume;
+
+    if (source && volume.image && volume.imported) {
+      // This run neither copied nor checked it: its source stays, whatever --move says.
+      result.skipped.push(volume.target);
+
+      if (move) {
+        result.keptSources.push(source);
+      }
+    } else if (source && volume.image) {
+      await copy({ docker }, composeProject, { ...volume, source, image: volume.image }, result);
+
+      result.copied.push(volume.target);
+
+      if (move) {
+        const removed = await tryCommand(docker, ['volume', 'rm', source]);
+
+        const gone = removed !== null && processSucceeded(removed);
+
+        (gone ? result.removed : result.notRemoved).push(source);
+      }
+    }
+  }
+
+  return { ...result, applied: true };
+}
+
 // A refused copy carries what the import had done until then.
 async function copy(
   { docker }: Pick<ImportInput, 'docker'>,
   composeProject: string,
-  { key, source, target, image }: { key: string; source: string; target: string; image: string },
+  input: { key: string; source: string; target: string; image: string },
   done: ImportOutput,
 ) {
+  const { key, source, target, image } = input;
+
   try {
     await Copy.execute({ docker, composeProject, key, source, target, image });
   } catch (error) {

@@ -26,17 +26,7 @@ export const List = operation({
   name: 'Slots.List',
   validate,
 
-  process(_input: SlotsInput, { capacity, holders }): SlotsOutput {
-    const held = holders.reduce<SlotAmount>(
-      (sum, holder) => ({
-        cpus: sum.cpus + holder.cpus,
-        memoryBytes: sum.memoryBytes + holder.memoryBytes,
-      }),
-      { cpus: 0, memoryBytes: 0 },
-    );
-
-    return { capacity, held, holders };
-  },
+  process,
 });
 
 async function validate({ docker, slotsDir }: SlotsInput) {
@@ -45,6 +35,21 @@ async function validate({ docker, slotsDir }: SlotsInput) {
   const holders = await readHolders(poolFolder(slotsDir)).catch(onSystemError(null));
 
   return { capacity, holders: holders ?? reject('slot_pool_unusable') };
+}
+
+function process(
+  _input: SlotsInput,
+  { capacity, holders }: Awaited<ReturnType<typeof validate>>,
+): SlotsOutput {
+  const held = holders.reduce<SlotAmount>(
+    (sum, holder) => ({
+      cpus: sum.cpus + holder.cpus,
+      memoryBytes: sum.memoryBytes + holder.memoryBytes,
+    }),
+    { cpus: 0, memoryBytes: 0 },
+  );
+
+  return { capacity, held, holders };
 }
 
 // Docker's refusal to say its cpus is not a refusal of the listing: the pool then has no capacity.

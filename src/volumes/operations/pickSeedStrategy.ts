@@ -22,17 +22,13 @@ type PickStrategyInput = {
  */
 export const PickSeedStrategy = operation({
   name: 'Volumes.PickSeedStrategy',
-  process: pickStrategy,
+  process,
 });
 
 // The cheapest strategy that works here, or the one --seed-strategy forces.
-async function pickStrategy({
-  docker,
-  composeProject,
-  strategy: forced,
-  source,
-  image,
-}: PickStrategyInput): Promise<SeedStrategy> {
+async function process(input: PickStrategyInput): Promise<SeedStrategy> {
+  const { docker, composeProject, strategy: forced, source, image } = input;
+
   if (forced === 'copy') {
     return 'copy';
   }
