@@ -43,6 +43,9 @@ need more than one copy of the same project running at once.
 
 - **A stack per workspace.** Each workspace has its own containers, network, ports and data.
 - **The code checkout too.** A new workspace gets a Git worktree, removed again with the workspace.
+- **Isolated `.localhost` domains per workspace.** Opt in with `domain: true` to give each workspace
+  its own `<project>.localhost` or `<project>-<workspace>.localhost` origin over HTTPS via a shared
+  local Caddy proxy, without editing `/etc/hosts`.
 - **Ports chosen per workspace.** `ace open` opens the URL of the workspace you are in.
 - **Named project tasks.** `ace run test` runs in the right container of the right workspace.
 - **No flags to find your project.** Ace looks for `ace.yaml` from the current folder upward.
@@ -104,36 +107,86 @@ ace workspace remove feature
 ace skill install             # for Claude Code and Codex
 ```
 
+## Stack domains and session isolation
+
+Browsers scope cookies by hostname, not port. Running two copies of the same app on
+`127.0.0.1:8080` and `127.0.0.1:20000` (or `localhost:<port>`) causes them to share cookies and log
+each other out.
+
+Ace solves this with an opt-in 2-label `.localhost` domain per workspace:
+
+- `default` workspace → `<project>.localhost` (for example `https://shop.localhost/`)
+- Named workspace `<name>` → `<project>-<name>.localhost` (for example
+  `https://shop-feature.localhost/`)
+- Non-default endpoints → `<endpoint>.<base>` (for example `https://mail.shop-feature.localhost/`)
+
+Using two labels (`<project>-<workspace>.localhost`) instead of three
+(`<workspace>.<project>.localhost`) solves two problems at once:
+
+1. **No cross-workspace cookie leaks.** Apps that set parent-domain cookies (such as
+   `Domain=.<project>.localhost`) cannot leak sessions across workspaces because `.localhost` is a
+   top-level domain and browsers block `Domain=.localhost`.
+2. **Tenant subdomains keep working.** Single-label tenant subdomains
+   (`*.<project>-<workspace>.localhost`) work out of the box with frameworks like Rails whose
+   default `tld_length = 1` expects a 2-label apex.
+
+`*.localhost` resolves to loopback natively in modern browsers (Chrome, Safari, Firefox, Edge),
+`curl`, and macOS / `systemd-resolved`, with no `/etc/hosts` edits or local DNS daemon. Inside
+Docker containers, `*.localhost` resolves to the container's own loopback, not the host proxy, so
+container-to-container traffic should keep using Compose service names. Non-HTTP TCP ports (Postgres, SFTP, debuggers)
+continue working unchanged through their reserved `127.0.0.1:<port>` bindings.
+
+Enable it on any endpoint in `ace.yaml`:
+
+```yaml
+endpoints:
+  web: { service: web, port: web, domain: true }
+```
+
+Ace automatically starts and reloads a shared local Caddy proxy (`ace-proxy`, listening on
+`127.0.0.1:80` and `127.0.0.1:443`) from running container labels — no global registry file. Ace adds a
+unique alias (`ace-<slug>-<hash>`) to each routed service on its own non-internal stack network,
+and `ace-proxy` connects directly to each active routed stack's network (disconnecting before
+`ace down` / `ace workspace remove`). Workspaces never share a network with each other, and
+internal-only networks such as database networks are skipped whenever the service has a non-internal
+network. `ace up` syncs the proxy even
+when the stack is already running, and `ace proxy up` can also be run directly. Run `ace proxy trust` once to trust Caddy's
+local root CA in your system trust store, or set `proxy: false` on an endpoint for direct-port
+`http://<host>:<port>/` URLs with no proxy container. See
+[Stack domains](guide/compose.md#stack-domains) for patterns, wildcards and variables.
+
 ## Everyday commands
 
-| Command                  | Action                                                        |
-| ------------------------ | ------------------------------------------------------------- |
-| `ace up [service ...]`   | Create the workspace if needed, start it, run startup tasks   |
-| `ace status`             | Show the state of each service                                |
-| `ace logs web --follow`  | Show logs, pretty-printed                                     |
-| `ace open`               | Open the default endpoint (`--print` only prints the URL)     |
-| `ace run test -- --fast` | Run a task; words after `--` go to the task                   |
-| `ace exec web ls /app`   | Run a command in a running service                            |
-| `ace restart web`        | Restart containers                                            |
-| `ace stop`               | Stop containers, keep them                                    |
-| `ace down --volumes`     | Remove the stack and delete its volumes                       |
-| `ace workspace list`     | List `default` and the named workspaces                       |
-| `ace deploy prod v1.2`   | Run the project's deploy script for a published commit        |
-| `ace ops prod backup`    | Run one of the project's own operations scripts               |
-| `ace doctor`             | Report tools, workspaces and stacks left behind               |
+| Command                  | Action                                                               |
+| ------------------------ | -------------------------------------------------------------------- |
+| `ace up [service ...]`   | Create the workspace if needed, start it, run startup tasks          |
+| `ace status`             | Show the state of each service                                       |
+| `ace logs web --follow`  | Show logs, pretty-printed                                            |
+| `ace open`               | Open the default endpoint (`--print` only prints the URL)            |
+| `ace run test -- --fast` | Run a task; words after `--` go to the task                          |
+| `ace exec web ls /app`   | Run a command in a running service                                   |
+| `ace restart web`        | Restart containers                                                   |
+| `ace stop`               | Stop containers, keep them                                           |
+| `ace down --volumes`     | Remove the stack and delete its volumes                              |
+| `ace proxy status`       | Show the shared proxy state and active `.localhost` routes           |
+| `ace proxy trust`        | Install the shared proxy's public root CA in your system trust store |
+| `ace workspace list`     | List `default` and the named workspaces                              |
+| `ace deploy prod v1.2`   | Run the project's deploy script for a published commit               |
+| `ace ops prod backup`    | Run one of the project's own operations scripts                      |
+| `ace doctor`             | Report tools, workspaces and stacks left behind                      |
 
 Every command with its options is in [Commands](guide/commands.md).
 
 ## Documentation
 
-| Topic                 | Guides                                                                                                                                                              |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Getting started       | [Install](guide/install.md) · [Examples](guide/examples.md) · [Daily use and workspaces](guide/workspaces.md)                                                       |
-| Setting up a project  | [ace.yaml and your Compose file](guide/compose.md) · [`ace.yaml` reference](guide/reference.md)                                                                     |
-| Tasks                 | [Tasks, shards and heavy tasks](guide/tasks.md) · [How a task run is cleaned up](guide/task-cleanup.md)                                                             |
-| Images and data       | [Image builds](guide/builds.md) · [Volumes: seeding and importing](guide/volumes.md)                                                                                |
-| Shipping              | [Deploys](guide/deploys.md) · [Ops tasks](guide/ops.md)                                                                                                             |
-| Reference             | [Commands](guide/commands.md) · [What Ace writes](guide/what-ace-writes.md) · [When something fails](guide/troubleshooting.md)                                      |
+| Topic                | Guides                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Getting started      | [Install](guide/install.md) · [Examples](guide/examples.md) · [Daily use and workspaces](guide/workspaces.md)                  |
+| Setting up a project | [ace.yaml and your Compose file](guide/compose.md) · [`ace.yaml` reference](guide/reference.md)                                |
+| Tasks                | [Tasks, shards and heavy tasks](guide/tasks.md) · [How a task run is cleaned up](guide/task-cleanup.md)                        |
+| Images and data      | [Image builds](guide/builds.md) · [Volumes: seeding and importing](guide/volumes.md)                                           |
+| Shipping             | [Deploys](guide/deploys.md) · [Ops tasks](guide/ops.md)                                                                        |
+| Reference            | [Commands](guide/commands.md) · [What Ace writes](guide/what-ace-writes.md) · [When something fails](guide/troubleshooting.md) |
 
 ## Contributing
 

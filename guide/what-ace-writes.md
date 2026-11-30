@@ -3,14 +3,19 @@
 [← Back to the README](../README.md)
 
 Ace keeps no state between runs. Each command looks at `ace.yaml`, the folders, Git and Docker.
-The one runtime exception is the slot folder below, which says only what running Ace
-processes hold now. Everything Ace writes:
+The two runtime exceptions are the slot folder and the proxy runtime folder below, which hold only
+what running Ace processes and stacks need now. Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
-- **A `.ace/` folder inside each named workspace**: `workspace.json` (the project, the workspace
-  name and the main checkout's path), a `.gitignore` containing `*`, so Git never sees it, and,
-  when a service mounts a worktree, `git-mounts.json`: an extra Compose file with the read-only
-  Git mounts, rewritten by every command. Do not edit it.
+- **A `.ace/` folder inside each workspace**: in named workspaces, `workspace.json` (the project,
+  the workspace name and the main checkout's path), a `.gitignore` containing `*`, so Git never sees
+  it, and, when a service mounts a worktree, `git-mounts.json` (an extra Compose file with the
+  read-only Git mounts, rewritten by every command). In any workspace (including `default`) whose
+  stack declares proxied domain endpoints, Ace also writes `.ace/proxy-routes.json` (a Compose
+  override adding unique aliases `ace-<slug>-<hash>` to routed services on their own stack
+  network and attaching their `ace.proxy.routes` labels), and removes it when no endpoint is proxied. When
+  a stack runs with `--variant` or `--set`, Ace also writes `.ace/variant.json`. Do not edit files
+  in `.ace/`; add `.ace/` to your `.gitignore`.
 - **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository.
 - **Copied files**: environment files declared under `repositories`, and in a named workspace
   `ace.yaml` and the Compose files where no worktree provides them. `ace up` also
@@ -21,6 +26,16 @@ processes hold now. Everything Ace writes:
 - **Docker objects**, one Compose project per workspace, named
   `ace-<project>-<workspace>-<8 hex digits>`. The digits come from the workspace folder's path. Ace
   finds a workspace's containers, networks and volumes by Compose's own project label.
+- **Shared local proxy objects** (created only when a running stack declares proxied domain
+  endpoints): the `ace-proxy` container (`caddy:2.11.4-alpine`, bound to `127.0.0.1:80` and
+  `127.0.0.1:443`, labeled `ace.proxy=true` and `com.docker.compose.project=ace-proxy`), its
+  connections to each active routed stack's own non-internal network (made by `ace up` and removed
+  before `ace down` / `ace workspace remove`; no shared network is created, and internal-only
+  networks are skipped whenever the routed service has a non-internal network), and the `ace-proxy-data` volume storing Caddy's local PKI/CA.
+  `ace up`, `ace stop` and `ace down` sync `ace-proxy` automatically from running containers'
+  `ace.proxy.routes` labels with no global registry file, and remove `ace-proxy` when no running
+  stack has proxied routes left; `ace-proxy-data` stays until removed with
+  `ace proxy down --volumes`.
 - **Pending deploy tags**: `refs/ace/pending/deploy/...` refs in a deploy's repository, one per
   deploy whose tag push failed, removed by `ace deploys` once `origin` has the tag.
 - **Temporary deploy worktrees**, in an `ace-deploy-*` folder of the temporary folder, removed when
@@ -28,6 +43,14 @@ processes hold now. Everything Ace writes:
   shows it, and `git worktree remove --force <path>` clears it.
 - **One Git tag per deploy on `origin`**, the only thing Ace pushes (see
   [the deploy tag](deploys.md#the-deploy-tag)). It lives in your remote, not on your machine.
+- **The proxy runtime folder**, `ACE_PROXY_DIR`, else `$XDG_RUNTIME_DIR/ace/proxy`, else
+  `$TMPDIR/ace-proxy-<uid>` (falling back to `/tmp/ace-proxy-<uid>`), created with `0700`
+  permissions, owned by the current user, when the shared proxy syncs or exports its CA. It keeps `proxy.lock`, `caddy/Caddyfile` (generated from running
+  container labels and mounted read-only into `ace-proxy`, plus a short-lived `caddy/Caddyfile.next`
+  during validation), and `caddy-root-ca.crt` (the public root CA certificate exported by
+  `ace proxy trust`; private keys never leave `ace-proxy-data`). Without `XDG_RUNTIME_DIR` and
+  `ACE_PROXY_DIR`, finding the folder creates and deletes an empty `ace-uid-*` probe file in the
+  temporary folder to learn the user id.
 - **The slot folder**, `$XDG_RUNTIME_DIR/ace/slots` (or `ace-slots-<uid>` in the temporary
   folder, or `ACE_SLOTS_DIR`), created by the first heavy task or shard. It keeps an empty
   `pool.lock` file and one holder socket per heavy task or shard while it runs, plus a short-lived
@@ -41,8 +64,9 @@ processes hold now. Everything Ace writes:
   limits, removed when the run ends.
 
 Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
-in the project root** except what is listed above, and no state or log files anywhere (the slot
-folder above holds only what running processes hold now). `ace ops`
+in the project root** except what is listed above, and no state or log files anywhere (the slot and
+proxy runtime folders above hold only what running processes and stacks need now; `ace proxy trust`
+modifies the system trust store only when explicitly run). `ace ops`
 adds nothing to this list: Ace is a tool, not a record, so a task leaves no file, no tag and no push
 of Ace's own. Starting a task on a terminal takes a temporary file in `TMPDIR`: Ace reads the task's
 process group from it before the script starts, and the file lasts no longer than the task. Without
