@@ -40,17 +40,11 @@ type UpDependencies = {
 
 // `ace up [-w <name>] [service ...]`: brings up the workspace of the directory or the named one
 // (created when it does not exist yet), with the default services or the named ones.
-export async function runUp({
-  input,
-  cwd,
-  trace,
-  runner,
-  signal,
-  probe,
-  onContext,
-  notice = () => {},
-  question = () => Promise.resolve(succeed(null)),
-}: UpDependencies): Promise<OperationResult<Started | AlreadyRunning>> {
+export async function runUp(
+  dependencies: UpDependencies,
+): Promise<OperationResult<Started | AlreadyRunning>> {
+  const { input, cwd, trace, runner, signal, probe, onContext } = dependencies;
+  const { notice = () => {}, question = () => Promise.resolve(succeed(null)) } = dependencies;
   const named = input.workspace !== undefined && input.workspace !== 'default';
 
   // A named workspace lives under the workspaces root, found from the project, not from --root;
@@ -66,7 +60,7 @@ export async function runUp({
   }
 
   const cancellation = new AbortController();
-  let reached: Reached | undefined;
+  const progress: UpProgress = {};
 
   const upSignal = AbortSignal.any([signal, cancellation.signal]);
   const docker = createDocker({ runner, signal: upSignal });
@@ -82,10 +76,7 @@ export async function runUp({
     cancel: () => cancellation.abort(),
     probe,
     notice,
-    located: (workspace: Reached) => {
-      reached = workspace;
-      onContext(workspace.context);
-    },
+    located: (workspace: Reached) => locate(progress, workspace, onContext),
     directory: cwd,
     workspace: input.workspace,
     variant: requestedVariant(input),
@@ -132,7 +123,9 @@ export async function runUp({
 
   const done = noted(
     trace,
-    await attempt(trace, () => Up.execute({ ...request, confirmSeedCopy: true, resume: reached })),
+    await attempt(trace, () =>
+      Up.execute({ ...request, confirmSeedCopy: true, resume: progress.reached }),
+    ),
   );
 
   if (done.success && 'seeded' in done.data) {
@@ -140,6 +133,18 @@ export async function runUp({
   }
 
   return done;
+}
+
+// The workspace `Up` reached, kept so a second call after the seed question can resume from it.
+type UpProgress = { reached?: Reached };
+
+function locate(
+  progress: UpProgress,
+  workspace: Reached,
+  onContext: (context: DerivedContext) => void,
+): void {
+  Object.assign(progress, { reached: workspace });
+  onContext(workspace.context);
 }
 
 // The keys of the report an `up` fills, in the order they are written.

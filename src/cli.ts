@@ -2,18 +2,24 @@ import { outputTo } from '@/cli/output.ts';
 import { runCli } from '@/cli/run.ts';
 import { colorWanted } from '@/cli/style.ts';
 
-if (import.meta.main) {
-  const controller = new AbortController();
-  const abandon = new AbortController();
+type Interrupts = { controller: AbortController; abandon: AbortController };
 
-  // The first signal cancels; the second also gives up what a cancel leaves running.
-  const abort = () => {
-    if (controller.signal.aborted) {
-      abandon.abort();
-    }
+// The first signal cancels; the second also gives up what a cancel leaves running.
+function interrupt({ controller, abandon }: Interrupts): void {
+  if (controller.signal.aborted) {
+    abandon.abort();
+  }
 
-    controller.abort();
-  };
+  controller.abort();
+}
+
+function colorOn(stream: { isTerminal(): boolean }): boolean {
+  return colorWanted(stream.isTerminal(), (key) => Deno.env.get(key));
+}
+
+async function main(): Promise<void> {
+  const interrupts = { controller: new AbortController(), abandon: new AbortController() };
+  const abort = interrupt.bind(null, interrupts);
 
   Deno.addSignalListener('SIGINT', abort);
   Deno.addSignalListener('SIGTERM', abort);
@@ -23,12 +29,9 @@ if (import.meta.main) {
       args: Deno.args,
       cwd: Deno.cwd(),
       environment: {},
-      signal: controller.signal,
-      abandon: abandon.signal,
-      color: {
-        stdout: colorWanted(Deno.stdout.isTerminal(), (key) => Deno.env.get(key)),
-        stderr: colorWanted(Deno.stderr.isTerminal(), (key) => Deno.env.get(key)),
-      },
+      signal: interrupts.controller.signal,
+      abandon: interrupts.abandon.signal,
+      color: { stdout: colorOn(Deno.stdout), stderr: colorOn(Deno.stderr) },
       stdout: outputTo(Deno.stdout),
       stderr: outputTo(Deno.stderr),
       ...(Deno.stderr.isTerminal() && Deno.env.get('TERM') !== 'dumb'
@@ -41,4 +44,8 @@ if (import.meta.main) {
     Deno.removeSignalListener('SIGINT', abort);
     Deno.removeSignalListener('SIGTERM', abort);
   }
+}
+
+if (import.meta.main) {
+  await main();
 }

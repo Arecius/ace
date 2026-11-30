@@ -301,18 +301,22 @@ const messages: Record<string, string> = {
 
 // Writes Ace's output to a standard stream. A reader can go away at any moment, as a closed pipe or
 // a closed terminal: what is lost then is the rest of the output, never the work still to finish.
-export function outputTo(stream: { writeSync(bytes: Uint8Array): number }) {
-  let open = true;
+type OutputStream = { writeSync(bytes: Uint8Array): number };
 
-  return (output: string) => {
-    try {
-      if (open) {
-        stream.writeSync(new TextEncoder().encode(output));
-      }
-    } catch {
-      open = false;
+function writeOutput(stream: OutputStream, state: { open: boolean }, output: string): void {
+  try {
+    if (state.open) {
+      stream.writeSync(new TextEncoder().encode(output));
     }
-  };
+  } catch {
+    Object.assign(state, { open: false });
+  }
+}
+
+export function outputTo(stream: OutputStream): (output: string) => void {
+  const state = { open: true };
+
+  return (output) => writeOutput(stream, state, output);
 }
 
 // The exit code of each error identifier; one that is not listed ends with 3, a refusal of the
@@ -464,6 +468,116 @@ export function exitCode(result: OperationResult<unknown>): number {
   return 3;
 }
 
+// A tool's own words, indented under the line that names it.
+function toolWords(stderr: string, style: Style): string {
+  return stderr
+    .trimEnd()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => `\n    ${style.dim(line)}`)
+    .join('');
+}
+
+// One error as a person reads it: its message, then what the report says about it.
+function renderError(envelope: Envelope, error: RejectionError, style: Style): string {
+  const { id } = error;
+
+  const template =
+    messages[`${id}:${error.reason}`] ??
+    messages[id] ??
+    'Check the project definition and selected operation.';
+
+  const filled = template.search(placeholder) !== -1;
+
+  const message = fillTemplate(template, 'error', error);
+
+  // A message that names what the error is about is shown under the identifier alone.
+  const label = filled ? id : withParameters(error);
+  const heading = `${style.bad(style.bold(label))}: ${message}`;
+
+  // A refused command line says what was wrong, then how the command goes.
+  if (id === 'arguments_invalid' && envelope.report.arguments) {
+    const { problem, usage } = envelope.report.arguments as {
+      problem: string;
+      usage: string | null;
+    };
+
+    const how = usage ? `Usage: ${style.action(usage)}` : `See ${style.action('ace help')}.`;
+
+    return `${style.bad(style.bold(id))}: ${problem}\n  ${how}`;
+  }
+
+  // The details of a failure are the script's: this error has Git's, and the way to finish it.
+  if (id === 'deploy_tag_push_failed' && envelope.report.tagPush) {
+    const { command, stderr, reason } = envelope.report.tagPush as {
+      command: string;
+      stderr: string;
+      reason?: string;
+    };
+
+    return `${heading}\n  ${style.action(command)}${toolWords(reason ?? stderr, style)}`;
+  }
+
+  if (
+    id !== 'task_shard_failed' &&
+    !envelope.result.success &&
+    'details' in envelope.result &&
+    envelope.result.details !== undefined
+  ) {
+    const { stderr, exitCode: childExitCode, tool } = envelope.result.details;
+    const exited = childExitCode === null ? 'stopped' : `exited with code ${childExitCode}`;
+
+    const said = toolWords(stderr ?? '', style);
+
+    const who = tool ? `${tool} ${exited}` : exited.charAt(0).toUpperCase() + exited.slice(1);
+
+    return `${heading}\n  ${who}${said ? ':' : '.'}${said}`;
+  }
+
+  return heading;
+}
+
+// A plan that would be refused still shows the whole plan above the reasons, and shards that ran
+// show how each went.
+function renderLead(envelope: Envelope, style: Style): string[] {
+  const { plan, shards } = envelope.report;
+  const planned = envelope.operation === 'Deploys.Plan' && plan ? plan : null;
+  const plannedOps = envelope.operation === 'Ops.Plan' && plan ? plan : null;
+
+  return [
+    ...(planned ? renderDeployPlan(planned as DeployPlan, style) : []),
+    ...(plannedOps ? renderOpsPlan(plannedOps as OpsPlan, style) : []),
+    // Shards that ran show how each went above the reasons.
+    ...(envelope.operation === 'Tasks.Run' && shards
+      ? renderShardRun(shards as ShardRun, style)
+      : []),
+  ];
+}
+
+// Origin could not be read, but the deploys recorded here still show.
+function renderPending(envelope: Envelope, errors: RejectionError[], style: Style): string[] {
+  const { pendingDeploys } = envelope.report as {
+    pendingDeploys?: Parameters<typeof renderPendingDeploys>[0];
+  };
+
+  return has(errors, 'deploy_history_unreachable')
+    ? renderPendingDeploys(pendingDeploys ?? [], style)
+    : [];
+}
+
+// What a failed cleanup left on disk: the paths it reports, or else the deploy's worktree.
+function renderLeftBehind(envelope: Envelope, errors: RejectionError[], style: Style): string[] {
+  const { worktree, cleanupRemaining: remaining } = envelope.report;
+
+  if (Array.isArray(remaining) && remaining.length) {
+    return remaining.map((path) => `  Left behind: ${style.dim(String(path))}`);
+  }
+
+  return worktree && has(errors, 'cleanup_incomplete')
+    ? [`  Left behind: ${style.dim(String(worktree))}`]
+    : [];
+}
+
 export function renderEnvelope(
   envelope: Envelope,
   json: boolean,
@@ -477,110 +591,13 @@ export function renderEnvelope(
     return renderHuman(envelope, style);
   }
 
-  // A tool's own words, indented under the line that names it.
-  const toolWords = (stderr: string) =>
-    stderr
-      .trimEnd()
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => `\n    ${style.dim(line)}`)
-      .join('');
+  const { errors } = envelope.result;
+  const lines = errors.map((error) => renderError(envelope, error, style));
 
-  const lines = envelope.result.errors.map((error) => {
-    const { id } = error;
-
-    const template =
-      messages[`${id}:${error.reason}`] ??
-      messages[id] ??
-      'Check the project definition and selected operation.';
-
-    const filled = template.search(placeholder) !== -1;
-
-    const message = fillTemplate(template, 'error', error);
-
-    // A message that names what the error is about is shown under the identifier alone.
-    const label = filled ? id : withParameters(error);
-    const heading = `${style.bad(style.bold(label))}: ${message}`;
-
-    // A refused command line says what was wrong, then how the command goes.
-    if (id === 'arguments_invalid' && envelope.report.arguments) {
-      const { problem, usage } = envelope.report.arguments as {
-        problem: string;
-        usage: string | null;
-      };
-
-      const how = usage ? `Usage: ${style.action(usage)}` : `See ${style.action('ace help')}.`;
-
-      return `${style.bad(style.bold(id))}: ${problem}\n  ${how}`;
-    }
-
-    // The details of a failure are the script's: this error has Git's, and the way to finish it.
-    if (id === 'deploy_tag_push_failed' && envelope.report.tagPush) {
-      const { command, stderr, reason } = envelope.report.tagPush as {
-        command: string;
-        stderr: string;
-        reason?: string;
-      };
-
-      return `${heading}\n  ${style.action(command)}${toolWords(reason ?? stderr)}`;
-    }
-
-    if (
-      id !== 'task_shard_failed' &&
-      !envelope.result.success &&
-      'details' in envelope.result &&
-      envelope.result.details !== undefined
-    ) {
-      const { stderr, exitCode: childExitCode, tool } = envelope.result.details;
-      const exited = childExitCode === null ? 'stopped' : `exited with code ${childExitCode}`;
-
-      const said = toolWords(stderr ?? '');
-
-      const who = tool ? `${tool} ${exited}` : exited.charAt(0).toUpperCase() + exited.slice(1);
-
-      return `${heading}\n  ${who}${said ? ':' : '.'}${said}`;
-    }
-
-    return heading;
-  });
-
-  // A plan that would be refused still shows the whole plan above the reasons.
-  const { plan, worktree, shards } = envelope.report;
-  const planned = envelope.operation === 'Deploys.Plan' && plan ? plan : null;
-  const plannedOps = envelope.operation === 'Ops.Plan' && plan ? plan : null;
-
-  const lead = [
-    ...(planned ? renderDeployPlan(planned as DeployPlan, style) : []),
-    ...(plannedOps ? renderOpsPlan(plannedOps as OpsPlan, style) : []),
-    // Shards that ran show how each went above the reasons.
-    ...(envelope.operation === 'Tasks.Run' && shards
-      ? renderShardRun(shards as ShardRun, style)
-      : []),
-  ];
-
-  // Origin could not be read, but the deploys recorded here still show.
-  const { pendingDeploys } = envelope.report as {
-    pendingDeploys?: Parameters<typeof renderPendingDeploys>[0];
-  };
-
-  const pendingLines = has(envelope.result.errors, 'deploy_history_unreachable')
-    ? renderPendingDeploys(pendingDeploys ?? [], style)
-    : [];
-
-  const remaining = envelope.report.cleanupRemaining;
-
-  const left =
-    worktree && has(envelope.result.errors, 'cleanup_incomplete')
-      ? [`  Left behind: ${style.dim(String(worktree))}`]
-      : [];
-
-  if (Array.isArray(remaining) && remaining.length && !envelope.result.success) {
-    left.splice(
-      0,
-      left.length,
-      ...remaining.map((path) => `  Left behind: ${style.dim(String(path))}`),
-    );
-  }
-
-  return `${[...lead, ...lines, ...pendingLines, ...left].join('\n')}\n`;
+  return `${[
+    ...renderLead(envelope, style),
+    ...lines,
+    ...renderPending(envelope, errors, style),
+    ...renderLeftBehind(envelope, errors, style),
+  ].join('\n')}\n`;
 }

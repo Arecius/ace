@@ -1,11 +1,21 @@
 import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { failureOf } from '@/cli/attempt.ts';
-import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
+import {
+  createProcessRunner,
+  type ProcessOutcome,
+  type ProcessRequest,
+  type ProcessRunner,
+} from '@/infrastructure/process.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { Notice } from '@/core/notice.ts';
 import denoConfig from '../../deno.json' with { type: 'json' };
-import { commandProblem, parseArguments } from './arguments.ts';
+import {
+  type Arguments,
+  type ArgumentsRefusal,
+  commandProblem,
+  parseArguments,
+} from './arguments.ts';
 import { type CallOptions, createCall, type Handler, type Outcome } from './commands/call.ts';
 import { deployCommand, helpCommand, opsCommand } from './commands/deploys.ts';
 import { doctorCommand, skillCommand } from './commands/misc.ts';
@@ -21,7 +31,7 @@ import { createPresenter, formatProgress } from './present.ts';
 import { stackOperations } from './stacks.ts';
 import { createStyle, plainStyle, type Style } from './style.ts';
 import { renderNotice } from './notices.ts';
-import { createWorking, idleWorking } from './working.ts';
+import { createWorking, idleWorking, type Working } from './working.ts';
 
 type RunOptions = {
   args: string[];
@@ -173,15 +183,16 @@ const helpOptions: Array<[string, string]> = [
   ['--version', 'Print the Ace version'],
 ];
 
+// Usages longer than the column go on their own line, with the description below them.
+const helpColumn = 44;
+
+function helpEntry(style: Style, usage: string, text: string): string {
+  return usage.length <= helpColumn - 5
+    ? `  ${style.action(usage)}${' '.repeat(helpColumn - 2 - usage.length)}${text}`
+    : `  ${style.action(usage)}\n${' '.repeat(helpColumn)}${text}`;
+}
+
 function renderHelp(style: Style): string {
-  // Usages longer than the column go on their own line, with the description below them.
-  const column = 44;
-
-  const entry = (usage: string, text: string) =>
-    usage.length <= column - 5
-      ? `  ${style.action(usage)}${' '.repeat(column - 2 - usage.length)}${text}`
-      : `  ${style.action(usage)}\n${' '.repeat(column)}${text}`;
-
   return [
     style.bold('Ace — isolated Docker Compose workspaces'),
     '',
@@ -189,11 +200,11 @@ function renderHelp(style: Style): string {
     ...helpSections.flatMap(([title, commands]) => [
       '',
       style.bold(`${title}:`),
-      ...commands.map(([usage, text]) => entry(usage, text)),
+      ...commands.map(([usage, text]) => helpEntry(style, usage, text)),
     ]),
     '',
     style.bold('Options:'),
-    ...helpOptions.map(([usage, text]) => entry(usage, text)),
+    ...helpOptions.map(([usage, text]) => helpEntry(style, usage, text)),
     '',
     'Ace finds the project from the current folder (the nearest ace.yaml).',
   ].join('\n');
@@ -221,70 +232,72 @@ function readsScriptHelp([command, kind, ...operands]: string[]): boolean {
   );
 }
 
-export async function runCli({
-  args,
-  cwd,
-  stdout: writeStdout,
-  stderr: writeStderr,
-  color = { stdout: false, stderr: false },
-  runner: givenRunner,
-  signal = new AbortController().signal,
-  abandon = new AbortController().signal,
-  probe,
-  now = () => new Date(),
-  cleanupTimeoutMs,
-  holdsTerminal = foregroundOnTerminal,
-  inputIsTerminal = stdinIsTerminal,
-  working: workingLine,
-}: RunOptions): Promise<number> {
-  let working = idleWorking;
+type Write = (text: string) => void;
 
-  // Everything Ace writes passes here, so the working line is gone before it lands.
-  const stdout = (text: string) => {
-    working.wrote(text);
-    writeStdout(text);
+// Where Ace writes. Everything passes through here, so the working line is gone before it lands.
+type Terminal = { working: Working; stdout: Write; stderr: Write };
+
+// What a command line is answered with, before it is known to parse.
+type Surroundings = {
+  options: RunOptions;
+  color: { stdout: boolean; stderr: boolean };
+  envelope: Envelope;
+  // Standard output is plain when --json asks for it; standard error follows the terminal alone.
+  style: Style;
+  stderrStyle: Style;
+  terminal: Terminal;
+};
+
+// One command line being answered.
+type Session = Surroundings & { input: Arguments };
+
+function currentDate(): Date {
+  return new Date();
+}
+
+function writeThrough(terminal: Terminal, write: Write, text: string): void {
+  terminal.working.wrote(text);
+  write(text);
+}
+
+function createTerminal(writeStdout: Write, writeStderr: Write): Terminal {
+  const terminal: Terminal = {
+    working: idleWorking,
+    stdout: (text) => writeThrough(terminal, writeStdout, text),
+    stderr: (text) => writeThrough(terminal, writeStderr, text),
   };
 
-  const stderr = (text: string) => {
-    working.wrote(text);
-    writeStderr(text);
-  };
+  return terminal;
+}
 
-  const parsed = parseArguments(args);
-
-  // Before parsing, as a refused command line is shown in the same form.
-  const jsonWanted =
+// Before parsing, as a refused command line is shown in the same form.
+function wantsJson(args: string[]): boolean {
+  return (
     args.includes('--json') ||
     args.includes('--format=json') ||
-    args.some((word, index) => word === '--format' && args[index + 1] === 'json');
+    args.some((word, index) => word === '--format' && args[index + 1] === 'json')
+  );
+}
 
-  const style = createStyle(color.stdout && !jsonWanted);
-  const invocationId = crypto.randomUUID();
+// A command line that does not parse: the arguments and how the command goes.
+function refuseCommandLine(surroundings: Surroundings, parsed: ArgumentsRefusal): number {
+  const { options, envelope, style, terminal } = surroundings;
 
-  const envelope: Envelope = {
-    schemaVersion: 2,
-    invocationId,
-    projectId: null,
-    workspace: null,
-    operation: 'CLI.Parse',
-    result: fail('arguments_invalid'),
-    report: {},
-  };
+  envelope.result = fail(...parsed.errors);
+  envelope.report.arguments = { problem: parsed.problem, usage: usageOf(parsed.command) };
+  terminal.stdout(renderEnvelope(envelope, wantsJson(options.args), style));
 
-  if (!parsed.success) {
-    envelope.result = fail(...parsed.errors);
-    envelope.report.arguments = { problem: parsed.problem, usage: usageOf(parsed.command) };
-    stdout(renderEnvelope(envelope, jsonWanted, style));
+  return exitCode(parsed);
+}
 
-    return exitCode(parsed);
-  }
-
-  const input = parsed.data;
+// `--version` and the help: answered before anything is read. Null when the command goes on.
+function answerInformation(session: Session): number | null {
+  const { input, envelope, style, terminal } = session;
 
   if (input.version && input.command.length === 0) {
     const { version } = denoConfig;
 
-    stdout(
+    terminal.stdout(
       input.json
         ? renderEnvelope({ ...envelope, result: succeed({ version }) }, true)
         : `ace ${version}\n`,
@@ -295,183 +308,277 @@ export async function runCli({
 
   const generalHelp = input.command[0] === 'help' && !readsScriptHelp(input.command);
 
-  if (input.help || input.command.length === 0 || generalHelp) {
-    const help = renderHelp(input.json ? plainStyle : style);
-
-    stdout(
-      input.json ? renderEnvelope({ ...envelope, result: succeed({ help }) }, true) : `${help}\n`,
-    );
-
-    return 0;
+  if (!input.help && input.command.length > 0 && !generalHelp) {
+    return null;
   }
 
-  const stderrStyle = createStyle(color.stderr);
-  const stepsShown = new Set<string>();
+  const help = renderHelp(input.json ? plainStyle : style);
 
-  if (workingLine && !input.json) {
-    working = createWorking({
-      write: writeStderr,
-      now: () => performance.now(),
-      afterMs: workingLine.afterMs,
-      style: createStyle(color.stderr),
-    });
+  terminal.stdout(
+    input.json ? renderEnvelope({ ...envelope, result: succeed({ help }) }, true) : `${help}\n`,
+  );
+
+  return 0;
+}
+
+// Once a program of the project writes, the output is its own and Ace's line stays away.
+function writeProgramOutput(session: Session, write: Write, text: string): void {
+  if (programOutputCommands.has(session.input.command[0]) && text) {
+    session.terminal.working.stop();
   }
 
-  // Once a program of the project writes, the output is its own and Ace's line stays away.
-  const ownOutput = programOutputCommands.has(input.command[0]);
+  write(text);
+}
 
-  const programWrites = (write: (text: string) => void) => (text: string) => {
-    if (ownOutput && text) {
-      working.stop();
-    }
+// Logs and a foreground start are shown as log lines; other tool output passes through.
+function createSpawning(session: Session): ProcessRunner {
+  const { options, color, input, terminal } = session;
 
-    write(text);
-  };
+  if (options.runner) {
+    return options.runner;
+  }
 
-  // Logs and a foreground start are shown as log lines; other tool output passes through.
-  const spawning =
-    givenRunner ??
-    createProcessRunner({
-      sink: createPresenter({
-        json: input.json,
-        // A deploy or ops script's output is its own: nothing tidies it.
-        raw: input.raw || input.command[0] === 'deploy' || input.command[0] === 'ops',
-        logs: input.command[0] === 'logs' || input.command[0] === 'start',
-        styles: { stdout: createStyle(color.stdout), stderr: createStyle(color.stderr) },
-        stdout: programWrites(stdout),
-        stderr: programWrites(stderr),
-      }),
-    });
+  return createProcessRunner({
+    sink: createPresenter({
+      json: input.json,
+      // A deploy or ops script's output is its own: nothing tidies it.
+      raw: input.raw || input.command[0] === 'deploy' || input.command[0] === 'ops',
+      logs: input.command[0] === 'logs' || input.command[0] === 'start',
+      styles: { stdout: createStyle(color.stdout), stderr: createStyle(color.stderr) },
+      stdout: (text) => writeProgramOutput(session, terminal.stdout, text),
+      stderr: (text) => writeProgramOutput(session, terminal.stderr, text),
+    }),
+  });
+}
 
-  // A program given the terminal, or Ace's input, writes and asks there itself.
-  const runner: ProcessRunner = {
-    run: async (request) => {
-      if (request.output !== 'inherit' && request.stdin !== 'inherit') {
-        return spawning.run(request);
-      }
+// A program given the terminal, or Ace's input, writes and asks there itself.
+async function runHoldingTerminal(
+  session: Session,
+  spawning: ProcessRunner,
+  request: ProcessRequest,
+): Promise<ProcessOutcome> {
+  if (request.output !== 'inherit' && request.stdin !== 'inherit') {
+    return spawning.run(request);
+  }
 
-      const release = working.hold();
-
-      try {
-        return await spawning.run(request);
-      } finally {
-        release();
-      }
-    },
-  };
-
-  const trace: Trace = {
-    invocationId,
-    projectId: null,
-    workspaceId: null,
-    report: envelope.report,
-    // Trace events are for programs reading --json; a person sees the result and the output of
-    // the tools Ace runs.
-    emit: (event) => {
-      if (input.json && !input.quiet) {
-        stderr(`${JSON.stringify(event)}\n`);
-      }
-
-      if (event.event === 'started') {
-        working.step(String(event.operation));
-      }
-
-      // A step Compose reports while a stack command runs, shortened as in a task's output.
-      if (event.event === 'compose_step' && !input.json) {
-        const { line } = event.context as { line: string };
-        const step = input.raw ? line : formatProgress(line, stderrStyle);
-
-        // Compose writes some of its lines twice.
-        if (step !== null && !stepsShown.has(step)) {
-          stepsShown.add(step);
-          stderr(`${step}\n`);
-        }
-      }
-    },
-  };
-
-  const ticking = workingLine ? setInterval(working.tick, workingLine.everyMs) : undefined;
+  const release = session.terminal.working.hold();
 
   try {
-    const showHistory = (history: Parameters<typeof renderDeployHistory>[0]) => {
-      if (!input.json) {
-        stdout(`${renderDeployHistory(history, style).join('\n')}\n`);
-      }
-    };
+    return await spawning.run(request);
+  } finally {
+    release();
+  }
+}
 
-    const warn = (warning: string) => stderr(`Warning: ${warning}\n`);
-    const ask = (question: string) => stderr(question);
+function createRunner(session: Session): ProcessRunner {
+  const spawning = createSpawning(session);
 
-    Object.assign(
-      envelope,
-      await runWithTrace(trace, () =>
-        dispatch({
-          input,
-          cwd,
-          trace,
-          runner,
-          signal,
-          abandon,
-          probe,
-          now,
-          cleanupTimeoutMs,
-          showHistory,
-          warn,
-          ask,
-          hold: () => working.hold(),
-          notice: (notice: Notice) => {
-            if (!input.json) {
-              stderr(`${renderNotice(notice)}\n`);
-            }
-          },
-          holdsTerminal,
-          inputIsTerminal,
-        }),
-      ),
-    );
-  } catch (error) {
-    const permissionDenied =
-      error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied;
+  return { run: (request) => runHoldingTerminal(session, spawning, request) };
+}
 
-    if (error instanceof Rejection) {
-      // A rejection no layer below answered for: it is the result of the command.
-      Object.assign(envelope.report, error.fields);
-      envelope.result = failureOf(error);
-    } else if (error instanceof DOMException && error.name === 'AbortError') {
-      envelope.result = fail('operation_cancelled');
-    } else {
-      envelope.result = fail(permissionDenied ? 'permission_required' : 'internal_error');
+// Trace events are for programs reading --json; a person sees the result and the output of the
+// tools Ace runs.
+function showTraceEvent(
+  session: Session,
+  stepsShown: Set<string>,
+  event: Record<string, unknown>,
+): void {
+  const { input, stderrStyle, terminal } = session;
+
+  if (input.json && !input.quiet) {
+    terminal.stderr(`${JSON.stringify(event)}\n`);
+  }
+
+  if (event.event === 'started') {
+    terminal.working.step(String(event.operation));
+  }
+
+  // A step Compose reports while a stack command runs, shortened as in a task's output.
+  if (event.event === 'compose_step' && !input.json) {
+    const { line } = event.context as { line: string };
+    const step = input.raw ? line : formatProgress(line, stderrStyle);
+
+    // Compose writes some of its lines twice.
+    if (step !== null && !stepsShown.has(step)) {
+      stepsShown.add(step);
+      terminal.stderr(`${step}\n`);
     }
+  }
+}
+
+function createTrace(session: Session): Trace {
+  const stepsShown = new Set<string>();
+
+  return {
+    invocationId: session.envelope.invocationId,
+    projectId: null,
+    workspaceId: null,
+    report: session.envelope.report,
+    emit: (event) => showTraceEvent(session, stepsShown, event),
+  };
+}
+
+function showHistory(session: Session, history: Parameters<typeof renderDeployHistory>[0]): void {
+  if (!session.input.json) {
+    session.terminal.stdout(`${renderDeployHistory(history, session.style).join('\n')}\n`);
+  }
+}
+
+function showNotice(session: Session, notice: Notice): void {
+  if (!session.input.json) {
+    session.terminal.stderr(`${renderNotice(notice)}\n`);
+  }
+}
+
+function callOptions(session: Session, runner: ProcessRunner, trace: Trace): CallOptions {
+  const { options, input, terminal } = session;
+
+  return {
+    input,
+    cwd: options.cwd,
+    trace,
+    runner,
+    signal: options.signal ?? new AbortController().signal,
+    abandon: options.abandon ?? new AbortController().signal,
+    probe: options.probe,
+    now: options.now ?? currentDate,
+    cleanupTimeoutMs: options.cleanupTimeoutMs,
+    showHistory: (history) => showHistory(session, history),
+    warn: (warning) => terminal.stderr(`Warning: ${warning}\n`),
+    ask: (question) => terminal.stderr(question),
+    hold: () => terminal.working.hold(),
+    notice: (notice: Notice) => showNotice(session, notice),
+    holdsTerminal: options.holdsTerminal ?? foregroundOnTerminal,
+    inputIsTerminal: options.inputIsTerminal ?? stdinIsTerminal,
+  };
+}
+
+// What a failure nobody below answered for says in the envelope.
+function recordFailure(envelope: Envelope, error: unknown): void {
+  const permissionDenied =
+    error instanceof Deno.errors.NotCapable || error instanceof Deno.errors.PermissionDenied;
+
+  if (error instanceof Rejection) {
+    // A rejection no layer below answered for: it is the result of the command.
+    Object.assign(envelope.report, error.fields);
+    Object.assign(envelope, { result: failureOf(error) });
+  } else if (error instanceof DOMException && error.name === 'AbortError') {
+    Object.assign(envelope, { result: fail('operation_cancelled') });
+  } else {
+    const id = permissionDenied ? 'permission_required' : 'internal_error';
+
+    Object.assign(envelope, { result: fail(id) });
+  }
+}
+
+// Runs the command under the working line and fills the envelope with what it answered.
+async function executeCommand(session: Session): Promise<void> {
+  const { options, input, envelope, stderrStyle, terminal } = session;
+  const { working: workingLine } = options;
+
+  if (workingLine && !input.json) {
+    terminal.working = createWorking({
+      write: options.stderr,
+      now: () => performance.now(),
+      afterMs: workingLine.afterMs,
+      style: stderrStyle,
+    });
+  }
+
+  const runner = createRunner(session);
+  const trace = createTrace(session);
+  const ticking = workingLine ? setInterval(terminal.working.tick, workingLine.everyMs) : undefined;
+
+  try {
+    const outcome = await runWithTrace(trace, () => dispatch(callOptions(session, runner, trace)));
+
+    Object.assign(envelope, outcome);
+  } catch (error) {
+    recordFailure(envelope, error);
   } finally {
     clearInterval(ticking);
-    working.stop();
+    terminal.working.stop();
+  }
+}
+
+// Every refused command line, wherever it was refused, shows how the command goes.
+function addUsageToRefusal(envelope: Envelope, input: Arguments): void {
+  if (
+    envelope.result.success ||
+    !envelope.result.errors.some(({ id }) => id === 'arguments_invalid')
+  ) {
+    return;
   }
 
-  // Every refused command line, wherever it was refused, shows how the command goes.
-  if (
-    !envelope.result.success &&
-    envelope.result.errors.some(({ id }) => id === 'arguments_invalid')
-  ) {
-    const { problem } = (envelope.report.arguments ?? {}) as { problem?: string };
+  const { problem } = (envelope.report.arguments ?? {}) as { problem?: string };
 
-    envelope.report.arguments = {
+  Object.assign(envelope.report, {
+    arguments: {
       problem: problem ?? 'These arguments do not fit the command.',
       usage: usageOf(input.command),
-    };
-  }
+    },
+  });
+}
 
+// The text the command ends with: a path or a URL on its own, or the envelope as a person reads it.
+function finalText(session: Session): string {
+  const { input, envelope, style } = session;
   const printsPath = input.command[0] === 'workspace' && input.command[1] === 'path';
   const printsURL = input.command[0] === 'open' && input.print;
 
   if (printsPath && envelope.result.success && !input.json) {
-    stdout(`${envelope.result.data}\n`);
-  } else if (printsURL && envelope.result.success && !input.json) {
-    stdout(`${(envelope.result.data as { url: string }).url}\n`);
-  } else {
-    stdout(renderEnvelope(envelope, input.json, style));
+    return `${envelope.result.data}\n`;
   }
 
-  return exitCode(envelope.result);
+  if (printsURL && envelope.result.success && !input.json) {
+    return `${(envelope.result.data as { url: string }).url}\n`;
+  }
+
+  return renderEnvelope(envelope, input.json, style);
+}
+
+function createEnvelope(): Envelope {
+  return {
+    schemaVersion: 2,
+    invocationId: crypto.randomUUID(),
+    projectId: null,
+    workspace: null,
+    operation: 'CLI.Parse',
+    result: fail('arguments_invalid'),
+    report: {},
+  };
+}
+
+export async function runCli(options: RunOptions): Promise<number> {
+  const { args, color = { stdout: false, stderr: false } } = options;
+  const parsed = parseArguments(args);
+  const terminal = createTerminal(options.stdout, options.stderr);
+
+  const surroundings: Surroundings = {
+    options,
+    color,
+    envelope: createEnvelope(),
+    style: createStyle(color.stdout && !wantsJson(args)),
+    stderrStyle: createStyle(color.stderr),
+    terminal,
+  };
+
+  if (!parsed.success) {
+    return refuseCommandLine(surroundings, parsed);
+  }
+
+  const session: Session = { ...surroundings, input: parsed.data };
+  const answered = answerInformation(session);
+
+  if (answered !== null) {
+    return answered;
+  }
+
+  await executeCommand(session);
+  addUsageToRefusal(session.envelope, session.input);
+  terminal.stdout(finalText(session));
+
+  return exitCode(session.envelope.result);
 }
 
 const knownCommands = new Set([...usages.map((usage) => usage.split(' ')[0]), 'help']);

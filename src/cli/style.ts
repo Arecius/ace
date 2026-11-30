@@ -15,32 +15,36 @@ export type Style = {
   service: (name: string) => string;
 };
 
-const paint =
-  (enabled: boolean, open: string, close: string) =>
-  (text: string): string =>
-    enabled && text ? `\x1b[${open}m${text}\x1b[${close}m` : text;
+function paint(enabled: boolean, codes: [string, string], text: string): string {
+  const [open, close] = codes;
+
+  return enabled && text ? `\x1b[${open}m${text}\x1b[${close}m` : text;
+}
 
 // Cyan, magenta, blue, green and yellow with their bright forms; red is kept for failures.
 const servicePalette = ['36', '35', '34', '32', '33', '96', '95', '94', '92', '93'];
 
+// The same name always gets the same colour of the palette.
+function paintService(enabled: boolean, name: string): string {
+  let hash = 0;
+
+  for (const character of name) {
+    hash = (hash * 31 + character.charCodeAt(0)) % 2147483647;
+  }
+
+  return paint(enabled, [servicePalette[hash % servicePalette.length], '39'], name);
+}
+
 export function createStyle(enabled: boolean): Style {
   return {
     enabled,
-    bold: paint(enabled, '1', '22'),
-    dim: paint(enabled, '2', '22'),
-    good: paint(enabled, '32', '39'),
-    pending: paint(enabled, '33', '39'),
-    bad: paint(enabled, '31', '39'),
-    action: paint(enabled, '36', '39'),
-    service: (name) => {
-      let hash = 0;
-
-      for (const character of name) {
-        hash = (hash * 31 + character.charCodeAt(0)) % 2147483647;
-      }
-
-      return paint(enabled, servicePalette[hash % servicePalette.length], '39')(name);
-    },
+    bold: (text) => paint(enabled, ['1', '22'], text),
+    dim: (text) => paint(enabled, ['2', '22'], text),
+    good: (text) => paint(enabled, ['32', '39'], text),
+    pending: (text) => paint(enabled, ['33', '39'], text),
+    bad: (text) => paint(enabled, ['31', '39'], text),
+    action: (text) => paint(enabled, ['36', '39'], text),
+    service: (name) => paintService(enabled, name),
   };
 }
 

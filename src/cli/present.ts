@@ -9,7 +9,7 @@ import type { Style } from '@/cli/style.ts';
 //   `ace logs` and `ace start`, each log line pretty-printed (JSON lines become
 //   `time level message key=value`).
 
-type Presenter = {
+type PresenterOptions = {
   json: boolean;
   raw: boolean;
   // Pretty-print `service | line` log lines on stdout (`ace logs`, `ace start`).
@@ -225,99 +225,132 @@ export function formatLogLine(line: string, style: Style, now = new Date()): str
 const mayBeProgress =
   /^\s*(?:(?:Container|Network|Volume|Image)(?:\s.*)?|[A-Za-z]*|\S+\s+P?[a-z]*)$/;
 
-export function createPresenter({
-  json,
-  raw,
-  logs,
-  styles,
-  stdout,
-  stderr,
-  now = () => new Date(),
-}: Presenter): OutputSink {
+// What Ace keeps of a stream between two chunks of bytes.
+type StreamState = { decoder: TextDecoder; pending: string; passing: boolean };
+
+type Streams = Record<OutputSource, StreamState>;
+
+function currentTime(): Date {
+  return new Date();
+}
+
+// --json sends everything to stderr; --raw keeps each stream where it was.
+function destination(options: PresenterOptions, source: OutputSource): (text: string) => void {
+  return options.json || source === 'stderr' ? options.stderr : options.stdout;
+}
+
+function createRelay(options: PresenterOptions): OutputSink {
   const decoders: Record<OutputSource, TextDecoder> = {
     stdout: new TextDecoder(),
     stderr: new TextDecoder(),
   };
 
-  if (json || raw) {
-    const target = (source: OutputSource) => (json || source === 'stderr' ? stderr : stdout);
+  return {
+    write: (bytes, source) =>
+      Promise.resolve(
+        destination(options, source)(decoders[source].decode(bytes, { stream: true })),
+      ),
+    close: (source) => Promise.resolve(destination(options, source)(decoders[source].decode())),
+  };
+}
 
-    return {
-      write: (bytes, source) =>
-        Promise.resolve(target(source)(decoders[source].decode(bytes, { stream: true }))),
-      close: (source) => Promise.resolve(target(source)(decoders[source].decode())),
-    };
+function formatLine(options: PresenterOptions, line: string, source: OutputSource): string {
+  const { logs, styles, now = currentTime } = options;
+
+  if (source === 'stdout') {
+    return logs ? formatLogLine(line, styles.stdout, now()) : line;
   }
 
-  const state: Record<OutputSource, { decoder: TextDecoder; pending: string; passing: boolean }> = {
+  const [, prefix = '', rest = line] = shardPrefix.exec(line) ?? [];
+  const progress = formatProgress(rest, styles.stderr);
+
+  return progress === null ? line : `${prefix}${progress}`;
+}
+
+// stdout of a task or exec is the program's own output: passed through as bytes.
+function lineBased(options: PresenterOptions, source: OutputSource): boolean {
+  return source === 'stderr' || options.logs;
+}
+
+function emit(options: PresenterOptions, source: OutputSource, text: string): void {
+  if (text) {
+    (source === 'stdout' ? options.stdout : options.stderr)(text);
+  }
+}
+
+function writeTidied(
+  options: PresenterOptions,
+  streams: Streams,
+  bytes: Uint8Array,
+  source: OutputSource,
+): Promise<void> {
+  const current = streams[source];
+
+  if (!lineBased(options, source)) {
+    emit(options, source, current.decoder.decode(bytes, { stream: true }));
+
+    return Promise.resolve();
+  }
+
+  const lines = (current.pending + current.decoder.decode(bytes, { stream: true })).split('\n');
+
+  current.pending = lines.pop()!;
+
+  let text = '';
+
+  for (const line of lines) {
+    text += current.passing ? `${line}\n` : `${formatLine(options, line, source)}\n`;
+    current.passing = false;
+  }
+
+  if (
+    current.pending &&
+    (current.passing || (!options.logs && !mayBeProgress.test(current.pending)))
+  ) {
+    text += current.pending;
+    current.pending = '';
+    current.passing = true;
+  }
+
+  emit(options, source, text);
+
+  return Promise.resolve();
+}
+
+function closeTidied(
+  options: PresenterOptions,
+  streams: Streams,
+  source: OutputSource,
+): Promise<void> {
+  const current = streams[source];
+  const rest = current.pending + current.decoder.decode();
+
+  current.pending = '';
+
+  if (rest) {
+    const written =
+      current.passing || !lineBased(options, source) ? rest : formatLine(options, rest, source);
+
+    emit(options, source, written);
+  }
+
+  current.passing = false;
+
+  return Promise.resolve();
+}
+
+function createTidying(options: PresenterOptions): OutputSink {
+  const streams: Streams = {
     stdout: { decoder: new TextDecoder(), pending: '', passing: false },
     stderr: { decoder: new TextDecoder(), pending: '', passing: false },
   };
 
-  const formatLine = (line: string, source: OutputSource): string => {
-    if (source === 'stdout') {
-      return logs ? formatLogLine(line, styles.stdout, now()) : line;
-    }
-
-    const [, prefix = '', rest = line] = shardPrefix.exec(line) ?? [];
-    const progress = formatProgress(rest, styles.stderr);
-
-    return progress === null ? line : `${prefix}${progress}`;
-  };
-
-  // stdout of a task or exec is the program's own output: passed through as bytes.
-  const lineBased = (source: OutputSource) => source === 'stderr' || logs;
-
-  const emit = (source: OutputSource, text: string) => {
-    if (text) {
-      (source === 'stdout' ? stdout : stderr)(text);
-    }
-  };
-
   return {
-    write(bytes, source) {
-      if (!lineBased(source)) {
-        emit(source, state[source].decoder.decode(bytes, { stream: true }));
-
-        return Promise.resolve();
-      }
-
-      const current = state[source];
-      const lines = (current.pending + current.decoder.decode(bytes, { stream: true })).split('\n');
-
-      current.pending = lines.pop()!;
-
-      let text = '';
-
-      for (const line of lines) {
-        text += current.passing ? `${line}\n` : `${formatLine(line, source)}\n`;
-        current.passing = false;
-      }
-
-      if (current.pending && (current.passing || (!logs && !mayBeProgress.test(current.pending)))) {
-        text += current.pending;
-        current.pending = '';
-        current.passing = true;
-      }
-
-      emit(source, text);
-
-      return Promise.resolve();
-    },
-
-    close(source) {
-      const current = state[source];
-      const rest = current.pending + current.decoder.decode();
-
-      current.pending = '';
-
-      if (rest) {
-        emit(source, current.passing || !lineBased(source) ? rest : formatLine(rest, source));
-      }
-
-      current.passing = false;
-
-      return Promise.resolve();
-    },
+    write: (bytes, source) => writeTidied(options, streams, bytes, source),
+    close: (source) => closeTidied(options, streams, source),
   };
+}
+
+export function createPresenter(options: PresenterOptions): OutputSink {
+  return options.json || options.raw ? createRelay(options) : createTidying(options);
 }

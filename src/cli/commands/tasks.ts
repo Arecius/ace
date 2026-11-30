@@ -1,5 +1,6 @@
 import { succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { List as SlotsList } from '@/slots/operations/list.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
@@ -7,6 +8,20 @@ import { createCompose } from '@/stacks/compose.ts';
 import { Plan as TaskPlan } from '@/tasks/operations/plan.ts';
 import { runExec, runTask } from '../tasks.ts';
 import type { Call, Outcome } from './call.ts';
+
+type TaskListing = { name: string; mode: string; interactive: boolean; script?: string };
+
+// What `ace run` with no task lists: each declared task by name, in name order.
+function listTasks(tasks: Manifest['tasks']): TaskListing[] {
+  return Object.entries(tasks)
+    .map(([name, { mode, interactive, script }]) => ({
+      name,
+      mode,
+      interactive,
+      ...(script === undefined ? {} : { script }),
+    }))
+    .sort((left, right) => (left.name < right.name ? -1 : 1));
+}
 
 // `ace run [task]`, `ace exec` and `ace plan task <task>`. Tasks and their plans run on the
 // derived context.
@@ -24,16 +39,7 @@ export async function taskCommand(call: Call): Promise<Outcome> {
       return complete(selected);
     }
 
-    const actions = Object.entries(selected.data.manifest.tasks)
-      .map(([name, { mode, interactive, script }]) => ({
-        name,
-        mode,
-        interactive,
-        ...(script === undefined ? {} : { script }),
-      }))
-      .sort((left, right) => (left.name < right.name ? -1 : 1));
-
-    return complete(succeed(actions));
+    return complete(succeed(listTasks(selected.data.manifest.tasks)));
   }
 
   const derived = await call.derive();

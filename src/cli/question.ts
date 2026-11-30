@@ -10,16 +10,7 @@ export type Question = (question: string) => Promise<OperationResult<boolean | n
 // and Ctrl-C ends the read as it does anything else in the foreground.
 const readLine = 'IFS= read -r answer && printf %s "$answer"';
 
-// The one way Ace asks before it does something that cannot be undone: the question goes to the
-// stream the command was given, and the answer is a line of the terminal.
-export function createQuestion({
-  input,
-  inputIsTerminal,
-  ask,
-  hold = () => () => {},
-  runner,
-  signal,
-}: {
+type QuestionOptions = {
   input: Arguments;
   inputIsTerminal: () => boolean;
   ask: (question: string) => void;
@@ -27,7 +18,13 @@ export function createQuestion({
   hold?: () => () => void;
   runner: ProcessRunner;
   signal: AbortSignal;
-}): Question {
+};
+
+// The one way Ace asks before it does something that cannot be undone: the question goes to the
+// stream the command was given, and the answer is a line of the terminal.
+export function createQuestion(options: QuestionOptions): Question {
+  const { input, inputIsTerminal, ask, hold = () => () => {}, runner, signal } = options;
+
   return async (question) => {
     if (input.json || !inputIsTerminal()) {
       return succeed(null);

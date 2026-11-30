@@ -22,6 +22,28 @@ export function formatBytes(bytes: number): string {
 
 const formatCpus = (cpus: number) => String(Math.round(cpus * 1000) / 1000);
 
+// Why the count is what it is: the machine's CPUs, the flag, the arguments or ace.yaml.
+function shardReason(count: number, choice: ShardChoice, memoryBytes: number | null): string {
+  if (choice.by === 'auto') {
+    const { capacity, held } = choice;
+
+    return [
+      `auto: ${formatCpus(capacity.cpus)} CPUs`,
+      held.cpus ? `, ${formatCpus(held.cpus)} held by other runs` : '',
+      memoryBytes === null ? '' : `; ${formatBytes(capacity.memoryBytes)} memory`,
+      memoryBytes !== null && held.memoryBytes
+        ? `, ${formatBytes(held.memoryBytes)} held by other runs`
+        : '',
+    ].join('');
+  }
+
+  if (choice.by === 'flag') {
+    return `--shards ${count}`;
+  }
+
+  return choice.by === 'arguments' ? 'arguments after --' : 'set in ace.yaml';
+}
+
 // `test  6 shards (auto: 8 CPUs, 2 held by other runs)`; memory is named when the shards budget it.
 export function shardHeader(
   task: string,
@@ -29,25 +51,14 @@ export function shardHeader(
   choice: ShardChoice,
   memoryBytes: number | null,
 ): string {
-  const reasons: Record<ShardChoice['by'], () => string> = {
-    flag: () => `--shards ${count}`,
-    arguments: () => 'arguments after --',
-    fixed: () => 'set in ace.yaml',
-    auto: () => {
-      const { capacity, held } = choice as Extract<ShardChoice, { by: 'auto' }>;
+  return `${task}  ${plural(count, 'shard')} (${shardReason(count, choice, memoryBytes)})`;
+}
 
-      return [
-        `auto: ${formatCpus(capacity.cpus)} CPUs`,
-        held.cpus ? `, ${formatCpus(held.cpus)} held by other runs` : '',
-        memoryBytes === null ? '' : `; ${formatBytes(capacity.memoryBytes)} memory`,
-        memoryBytes !== null && held.memoryBytes
-          ? `, ${formatBytes(held.memoryBytes)} held by other runs`
-          : '',
-      ].join('');
-    },
-  };
+// The name of a run, and how many of its shards hold slots.
+function holderLabel(key: string, shards: number): string {
+  const name = key.split('\0')[0];
 
-  return `${task}  ${plural(count, 'shard')} (${reasons[choice.by]()})`;
+  return shards ? `${name} (${plural(shards, 'shard')})` : name;
 }
 
 // `shop-review/test (4 shards)`: who holds slots, one entry per run, in the order they answered.
@@ -64,13 +75,7 @@ export function describeHolders(holders: SlotHolder[]): string {
     runs.set(key, (runs.get(key) ?? 0) + (owner?.shard === undefined ? 0 : 1));
   }
 
-  return [...runs]
-    .map(([key, shards]) => {
-      const name = key.split('\0')[0];
-
-      return shards ? `${name} (${plural(shards, 'shard')})` : name;
-    })
-    .join(', ');
+  return [...runs].map(([key, shards]) => holderLabel(key, shards)).join(', ');
 }
 
 export function describeWait(
@@ -100,6 +105,46 @@ function describeHeld(held: SlotAmount, capacity: SlotAmount, budgetsMemory: boo
 }
 
 const numbers = (value: unknown) => value as number;
+
+// How the shard count was chosen, read from the parameters of a `shard_run_started` notice.
+function shardChoiceOf(notice: Notice): ShardChoice {
+  const by = notice.by as ShardChoice['by'];
+
+  if (by !== 'auto') {
+    return { by };
+  }
+
+  return {
+    by,
+    capacity: {
+      cpus: numbers(notice.capacityCpus),
+      memoryBytes: numbers(notice.capacityMemoryBytes),
+    },
+    held: { cpus: numbers(notice.heldCpus), memoryBytes: numbers(notice.heldMemoryBytes) },
+  };
+}
+
+// The runs holding slots, read from the parallel lists of a `slot_waiting` notice.
+function holdersOf(notice: Notice): SlotHolder[] {
+  const stacks = notice.holderStacks as (string | null)[];
+  const tasks = notice.holderTasks as string[];
+  const shards = notice.holderShards as (number | null)[];
+  const pids = notice.holderPids as (number | null)[];
+
+  return stacks.map((stack, index) => ({
+    cpus: 0,
+    memoryBytes: 0,
+    pid: pids[index],
+    owner:
+      stack === null
+        ? null
+        : {
+            stack,
+            task: tasks[index],
+            ...(shards[index] === null ? {} : { shard: shards[index] as number }),
+          },
+  }));
+}
 
 // A notice whose line depends on its numbers: the entry is the function that writes it.
 type Line = string | ((notice: Notice) => string);
@@ -143,57 +188,20 @@ export const notices: Record<string, Line> = {
   deploy_tag_pushing:
     'Pushing the deploy tag {notice.tag} to origin; approve the SSH key if your agent asks.',
 
-  shard_run_started: (notice) => {
-    const by = notice.by as ShardChoice['by'];
-
-    const choice: ShardChoice =
-      by === 'auto'
-        ? {
-            by,
-            capacity: {
-              cpus: numbers(notice.capacityCpus),
-              memoryBytes: numbers(notice.capacityMemoryBytes),
-            },
-            held: { cpus: numbers(notice.heldCpus), memoryBytes: numbers(notice.heldMemoryBytes) },
-          }
-        : { by };
-
-    return shardHeader(
+  shard_run_started: (notice) =>
+    shardHeader(
       String(notice.task),
       numbers(notice.shards),
-      choice,
+      shardChoiceOf(notice),
       notice.memoryBytes as number | null,
-    );
-  },
-  slot_waiting: (notice) => {
-    const stacks = notice.holderStacks as (string | null)[];
-    const tasks = notice.holderTasks as string[];
-    const shards = notice.holderShards as (number | null)[];
-    const pids = notice.holderPids as (number | null)[];
-
-    const holders: SlotHolder[] = stacks.map((stack, index) => ({
-      cpus: 0,
-      memoryBytes: 0,
-      pid: pids[index],
-      owner:
-        stack === null
-          ? null
-          : {
-              stack,
-              task: tasks[index],
-              ...(shards[index] === null ? {} : { shard: shards[index] as number }),
-            },
-    }));
-
-    const budgetsMemory = notice.capacityMemoryBytes !== null;
-
-    return `[${notice.label}] ${describeWait(
+    ),
+  slot_waiting: (notice) =>
+    `[${notice.label}] ${describeWait(
       { cpus: numbers(notice.heldCpus), memoryBytes: numbers(notice.heldMemoryBytes) },
-      holders,
+      holdersOf(notice),
       { cpus: numbers(notice.capacityCpus), memoryBytes: numbers(notice.capacityMemoryBytes) },
-      budgetsMemory,
-    )}`;
-  },
+      notice.capacityMemoryBytes !== null,
+    )}`,
   slot_acquired: '[{notice.task}] got a machine slot after {notice.seconds}s',
 };
 
