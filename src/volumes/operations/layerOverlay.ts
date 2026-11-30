@@ -2,7 +2,7 @@ import { operation, reject } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { listingScript, readBoth, runHelper } from '@/volumes/helper.ts';
 import { baseLabel, roleLabel, upperLabel } from '@/volumes/operations/seed.ts';
-import { createOverlay, createVolume, removeVolumes } from '@/volumes/operations/overlaySupport.ts';
+import { createOverlay, createVolume, removeVolumes } from '@/volumes/overlaySupport.ts';
 
 type LayerInput = {
   docker: Docker;

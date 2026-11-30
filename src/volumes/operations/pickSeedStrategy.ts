@@ -1,7 +1,7 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { reflinkProbeScript, runHelper } from '@/volumes/helper.ts';
-import { createOverlay, createVolume, removeVolumes } from '@/volumes/operations/overlaySupport.ts';
+import { createOverlay, createVolume, removeVolumes } from '@/volumes/overlaySupport.ts';
 import { upperScript } from '@/volumes/operations/layerOverlay.ts';
 import type { SeedStrategy } from '@/volumes/operations/seed.ts';
 
