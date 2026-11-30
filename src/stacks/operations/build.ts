@@ -1,33 +1,18 @@
 import type { NoticeSink } from '@/core/notice.ts';
-import { join } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import {
-  type Docker,
-  type EngineCapacity,
-  engineCapacity,
-  tryCommand,
-} from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { pruneBuildCache } from '@/stacks/buildCache.ts';
 import { imageContent, pruneBuildImages } from '@/stacks/buildImages.ts';
-import {
-  acquireSlots,
-  askOwner,
-  ensurePoolDir,
-  hostCapacity,
-  type SlotOwner,
-  socketPathTooLong,
-} from '@/slots/pool.ts';
+import type { SlotOwner } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import { HoldBuilds } from '@/stacks/operations/holdBuilds.ts';
+import { HoldCpus } from '@/stacks/operations/holdCpus.ts';
+import { ListBuilds } from '@/stacks/operations/listBuilds.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
-import { hashLength, inputHash } from '@/stacks/lib/buildInputs.ts';
+import { inputHash } from '@/stacks/lib/buildInputs.ts';
 import { buildCacheRepository, builtImageName } from '@/stacks/lib/buildNames.ts';
-import {
-  answerConnections,
-  fitsSocketPath,
-  pause,
-  withFileMutex,
-} from '@/infrastructure/localSockets.ts';
+import type { CachedBuilds } from '@/stacks/lib/cachedBuilds.ts';
 
 export type BuildResult = {
   service: string;
@@ -60,10 +45,6 @@ export type BuildRequest = BuildDependencies & {
   wait?: boolean;
 };
 
-const lockPollMs = 500;
-
-type Cached = Map<string, { tag: string; seconds: number }>;
-
 /**
  * Stacks.Build: gives each service its image: reused from an identical build of this project (by
  * the hash of its build inputs, which any copy of the project may have made), or built now with
@@ -77,6 +58,9 @@ type Cached = Map<string, { tag: string; seconds: number }>;
  * @error `slot_pool_unusable:path_too_long`: the lock's socket path does not fit.
  * @error `operation_cancelled`: the run was cancelled while it waited.
  * @error What the slot pool refused, or whatever `build` rejects with.
+ *
+ * The locks and the cpus are held by `Stacks.HoldBuilds` and `Stacks.HoldCpus`, the listing of
+ * cached builds is `Stacks.ListBuilds`; each raises its own refusals, listed above.
  */
 export const Build = operation({
   name: 'Stacks.Build',
@@ -85,7 +69,10 @@ export const Build = operation({
 
   async process(
     request: BuildRequest,
-    { hashes, cached: firstListing }: { hashes: Map<string, string | null>; cached: Cached | null },
+    {
+      hashes,
+      cached: firstListing,
+    }: { hashes: Map<string, string | null>; cached: CachedBuilds | null },
   ): Promise<BuildResult[]> {
     const {
       docker,
@@ -116,10 +103,7 @@ export const Build = operation({
     let maintenance: Promise<unknown> | undefined;
 
     // Tags the image of an identical build with this copy's name; false when there is none.
-    const reuse = async (
-      service: string,
-      cached: Map<string, { tag: string; seconds: number }>,
-    ): Promise<boolean> => {
+    const reuse = async (service: string, cached: CachedBuilds): Promise<boolean> => {
       const hash = hashes.get(service);
       const found = hash ? cached.get(hash) : undefined;
 
@@ -162,20 +146,18 @@ export const Build = operation({
       }
 
       // One build of a hash at a time on this machine; a copy that waited reuses what the other built.
-      const hashed = [
-        ...new Set(pending.map((service) => hashes.get(service)).filter((hash) => !!hash)),
-      ].sort() as string[];
+      const hashed = pending
+        .map((service) => hashes.get(service))
+        .filter((hash): hash is string => !!hash);
 
-      for (const hash of hashed) {
+      if (hashed.length) {
         releases.push(
-          await holdBuild({ slotsDir, signal }, hash, owner, (other) =>
-            notice({ id: 'build_identical_waiting', stack: other ? other.stack : null }),
-          ),
+          await HoldBuilds.execute({ slotsDir, notice, signal, hashes: hashed, owner }),
         );
       }
 
       if (!force && hashed.length) {
-        const cached = await cachedBuilds({ docker }, repository);
+        const cached = await ListBuilds.execute({ docker, repository });
         const left: string[] = [];
 
         for (const service of pending) {
@@ -192,7 +174,16 @@ export const Build = operation({
       }
 
       releases.push(
-        await holdCpus({ docker, slotsDir, notice, signal }, context, pending, owner, wait),
+        await HoldCpus.execute({
+          docker,
+          slotsDir,
+          notice,
+          signal,
+          context,
+          services: pending,
+          owner,
+          wait,
+        }),
       );
 
       maintenance = Promise.all([
@@ -259,37 +250,13 @@ export const Build = operation({
   },
 });
 
-// Every cached build of the project: its tag and how long it took, by input hash.
-async function cachedBuilds(
-  { docker }: Pick<BuildRequest, 'docker'>,
-  repository: string,
-): Promise<Map<string, { tag: string; seconds: number }>> {
-  const listed = await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]);
-
-  if (!processSucceeded(listed)) {
-    return reject('image_list_failed');
-  }
-
-  const builds = new Map<string, { tag: string; seconds: number }>();
-
-  for (const name of listed.stdout.split('\n').map((line) => line.trim())) {
-    const match = /^([0-9a-f]+)-(\d+)s$/.exec(name);
-
-    if (match && match[1].length === hashLength) {
-      builds.set(match[1], { tag: name, seconds: Number(match[2]) });
-    }
-  }
-
-  return builds;
-}
-
 // After a forced build a listing Docker refuses only means no older build is replaced.
 async function cachedBuildsIfListed(
-  deps: Pick<BuildRequest, 'docker'>,
+  { docker }: Pick<BuildRequest, 'docker'>,
   repository: string,
-): Promise<Map<string, { tag: string; seconds: number }> | null> {
+): Promise<CachedBuilds | null> {
   try {
-    return await cachedBuilds(deps, repository);
+    return await ListBuilds.execute({ docker, repository });
   } catch (error) {
     if (error instanceof Rejection) {
       return null;
@@ -311,124 +278,6 @@ async function tag(
   }
 }
 
-// Waits until no other process builds this hash, then holds it: a socket that answers who builds,
-// bound under a short-lived mutex so two processes never both take a stale one's place.
-async function holdBuild(
-  { slotsDir, signal }: Pick<BuildRequest, 'slotsDir' | 'signal'>,
-  hash: string,
-  owner: SlotOwner,
-  onWait: (other: SlotOwner | null) => void,
-): Promise<() => Promise<void>> {
-  const dir = join(slotsDir(), 'builds');
-
-  if (!(await ensurePoolDir(dir))) {
-    return reject('slot_pool_unusable');
-  }
-
-  // A socket path holds 103 bytes on macOS: the first 16 hex digits of the key name the lock, as
-  // the whole key would not fit under a temp folder as long as macOS's own.
-  const path = join(dir, `${hash.slice(0, 16)}.sock`);
-
-  if (!fitsSocketPath(path)) {
-    return reject(socketPathTooLong);
-  }
-
-  let told = false;
-
-  while (!signal?.aborted) {
-    type Attempt = { listener: Deno.UnixListener } | { other: SlotOwner | null };
-
-    const attempt = await withFileMutex<Attempt>(join(dir, 'builds.lock'), async () => {
-      const other = await askOwner(path);
-
-      if (other.pid !== null) {
-        return { other: other.owner };
-      }
-
-      await Deno.remove(path).catch(() => {});
-
-      return { listener: Deno.listen({ transport: 'unix', path }) };
-    });
-
-    if ('listener' in attempt) {
-      return answerConnections(
-        attempt.listener,
-        `${JSON.stringify({ owner, pid: Deno.pid })}\n`,
-        () => Deno.remove(path).catch(() => {}),
-      );
-    }
-
-    if (!told) {
-      told = true;
-      onWait(attempt.other);
-    }
-
-    await pause(lockPollMs, signal);
-  }
-
-  return reject('operation_cancelled');
-}
-
-// The engine's capacity; null when Docker refuses to say.
-async function engineCapacityIfKnown(docker: Docker): Promise<EngineCapacity | null> {
-  try {
-    return await engineCapacity(docker);
-  } catch (error) {
-    if (error instanceof Rejection) {
-      return null;
-    }
-
-    throw error;
-  }
-}
-
-// Holds the build's cpus from the machine's pool while it runs. A pool Docker cannot size is not
-// waited for.
-async function holdCpus(
-  {
-    docker,
-    slotsDir,
-    notice,
-    signal,
-  }: Pick<BuildRequest, 'docker' | 'slotsDir' | 'notice' | 'signal'>,
-  context: DerivedContext,
-  services: string[],
-  owner: SlotOwner,
-  wait: boolean,
-): Promise<() => Promise<void>> {
-  const engine = await engineCapacityIfKnown(docker);
-
-  if (!engine) {
-    return async () => {};
-  }
-
-  const pool = hostCapacity(engine);
-
-  const wanted = services.reduce(
-    (sum, service) => sum + (context.manifest.services[service]?.buildCpus ?? 2),
-    0,
-  );
-
-  try {
-    const lease = await acquireSlots(slotsDir(), {
-      cpus: Math.min(wanted, pool.cpus),
-      capacity: { cpus: pool.cpus },
-      ...(signal ? { signal } : {}),
-      owner,
-      wait,
-      onWait: (held) => notice({ id: 'build_slot_waiting', held: held.cpus, capacity: pool.cpus }),
-    });
-
-    return lease.release;
-  } catch (error) {
-    if (error instanceof Rejection && error.errors.some(({ id }) => id === 'slot_wait_cancelled')) {
-      return reject('operation_cancelled');
-    }
-
-    throw error;
-  }
-}
-
 // The hash of each service's inputs and, unless the build is forced, the builds already cached.
 async function validate({ docker, context, model, services, force = false }: BuildRequest) {
   const hashes = new Map<string, string | null>();
@@ -439,7 +288,10 @@ async function validate({ docker, context, model, services, force = false }: Bui
 
   const cached =
     services.length && !force
-      ? await cachedBuilds({ docker }, buildCacheRepository(context.manifest.project.id))
+      ? await ListBuilds.execute({
+          docker,
+          repository: buildCacheRepository(context.manifest.project.id),
+        })
       : null;
 
   return { hashes, cached };
