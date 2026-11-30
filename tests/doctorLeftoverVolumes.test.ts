@@ -285,7 +285,7 @@ Deno.test(
 
       assert(
         human.includes(
-          `Created on ${newest.slice(0, 10)} (newest of these) and no container uses it`,
+          `Created on ${newest.slice(0, 10)} UTC (newest of these) and no container uses it`,
         ),
         human,
       );
