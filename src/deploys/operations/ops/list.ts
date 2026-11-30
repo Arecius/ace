@@ -23,33 +23,35 @@ export const List = operation({
   name: 'Ops.List',
   validate,
 
-  async process({ context, environment }: ListInput): Promise<OpsListing> {
-    const names = environment === undefined ? Object.keys(context.manifest.deploy) : [environment];
-
-    const environments: OpsListing['environments'] = [];
-
-    for (const name of names.sort()) {
-      const definition = context.manifest.deploy[name];
-      const folder = sourceFolder(context, definition);
-      const tasks: OpsListing['environments'][number]['tasks'] = [];
-
-      for (const [task, declared] of Object.entries(definition.ops).sort()) {
-        tasks.push({
-          name: task,
-          readOnly: declared.readOnly,
-          summary: await summaryOf(folder, declared),
-        });
-      }
-
-      environments.push({ name, tasks });
-    }
-
-    return { environments };
-  },
+  process,
 });
 
 function validate({ context, environment }: ListInput): void {
   if (environment !== undefined) {
     findEnvironment(context, environment);
   }
+}
+
+async function process({ context, environment }: ListInput): Promise<OpsListing> {
+  const names = environment === undefined ? Object.keys(context.manifest.deploy) : [environment];
+
+  const environments: OpsListing['environments'] = [];
+
+  for (const name of names.sort()) {
+    const definition = context.manifest.deploy[name];
+    const folder = sourceFolder(context, definition);
+    const tasks: OpsListing['environments'][number]['tasks'] = [];
+
+    for (const [task, declared] of Object.entries(definition.ops).sort()) {
+      tasks.push({
+        name: task,
+        readOnly: declared.readOnly,
+        summary: await summaryOf(folder, declared),
+      });
+    }
+
+    environments.push({ name, tasks });
+  }
+
+  return { environments };
 }

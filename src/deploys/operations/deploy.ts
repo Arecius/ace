@@ -21,6 +21,8 @@ export type DeployInput = InspectInput & {
   notice: NoticeSink;
 };
 
+type Temporary = { repository: string; folder: string; worktree: string };
+
 /**
  * Deploys.Run: runs an environment's deploy script from a temporary worktree of the commit the ref
  * means, then records the outcome as a tag and removes the worktree.
@@ -59,48 +61,7 @@ export const Deploy = operation({
   name: 'Deploys.Run',
   validate,
 
-  async process(
-    input: DeployInput,
-    prepared: Prepared,
-  ): Promise<DeployOutput & { cleanup: Cleanup }> {
-    const { repository, commit, command } = prepared;
-    const { git, runner, signal } = input;
-    const folder = await makeFolder();
-    const worktree = join(folder, currentTrace().invocationId);
-    let output: DeployOutput;
-
-    try {
-      await PrepareWorktree.execute({
-        git,
-        runner,
-        signal,
-        repository,
-        commit,
-        command,
-        folder,
-        worktree,
-      });
-
-      output = await RunScript.execute({ ...input, prepared, worktree });
-    } catch (error) {
-      return removeThenFail(input, { repository, folder, worktree }, error);
-    }
-
-    try {
-      const cleanup = await removeFolder(input, { repository, folder, worktree });
-
-      return { ...output, cleanup };
-    } catch (error) {
-      if (!(error instanceof Rejection)) {
-        throw error;
-      }
-
-      // What the deploy did goes first in the fields, as it came first.
-      const done = { childExitCode: output.exitCode, deploy: output };
-
-      throw new Rejection(error.errors, { fields: { ...done, ...error.fields } });
-    }
-  },
+  process,
 });
 
 // Every check of the deploy, stopping at the first that fails.
@@ -115,10 +76,56 @@ async function validate(input: DeployInput): Promise<Prepared> {
   return { ...inspection, commit, version, command };
 }
 
-type Temporary = { repository: string; folder: string; worktree: string };
+async function process(
+  input: DeployInput,
+  prepared: Prepared,
+): Promise<DeployOutput & { cleanup: Cleanup }> {
+  const { repository, commit, command } = prepared;
+  const { git, runner, signal } = input;
+  const folder = await makeFolder();
+  const worktree = join(folder, currentTrace().invocationId);
+  let output: DeployOutput;
 
-function removeFolder({ cleanupGit, runner, context }: DeployInput, temporary: Temporary) {
-  return RemoveFolder.execute({ cleanupGit, runner, context, ...temporary });
+  try {
+    await PrepareWorktree.execute({
+      git,
+      runner,
+      signal,
+      repository,
+      commit,
+      command,
+      folder,
+      worktree,
+    });
+
+    output = await RunScript.execute({ ...input, prepared, worktree });
+  } catch (error) {
+    return removeThenFail(input, { repository, folder, worktree }, error);
+  }
+
+  try {
+    const cleanup = await removeFolder(input, { repository, folder, worktree });
+
+    return { ...output, cleanup };
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    // What the deploy did goes first in the fields, as it came first.
+    const done = { childExitCode: output.exitCode, deploy: output };
+
+    throw new Rejection(error.errors, { fields: { ...done, ...error.fields } });
+  }
+}
+
+async function makeFolder(): Promise<string> {
+  try {
+    // Git lists worktrees by their real path, and a temporary folder is often behind a link.
+    return await Deno.realPath(await Deno.makeTempDir({ prefix: 'ace-deploy-' }));
+  } catch {
+    return reject('deploy_temp_unavailable');
+  }
 }
 
 // Removes the temporary folder before the error goes on, so a refusal carries what the removal
@@ -163,11 +170,9 @@ async function removeThenFail(
   });
 }
 
-async function makeFolder(): Promise<string> {
-  try {
-    // Git lists worktrees by their real path, and a temporary folder is often behind a link.
-    return await Deno.realPath(await Deno.makeTempDir({ prefix: 'ace-deploy-' }));
-  } catch {
-    return reject('deploy_temp_unavailable');
-  }
+function removeFolder(
+  { cleanupGit, runner, context }: DeployInput,
+  temporary: Temporary,
+): Promise<Cleanup> {
+  return RemoveFolder.execute({ cleanupGit, runner, context, ...temporary });
 }

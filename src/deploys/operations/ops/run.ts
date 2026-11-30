@@ -6,7 +6,7 @@ import {
   processSucceeded,
   unusableRecordFolder,
 } from '@/infrastructure/process.ts';
-import { inspectTask, type TaskInput } from '@/deploys/lib/opsChecks.ts';
+import { inspectTask, type Inspection, type TaskInput } from '@/deploys/lib/opsChecks.ts';
 
 // `foreground`: the task takes Ace's place as the terminal's foreground job and writes to the
 // terminal itself. Otherwise it runs in a session of its own and its output passes through Ace.
@@ -46,55 +46,11 @@ export const Run = operation({
   name: 'Ops.Run',
   validate,
 
-  async process({ runner, signal, context, environment, task, foreground }: RunInput, inspection) {
-    const { definition, folder, command, values } = inspection;
-
-    const request = checkoutRun({
-      context,
-      environment,
-      folder,
-      command,
-      values,
-      variables: { ACE_OPS_TASK: task },
-      // An interactive or following command reads the terminal itself.
-      stdin: 'inherit',
-      timeoutMs: definition.timeoutSeconds * 1000,
-      signal,
-      start: foreground ? foregroundStart : undefined,
-    });
-
-    const outcome = await runner.run({
-      ...request,
-      endGroup: true,
-      ...(foreground ? { group: false, foreground: true, output: 'inherit' as const } : {}),
-    });
-
-    const { exitCode, cancelled, timedOut } = outcome;
-    const fields = { childExitCode: exitCode };
-
-    if (cancelled) {
-      throw new Rejection(['operation_cancelled'], { fields });
-    }
-
-    if (timedOut) {
-      throw new Rejection(['operation_timeout'], { fields });
-    }
-
-    if (!processSucceeded(outcome)) {
-      throw new Rejection(['ops_failed'], {
-        fields,
-        details: { stderr: '', exitCode, truncated: false },
-      });
-    }
-
-    const ran: OpsRun = { environment, task, exitCode };
-
-    return ran;
-  },
+  process,
 });
 
 // Every other refusal comes before the confirmation: nobody is asked about what cannot start.
-async function validate(input: RunInput) {
+async function validate(input: RunInput): Promise<Inspection> {
   const { confirmed, foreground } = input;
   const inspection = await inspectTask(input);
 
@@ -113,4 +69,52 @@ async function validate(input: RunInput) {
   }
 
   return inspection;
+}
+
+async function process(input: RunInput, inspection: Inspection): Promise<OpsRun> {
+  const { runner, signal, context, environment, task, foreground } = input;
+
+  const { definition, folder, command, values } = inspection;
+
+  const request = checkoutRun({
+    context,
+    environment,
+    folder,
+    command,
+    values,
+    variables: { ACE_OPS_TASK: task },
+    // An interactive or following command reads the terminal itself.
+    stdin: 'inherit',
+    timeoutMs: definition.timeoutSeconds * 1000,
+    signal,
+    start: foreground ? foregroundStart : undefined,
+  });
+
+  const outcome = await runner.run({
+    ...request,
+    endGroup: true,
+    ...(foreground ? { group: false, foreground: true, output: 'inherit' as const } : {}),
+  });
+
+  const { exitCode, cancelled, timedOut } = outcome;
+  const fields = { childExitCode: exitCode };
+
+  if (cancelled) {
+    throw new Rejection(['operation_cancelled'], { fields });
+  }
+
+  if (timedOut) {
+    throw new Rejection(['operation_timeout'], { fields });
+  }
+
+  if (!processSucceeded(outcome)) {
+    throw new Rejection(['ops_failed'], {
+      fields,
+      details: { stderr: '', exitCode, truncated: false },
+    });
+  }
+
+  const ran: OpsRun = { environment, task, exitCode };
+
+  return ran;
 }

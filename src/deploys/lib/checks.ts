@@ -17,7 +17,9 @@ type ResolvedRef = { commit: string | null; error: string | null; tag?: string }
 const loaderVariable = /^\p{White_Space}*(LD_|DYLD_)/iu;
 const notBlank = /\P{White_Space}/u;
 
-const refused = (error: string): ResolvedRef => ({ commit: null, error });
+function refused(error: string): ResolvedRef {
+  return { commit: null, error };
+}
 
 // The shell replaces itself with the target, which keeps the script's own shebang. The run grants
 // are compiled in, so a project's script could never be listed in them.
@@ -43,18 +45,7 @@ export async function scriptProblem(path: string): Promise<'missing' | 'not_exec
 
 // A program started from the primary checkout as it is now, in a group of its own: a status script
 // or an ops task. There is no worktree and no clean-tree check.
-export function checkoutRun({
-  context,
-  environment,
-  folder,
-  command,
-  values,
-  variables = {},
-  stdin,
-  timeoutMs,
-  signal,
-  start = shellStart,
-}: {
+export function checkoutRun(input: {
   context: ResolveOutput;
   environment: string;
   folder: string;
@@ -67,6 +58,19 @@ export function checkoutRun({
   signal: AbortSignal;
   start?: (target: string[]) => string[];
 }): ProcessRequest {
+  const {
+    context,
+    environment,
+    folder,
+    command,
+    values,
+    variables = {},
+    stdin,
+    timeoutMs,
+    signal,
+    start = shellStart,
+  } = input;
+
   return {
     executable: '/bin/sh',
     argv: start(command),
@@ -143,15 +147,13 @@ async function resolveCommit(git: Git, root: string, revision: string): Promise<
 // The commit a ref means. A name that is both a tag and a branch is refused, because either guess
 // could deploy the wrong thing; `refs/tags/<name>` and `origin/<name>` say which one. What the
 // ref itself refuses is the `error` of the answer; a Git that cannot say is a rejection.
-export async function resolveRef({
-  git,
-  root,
-  ref,
-}: {
+export async function resolveRef(input: {
   git: Git;
   root: string;
   ref: string;
 }): Promise<ResolvedRef> {
+  const { git, root, ref } = input;
+
   if (!ref || ref.startsWith('-') || ref.includes('\0')) {
     return refused('deploy_ref_invalid');
   }
@@ -233,11 +235,9 @@ export async function readEnvironment(
 
   const variables = Object.entries({ ...Deno.env.toObject(), ...values });
 
-  const blocked = variables.find(
-    ([key, value]) => loaderVariable.test(key) && notBlank.test(value),
-  );
+  const blocked = variables.find(isBlockedVariable);
 
-  const unusable = variables.find(([, value]) => value.includes('\0'));
+  const unusable = variables.find(containsNull);
 
   record(
     'variables can be passed on',
@@ -287,3 +287,11 @@ export type Recorder = (
   error: string | RejectionError | null,
   refusal?: Rejection,
 ) => void;
+
+function containsNull([, value]: [string, string]): boolean {
+  return value.includes('\0');
+}
+
+function isBlockedVariable([key, value]: [string, string]): boolean {
+  return loaderVariable.test(key) && notBlank.test(value);
+}

@@ -26,22 +26,8 @@ type OpsHelp = DeployHelp & { task: string };
  */
 export const DeployHelp = operation({
   name: 'Deploys.Help',
-  validate: ({ context, environment }: DeployHelpInput) =>
-    Object.hasOwn(context.manifest.deploy, environment)
-      ? findEnvironment(context, environment)
-      : reject('deploy_environment_unknown'),
-
-  async process({ context, environment }, found): Promise<DeployHelp> {
-    const folder = sourceFolder(context, found);
-
-    const scripts = [found.script, found.status].flatMap((path) =>
-      path === undefined ? [] : [path],
-    );
-
-    const help = await Promise.all(scripts.map((path) => entryOf(folder, path)));
-
-    return { environment, help };
-  },
+  validate: validateDeployHelp,
+  process: processDeployHelp,
 });
 
 /**
@@ -53,23 +39,61 @@ export const DeployHelp = operation({
  */
 export const OpsHelp = operation({
   name: 'Ops.Help',
-  validate: ({ context, environment, task }: OpsHelpInput) => findTask(context, environment, task),
-
-  async process({ context, environment, task }, { script, summary }): Promise<OpsHelp> {
-    const folder = sourceFolder(context, context.manifest.deploy[environment]);
-
-    if (script !== undefined) {
-      return { environment, task, help: [await entryOf(folder, script)] };
-    }
-
-    const said = summary === undefined ? null : printable(summary);
-
-    return { environment, task, help: [{ script: null, summary: said, text: said }] };
-  },
+  validate: validateOpsHelp,
+  process: processOpsHelp,
 });
+
+function validateDeployHelp(input: DeployHelpInput): ReturnType<typeof findEnvironment> {
+  const { context, environment } = input;
+
+  return Object.hasOwn(context.manifest.deploy, environment)
+    ? findEnvironment(context, environment)
+    : reject('deploy_environment_unknown');
+}
+
+async function processDeployHelp(
+  input: DeployHelpInput,
+  found: ReturnType<typeof findEnvironment>,
+): Promise<DeployHelp> {
+  const { context, environment } = input;
+  const folder = sourceFolder(context, found);
+
+  const scripts = [found.script, found.status].flatMap(definedScript);
+
+  const help = await Promise.all(scripts.map((path) => entryOf(folder, path)));
+
+  return { environment, help };
+}
+
+function validateOpsHelp(input: OpsHelpInput): ReturnType<typeof findTask> {
+  const { context, environment, task } = input;
+
+  return findTask(context, environment, task);
+}
+
+async function processOpsHelp(
+  input: OpsHelpInput,
+  found: ReturnType<typeof findTask>,
+): Promise<OpsHelp> {
+  const { context, environment, task } = input;
+  const { script, summary } = found;
+  const folder = sourceFolder(context, context.manifest.deploy[environment]);
+
+  if (script !== undefined) {
+    return { environment, task, help: [await entryOf(folder, script)] };
+  }
+
+  const said = summary === undefined ? null : printable(summary);
+
+  return { environment, task, help: [{ script: null, summary: said, text: said }] };
+}
 
 async function entryOf(folder: string, script: string): Promise<ScriptEntry> {
   const { help } = await readHeader(resolve(folder, script));
 
   return { script, summary: help?.summary ?? null, text: help?.text ?? null };
+}
+
+function definedScript(path: string | undefined): string[] {
+  return path === undefined ? [] : [path];
 }

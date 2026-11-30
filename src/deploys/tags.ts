@@ -11,11 +11,17 @@ const shape =
   /^deploy\/([a-z][a-z0-9-]{0,39})\/(\d{8}T\d{6}Z)-(succeeded|failed|timed_out|cancelled)$/;
 
 // `20261031T050817Z`: a tag name holds no colon, and these sort by time.
-const stamp = (date: Date) => date.toISOString().replace(/[-:]|\.\d{3}/g, '');
+function stamp(date: Date): string {
+  return date.toISOString().replace(/[-:]|\.\d{3}/g, '');
+}
 
-export const tagPrefix = (environment: string) => `deploy/${environment}/`;
+export function tagPrefix(environment: string): string {
+  return `deploy/${environment}/`;
+}
 
-export const isDeployTag = (name: string) => name.startsWith('deploy/');
+export function isDeployTag(name: string): boolean {
+  return name.startsWith('deploy/');
+}
 
 export function deployTagName(environment: string, started: Date, result: DeployResult): string {
   return `${tagPrefix(environment)}${stamp(started)}-${result}`;
