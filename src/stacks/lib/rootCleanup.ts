@@ -12,7 +12,11 @@ import { openRunOwner, withRunAdmission } from '@/stacks/runOwner.ts';
 
 // A known toolset, independent of service entrypoints, shells and users. Pull only on the
 // exceptional path; a cached digest works offline and a missing image fails closed.
-const image = 'alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f';
+// The small pinned image Ace's own short-lived helper containers run.
+export const helperImage =
+  'alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f';
+
+const image = helperImage;
 
 function permissionFailure(error: unknown): boolean {
   return (

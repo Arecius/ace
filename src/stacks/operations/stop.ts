@@ -6,6 +6,7 @@ import { processSucceeded } from '@/infrastructure/process.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { trySyncProxy } from '@/stacks/operations/proxySync.ts';
+import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
 
 type StopInput = {
   compose: Compose;
@@ -19,7 +20,8 @@ type StopInput = {
 type ValidatedStop = { invocation: ComposeInvocation; declared: string[] };
 
 /**
- * Stacks.Stop: stops the containers of the named services, or of all, and keeps them.
+ * Stacks.Stop: stops the containers of the named services, or of all, and keeps them. The
+ * endpoints of those services stop being shared on the internet.
  *
  * @returns The services stopped.
  * @error `service_unknown`: a named service is not in the Compose model.
@@ -58,6 +60,10 @@ async function process(
     return rejectTool('docker compose', 'compose_failed', stopped, {
       childExitCode: stopped.exitCode,
     });
+  }
+
+  if (docker && inspection) {
+    await tryRemoveSharesOfStack({ docker, inspection }, context.composeProject, services);
   }
 
   if (docker && inspection && proxyRoutesOfContext(context).length > 0) {

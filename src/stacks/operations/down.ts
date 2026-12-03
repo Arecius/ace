@@ -16,6 +16,7 @@ import {
   trySyncProxy,
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
+import { removeSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
@@ -46,7 +47,7 @@ const downArguments = ['down', '--remove-orphans'];
 
 /**
  * Stacks.Down: removes the stack's containers and networks, and on request its own volumes and
- * built images. It first clears what interrupted task runs left behind, and with `force` cancels
+ * built images. The tunnel clients of its shared endpoints go first. It first clears what interrupted task runs left behind, and with `force` cancels
  * the live ones. Everything runs under the workspace's run admission, the refusals too, so no
  * task run can start in between.
  *
@@ -58,6 +59,7 @@ const downArguments = ['down', '--remove-orphans'];
  * @error `cleanup_incomplete`: leftovers of a task run could not be removed (the fields
  *   `cleanupComplete` and `cleanupPending` say which), or a cancelled run did not end in time
  *   (with `stack_task_cancel_timeout` (`task`) per run).
+ * @error `share_stop_failed`: Docker could not remove a tunnel client of a shared endpoint.
  * @error `compose_failed`: Compose refused; its exit code goes in the field `childExitCode`.
  * @error `image_list_failed`: Docker could not list a built image.
  * @error `image_remove_failed`: Docker refused to remove a built image.
@@ -80,6 +82,11 @@ async function takeDown(input: DownInput): Promise<DownOutput> {
   const invocation = await input.compose.prepare({ context });
 
   await endTaskRuns(docker, context, input.force);
+
+  // A tunnel client sits on the stack's network, which Docker would refuse to remove with it on.
+  if (inspection) {
+    await removeSharesOfStack({ docker, inspection }, context.composeProject);
+  }
 
   try {
     return await removeStack(input, invocation);

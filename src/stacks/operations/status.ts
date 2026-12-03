@@ -1,10 +1,13 @@
 import { operation } from '@/core/operation.ts';
-import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import { decodeShares } from '@/stacks/lib/shareConfig.ts';
+import { shareStatuses, type ShareStatus } from '@/stacks/operations/shareStop.ts';
 import { noVariant, type StackVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
-type StatusInput = { inspection: DockerInspection; context: DerivedContext };
+// Without `docker` the shares are not read, which no command line does.
+type StatusInput = { inspection: DockerInspection; context: DerivedContext; docker?: Docker };
 
 type RuntimeState =
   | 'absent'
@@ -27,19 +30,22 @@ type StatusOutput = {
   variant: StackVariant;
   services: ServiceStatus[];
   endpoints?: ResolvedEndpointInfo[];
+  // The endpoints published on the internet; present only when there are some.
+  shares?: ShareStatus[];
 };
 
 /**
- * Stacks.Status: the state of every default service and of every service that has a container.
+ * Stacks.Status: the state of every default service and of every service that has a container,
+ * and the endpoints shared on the internet with their public URLs.
  *
- * @returns The variant the stack's containers carry and one entry per service.
+ * @returns The variant the stack's containers carry, one entry per service and one per share.
  */
 export const Status = operation({
   name: 'Stacks.Status',
   process,
 });
 
-async function process({ inspection, context }: StatusInput): Promise<StatusOutput> {
+async function process({ inspection, context, docker }: StatusInput): Promise<StatusOutput> {
   // A container belongs to the workspace when its Compose project label is the derived name.
   const owned = await inspection.listByLabel(
     'container',
@@ -53,10 +59,13 @@ async function process({ inspection, context }: StatusInput): Promise<StatusOutp
     ? context.endpoints
     : undefined;
 
+  const shares = docker ? await shareStatuses(docker, decodeShares(owned)) : [];
+
   return {
     variant: context.runningVariant ?? noVariant,
     services,
     ...(endpoints ? { endpoints } : {}),
+    ...(shares.length ? { shares } : {}),
   };
 }
 

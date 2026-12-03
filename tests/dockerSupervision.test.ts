@@ -24,7 +24,11 @@ function bypassesSupervision(source: string): boolean {
   return (
     executables.some(
       ([, value]) =>
-        !['string', "'git'", "'/usr/bin/open'", "'/usr/bin/xdg-open'"].includes(value.trim()),
+        // cloudflared is the user's own tool, asked for the tunnels of the account as git is asked
+        // for a repository: short calls that start no container.
+        !['string', "'git'", "'cloudflared'", "'/usr/bin/open'", "'/usr/bin/xdg-open'"].includes(
+          value.trim(),
+        ),
     ) ||
     /(?:[{,]\s*)executable\s*(?=[,}])/.test(source) ||
     /\[\s*(['"`])executable\1\s*\]\s*:/.test(source) ||
