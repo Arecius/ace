@@ -124,7 +124,7 @@ export async function runStack(command: StackCommand): Promise<OperationResult<u
   }
 
   if (action === 'status') {
-    return attempt(trace, () => Status.execute({ inspection, context }));
+    return attempt(trace, () => Status.execute({ inspection, context, docker }));
   }
 
   if (action === 'logs') {

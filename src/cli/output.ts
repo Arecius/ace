@@ -297,6 +297,32 @@ const messages: Record<string, string> = {
   host_cpus_invalid: 'ACE_HOST_CPUS must be a number of cpus above zero.',
   task_cost_invalid:
     "A task's cpus and memory go on a task without parallel (a parallel block declares its shards' own), and memory needs cpus.",
+  share_token_missing:
+    'Sharing through {error.provider} needs an account token: set {error.variable} in your environment and run it again. Cloudflare needs none (--provider cloudflare).',
+  share_confirmation_required:
+    'ace share publishes {error.endpoints} to anyone with the URL and asks you to confirm, and there is no terminal to ask on. Pass --yes to confirm it.',
+  share_declined: 'You answered no, so nothing was shared.',
+  share_hostname_invalid:
+    '{error.hostname} is not a hostname a share can have: lower-case letters, digits and hyphens, with its domain.',
+  share_hostname_one_endpoint:
+    'One hostname goes with one endpoint: share one at a time, or set ACE_SHARE_DOMAIN for a hostname each.',
+  share_cloudflared_missing:
+    'A Cloudflare share with its own hostname uses your account through cloudflared, which is not installed. Install it and run cloudflared tunnel login, or drop the hostname for a quick tunnel.',
+  share_cloudflare_login_missing:
+    'cloudflared is not logged in to a Cloudflare account. Run cloudflared tunnel login and choose the domain, then run ace share again.',
+  share_tunnel_failed:
+    'cloudflared could not set up the tunnel of your account for {error.endpoint}. Its own message is below.',
+  share_service_not_running:
+    'The service {error.service} is not running, so there is nothing to share. Start the stack with ace up first.',
+  share_network_internal:
+    'Every network of {error.service} is internal, so a tunnel on it cannot reach the internet. Put the service on a network that is not internal.',
+  share_auth_invalid:
+    'ACE_SHARE_AUTH needs user:password: a user of letters, digits and ._@- and a password on one line.',
+  share_start_failed:
+    'The tunnel for {error.endpoint} could not be started. What the tool said is below.',
+  share_url_timeout:
+    'The tunnel for {error.endpoint} gave no public URL in time. Check the network and run ace share again.',
+  share_stop_failed: 'Docker could not remove a tunnel container. Its own message is below.',
   proxy_host_conflict:
     'Hostname {error.host} is claimed by multiple running stacks ({error.stacks}). Stop one or give each endpoint a distinct host.',
   proxy_network_failed: 'Docker could not connect the shared Ace proxy to a stack network.',
@@ -368,6 +394,10 @@ const exitCodes: Record<number, string[]> = {
     'proxy_reload_failed',
     'proxy_start_failed',
     'proxy_stop_failed',
+    'share_start_failed',
+    'share_stop_failed',
+    'share_tunnel_failed',
+    'share_url_timeout',
   ],
   // The command line, ace.yaml or what they name is wrong: fix it and run again.
   2: [
@@ -392,6 +422,10 @@ const exitCodes: Record<number, string[]> = {
     'manifest_invalid',
     'ops_command_invalid',
     'ops_confirmation_required',
+    'share_confirmation_required',
+    'share_auth_invalid',
+    'share_hostname_invalid',
+    'share_hostname_one_endpoint',
     'ops_environment_unknown',
     'ops_summary_invalid',
     'ops_task_unknown',

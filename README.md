@@ -155,6 +155,47 @@ local root CA in your system trust store, or set `proxy: false` on an endpoint f
 `http://<host>:<port>/` URLs with no proxy container. See
 [Stack domains](guide/compose.md#stack-domains) for patterns, wildcards and variables.
 
+## Sharing a stack on the internet
+
+`ace share` publishes an endpoint of the running workspace through a tunnel and prints its public
+URL. The tunnel client is a container on the stack's own network: nothing is installed on the
+host.
+
+```sh
+ace share                    # https://<words>.trycloudflare.com/ -> the default endpoint
+ace share web admin          # these endpoints; --all for every one
+ace share --provider ngrok   # ngrok instead of Cloudflare, with your ngrok account
+ace share --hostname demo.example.com   # a hostname of your own account that stays the same
+ace share --auth             # ask every visitor for a user and password, said once
+ace share --rewrite-host     # for dev servers that refuse unknown hostnames (Vite, Rails)
+ace share --yes              # no question: for scripts and agents
+ace share --stop             # stop sharing; ace stop and ace down do it too
+```
+
+Whoever has the URL reaches the service, so `ace share` asks `[y/N]` before it publishes; `--yes`
+answers for a script, and without a terminal or `--yes` it refuses. `ace status` lists what is
+shared.
+
+`--auth` works with every provider, the quick tunnel included: Ace puts a small Caddy container in
+front of the service that asks for HTTP basic authentication, and the tunnel reaches the service
+only through it. Ace makes the password and prints it once (it keeps only its hash), or takes
+`ACE_SHARE_AUTH=user:password` from the environment. Run `ace share --auth` again for new
+credentials. A webhook cannot log in, so leave `--auth` off a share that receives them.
+
+Cloudflare's quick tunnels need no account and give a new random URL each time. For an address
+that stays, use your own account:
+
+- **Cloudflare:** install `cloudflared` and run `cloudflared tunnel login` once, choosing your
+  domain. Then `ace share --hostname demo.example.com` shares one endpoint there, or set
+  `ACE_SHARE_DOMAIN=example.com` and every share gets `<stack>-<endpoint>.example.com`. Ace asks
+  your `cloudflared` for a tunnel named `ace-<stack>-<endpoint>` and its DNS record, and keeps both
+  when the share stops, so the address is the same next time. It never overwrites a DNS record
+  that points somewhere else. Remove what you no longer want with `cloudflared tunnel delete`.
+- **ngrok:** the token comes from `NGROK_AUTHTOKEN`, or from the file `ngrok config add-authtoken`
+  wrote if ngrok is installed. `--hostname` takes a domain reserved in your ngrok account.
+
+The tunnel client still runs as a container; the installed tools only lend their login.
+
 ## Everyday commands
 
 | Command                  | Action                                                               |
@@ -163,6 +204,7 @@ local root CA in your system trust store, or set `proxy: false` on an endpoint f
 | `ace status`             | Show the state of each service                                       |
 | `ace logs web --follow`  | Show logs, pretty-printed                                            |
 | `ace open`               | Open the default endpoint (`--print` only prints the URL)            |
+| `ace share`              | Publish the default endpoint on the internet (`--stop` ends it)      |
 | `ace run test -- --fast` | Run a task; words after `--` go to the task                          |
 | `ace exec web ls /app`   | Run a command in a running service                                   |
 | `ace restart web`        | Restart containers                                                   |

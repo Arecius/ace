@@ -131,11 +131,11 @@ Deno.test('the default probe sees a real UDP listener and leaves nothing bound',
       return false;
     }
 
-    // Probing binds and releases: the port is free again, and nothing the probe opened still holds it.
-    assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
-    assertEquals(bindsEverywhere(port, ['udp']), true);
-
-    return true;
+    // Probing binds and releases: the port is free again, and nothing the probe opened still holds
+    // it. Another program may take the number for a moment (the suite's own files run at once, and
+    // a tunnel client opens UDP ports all the time): then another port is tried. A probe that kept
+    // what it opened would do so on every port, and the twenty tries would end in the error.
+    return (await probeFreeOnAllInterfaces(port, 'udp')) && bindsEverywhere(port, ['udp']);
   });
 });
 
@@ -151,7 +151,15 @@ Deno.test('the default probe keeps tcp and udp apart for one port number', async
       }
 
       assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), false);
-      assertEquals(await probeFreeOnAllInterfaces(port, 'udp'), true);
+
+      const udpFree = await probeFreeOnAllInterfaces(port, 'udp');
+
+      // Another program held the number for UDP while the probe looked, even for a moment (the
+      // suite's own files run at once): try another. A probe that took TCP for UDP would say so on
+      // every port, and the twenty tries would end in the error.
+      if (!udpFree) {
+        return false;
+      }
     } finally {
       listener.close();
     }

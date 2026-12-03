@@ -68,6 +68,42 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
       'ace stop [service ...]',
     ],
     [
+      ['share', '--provider', 'localtunnel'],
+      '--provider needs cloudflare or ngrok.',
+      'ace share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]',
+    ],
+    [
+      ['share', '--stop', '--provider', 'ngrok'],
+      '--stop takes no --provider, --hostname, --auth or --rewrite-host: it stops sharing whatever the provider.',
+      'ace share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]',
+    ],
+    [
+      ['share', 'web', '--all'],
+      '--all shares every endpoint: drop web.',
+      'ace share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]',
+    ],
+    [['status', '--rewrite-host'], '--rewrite-host only goes with share.', 'ace status'],
+    [
+      ['share', 'web', 'admin', '--hostname', 'demo.example.com'],
+      '--hostname names one endpoint: share one at a time, or set ACE_SHARE_DOMAIN for a hostname each.',
+      'ace share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]',
+    ],
+    [
+      ['status', '--hostname', 'demo.example.com'],
+      '--hostname only goes with share.',
+      'ace status',
+    ],
+    [
+      ['open', '--provider', 'ngrok'],
+      '--provider only goes with share.',
+      'ace open [endpoint] [--print]',
+    ],
+    [
+      ['down', '--all'],
+      '--all only goes with workspace prune and share.',
+      'ace down [--volumes] [--force] [--rmi local]',
+    ],
+    [
       ['down', 'web'],
       'down takes no service names, but got web.',
       'ace down [--volumes] [--force] [--rmi local]',

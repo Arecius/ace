@@ -133,6 +133,21 @@ const PortSchema = z.strictObject({
   host: z.literal('127.0.0.1').default('127.0.0.1'),
 });
 
+// A Docker image reference; it never starts like an option of `docker run`.
+const imageReference = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/);
+
+// The images `ace share` runs, each replacing the one Ace ships with: the tunnel client of a
+// provider, and the proxy that asks for the password of a share made with `--auth`.
+const ShareSchema = z.strictObject({
+  images: z
+    .strictObject({
+      cloudflare: imageReference.optional(),
+      ngrok: imageReference.optional(),
+      auth: imageReference.optional(),
+    })
+    .default({}),
+});
+
 const domainHostPattern = /^[a-z0-9.{}-]+$/;
 
 const EndpointDomainObjectSchema = z.strictObject({
@@ -213,6 +228,7 @@ export const ManifestSchema = z.strictObject({
     .record(slug, z.strictObject({ variables: z.record(variableName, text).default({}) }))
     .default({}),
   endpoints: z.record(text, EndpointSchema).default({}),
+  share: ShareSchema.default({ images: {} }),
   routing: z
     .strictObject({
       enabled: z.boolean().default(false),

@@ -36,6 +36,19 @@ what running Ace processes and stacks need now. Everything Ace writes:
   `ace.proxy.routes` labels with no global registry file, and remove `ace-proxy` when no running
   stack has proxied routes left; `ace-proxy-data` stays until removed with
   `ace proxy down --volumes`.
+- **Share containers** (created only by `ace share`): one tunnel client per shared endpoint,
+  named `<compose project>-share-<endpoint>` (`cloudflare/cloudflared:2026.11.2` or
+  `ngrok/ngrok:3.39.13-alpine`, or the image `share.images` in `ace.yaml` names), on the stack's own network, with the stack's Compose project
+  label, the one-off label and `dev.ace.share.*` labels saying what it forwards. `ace share --stop`,
+  `ace stop`, `ace down` and `ace workspace remove` remove them. With ngrok, a file holding the
+  account token exists in the temporary folder, readable by you alone, for the moment Docker reads
+  it; the same for the password of a share with `--auth`, whose hash alone stays, in the command of
+  a second container named `<compose project>-share-<endpoint>-auth` (`caddy:2.11.4-alpine`) that
+  goes when the share goes; and the same for the token of a Cloudflare tunnel of your account. With `--hostname` or
+  `ACE_SHARE_DOMAIN` and Cloudflare, your installed `cloudflared` creates on your account a tunnel
+  named `ace-<compose project>-<endpoint>` and a DNS record for the hostname; both stay when the
+  share stops. A new quick tunnel's URL is requested from a helper container (`alpine`, pinned by digest) that
+  removes itself within a minute.
 - **Pending deploy tags**: `refs/ace/pending/deploy/...` refs in a deploy's repository, one per
   deploy whose tag push failed, removed by `ace deploys` once `origin` has the tag.
 - **Temporary deploy worktrees**, in an `ace-deploy-*` folder of the temporary folder, removed when

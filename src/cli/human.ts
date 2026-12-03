@@ -18,6 +18,7 @@ import {
   renderProxySync,
   renderProxyTrust,
 } from '@/cli/human/proxy.ts';
+import { renderShareStart, renderShareStop } from '@/cli/human/share.ts';
 import {
   renderDown,
   renderLogsNotice,
@@ -112,6 +113,8 @@ const views: Record<string, (view: View) => string[]> = {
   'Proxy.Sync': renderProxySync,
   'Proxy.Down': renderProxyDown,
   'Proxy.Trust': renderProxyTrust,
+  'Share.Start': renderShareStart,
+  'Share.Stop': renderShareStop,
 };
 
 // A list as lines: each item behind a dash, its own fields indented under it.
