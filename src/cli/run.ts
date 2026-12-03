@@ -21,6 +21,7 @@ import { deployCommand, helpCommand, opsCommand } from './commands/deploys.ts';
 import { doctorCommand, skillCommand } from './commands/misc.ts';
 import { planCommand } from './commands/plan.ts';
 import { proxyCommand } from './commands/proxy.ts';
+import { shareCommand } from './commands/share.ts';
 import { composeCommand, imagesCommand, stackCommand } from './commands/stacks.ts';
 import { slotsCommand, taskCommand } from './commands/tasks.ts';
 import { volumeCommand } from './commands/volumes.ts';
@@ -78,6 +79,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'Clone what is missing, seed volumes, start, run startup tasks',
       ],
       ['open [endpoint] [--print]', 'Open an endpoint in the browser, or print its URL'],
+      [
+        'share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]',
+        'Publish endpoints on the internet through a tunnel, or stop publishing them',
+      ],
       ['restart [service ...]', 'Restart containers'],
       ['start [service ...]', 'Start in the foreground (no --json)'],
       ['stop [service ...]', 'Stop containers'],
@@ -623,6 +628,7 @@ const handlers: Record<string, Handler> = {
   workspace: workspaceCommand,
   plan: planCommand,
   proxy: proxyCommand,
+  share: shareCommand,
 };
 
 // Refuses a command line that does not fit, then hands it to the command it names.

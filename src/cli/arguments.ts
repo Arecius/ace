@@ -50,6 +50,11 @@ const ArgumentsSchema = z.object({
   'no-wait': z.boolean().optional(),
   build: z.boolean().optional(),
   yes: z.boolean().optional(),
+  provider: z.enum(['cloudflare', 'ngrok']).optional(),
+  hostname: z.string().min(1).optional(),
+  auth: z.boolean().optional(),
+  stop: z.boolean().optional(),
+  'rewrite-host': z.boolean().optional(),
 });
 
 export type Arguments = {
@@ -90,6 +95,12 @@ export type Arguments = {
   'no-wait'?: boolean;
   build?: boolean;
   yes?: boolean;
+  // `ace share`: the tunnel provider, the hostname on its account, --stop and --rewrite-host.
+  provider?: 'cloudflare' | 'ngrok';
+  hostname?: string;
+  auth?: boolean;
+  stop?: boolean;
+  'rewrite-host'?: boolean;
 };
 
 // A refusal names what was wrong, in a sentence, and the command words read so far.
@@ -105,6 +116,8 @@ const valueProblems: Record<string, string> = {
   from: '--from needs the Compose project name of the old stack.',
   rmi: '--rmi requires local (all is not supported).',
   'seed-strategy': '--seed-strategy needs reflink, overlay or copy.',
+  provider: '--provider needs cloudflare or ngrok.',
+  hostname: '--hostname needs a hostname of your provider account, such as demo.example.com.',
 };
 
 function refuse(problem: string, command: unknown): ArgumentsRefusal {
@@ -129,6 +142,8 @@ const valueOptions = [
   'tail',
   'shards',
   'rmi',
+  'provider',
+  'hostname',
 ];
 
 // `ace exec web ls -la`, as `docker compose exec`: the command starts at the first word after the
@@ -222,6 +237,9 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
       'build',
       'yes',
       'move',
+      'stop',
+      'rewrite-host',
+      'auth',
     ],
     alias: { w: 'workspace', h: 'help', v: 'volumes', f: 'force', d: 'detach', a: 'all' },
     '--': true,
@@ -278,6 +296,11 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     'no-wait': noWait,
     build,
     yes,
+    provider,
+    hostname,
+    auth,
+    stop,
+    'rewrite-host': rewriteHost,
   } = result.data;
 
   if (format !== undefined && format !== 'json') {
@@ -370,6 +393,11 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     'no-wait': noWait,
     build,
     yes,
+    provider,
+    hostname,
+    auth,
+    stop,
+    'rewrite-host': rewriteHost,
   });
 }
 
@@ -421,6 +449,7 @@ export function commandProblem(
   const proxying = command === 'proxy';
   const proxyDown = proxying && action === 'down';
   const proxyTrust = proxying && action === 'trust';
+  const sharing = command === 'share';
 
   const creationOptions =
     input.root ||
@@ -460,7 +489,8 @@ export function commandProblem(
     installingSkill ||
     listingSlots ||
     listingDeploys ||
-    opsing;
+    opsing ||
+    sharing;
 
   if (!known.has(command) || command === 'project') {
     return `Unknown command ${command}.`;
@@ -543,8 +573,38 @@ export function commandProblem(
     return '--seed-strategy only goes with up.';
   }
 
-  if (input.all && !pruning) {
-    return '--all only goes with workspace prune.';
+  if (input.all && !pruning && !sharing) {
+    return '--all only goes with workspace prune and share.';
+  }
+
+  const shareOption = [
+    input.provider !== undefined && '--provider',
+    input.hostname !== undefined && '--hostname',
+    input.auth && '--auth',
+    input['rewrite-host'] && '--rewrite-host',
+    input.stop && '--stop',
+  ].find(Boolean);
+
+  if (shareOption && !sharing) {
+    return `${shareOption} only goes with share.`;
+  }
+
+  if (
+    input.stop &&
+    (input.provider !== undefined ||
+      input.hostname !== undefined ||
+      input.auth ||
+      input['rewrite-host'])
+  ) {
+    return '--stop takes no --provider, --hostname, --auth or --rewrite-host: it stops sharing whatever the provider.';
+  }
+
+  if (sharing && input.hostname !== undefined && (input.all || operands.length)) {
+    return '--hostname names one endpoint: share one at a time, or set ACE_SHARE_DOMAIN for a hostname each.';
+  }
+
+  if (sharing && input.all && action !== undefined) {
+    return `--all shares every endpoint: drop ${action}.`;
   }
 
   if (input.volumes && command !== 'down' && !pruning && !removing && !proxyDown) {

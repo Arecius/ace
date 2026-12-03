@@ -9,6 +9,8 @@ import {
   title,
   type View,
 } from '@/cli/human/shared.ts';
+import { shareLines } from '@/cli/human/share.ts';
+import type { ShareStatus } from '@/stacks/operations/shareStop.ts';
 
 type Report = {
   setup?: { cloned: string[]; environmentFiles: string[] };
@@ -137,6 +139,7 @@ export function renderStatus(view: View): string[] {
       : []),
     ...services(data.services as Service[], style),
     ...endpointLines(endpoints, style),
+    ...shareLines((data.shares as ShareStatus[] | undefined) ?? [], style),
   ];
 }
 
