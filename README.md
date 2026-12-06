@@ -155,6 +155,14 @@ local root CA in your system trust store, or set `proxy: false` on an endpoint f
 `http://<host>:<port>/` URLs with no proxy container. See
 [Stack domains](guide/compose.md#stack-domains) for patterns, wildcards and variables.
 
+## Debugging a service
+
+`ace debug` is the way to a breakpoint in a service. `debug:` in `ace.yaml` says how each one is
+debugged: `web: { terminal: true }` for a prompt in its terminal (byebug, pry, pdb), or
+`api: { port: inspector }` for an editor that connects to a port. `ace debug` lists them,
+`ace debug web` attaches to the terminal of `web` (leave with Ctrl-P Ctrl-Q; the service keeps
+running), and for a port it prints the address of this workspace.
+
 ## Sharing a stack on the internet
 
 `ace share` publishes an endpoint of the running workspace through a tunnel and prints its public
