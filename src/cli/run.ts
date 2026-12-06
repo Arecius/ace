@@ -21,6 +21,7 @@ import { deployCommand, helpCommand, opsCommand } from './commands/deploys.ts';
 import { doctorCommand, skillCommand } from './commands/misc.ts';
 import { planCommand } from './commands/plan.ts';
 import { proxyCommand } from './commands/proxy.ts';
+import { debugCommand } from './commands/debug.ts';
 import { shareCommand } from './commands/share.ts';
 import { composeCommand, imagesCommand, stackCommand } from './commands/stacks.ts';
 import { slotsCommand, taskCommand } from './commands/tasks.ts';
@@ -82,6 +83,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
       [
         'share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]',
         'Publish endpoints on the internet through a tunnel, or stop publishing them',
+      ],
+      [
+        'debug [service] [--index <n>]',
+        "List how services are debugged, or attach to a service's terminal for its breakpoints",
       ],
       ['restart [service ...]', 'Restart containers'],
       ['start [service ...]', 'Start in the foreground (no --json)'],
@@ -629,6 +634,7 @@ const handlers: Record<string, Handler> = {
   plan: planCommand,
   proxy: proxyCommand,
   share: shareCommand,
+  debug: (call) => debugCommand(call),
 };
 
 // Refuses a command line that does not fit, then hands it to the command it names.

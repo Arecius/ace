@@ -185,6 +185,13 @@ export const notices: Record<string, Line> = {
     '[build] the {notice.service} image was built again and came out the same: a file its build does not use changed. A .dockerignore that lets through only what the Dockerfile copies avoids this build',
   build_finished: '[build] built {notice.services} in {notice.seconds}s',
 
+  debug_attaching: (notice) =>
+    [
+      `Attached to the terminal of ${notice.service}: a breakpoint prompt shows here when the code reaches one.`,
+      ...(notice.address === null ? [] : [`An editor's debugger connects to ${notice.address}.`]),
+      'Leave with Ctrl-P then Ctrl-Q; Ctrl-C goes to the service and may stop it.',
+    ].join('\n'),
+
   deploy_tag_pushing:
     'Pushing the deploy tag {notice.tag} to origin; approve the SSH key if your agent asks.',
 

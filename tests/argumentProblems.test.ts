@@ -83,6 +83,22 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
       'ace share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]',
     ],
     [['status', '--rewrite-host'], '--rewrite-host only goes with share.', 'ace status'],
+    [['status', '--index', '2'], '--index only goes with debug.', 'ace status'],
+    [
+      ['debug', 'web', '--index', '0'],
+      '--index needs the number of a container of the service, counted from 1.',
+      'ace debug [service] [--index <n>]',
+    ],
+    [
+      ['debug', 'web', 'api'],
+      'debug takes one service, but got api too.',
+      'ace debug [service] [--index <n>]',
+    ],
+    [
+      ['debug', '--index', '2'],
+      '--index needs the service whose container it counts.',
+      'ace debug [service] [--index <n>]',
+    ],
     [
       ['share', 'web', 'admin', '--hostname', 'demo.example.com'],
       '--hostname names one endpoint: share one at a time, or set ACE_SHARE_DOMAIN for a hostname each.',

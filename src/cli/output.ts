@@ -323,6 +323,20 @@ const messages: Record<string, string> = {
   share_url_timeout:
     'The tunnel for {error.endpoint} gave no public URL in time. Check the network and run ace share again.',
   share_stop_failed: 'Docker could not remove a tunnel container. Its own message is below.',
+  debug_invalid:
+    'A debug entry of ace.yaml needs terminal: true or a port, its port must be a declared TCP port and its variant a declared variant.',
+  debug_service_unknown:
+    'ace.yaml declares no debugger for {error.service}: add it under debug, with terminal: true or a port. ace debug lists the ones declared.',
+  debug_service_not_running:
+    'The service {error.service} is not running, so there is nothing to debug. Start the stack with ace up first.',
+  debug_variant_inactive:
+    'Debugging {error.service} needs the variant {error.variant}, and the stack runs {error.running}. Start it with ace up --variant {error.variant}.',
+  debug_terminal_undeclared:
+    'The debugger of {error.service} declares no terminal, so there is nothing to attach to. Run ace debug {error.service} without --index for its address.',
+  debug_terminal_missing:
+    'The service {error.service} has no terminal: give it stdin_open: true and tty: true in its Compose file, then ace up.',
+  debug_index_unknown:
+    'No running container of {error.service} has the number {error.index}. ace status shows the ones that run.',
   proxy_host_conflict:
     'Hostname {error.host} is claimed by multiple running stacks ({error.stacks}). Stop one or give each endpoint a distinct host.',
   proxy_network_failed: 'Docker could not connect the shared Ace proxy to a stack network.',
@@ -426,6 +440,11 @@ const exitCodes: Record<number, string[]> = {
     'share_auth_invalid',
     'share_hostname_invalid',
     'share_hostname_one_endpoint',
+    'debug_invalid',
+    'debug_service_unknown',
+    'debug_terminal_undeclared',
+    'debug_terminal_missing',
+    'debug_index_unknown',
     'ops_environment_unknown',
     'ops_summary_invalid',
     'ops_task_unknown',
