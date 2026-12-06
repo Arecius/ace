@@ -168,10 +168,11 @@ Deno.test('the default probe keeps tcp and udp apart for one port number', async
       return false;
     }
 
-    assertEquals(await probeFreeOnAllInterfaces(port, 'tcp'), true);
-    assertEquals(bindsEverywhere(port, ['tcp', 'udp']), true);
-
-    return true;
+    // Once released the port is free for both, and the probe left nothing bound. Another program
+    // may take the number at this moment too (the suite's own files listen on port 0 all the
+    // time): then another port is tried. A probe that kept the port, or never saw it free, would
+    // do so on every port, and the twenty tries would end in the error.
+    return (await probeFreeOnAllInterfaces(port, 'tcp')) && bindsEverywhere(port, ['tcp', 'udp']);
   });
 });
 

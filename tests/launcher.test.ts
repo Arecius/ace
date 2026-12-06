@@ -100,7 +100,12 @@ Deno.test('[launcher] relocated via symlink, copied to a path with spaces', asyn
 
   assert(link.success);
 
-  const run = await launch(join(base, 'ace-link'), ['doctor', '--json'], {});
+  // The copy has no node_modules, so Deno fetches its packages into the home's cache. A home of
+  // its own, made anew with the folder: the suite's shared home outlives a run, and a system that
+  // clears old temporary files leaves its cache as empty folders Deno takes for the packages.
+  const run = await launch(join(base, 'ace-link'), ['doctor', '--json'], {
+    HOME: join(base, 'home'),
+  });
 
   assertEquals(run.code, 0, run.output);
   assertStringIncludes(run.output, '"operation":"Diagnostics.Doctor"');
