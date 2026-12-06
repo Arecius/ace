@@ -148,6 +148,15 @@ const ShareSchema = z.strictObject({
     .default({}),
 });
 
+// How a service is debugged: `terminal` says its container has a terminal a breakpoint prompt
+// (byebug, pry, pdb) reads from, and `port` names the declared port an editor's debugger connects
+// to. `variant` is the stack variant that starts the service in its debug mode.
+const DebugSchema = z.strictObject({
+  terminal: z.boolean().default(false),
+  port: text.optional(),
+  variant: slug.optional(),
+});
+
 const domainHostPattern = /^[a-z0-9.{}-]+$/;
 
 const EndpointDomainObjectSchema = z.strictObject({
@@ -229,6 +238,8 @@ export const ManifestSchema = z.strictObject({
     .default({}),
   endpoints: z.record(text, EndpointSchema).default({}),
   share: ShareSchema.default({ images: {} }),
+  // The services `ace debug` knows how to debug, by service name.
+  debug: z.record(text, DebugSchema).default({}),
   routing: z
     .strictObject({
       enabled: z.boolean().default(false),

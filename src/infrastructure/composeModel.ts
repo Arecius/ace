@@ -63,6 +63,8 @@ export const ComposeSchema = z
           pid: z.string().optional(),
           ipc: z.string().optional(),
           volumes_from: z.unknown().optional(),
+          tty: z.boolean().optional(),
+          stdin_open: z.boolean().optional(),
         })
         .passthrough(),
     ),

@@ -241,3 +241,28 @@ Deno.test('interactive must be a boolean', () => {
 
   assertEquals(parsed.success, false);
 });
+
+Deno.test(
+  'a debugger says how it is reached, with a declared TCP port and a declared variant',
+  () => {
+    const declared = {
+      ports: {
+        debugger: { service: 'web', target: 9229, variable: 'ACE_PORT_DEBUGGER' },
+        dns: { service: 'web', target: 53, variable: 'ACE_PORT_DNS', protocol: 'udp' },
+      },
+      variants: { debug: { variables: { WEB_DEBUG: '1' } } },
+    };
+
+    const invalid = (entry: Record<string, unknown>) =>
+      validateReferences(manifest({ ...declared, debug: { web: entry } }));
+
+    assertEquals(invalid({}), ['debug_invalid']);
+    assertEquals(invalid({ terminal: false }), ['debug_invalid']);
+    assertEquals(invalid({ port: 'ghost' }), ['debug_invalid']);
+    assertEquals(invalid({ port: 'dns' }), ['debug_invalid']);
+    assertEquals(invalid({ terminal: true, variant: 'ghost' }), ['debug_invalid']);
+    assertEquals(invalid({ terminal: true }), []);
+    assertEquals(invalid({ port: 'debugger', variant: 'debug' }), []);
+    assertEquals(invalid({ terminal: true, port: 'debugger', variant: 'debug' }), []);
+  },
+);

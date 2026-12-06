@@ -286,6 +286,23 @@ function validateVariables(manifest: Manifest, errors: string[]): void {
   }
 }
 
+// A debugger says how it is reached (a terminal, a port, or both), its port is a declared TCP
+// port and its variant a declared one.
+function validateDebug(manifest: Manifest, errors: string[]): void {
+  const { debug, ports, variants } = manifest;
+
+  const invalid = Object.values(debug).some(
+    ({ terminal, port, variant }) =>
+      (!terminal && port === undefined) ||
+      (port !== undefined && ports[port]?.protocol !== 'tcp') ||
+      (variant !== undefined && !variants[variant]),
+  );
+
+  if (invalid) {
+    errors.push('debug_invalid');
+  }
+}
+
 export function validateReferences(manifest: Manifest): string[] {
   const errors: string[] = [];
 
@@ -294,6 +311,7 @@ export function validateReferences(manifest: Manifest): string[] {
   validateManifestReferences(manifest, errors);
   validateDeployReferences(manifest, errors);
   validateVariables(manifest, errors);
+  validateDebug(manifest, errors);
 
   return [...new Set(errors)];
 }
