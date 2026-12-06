@@ -72,6 +72,8 @@ export type FakeStackOptions = {
   created?: Record<string, string>;
   // Volumes the model declares, all mounted by `store`; the default is `records`.
   volumes?: string[];
+  // Services whose container has a terminal (`tty` and `stdin_open`).
+  terminals?: string[];
   // Bind mount sources by service, for models that mount host folders.
   binds?: Record<string, string[]>;
   // Compose verb that exits with the given code and stderr; `times` limits how many calls fail,
@@ -170,6 +172,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
   function serviceModel(name: string, env: Record<string, string>, project: string) {
     const service = {
       ...(baseServiceModel(name, env) as { volumes?: unknown[] }),
+      ...(options.terminals?.includes(name) ? { tty: true, stdin_open: true } : {}),
       ...(options.remoteBuilds?.includes(name)
         ? { image: `${project}-${name}`, build: { context: 'https://example.test/build.git' } }
         : {}),
