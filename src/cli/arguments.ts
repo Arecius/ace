@@ -55,6 +55,11 @@ const ArgumentsSchema = z.object({
   auth: z.boolean().optional(),
   stop: z.boolean().optional(),
   'rewrite-host': z.boolean().optional(),
+  // Which container of a service that runs several, counted from 1.
+  index: z
+    .string()
+    .regex(/^[1-9]\d{0,3}$/)
+    .optional(),
 });
 
 export type Arguments = {
@@ -101,6 +106,8 @@ export type Arguments = {
   auth?: boolean;
   stop?: boolean;
   'rewrite-host'?: boolean;
+  // `ace debug`: which container of a service that runs several.
+  index?: number;
 };
 
 // A refusal names what was wrong, in a sentence, and the command words read so far.
@@ -118,6 +125,7 @@ const valueProblems: Record<string, string> = {
   'seed-strategy': '--seed-strategy needs reflink, overlay or copy.',
   provider: '--provider needs cloudflare or ngrok.',
   hostname: '--hostname needs a hostname of your provider account, such as demo.example.com.',
+  index: '--index needs the number of a container of the service, counted from 1.',
 };
 
 function refuse(problem: string, command: unknown): ArgumentsRefusal {
@@ -144,6 +152,7 @@ const valueOptions = [
   'rmi',
   'provider',
   'hostname',
+  'index',
 ];
 
 // `ace exec web ls -la`, as `docker compose exec`: the command starts at the first word after the
@@ -301,6 +310,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     auth,
     stop,
     'rewrite-host': rewriteHost,
+    index,
   } = result.data;
 
   if (format !== undefined && format !== 'json') {
@@ -398,6 +408,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     auth,
     stop,
     'rewrite-host': rewriteHost,
+    index: index === undefined ? undefined : Number(index),
   });
 }
 
@@ -450,6 +461,7 @@ export function commandProblem(
   const proxyDown = proxying && action === 'down';
   const proxyTrust = proxying && action === 'trust';
   const sharing = command === 'share';
+  const debugging = command === 'debug';
 
   const creationOptions =
     input.root ||
@@ -490,7 +502,8 @@ export function commandProblem(
     listingSlots ||
     listingDeploys ||
     opsing ||
-    sharing;
+    sharing ||
+    debugging;
 
   if (!known.has(command) || command === 'project') {
     return `Unknown command ${command}.`;
@@ -587,6 +600,18 @@ export function commandProblem(
 
   if (shareOption && !sharing) {
     return `${shareOption} only goes with share.`;
+  }
+
+  if (input.index !== undefined && !debugging) {
+    return '--index only goes with debug.';
+  }
+
+  if (debugging && operands.length) {
+    return `debug takes one service, but got ${operands[0]} too.`;
+  }
+
+  if (debugging && input.index !== undefined && action === undefined) {
+    return '--index needs the service whose container it counts.';
   }
 
   if (

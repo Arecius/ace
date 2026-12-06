@@ -27,6 +27,8 @@ const labels: Record<string, string> = {
   'Share.Start': 'Opening the tunnel',
   'Share.AwaitAnswer': 'Waiting for Cloudflare to serve the address',
   'Share.Stop': 'Closing the tunnel',
+  'Debug.Fetch': 'Reading the debuggers',
+  'Debug.Attach': 'Attaching to the service',
   'Tasks.Run': 'Running the task',
   'Tasks.Exec': 'Running the command',
   'Tasks.List': 'Reading the tasks',
