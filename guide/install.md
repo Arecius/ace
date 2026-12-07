@@ -8,7 +8,7 @@
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | **Deno** (any version), only to build                                        | The installer compiles Ace with it when there is no `dist/ace` yet. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
 | **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                           |
-| **Git**                                                                      | Only for projects that declare `repositories` (clones and worktrees), and for `ace deploy`.                 |
+| **Git**                                                                      | For named workspaces (worktrees), cloning declared `repositories`, and `ace deploy`.                        |
 | macOS or Linux                                                               | Native Windows is not supported.                                                                            |
 
 ### Commands that work without Docker

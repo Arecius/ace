@@ -5,6 +5,7 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
+import { ownCheckoutAt, withOwnCheckout } from '@/projects/ownCheckout.ts';
 import { workspaceDefinitionDirectory } from '@/projects/definitionFiles.ts';
 import { readWorkspaceMarker, type WorkspaceMarker } from '@/projects/marker.ts';
 
@@ -60,8 +61,8 @@ async function validate(input: ResolveInput) {
     const projectRoot = marker?.primaryRoot ?? workspaceRoot;
 
     const project = marker
-      ? await loadWorkspaceProject({ workspaceRoot, projectRoot })
-      : await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') });
+      ? await asWorktree(await loadWorkspaceProject({ workspaceRoot, projectRoot }))
+      : await asDefault(await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') }));
 
     if (marker && marker.project !== project.manifest.project.id) {
       return reject('workspace_project_mismatch');
@@ -160,6 +161,20 @@ async function loadWorkspaceProject(input: {
     manifestFile: (await exists(inside)) ? inside : primary,
     definitionDirectory: directory,
   });
+}
+
+// The main checkout of a project that declares no repository is its own repository.
+async function asDefault(project: Project): Promise<Project> {
+  return { ...project, manifest: await ownCheckoutAt(project.manifest, project.root) };
+}
+
+// A named workspace that is a worktree is the checkout of a project that declares no repository.
+// Its `.git` is then a file; a folder workspace has none.
+async function asWorktree(project: Project): Promise<Project> {
+  const git = join(project.root, '.git');
+  const worktree = (await exists(git)) && (await Deno.stat(git)).isFile;
+
+  return worktree ? { ...project, manifest: withOwnCheckout(project.manifest) } : project;
 }
 
 async function exists(path: string): Promise<boolean> {

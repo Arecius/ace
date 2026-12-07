@@ -29,10 +29,11 @@ shop/                      the project: a Git repository
 
 - Put `ace.yaml` at the project root and list your Compose files in `compose.files`.
 - Keep project scripts in the repository and expose them as tasks (`script: bin/seed.sh`).
-- A project with source code should declare a **repository** (`repositories:`). Then a named
-  workspace gets a real Git checkout of it. A project with no repository gets only `ace.yaml` and
-  the Compose files copied into the named workspace, and its Compose file cannot bind-mount host
-  folders (Ace refuses with `directory_bind_unsupported`).
+- In a Git repository, nothing needs declaring: a named workspace is a worktree of it and the
+  Compose file may bind-mount the project. Declare **repositories** (`repositories:`) when the
+  project is made of several, or is not the top of a Git repository and bind-mounts host folders:
+  outside Git, below a repository's top and with `workspaces.mode: directory`, Ace refuses a bind
+  mount with `directory_bind_unsupported` when none is declared.
 
 ## What your Compose file must do
 

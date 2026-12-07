@@ -23,6 +23,14 @@ directory. Inside a named workspace's folder it uses that workspace without `-w`
 
 ## Setting a project up
 
+A project that already has a Compose file starts with `ace init` at the top of its repository:
+run `ace plan init` first to read the `ace.yaml` it would write and the Compose lines it asks to
+change (a fixed or unbound host port, a `container_name`). It never edits the Compose file and
+never overwrites an `ace.yaml` (`manifest_exists`). It writes no `repositories` or `workspaces`:
+at the top of a Git repository neither is needed. Make the edits it prints, commit them and
+`ace.yaml` (a named workspace is a worktree of the commit you are on), then `ace up`. Adjust the
+file by hand afterwards with the steps below. Without a Compose file, or to write it yourself:
+
 1. Write `ace.yaml` at the project root. It is a routing file: it **points to the project's existing
    Compose files**; it never contains Compose content.
 
@@ -32,7 +40,7 @@ directory. Inside a named workspace's folder it uses that workspace without `-w`
      id: shop # lower case letters, digits, -
    compose:
      files: [compose.yaml] # exactly where the Compose file already is
-   repositories: # declare the Git repository when there is source code
+   repositories: # optional when the project is the top of a Git repository; declare several
      app: { path: ., baseRef: main }
    defaults:
      services: [web] # what `ace up` starts
@@ -50,8 +58,8 @@ directory. Inside a named workspace's folder it uses that workspace without `-w`
    publish ports as `"127.0.0.1:${ACE_PORT_WEB}:80"`; use `${ACE_URL_<ENDPOINT>}` for URLs between
    services (and `${ACE_HOST_<ENDPOINT>}` for domain-enabled endpoints); put `${ACE_NAMESPACE}` in
    names of images you build. No `container_name`, no
-   `network_mode: host`, no `volumes_from`, binds inside the project (and a declared repository when
-   you bind-mount). Ace checks this and refuses with a message; it does not fix the file. Other
+   `network_mode: host`, no `volumes_from`, binds inside the project (outside Git, also declare a
+   repository). Ace checks this and refuses with a message; it does not fix the file. Other
    variables: `ACE_PROJECT_ID`, `ACE_WORKSPACE`, `ACE_WORKSPACE_ROOT`. `ACE_*` is reserved. When the
    Compose file must not name Ace, use the project's own names in `ace.yaml`:
    `variables: { APP_PORT: "{port.web}", APP_IMAGE: "{namespace}-dev", APP_DOMAIN: "{host.web}" }`
@@ -92,6 +100,7 @@ Never write Compose content for Ace's sake beyond the variables above, and never
 | `ace volume import --from <project> [--map old=new] [--move] [--dry-run] [-f] [-w <workspace>] [--json]`                                                                     | Copy the volumes of a Compose project that ran before Ace (stopped) into the workspace's empty volumes, checking each copy; `--move` deletes each old volume after its copy checks out.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `ace exec [-w <workspace>] [--json] <service> command [args...]`                                                                                                             | A command in a running service; everything after the service is the command (`--` optional).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]`                                                                                                        | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `ace init [--json]`, `ace plan init [--json]`                                                                                                                                | Write `ace.yaml` in the current folder from its Compose file, or only show it. See Setting a project up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `ace ops [environment] [--json]`, `ace ops <environment> <task> [--yes] [--json] [-- args...]`, `ace plan ops <environment> <task> [--yes] [--json] [-- args...]`            | List the tasks of the deploy environments; run one of the project's own scripts from the checkout as it is now; show what would run. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `ace help deploy <environment> [--json]`, `ace help ops <environment> <task> [--json]`                                                                                       | Print the help in a script's header. Runs nothing. `ace help` alone is `ace --help`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -617,7 +626,8 @@ and data-deletion authorization checks still apply before removal.
 
 ```sh
 ace up -w feature        # new folder ../<project id>-workspaces/feature, a Git worktree on branch
-                         # ace/feature per declared repository, its own stack and ports
+                         # ace/feature per declared repository (or of the project's own when it
+                         # declares none), its own stack and ports
 ace open -w feature      # that stack's URL (ports differ per workspace)
 ace run test -w feature
 ace workspace create <name> [--branch repo:branch] [--json]   # create without starting
@@ -630,6 +640,16 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
                                             # their built images
 ```
 
+- With no `repositories`, a project at the top of a Git repository is one repository named
+  `project`: `ace up` accepts a bind mount of it, and a named workspace is a worktree from the main
+  checkout's commit, so commit the Compose files first (`workspace_commit_required`). `.env`, the
+  services' `env_file` entries and `compose.environmentFiles` that Git does not hold are copied
+  when the worktree is created (keep them gitignored, or `workspace remove` lists them as unsaved).
+  A path that leaves the project folder or holds a variable is not copied.
+  Outside Git a named workspace is refused
+  (`workspace_git_required`): `git init`, or `workspaces: { mode: directory }` for an image-only
+  stack, which gets a folder with copies of `ace.yaml` and the Compose files. An `ace.yaml` below a
+  repository's top, with no `repositories`, also gets that folder.
 - `-w default` is the main checkout; `default` is never created or removed as a named workspace
   (`workspace_default_protected`). Inside a workspace folder, commands use that workspace without
   `-w`.

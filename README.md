@@ -208,6 +208,7 @@ The tunnel client still runs as a container; the installed tools only lend their
 
 | Command                  | Action                                                               |
 | ------------------------ | -------------------------------------------------------------------- |
+| `ace init`               | Write `ace.yaml` from the Compose file in this folder                |
 | `ace up [service ...]`   | Create the workspace if needed, start it, run startup tasks          |
 | `ace status`             | Show the state of each service                                       |
 | `ace logs web --follow`  | Show logs, pretty-printed                                            |

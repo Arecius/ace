@@ -194,6 +194,20 @@ const messages: Record<string, string> = {
     'The system refused a file Ace needed for the setup (a full disk, a folder where a file is expected). Check the space and the paths.',
   workspace_mode_unsupported:
     'workspaces.mode directory cannot be used together with repositories.',
+  workspace_git_required:
+    'A named workspace is a Git worktree and this project is in no Git repository. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
+  workspace_commit_required:
+    'A named workspace is a Git worktree and holds only what is committed. Commit the Compose files listed below first, or set workspaces.mode: directory in ace.yaml.',
+  manifest_exists:
+    'This folder already has an ace.yaml, and ace init never overwrites it. Edit it, or remove it and run ace init again.',
+  compose_file_not_found:
+    'No Compose file here: ace init reads compose.yaml, compose.yml, docker-compose.yaml or docker-compose.yml in the current folder.',
+  compose_file_invalid:
+    'The Compose file is not YAML with a services mapping. Check it with docker compose config.',
+  compose_services_missing:
+    'Every service of the Compose file has a profile, so ace up would start none. Write ace.yaml by hand and list the profile in compose.profiles.',
+  init_not_repository_root:
+    "This folder is inside a Git repository but is not its top, and a workspace's worktree starts at the top. Run ace init at the top of the repository.",
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
   compose_command_failed: 'docker compose ended with an error; its own output is above.',
@@ -418,6 +432,8 @@ const exitCodes: Record<number, string[]> = {
     'arguments_invalid',
     'branch_invalid',
     'build_owner_invalid',
+    'compose_file_invalid',
+    'compose_services_missing',
     'confirmation_required',
     'data_deletion_not_authorized',
     'definition_path_invalid',

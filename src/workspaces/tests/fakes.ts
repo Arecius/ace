@@ -20,6 +20,8 @@ export function markerOf(primaryRoot: string, workspace: string, project = 'shop
 
 // A project `shop` in a folder of its own under the test root, with one named workspace,
 // `feature`, next to it. `manifest` adds lines to its ace.yaml; the folder goes when `run` ends.
+// The project is no Git repository, so it asks for folder workspaces unless `manifest` declares
+// repositories or workspaces.
 export async function withProject(
   run: (folders: Folders) => Promise<void>,
   { manifest = [], prefix = 'workspaces-' }: { manifest?: string[]; prefix?: string } = {},
@@ -30,10 +32,13 @@ export async function withProject(
   const primary = join(root, 'shop');
   const workspaces = join(root, 'shop-workspaces');
   const feature = join(workspaces, 'feature');
+  const declared = manifest.some((line) => /^(repositories|workspaces):/m.test(line));
+  const folders = declared ? [] : ['workspaces: { mode: directory }'];
+  const lines = [...manifestLines, ...folders, ...manifest];
 
   try {
     await Deno.mkdir(primary);
-    await Deno.writeTextFile(join(primary, 'ace.yaml'), [...manifestLines, ...manifest].join('\n'));
+    await Deno.writeTextFile(join(primary, 'ace.yaml'), lines.join('\n'));
     await Deno.mkdir(join(feature, '.ace'), { recursive: true });
     await Deno.writeTextFile(join(feature, '.ace', 'workspace.json'), markerOf(primary, 'feature'));
 

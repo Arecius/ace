@@ -63,7 +63,8 @@ export async function fixtureProjectName(name: string, workspace = 'default'): P
   return result.data;
 }
 
-// A project at a fixed path under the test root, starting empty.
+// A project at a fixed path under the test root, starting empty. It is no Git repository, so its
+// ace.yaml asks for folder workspaces unless `extra` declares repositories or workspaces.
 export async function createProject(
   name: string,
   extra: string[] = [],
@@ -77,7 +78,10 @@ export async function createProject(
   const project = join(canonicalBase, 'shop');
 
   watchFolder(canonicalBase);
-  await Deno.writeTextFile(join(project, 'ace.yaml'), manifestText(extra));
+  const declared = extra.some((line) => /^(repositories|workspaces):/m.test(line));
+  const folders = declared ? [] : ['workspaces: { mode: directory }'];
+
+  await Deno.writeTextFile(join(project, 'ace.yaml'), manifestText([...folders, ...extra]));
   await Deno.writeTextFile(join(project, 'compose.yaml'), composeText);
 
   return { base: canonicalBase, project };

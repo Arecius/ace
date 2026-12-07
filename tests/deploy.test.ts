@@ -80,7 +80,12 @@ async function executable(path: string, text: string): Promise<void> {
 // folder and a state folder that must never appear. Deno.env is set for the length of the test,
 // because that is where Ace finds the temporary folder.
 async function deployProject(name: string) {
-  const { base, project } = await createProject(name, manifest);
+  // A Git repository, and some tests declare repositories later, which folder workspaces forbid.
+  const { base, project } = await createProject(name, [
+    'workspaces: { mode: worktree }',
+    ...manifest,
+  ]);
+
   const origin = join(base, 'origin.git');
   const state = join(base, 'state');
 

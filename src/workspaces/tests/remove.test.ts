@@ -264,3 +264,33 @@ Deno.test('Workspaces.Remove rejects a removal nobody said yes to, before it rea
     ]);
   }),
 );
+
+Deno.test('Workspaces.Remove takes a folder workspace with its copies, not with work in it', () =>
+  withProject(async ({ primary, feature }) => {
+    const compose = join(feature, 'compose.yaml');
+
+    await Deno.writeTextFile(join(primary, 'compose.yaml'), 'services: {}\n');
+    await Deno.copyFile(join(primary, 'ace.yaml'), join(feature, 'ace.yaml'));
+    await Deno.copyFile(join(primary, 'compose.yaml'), compose);
+    await Deno.writeTextFile(join(feature, 'notes.txt'), 'mine');
+
+    const added = await removing(primary, { objects: {} }).refusal();
+
+    assertEquals(added.errors, [{ id: 'workspace_dirty' }]);
+    assertEquals(added.details, { stderr: 'notes.txt', exitCode: null, truncated: false });
+
+    await Deno.remove(join(feature, 'notes.txt'));
+    await Deno.writeTextFile(compose, 'services: { mine: {} }\n');
+
+    const changed = await removing(primary, { objects: {} }).refusal();
+
+    assertEquals(changed.errors, [{ id: 'workspace_dirty' }]);
+    assertEquals(changed.details, { stderr: 'compose.yaml', exitCode: null, truncated: false });
+    assertEquals(await Deno.readTextFile(compose), 'services: { mine: {} }\n');
+
+    await Deno.copyFile(join(primary, 'compose.yaml'), compose);
+
+    assertEquals((await removing(primary, { objects: {} }).remove()).folder, feature);
+    assertEquals(await present(feature), false);
+  }),
+);

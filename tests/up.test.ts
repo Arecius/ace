@@ -200,9 +200,12 @@ Deno.test('ace up -w feature creates the workspace folder and marker, then start
 
   assertEquals(await Deno.readTextFile(join(workspace, '.ace', '.gitignore')), '*\n');
 
-  // A project without repositories carries its definition into the workspace.
+  // A folder workspace carries the project's definition.
   assertEquals(await Deno.readTextFile(join(workspace, 'compose.yaml')), composeText);
-  assertEquals(await Deno.readTextFile(join(workspace, 'ace.yaml')), manifestText());
+  assertEquals(
+    await Deno.readTextFile(join(workspace, 'ace.yaml')),
+    manifestText(['workspaces: { mode: directory }']),
+  );
 
   const [up] = lifecycle(stack.requests);
 

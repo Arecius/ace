@@ -14,6 +14,8 @@ function manifestOf(extra: Record<string, unknown> = {}) {
     project: { id: 'shop' },
     compose: { files: ['compose.yaml'] },
     defaults: { services: ['web'] },
+    // No Git repository behind it, so a project that declares none asks for folder workspaces.
+    ...('repositories' in extra ? {} : { workspaces: { mode: 'directory' } }),
     ...extra,
   });
 }

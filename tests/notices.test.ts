@@ -92,6 +92,34 @@ Deno.test('a notice renders as the sentence it always was', () => {
       'Pushing the deploy tag deploy/pushed/20261031T050817Z-succeeded to origin; approve the SSH key if your agent asks.',
     ],
     [{ id: 'slot_acquired', task: 'test', seconds: 7 }, '[test] got a machine slot after 7s'],
+    [
+      { id: 'init_compose_files_ignored', files: ['docker-compose.yml', 'compose.yml'] },
+      'Also found docker-compose.yml, compose.yml: Compose reads only the first default name, and so does ace.yaml. Add them to compose.files if they belong.',
+    ],
+    [
+      { id: 'init_compose_include_unread' },
+      'The Compose file includes other files: their services and ports are not in ace.yaml. Add them by hand.',
+    ],
+    [
+      { id: 'init_services_with_profiles', services: ['worker', 'mail'] },
+      'Left out because they have a profile: worker, mail. Add the profile to compose.profiles to start them.',
+    ],
+    [
+      { id: 'init_port_unsupported', service: 'cache', port: '7000-7005:7000-7005' },
+      'cache publishes 7000-7005:7000-7005, which Ace cannot reserve (a range or another protocol). Declare it by hand.',
+    ],
+    [
+      { id: 'init_endpoint_unchosen', endpoints: ['web', 'admin'] },
+      'No default endpoint: web, admin all look like HTTP. Set defaults.endpoint for ace open.',
+    ],
+    [
+      { id: 'init_repository_missing' },
+      'This folder is not a Git repository, so ace up -w <name> is refused. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
+    ],
+    [
+      { id: 'init_commit_needed', files: ['compose.yaml', 'compose.override.yaml'] },
+      'Commit compose.yaml and compose.override.yaml before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.',
+    ],
   ];
 
   for (const [notice, line] of lines) {

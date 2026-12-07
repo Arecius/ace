@@ -210,6 +210,21 @@ export const notices: Record<string, Line> = {
       notice.capacityMemoryBytes !== null,
     )}`,
   slot_acquired: '[{notice.task}] got a machine slot after {notice.seconds}s',
+
+  init_compose_files_ignored:
+    'Also found {notice.files}: Compose reads only the first default name, and so does ace.yaml. Add them to compose.files if they belong.',
+  init_compose_include_unread:
+    'The Compose file includes other files: their services and ports are not in ace.yaml. Add them by hand.',
+  init_services_with_profiles:
+    'Left out because they have a profile: {notice.services}. Add the profile to compose.profiles to start them.',
+  init_port_unsupported:
+    '{notice.service} publishes {notice.port}, which Ace cannot reserve (a range or another protocol). Declare it by hand.',
+  init_endpoint_unchosen:
+    'No default endpoint: {notice.endpoints} all look like HTTP. Set defaults.endpoint for ace open.',
+  init_repository_missing:
+    'This folder is not a Git repository, so ace up -w <name> is refused. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
+  init_commit_needed: (notice) =>
+    `Commit ${(notice.files as string[]).join(' and ')} before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.`,
 };
 
 export function renderNotice(notice: Notice): string {

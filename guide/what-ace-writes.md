@@ -16,9 +16,12 @@ what running Ace processes and stacks need now. Everything Ace writes:
   network and attaching their `ace.proxy.routes` labels), and removes it when no endpoint is proxied. When
   a stack runs with `--variant` or `--set`, Ace also writes `.ace/variant.json`. Do not edit files
   in `.ace/`; add `.ace/` to your `.gitignore`.
-- **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository.
-- **Copied files**: environment files declared under `repositories`, and in a named workspace
-  `ace.yaml` and the Compose files where no worktree provides them. `ace up` also
+- **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository, or in the
+  project's own repository when it declares none.
+- **Copied files**: environment files declared under `repositories`; with none declared, the `.env`,
+  `env_file` and `compose.environmentFiles` that Git does not hold, into a new worktree; and in a
+  named workspace `ace.yaml` and the Compose files where no worktree provides them (a folder
+  workspace, or files outside every declared repository). `ace up` also
   creates a missing environment file in the main checkout; it appears as an untracked file in
   `git status`, so add it to your `.gitignore`.
 - **Shared build tags**: `ace-build-<project id>:<hash>-<seconds>s` on each image Ace built, so

@@ -18,6 +18,7 @@ import {
 } from './arguments.ts';
 import { type CallOptions, createCall, type Handler, type Outcome } from './commands/call.ts';
 import { deployCommand, helpCommand, opsCommand } from './commands/deploys.ts';
+import { initCommand } from './commands/init.ts';
 import { doctorCommand, skillCommand } from './commands/misc.ts';
 import { planCommand } from './commands/plan.ts';
 import { proxyCommand } from './commands/proxy.ts';
@@ -72,6 +73,10 @@ function stdinIsTerminal(): boolean {
 
 // Grouped by what people reach for; each entry is [usage after `ace `, what it does].
 const helpSections: Array<[string, Array<[string, string]>]> = [
+  [
+    'Setup',
+    [['init', 'Write ace.yaml from the Compose file in this folder, and say what to change in it']],
+  ],
   [
     'Stack',
     [
@@ -167,6 +172,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'Show what ace deploy would do, as of the last fetch',
       ],
       ['plan ops <environment> <task> [-- args...]', 'Show what ace ops would run'],
+      ['plan init', 'Show the ace.yaml ace init would write and the Compose edits, write nothing'],
     ],
   ],
   [
@@ -635,6 +641,7 @@ const handlers: Record<string, Handler> = {
   proxy: proxyCommand,
   share: shareCommand,
   debug: (call) => debugCommand(call),
+  init: initCommand,
 };
 
 // Refuses a command line that does not fit, then hands it to the command it names.

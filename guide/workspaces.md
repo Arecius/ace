@@ -75,6 +75,29 @@ ace run test -w feature   # any command takes -w
 - the environment files and, where no worktree provides them, `ace.yaml` and the Compose files;
 - a small `.ace/` folder inside it (see [What Ace writes](what-ace-writes.md)).
 
+A project that declares no `repositories` needs none: when its folder is the top of a Git
+repository, it counts as one repository named `project` whose `path` is `.`, in the main checkout
+(so a bind mount of the project is accepted) and in a named workspace, which is a worktree of it
+(`--branch project:name`). A new branch starts at the commit the main checkout is on. The worktree
+holds what is committed, so commit the Compose files first, or the workspace is refused with
+`workspace_commit_required`; uncommitted changes stay in the main checkout. An uncommitted
+`ace.yaml` is not refused: the workspace reads the main checkout's.
+
+The exception is what Compose reads and Git does not hold: `.env`, the `env_file` entries of the
+services (those without a profile, with a profile in `compose.profiles` or named in
+`defaults.services`) and the files in `compose.environmentFiles` are copied from the main checkout
+when the workspace is created. Keep them in `.gitignore`, or `ace workspace remove` lists the copy
+as an untracked file. A copy you delete is not made again, and Compose refuses to run that stack
+until you copy it back. Not copied: a path that leaves the project folder, one written with a
+variable, and one named only in a file reached through `include` or `extends`. An absolute path
+needs no copy; for the others Compose may report the file as not found.
+
+Two kinds of project get a **folder workspace** instead: no checkout, only copies of `ace.yaml` and
+the Compose files. One asks for it with `workspaces.mode: directory` (a stack that runs only
+images). The other has its `ace.yaml` below the top of a repository and declares no `repositories`.
+A project in no Git repository that does not ask for it is refused with `workspace_git_required`:
+run `git init` and commit, or set the mode. Nothing is created by either refusal.
+
 Then it starts the stack. The stack has its own Compose project, its own containers, network and
 volumes, and its own host ports: the preferred port when it is free, otherwise the next free one.
 Running `ace up -w feature` again starts only what is not running; when all of it is running it
@@ -119,7 +142,8 @@ It removes the workspace's containers and networks, its volumes, its Git worktre
 It stops before removing anything when:
 
 - the workspace holds **uncommitted changes, untracked files or commits that no other branch has**:
-  pass `--discard-source` to remove it anyway. A copied environment file does not count;
+  pass `--discard-source` to remove it anyway. A copied environment file does not count (with no
+  declared `repositories`, only when Git ignores it);
 - it has **data volumes** (every volume not marked `persistent: false` in `ace.yaml`): pass
   `--delete-data`;
 - it is `default`: the main checkout is never removed (`workspace_default_protected`, exit 3).
