@@ -3,7 +3,7 @@
 **One command to run a project's Docker Compose stack, and a second copy of it on another branch.**
 
 [Quickstart](#quickstart) · [Everyday commands](#everyday-commands) ·
-[Documentation](#documentation) · [Contributing](#contributing)
+[Documentation](#documentation) · [Contributing](#contributing) · [License](#license)
 
 ## What is Ace?
 
@@ -284,3 +284,7 @@ its tests in `src/<domain>/tests/`. An operation refuses by raising a rejection 
 identifiers; only `src/cli` turns those into messages and exit codes.
 
 </details>
+
+## License
+
+Ace is licensed under the [Apache License 2.0](LICENSE).
