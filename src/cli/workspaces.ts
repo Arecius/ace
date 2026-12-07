@@ -9,8 +9,10 @@ import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
 import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
+import { brokenDefinitionLinks } from '@/projects/definitionLinks.ts';
 import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
+import type { NoticeSink } from '@/core/notice.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
 import { refuseArguments } from './refusal.ts';
@@ -49,8 +51,8 @@ function creationProblem(
   return given ? `${given} does not go with workspace create.` : null;
 }
 
-// Before a command that works on a named workspace: has Git rewrite the links a move or a rename
-// of the main checkout broke, which Git needs inside the workspace. A workspace that cannot be
+// Before a command that works on a named workspace: mends the links a move or a rename of the
+// main checkout broke, Git's and those to the definition files. A workspace that cannot be
 // selected is left for the command itself to refuse.
 export async function repairWorkspaceLinks(
   command: Omit<WorkspaceCommand, 'input'> & { workspace: string },
@@ -63,8 +65,9 @@ export async function repairWorkspaceLinks(
   }
 
   const links = await worktreeLinks(selected.data);
+  const definitions = await brokenDefinitionLinks(selected.data);
 
-  if (!links.some(({ broken }) => broken)) {
+  if (!definitions.length && !links.some(({ broken }) => broken)) {
     return succeed(null);
   }
 
@@ -76,9 +79,9 @@ export async function repairWorkspaceLinks(
 // `ace workspace create <name> [--branch repo:branch]`: makes the workspace without starting it.
 // An existing workspace is left exactly as it is.
 export async function createWorkspace(
-  command: WorkspaceCommand,
+  command: WorkspaceCommand & { notice: NoticeSink },
 ): Promise<OperationResult<unknown>> {
-  const { input, cwd, trace, runner, signal } = command;
+  const { input, cwd, trace, runner, signal, notice } = command;
   const [, , name, ...extra] = input.command;
 
   const problem = creationProblem(input, name, extra);
@@ -93,6 +96,7 @@ export async function createWorkspace(
       directory: cwd,
       name,
       branches: input.branches,
+      notice,
     }),
   );
 }

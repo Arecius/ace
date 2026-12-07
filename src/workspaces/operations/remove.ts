@@ -54,6 +54,7 @@ type Worktree = { key: string; primaryPath: string; path: string };
 type Loaded = {
   projectId: string;
   workspaceRoot: string;
+  projectDirectory: string;
   composeProject: string;
   worktrees: Worktree[];
   copies: ReturnType<typeof definitionCopies>;
@@ -140,9 +141,12 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   });
 
   // Anything else in the folder is not Ace's to delete.
+  const projectDirectory = resolve(primaryRoot, manifest.compose.projectDirectory);
+
   unsaved.push(
     ...(await foreignContents({
       workspaceRoot,
+      projectDirectory,
       worktrees: worktrees.map(({ path }) => path),
       copies,
       identical: true,
@@ -164,6 +168,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   return {
     projectId: manifest.project.id,
     workspaceRoot,
+    projectDirectory,
     composeProject,
     worktrees,
     copies,
@@ -177,7 +182,8 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
 async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput> {
   const { docker, inspection, runner, git, name, discardSource } = input;
-  const { projectId, workspaceRoot, composeProject, worktrees, copies } = loaded;
+  const { projectId, workspaceRoot, projectDirectory, composeProject } = loaded;
+  const { worktrees, copies } = loaded;
   const { containers, networks, volumes, branchesLeft, hadProxyRoutes } = loaded;
 
   const removed: RemoveOutput = {
@@ -214,6 +220,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     runner,
     git,
     workspaceRoot,
+    projectDirectory,
     composeProject,
     worktrees,
     copies,

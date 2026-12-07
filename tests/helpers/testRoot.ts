@@ -69,7 +69,25 @@ function inOwnTemp<Made>(make: (options?: Deno.MakeTempOptions) => Made) {
     make(options?.dir ? options : { ...options, dir: ownEnv.get('TMPDIR') });
 }
 
+// `Deno.symlink` needs write access to every path, which the tests do not have; `ln` needs only
+// permission to run. It still writes nowhere but the test root.
+async function symlinkInTestRoot(target: string | URL, path: string | URL): Promise<void> {
+  if (!String(path).startsWith(`${testRoot}/`)) {
+    throw new Error(`a test may not link outside the test root: ${path}`);
+  }
+
+  const { success, stderr } = await new OwnCommand('/bin/ln', {
+    args: ['-s', String(target), String(path)],
+    stderr: 'piped',
+  }).output();
+
+  if (!success) {
+    throw new Error(new TextDecoder().decode(stderr));
+  }
+}
+
 Object.defineProperties(Deno, {
+  symlink: { value: symlinkInTestRoot, writable: true },
   env: { value: ownEnv },
   Command: { value: OwnCommand },
   makeTempDir: { value: inOwnTemp(Deno.makeTempDir) },

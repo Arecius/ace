@@ -650,8 +650,9 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   A path that leaves the project folder or holds a variable is not copied.
   Outside Git a named workspace is refused
   (`workspace_git_required`): `git init`, or `workspaces: { mode: directory }` for an image-only
-  stack, which gets a folder with copies of `ace.yaml` and the Compose files. An `ace.yaml` below a
-  repository's top, with no `repositories`, also gets that folder.
+  stack, which gets a folder with links to `ace.yaml` and the Compose files. An `ace.yaml` below a
+  repository's top, with no `repositories`, also gets that folder. Those links are the project's
+  files: editing one from the workspace edits the project's.
 - `-w default` is the main checkout; `default` is never created or removed as a named workspace
   (`workspace_default_protected`). Inside a workspace folder, commands use that workspace without
   `-w`. After the main checkout is renamed or moved, run them from it with `-w` once: that repairs

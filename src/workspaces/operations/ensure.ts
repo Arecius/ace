@@ -6,9 +6,15 @@ import { canonical, containedPath } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
-import { copyIfMissing, lstat, markerFolderSafe } from '@/workspaces/lib/folderFiles.ts';
+import {
+  copyIfMissing,
+  linkIfMissing,
+  lstat,
+  markerFolderSafe,
+} from '@/workspaces/lib/folderFiles.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
-import { definitionCopies } from '@/projects/definitionFiles.ts';
+import { type CopiedFile, definitionCopies } from '@/projects/definitionFiles.ts';
+import type { NoticeSink } from '@/core/notice.ts';
 import {
   environmentFilesRead,
   insideCheckout,
@@ -31,6 +37,7 @@ export type EnsureInput = {
   name: string;
   // Branch per repository key; the default is `<branchPrefix><name>`.
   branches: Record<string, string>;
+  notice?: NoticeSink;
 };
 
 type Repository = { key: string; primaryPath: string; workspacePath: string };
@@ -52,7 +59,8 @@ type Lacking = { composeFiles: string[]; environmentFiles: string[] };
 
 /**
  * Workspaces.Ensure: creates the named workspace folder next to the project: a Git worktree per
- * declared repository and the definition files no worktree provides. A folder workspace, which has
+ * declared repository and the definition files no worktree provides, as links to the project's
+ * (copies where the system makes no links; the environment files always). A folder workspace, which has
  * no worktree, also gets the marker that makes it one, last. A project that declares no repository gets a worktree of its own
  * checkout, unless `workspaces.mode` is `directory` or it lies below the top of its repository:
  * those get a folder with the definition files. An existing folder is only used when it is empty,
@@ -216,15 +224,30 @@ async function create(input: EnsureInput, loaded: Located): Promise<{ workspaceR
     worktrees: repositories.map(({ workspacePath }) => workspacePath),
   });
 
-  for (const { source, destination } of copies) {
-    if (await lstat(source)) {
-      await copyIfMissing(source, destination);
-    }
-  }
-
+  await giveDefinitions(input, copies);
   await writeAceFolder(input, loaded);
 
   return { workspaceRoot };
+}
+
+// The definition files no worktree provides: links where it can, and says when it could not.
+async function giveDefinitions(input: EnsureInput, copies: CopiedFile[]): Promise<void> {
+  const { name, notice = () => {} } = input;
+  let refused = false;
+
+  for (const { source, destination, link } of copies) {
+    if (await lstat(source)) {
+      if (link) {
+        refused = (await linkIfMissing(source, destination)) === 'copied' || refused;
+      } else {
+        await copyIfMissing(source, destination);
+      }
+    }
+  }
+
+  if (refused) {
+    notice({ id: 'definition_files_copied', workspace: name });
+  }
 }
 
 // The worktree of a repository, unless it is there, and the environment files copied into it.
@@ -336,6 +359,7 @@ async function inspectFolder(input: InspectInput): Promise<void> {
 
   const foreign = await foreignContents({
     workspaceRoot,
+    projectDirectory: resolve(projectRoot, manifest.compose.projectDirectory),
     worktrees,
     copies: definitionCopies({ manifest, projectRoot, workspaceRoot, worktrees }),
     identical: false,

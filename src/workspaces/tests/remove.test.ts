@@ -294,3 +294,24 @@ Deno.test('Workspaces.Remove takes a folder workspace with its copies, not with 
     assertEquals(await present(feature), false);
   }),
 );
+
+Deno.test('Workspaces.Remove removes untouched copies after the project files changed', () =>
+  withProject(async ({ primary, feature }) => {
+    await Deno.writeTextFile(join(primary, 'compose.yaml'), 'services: {}\n');
+
+    // As Ace gives a workspace its definition files: links to the project's.
+    for (const file of ['ace.yaml', 'compose.yaml']) {
+      await Deno.symlink(`../../shop/${file}`, join(feature, file));
+    }
+
+    const manifest = await Deno.readTextFile(join(primary, 'ace.yaml'));
+
+    await Deno.writeTextFile(join(primary, 'ace.yaml'), `${manifest}\n# changed later\n`);
+
+    const removed = await removing(primary, { objects: {} }).remove();
+
+    assertEquals(removed.folder, feature);
+    assertEquals(await present(feature), false);
+    assertEquals(await Deno.readTextFile(join(primary, 'compose.yaml')), 'services: {}\n');
+  }),
+);

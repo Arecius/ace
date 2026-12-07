@@ -18,7 +18,7 @@ export async function workspaceCommand(call: Call): Promise<Outcome> {
   if (action === 'create') {
     call.namesWorkspace(operands[0] ?? null);
 
-    return complete(await createWorkspace(shared));
+    return complete(await createWorkspace({ ...shared, notice: call.notice }));
   }
 
   if (action === 'prune') {

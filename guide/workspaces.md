@@ -72,7 +72,8 @@ ace run test -w feature   # any command takes -w
 - for each declared repository, a Git worktree in that folder on the branch `ace/feature`
   (`<branchPrefix>feature`). An existing branch of that name is used as it is; a new one starts at
   `baseRef`. `--branch repo:name` picks another branch for one repository;
-- the environment files and, where no worktree provides them, `ace.yaml` and the Compose files;
+- the environment files and, where no worktree provides them, links to the project's `ace.yaml`
+  and Compose files;
 - a small `.ace/` folder inside it (see [What Ace writes](what-ace-writes.md)).
 
 Git says which workspaces exist: a worktree of the project's repositories in the workspaces folder
@@ -99,7 +100,17 @@ If you delete a copied environment file, here or in a declared repository, `ace 
 on that workspace copy it again from the same source before they run Compose. A copy that is there
 is never overwritten, and the other commands do not restore one.
 
-Two kinds of project get a **folder workspace** instead: no checkout, only copies of `ace.yaml` and
+A linked `ace.yaml` or Compose file is the project's own: the workspace follows its changes at
+once, and editing it from the workspace edits the project's. To change it for one workspace, put a
+file of your own in the link's place; Ace leaves it there, and `ace workspace remove` lists it when it
+differs from the project's. A file the project's `ace.yaml` starts naming later is not added to an
+existing workspace (`definition_missing` says which): link or copy it there, or remove the workspace
+and create it again. Where the system makes no symbolic links (Windows without the privilege, some
+filesystems), the workspace gets copies, which do not follow, and `ace` says so. Links are relative:
+they hold when the project and its workspaces move together, and after the project folder is renamed
+a command with `-w` points them at it again.
+
+Two kinds of project get a **folder workspace** instead: no checkout, only links to `ace.yaml` and
 the Compose files. One asks for it with `workspaces.mode: directory` (a stack that runs only
 images). The other has its `ace.yaml` below the top of a repository and declares no `repositories`.
 A project in no Git repository that does not ask for it is refused with `workspace_git_required`:

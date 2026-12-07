@@ -228,6 +228,8 @@ export const notices: Record<string, Line> = {
 
     return `Git does not ignore ${files.join(' and ')}: add ${files.length > 1 ? 'them' : 'it'} to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.`;
   },
+  definition_files_copied: (notice) =>
+    `Symbolic links were refused here, so workspace ${notice.workspace} holds copies of the project's definition files. They do not follow later changes to them.`,
   init_commit_needed: (notice) =>
     `Commit ${(notice.files as string[]).join(' and ')} before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.`,
 };

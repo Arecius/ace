@@ -293,9 +293,10 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   }
 
   const { git, inspection, probe, located = ignored } = input;
-  const { directory, workspace, variant, branches } = input;
+  const { directory, workspace, variant, branches, notice } = input;
+  const name = workspace as string;
 
-  await Ensure.execute({ git, context: selected.project, name: workspace as string, branches });
+  await Ensure.execute({ git, context: selected.project, name, branches, notice });
 
   const reached = {
     context: await Derive.execute({

@@ -7,6 +7,7 @@ import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { ownCheckoutAt, withOwnCheckout } from '@/projects/ownCheckout.ts';
 import { workspaceDefinitionDirectory } from '@/projects/definitionFiles.ts';
+import { linksOut } from '@/projects/definitionLinks.ts';
 import { readWorkspaceMarker } from '@/projects/marker.ts';
 import { lostWorkspaceAt, manifestIn, worktreeWorkspaceAt } from '@/projects/worktreeWorkspaces.ts';
 
@@ -188,8 +189,13 @@ async function loadWorkspaceProject(input: {
 
   const own = join(workspaceRoot, 'ace.yaml');
 
+  // A linked ace.yaml is the project's, read for the workspace folder.
   if (await exists(own)) {
-    return Load.execute({ manifestFile: own });
+    return Load.execute({
+      manifestFile: own,
+      definitionDirectory: (await linksOut(own, workspaceRoot)) ? workspaceRoot : undefined,
+      primaryDirectory: projectRoot,
+    });
   }
 
   const primary = join(projectRoot, 'ace.yaml');
@@ -211,6 +217,7 @@ async function loadWorkspaceProject(input: {
   return Load.execute({
     manifestFile: (await exists(inside)) ? inside : primary,
     definitionDirectory: directory,
+    primaryDirectory: projectRoot,
   });
 }
 

@@ -1,7 +1,10 @@
 import { operation } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
+import type { CopiedFile } from '@/projects/definitionFiles.ts';
+import { brokenDefinitionLinks } from '@/projects/definitionLinks.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { type WorktreeLink, worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
+import { linkIfMissing } from '@/workspaces/lib/folderFiles.ts';
 
 type RepairInput = {
   git: Git;
@@ -9,11 +12,14 @@ type RepairInput = {
   context: Pick<ResolveOutput, 'manifest' | 'projectRoot' | 'workspaceRoot'>;
 };
 
+type Broken = { worktrees: WorktreeLink[]; definitions: CopiedFile[] };
+
 /**
- * Workspaces.RepairLinks: has Git rewrite the links between the main checkout's repositories and
- * the worktrees of a workspace that a move or a rename broke. Only Git's own links change.
+ * Workspaces.RepairLinks: mends what a move or a rename of the main checkout broke in a workspace:
+ * has Git rewrite the links between the repositories and their worktrees, and points the links to
+ * the definition files at the project's again.
  *
- * @returns The worktrees repaired.
+ * @returns The worktrees and definition files repaired.
  * @error Git's own refusals (`git_failed`, `process_unavailable`) pass through.
  */
 export const RepairLinks = operation({
@@ -22,17 +28,29 @@ export const RepairLinks = operation({
   process,
 });
 
-async function validate({ context }: RepairInput): Promise<WorktreeLink[]> {
-  return (await worktreeLinks(context)).filter(({ broken }) => broken);
+async function validate({ context }: RepairInput): Promise<Broken> {
+  return {
+    worktrees: (await worktreeLinks(context)).filter(({ broken }) => broken),
+    definitions: await brokenDefinitionLinks(context),
+  };
 }
 
-async function process(
-  { git }: RepairInput,
-  broken: WorktreeLink[],
-): Promise<{ repaired: string[] }> {
-  for (const { repository, folder } of broken) {
+async function process({ git }: RepairInput, broken: Broken): Promise<{ repaired: string[] }> {
+  const { worktrees, definitions } = broken;
+
+  for (const { repository, folder } of worktrees) {
     await git.repairWorktree(repository, folder);
   }
 
-  return { repaired: broken.map(({ folder }) => folder) };
+  for (const { source, destination } of definitions) {
+    await Deno.remove(destination);
+    await linkIfMissing(source, destination);
+  }
+
+  return {
+    repaired: [
+      ...worktrees.map(({ folder }) => folder),
+      ...definitions.map(({ destination }) => destination),
+    ],
+  };
 }
