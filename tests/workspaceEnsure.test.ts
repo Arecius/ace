@@ -44,9 +44,7 @@ Deno.test('a second clone cannot take over a workspace the first clone made', as
 
   assertEquals((await create('feature', project)).code, 0);
 
-  const marker = await Deno.readTextFile(markerFile);
-
-  assertEquals(JSON.parse(marker).primaryRoot, project);
+  assertEquals(await exists(markerFile), false);
 
   const refused = await create('feature', copy);
 
@@ -61,7 +59,7 @@ Deno.test('a second clone cannot take over a workspace the first clone made', as
   });
 
   assertEquals(refusal(upRefused.stdout).errors, [{ id: 'workspace_owned_elsewhere' }]);
-  assertEquals(await Deno.readTextFile(markerFile), marker);
+  assertEquals(await exists(markerFile), false);
 
   const listed = await runAce({
     args: ['workspace', 'list', '--json'],
@@ -134,7 +132,7 @@ Deno.test('an empty existing folder becomes a workspace', async () => {
   });
 });
 
-Deno.test('a creation interrupted before the marker is finished by running it again', async () => {
+Deno.test('a creation interrupted before its end is finished by running it again', async () => {
   const { base, project } = await createRepositoryProject('ensure-resume');
   const workspace = join(base, 'shop-workspaces', 'feature');
   const runner = withRealGit(fakeStack().runner);
@@ -146,10 +144,7 @@ Deno.test('a creation interrupted before the marker is finished by running it ag
 
   assertEquals(again.code, 0, again.stdout);
   assertEquals((envelope(again.stdout).result.data as { created: boolean }).created, true);
-  assertEquals(
-    JSON.parse(await Deno.readTextFile(join(workspace, '.ace', 'workspace.json'))).primaryRoot,
-    project,
-  );
+  assertEquals(await Deno.readTextFile(join(workspace, '.ace', '.gitignore')), '*\n');
 
   assertEquals(
     await git(project, 'worktree', 'list', '--porcelain').then((o) => o.split('worktree ').length),

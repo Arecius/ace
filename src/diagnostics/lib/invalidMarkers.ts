@@ -8,7 +8,8 @@ import { readWorkspaceMarker } from '@/projects/marker.ts';
 
 type InvalidMarker = NonNullable<DoctorOutput['project']>['invalidMarkers'][number];
 
-type Markers = { project: string; projectRoot: string; root: string };
+// `workspaces`: the names that are workspaces, whose marker, if any, nothing reads.
+type Markers = { project: string; projectRoot: string; root: string; workspaces: string[] };
 
 // Folders that carry a marker no workspace can use: unreadable, or naming another workspace.
 export async function invalidMarkersIn(
@@ -22,7 +23,7 @@ export async function invalidMarkersIn(
     const primaryRoot = await canonical(projectRoot);
 
     for await (const entry of listFailed ? [] : Deno.readDir(root)) {
-      if (entry.isDirectory) {
+      if (entry.isDirectory && !markers.workspaces.includes(entry.name)) {
         const folder = join(root, entry.name);
         const error = await markerError({ ...markers, primaryRoot }, entry.name, folder);
 

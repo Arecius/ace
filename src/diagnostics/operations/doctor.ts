@@ -4,7 +4,8 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
-import { listHeldFolders, listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { workspacesRoot } from '@/projects/marker.ts';
+import { listHeldFolders, listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
@@ -70,7 +71,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   ];
 
   const { workspaces, refused } = await isolationOfEach(input, projectRoot, folders);
-  const markers = { project: manifest.project.id, projectRoot, root };
+  const markers = { project: manifest.project.id, projectRoot, root, workspaces: named };
   const invalidMarkers = await invalidMarkersIn(markers, listed instanceof Rejection);
 
   // Stacks whose working directory is a folder under the workspaces root that holds no workspace

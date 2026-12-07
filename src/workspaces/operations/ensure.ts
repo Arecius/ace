@@ -21,6 +21,8 @@ import {
   withOwnCheckoutCopies,
 } from '@/projects/ownCheckout.ts';
 import { readWorkspaceMarker, WorkspaceMarkerSchema, workspacesRoot } from '@/projects/marker.ts';
+import { checkoutsBehind } from '@/projects/worktreeLinks.ts';
+import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
 
 export type EnsureInput = {
   git: Git;
@@ -50,8 +52,8 @@ type Lacking = { composeFiles: string[]; environmentFiles: string[] };
 
 /**
  * Workspaces.Ensure: creates the named workspace folder next to the project: a Git worktree per
- * declared repository, the definition files no worktree provides and, last, the marker that makes
- * the folder a workspace. A project that declares no repository gets a worktree of its own
+ * declared repository and the definition files no worktree provides. A folder workspace, which has
+ * no worktree, also gets the marker that makes it one, last. A project that declares no repository gets a worktree of its own
  * checkout, unless `workspaces.mode` is `directory` or it lies below the top of its repository:
  * those get a folder with the definition files. An existing folder is only used when it is empty,
  * already this workspace's, or what an interrupted creation of it left; every step skips what
@@ -68,7 +70,7 @@ type Lacking = { composeFiles: string[]; environmentFiles: string[] };
  * @error `source_path_invalid`: an environment file to copy from the project is missing, the
  *   workspace folder is a link, or the marker would be written through a link.
  * @error `workspace_path_exists`: the path is not a folder, or holds what Ace did not put there.
- * @error `workspace_owned_elsewhere`: the folder is the workspace of another project or checkout.
+ * @error `workspace_owned_elsewhere`: the folder is the workspace of another project or repository.
  * @error `permission_required`: the system refused access to a path.
  * @error `workspace_creation_failed`: the system refused a step in any other way.
  */
@@ -195,7 +197,7 @@ async function locate(input: EnsureInput): Promise<Located> {
 }
 
 // Makes the folder: the worktrees and the files that go with them, the definition files and, last,
-// the marker.
+// Ace's own folder.
 async function create(input: EnsureInput, loaded: Located): Promise<{ workspaceRoot: string }> {
   const { context } = input;
   const { manifest, projectRoot } = context;
@@ -220,7 +222,7 @@ async function create(input: EnsureInput, loaded: Located): Promise<{ workspaceR
     }
   }
 
-  await writeMarker(input, workspaceRoot);
+  await writeAceFolder(input, loaded);
 
   return { workspaceRoot };
 }
@@ -248,10 +250,12 @@ async function addWorktree(input: EnsureInput, repository: Repository): Promise<
   }
 }
 
-// The `.ace` folder and the marker that makes the workspace folder a workspace.
-async function writeMarker(input: EnsureInput, workspaceRoot: string): Promise<void> {
+// The `.ace` folder, which Git ignores, and in a workspace with no worktree the marker that makes
+// the folder a workspace.
+async function writeAceFolder(input: EnsureInput, loaded: Located): Promise<void> {
   const { context, name } = input;
   const { manifest, projectRoot } = context;
+  const { workspaceRoot, repositories } = loaded;
 
   // Only known once the worktrees are checked out: one of them can bring the `.ace` folder.
   if (!(await markerFolderSafe(workspaceRoot))) {
@@ -265,7 +269,7 @@ async function writeMarker(input: EnsureInput, workspaceRoot: string): Promise<v
   await Deno.writeTextFile(join(markerDirectory, '.gitignore'), '*\n');
 
   // An existing marker is never rewritten; `inspectFolder` already proved it is this one's.
-  if (!(await lstat(markerFile))) {
+  if (!repositories.length && !(await lstat(markerFile))) {
     const marker = {
       schemaVersion: 1,
       project: manifest.project.id,
@@ -296,6 +300,13 @@ async function inspectFolder(input: InspectInput): Promise<void> {
   if (!found.isDirectory) {
     reject('workspace_path_exists');
   }
+
+  // A folder Git already links to this project is this workspace, whatever else it holds.
+  if ((await worktreeLinks({ manifest, projectRoot, workspaceRoot })).length) {
+    return;
+  }
+
+  await refuseOtherRepository(repositories);
 
   const marker = await readWorkspaceMarker(workspaceRoot);
 
@@ -332,6 +343,18 @@ async function inspectFolder(input: InspectInput): Promise<void> {
 
   if (foreign.length) {
     rejectWithWords('workspace_path_exists', foreign.join('\n'));
+  }
+}
+
+// Refuses a folder holding the worktree of another repository: a second clone's workspace.
+async function refuseOtherRepository(repositories: Repository[]): Promise<void> {
+  for (const { primaryPath, workspacePath } of repositories) {
+    const [owner] = await checkoutsBehind(workspacePath);
+    const ours = owner ? await checkoutsBehind(primaryPath) : [];
+
+    if (owner && owner !== (await canonical(primaryPath)) && !ours.includes(owner)) {
+      rejectWithWords('workspace_owned_elsewhere', `The workspace belongs to ${owner}`);
+    }
   }
 }
 

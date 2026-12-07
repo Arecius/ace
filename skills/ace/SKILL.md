@@ -654,7 +654,8 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   repository's top, with no `repositories`, also gets that folder.
 - `-w default` is the main checkout; `default` is never created or removed as a named workspace
   (`workspace_default_protected`). Inside a workspace folder, commands use that workspace without
-  `-w`.
+  `-w`. After the main checkout is renamed or moved, run them from it with `-w` once: that repairs
+  Git's links (inside the folder they are refused with `workspace_link_broken` until then).
 - `workspace remove` refuses, and removes nothing, when the workspace has uncommitted or unpublished
   work (`--discard-source` to override), or data volumes (`--delete-data`), and it never removes
   `default`. Without `--yes` it asks to confirm; with no terminal it fails with

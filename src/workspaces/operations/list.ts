@@ -3,7 +3,8 @@ import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { workspacesRoot } from '@/projects/marker.ts';
+import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 

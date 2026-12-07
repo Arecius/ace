@@ -23,6 +23,7 @@ import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
+import { unfinished } from '@/projects/worktreeWorkspaces.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
 
 export type UpInput = {
@@ -140,7 +141,8 @@ async function validate(input: UpInput): Promise<Selected> {
     ? await derivedIfExists(input, asked)
     : await Derive.execute({ inspection, probe, ...asked });
 
-  if (!context) {
+  // A workspace whose creation stopped half way is created again, which finishes it.
+  if (!context || (named && (await unfinished(context.workspaceRoot)))) {
     return {
       project: await Derive.execute({
         inspection,

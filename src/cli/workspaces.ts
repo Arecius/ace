@@ -7,6 +7,8 @@ import type { Trace } from '@/core/trace.ts';
 import { Create } from '@/workspaces/operations/create.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
+import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
+import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
 import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { Arguments } from './arguments.ts';
@@ -45,6 +47,30 @@ function creationProblem(
   ].filter(Boolean);
 
   return given ? `${given} does not go with workspace create.` : null;
+}
+
+// Before a command that works on a named workspace: has Git rewrite the links a move or a rename
+// of the main checkout broke, which Git needs inside the workspace. A workspace that cannot be
+// selected is left for the command itself to refuse.
+export async function repairWorkspaceLinks(
+  command: Omit<WorkspaceCommand, 'input'> & { workspace: string },
+): Promise<OperationResult<unknown>> {
+  const { cwd, trace, runner, signal, workspace } = command;
+  const selected = await attempt(trace, () => Select.execute({ directory: cwd, workspace }));
+
+  if (!selected.success) {
+    return succeed(null);
+  }
+
+  const links = await worktreeLinks(selected.data);
+
+  if (!links.some(({ broken }) => broken)) {
+    return succeed(null);
+  }
+
+  return attempt(trace, () =>
+    RepairLinks.execute({ git: createGit({ runner, signal }), context: selected.data }),
+  );
 }
 
 // `ace workspace create <name> [--branch repo:branch]`: makes the workspace without starting it.

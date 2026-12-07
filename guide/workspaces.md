@@ -75,6 +75,10 @@ ace run test -w feature   # any command takes -w
 - the environment files and, where no worktree provides them, `ace.yaml` and the Compose files;
 - a small `.ace/` folder inside it (see [What Ace writes](what-ace-writes.md)).
 
+Git says which workspaces exist: a worktree of the project's repositories in the workspaces folder
+is the workspace named after its folder. Nothing else records it. A worktree you add by hand
+anywhere else is not a workspace.
+
 A project that declares no `repositories` needs none: when its folder is the top of a Git
 repository, it counts as one repository named `project` whose `path` is `.`, in the main checkout
 (so a bind mount of the project is accepted) and in a named workspace, which is a worktree of it
@@ -179,7 +183,7 @@ elsewhere, a deleted named workspace):
 
 - a stack whose containers ran from a folder under this checkout's workspaces folder
   (`../<project id>-workspaces` or your `workspaces.root`) that holds no workspace any more, that is,
-  neither a `.git` nor a `.ace/workspace.json`, loses its containers and networks, and with
+  no `.git` (its own or a declared repository's) and no `.ace/workspace.json`, loses its containers and networks, and with
   `--volumes` its volumes;
 - a stack with no container left (networks, volumes or images) is listed apart, as unknown, with
   the newest date Docker gives for its volumes and networks. Nothing on it says which checkout made

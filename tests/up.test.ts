@@ -1,4 +1,4 @@
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
@@ -398,7 +398,10 @@ Deno.test('ace up -w with a repository adds a Git worktree on the prefixed branc
 
   assertEquals(new TextDecoder().decode(branches.stdout).trim(), '+ ace/feature');
 
-  const marker = await Deno.readTextFile(join(workspace, '.ace', 'workspace.json'));
+  // A worktree workspace needs no marker: Git says what it is.
+  const marker = join(workspace, '.ace', 'workspace.json');
+
+  await assertRejects(() => Deno.stat(marker), Deno.errors.NotFound);
   gitRequests.length = 0;
 
   const second = await runAce({ args: ['up', '-w', 'feature', '--json'], cwd: project, runner });
@@ -411,7 +414,7 @@ Deno.test('ace up -w with a repository adds a Git worktree on the prefixed branc
     services: ['web', 'store'],
   });
 
-  assertEquals(await Deno.readTextFile(join(workspace, '.ace', 'workspace.json')), marker);
+  await assertRejects(() => Deno.stat(marker), Deno.errors.NotFound);
   assertEquals(gitRequests.length, 0);
 });
 

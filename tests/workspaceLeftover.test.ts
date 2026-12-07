@@ -134,7 +134,8 @@ Deno.test("a second clone does not list the first one's workspace", async () => 
 Deno.test('a marker this Ace cannot read does not make its stack a leftover', async () => {
   const { project, workspace, docker } = await withRunningWorkspace('leftover-marker');
   const marker = join(workspace, '.ace', 'workspace.json');
-  const written = JSON.parse(await Deno.readTextFile(marker));
+  // As an earlier Ace wrote it: a worktree workspace gets none now.
+  const written = { schemaVersion: 1, project: 'shop', workspace: 'feature', primaryRoot: project };
 
   // Without the worktree's `.git`, as in a folder workspace, the marker alone speaks.
   await Deno.remove(join(workspace, '.git'));

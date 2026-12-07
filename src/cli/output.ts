@@ -266,8 +266,10 @@ const messages: Record<string, string> = {
   directory_required: 'A directory is needed to resolve the workspace.',
   workspace_marker_invalid:
     'The .ace/workspace.json marker is unreadable or malformed. Fix or remove it.',
+  workspace_link_broken:
+    'Git does not link this workspace folder to a checkout of the project, as after the main checkout moved. Run the command in the main checkout with -w and the workspace name.',
   workspace_project_mismatch:
-    'The workspace marker belongs to a different project than its manifest.',
+    'The workspace belongs to a different project than its manifest names.',
   workspace_resolution_failed: 'Ace could not resolve the workspace for this directory.',
   project_name_invalid: 'The project name is empty or cannot be used in a Compose project name.',
   workspace_name_invalid:
@@ -292,7 +294,7 @@ const messages: Record<string, string> = {
     'The workspace folder already exists and holds files Ace did not put there (listed below). Move them or choose another name.',
   workspace_root_invalid: 'The workspace folder is the project itself or contains it.',
   workspace_owned_elsewhere:
-    'The workspace folder belongs to another checkout or project. Choose another name.',
+    'The workspace folder belongs to another repository, checkout or project. Choose another name.',
   definition_missing: 'A Compose file of the definition is missing from the workspace.',
   docker_remove_failed:
     'Docker could not remove an object of the workspace. Its own message is below.',

@@ -85,6 +85,8 @@ export function createGit(deps: GitDependencies) {
     worktrees: (...args: Tail<Parameters<typeof worktrees>>) => worktrees(deps, ...args),
     removeWorktree: (...args: Tail<Parameters<typeof removeWorktree>>) =>
       removeWorktree(deps, ...args),
+    repairWorktree: (...args: Tail<Parameters<typeof repairWorktree>>) =>
+      repairWorktree(deps, ...args),
     status: (...args: Tail<Parameters<typeof status>>) => status(deps, ...args),
     currentBranch: (...args: Tail<Parameters<typeof currentBranch>>) =>
       currentBranch(deps, ...args),
@@ -353,6 +355,15 @@ async function worktrees(deps: GitDependencies, primaryPath: string): Promise<st
     .split('\0')
     .filter((field) => field.startsWith('worktree '))
     .map((field) => field.slice('worktree '.length));
+}
+
+// Rewrites Git's two links between a repository and a worktree after either one moved.
+async function repairWorktree(
+  deps: GitDependencies,
+  repository: string,
+  path: string,
+): Promise<void> {
+  await execute(deps, repository, ['-C', repository, 'worktree', 'repair', path]);
 }
 
 async function clone(

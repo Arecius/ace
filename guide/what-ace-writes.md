@@ -7,9 +7,9 @@ The two runtime exceptions are the slot folder and the proxy runtime folder belo
 what running Ace processes and stacks need now. Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
-- **A `.ace/` folder inside each workspace**: in named workspaces, `workspace.json` (the project,
-  the workspace name and the main checkout's path), a `.gitignore` containing `*`, so Git never sees
-  it, and, when a service mounts a worktree, `git-mounts.json` (an extra Compose file with the
+- **A `.ace/` folder inside each workspace**: in named workspaces, a `.gitignore` containing `*`,
+  so Git never sees it (in a folder workspace also `workspace.json`: the project, the workspace name
+  and the main checkout's path), and, when a service mounts a worktree, `git-mounts.json` (an extra Compose file with the
   read-only Git mounts, rewritten by every command). In any workspace (including `default`) whose
   stack declares proxied domain endpoints, Ace also writes `.ace/proxy-routes.json` (a Compose
   override adding unique aliases `ace-<slug>-<hash>` to routed services on their own stack
@@ -98,9 +98,12 @@ output passes through Ace needs no such file.
   from the path). The stack started from the old path keeps running under the old name and is not
   listed by `ace doctor`; remove it with `docker compose --project-name <old name> down`
   (`docker ps` shows the name). Once it has no containers, `ace workspace prune` lists what it left
-  as unknown. Named workspaces in a sibling workspaces folder stay where they are and keep their
-  stacks, which neither command takes, but their `.ace/workspace.json` still names the old path, and
-  `ace doctor` reports them as `workspace_marker_mismatch`.
+  as unknown. Named workspaces that are Git worktrees keep working from the renamed checkout, as
+  long as they are still in its workspaces folder: Ace reads from Git which they are, and a command
+  with `-w` (or `workspace remove`) first runs `git worktree repair` on the links the move broke.
+  Until then, commands run inside such a folder are refused with `workspace_link_broken`. Folder
+  workspaces still name the old path in `.ace/workspace.json`, and `ace doctor` reports them as
+  `workspace_marker_mismatch`.
 - If you delete a named workspace folder by hand, its stack keeps running. `ace doctor` lists it as
   an orphan, with its volumes and two commands:
 

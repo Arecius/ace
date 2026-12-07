@@ -7,7 +7,7 @@ import type { Docker, DockerInspection, Inspection } from '@/infrastructure/dock
 import type { Git } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { listNamedWorkspaces } from '@/projects/marker.ts';
+import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
 import {

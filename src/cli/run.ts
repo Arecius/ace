@@ -28,6 +28,7 @@ import { composeCommand, imagesCommand, stackCommand } from './commands/stacks.t
 import { slotsCommand, taskCommand } from './commands/tasks.ts';
 import { volumeCommand } from './commands/volumes.ts';
 import { workspaceCommand } from './commands/workspaces.ts';
+import { repairWorkspaceLinks } from './workspaces.ts';
 import { renderDeployHistory } from './human.ts';
 import { foregroundOnTerminal } from './ops.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
@@ -661,5 +662,24 @@ async function dispatch(options: CallOptions): Promise<Outcome> {
     return call.refuse(`Unknown command ${call.command}.`);
   }
 
+  const workspace = workspaceWorkedOn(call);
+
+  if (workspace) {
+    const { cwd, trace, runner, signal } = options;
+    const repaired = await repairWorkspaceLinks({ cwd, trace, runner, signal, workspace });
+
+    if (!repaired.success) {
+      return call.complete(repaired);
+    }
+  }
+
   return handlers[call.command](call);
+}
+
+// The named workspace the command works on, when its command line names one.
+function workspaceWorkedOn(call: ReturnType<typeof createCall>): string | undefined {
+  const removed = call.command === 'workspace' && call.action === 'remove';
+  const name = removed ? call.operands[0] : call.input.workspace;
+
+  return name === 'default' ? undefined : name;
 }
