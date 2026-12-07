@@ -20,7 +20,7 @@
   "tasks": {
     "check": "deno check src/cli.ts src/**/*.ts tests/*.ts tests/helpers/*.ts checks/*.ts",
     "test": "sh scripts/test.sh",
-    "compile": "deno compile --no-prompt --no-code-cache --allow-read --allow-write --allow-env '--allow-net=127.0.0.1,0.0.0.0,[::]' --allow-run=git,docker,/bin/sh,/usr/bin/open,/usr/bin/xdg-open --include skills/ace/SKILL.md --output dist/ace src/cli.ts",
+    "compile": "deno compile --no-prompt --no-code-cache --allow-read --allow-write --allow-env '--allow-net=127.0.0.1,0.0.0.0,[::]' --allow-run=git,docker,/bin/sh,/usr/bin/open,/usr/bin/xdg-open --include skills/ace --output dist/ace src/cli.ts",
     "lint": "sh -c 'npm run lint' && deno task lint:fixtures",
     "lint:fixtures": "deno test --allow-read --allow-env checks/*.ts",
     "fmt": "sh -c 'npm run format'"

@@ -276,7 +276,7 @@ process-cleanup tests run only on Linux; on macOS those are skipped or pass with
 bin/ace                    launcher for running from the checkout (shell script)
 install                    the installer (scripts/install.sh calls it)
 scripts/                   install.sh, install-smoke.sh, test.sh
-skills/ace/SKILL.md        the skill `ace skill install` installs
+skills/ace/                the skill `ace skill install` installs: SKILL.md and references/
 guide/                     the documentation this README links to
 src/cli.ts                 entry point
 src/cli/                   parse arguments, call one operation per command, ask, render output and messages

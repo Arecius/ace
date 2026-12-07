@@ -77,10 +77,12 @@ To give your coding agents the Ace skill:
 ace skill install
 ```
 
-This writes the skill built into Ace to `~/.claude/skills/ace` (Claude Code) and
-`$CODEX_HOME/skills/ace`, or `~/.codex/skills/ace` when `CODEX_HOME` is not set (Codex). Running it
-again changes nothing; after you update Ace, run it again to refresh the copies (it reports them as
-`updated`). It replaces a copy it wrote before, or a link to an Ace skill made by older versions,
-and nothing else: if something else sits at one of those paths, Ace leaves it alone, names it
-(`skill_install_conflict:<agent>:<path>`) and still installs the other one; remove the conflict
-yourself and run it again. To remove the skill, delete the two `ace` folders.
+This writes the skill built into Ace, `SKILL.md` and the files under `references/`, to
+`~/.claude/skills/ace` (Claude Code) and `$CODEX_HOME/skills/ace`, or `~/.codex/skills/ace` when
+`CODEX_HOME` is not set (Codex). Running it again changes nothing; after you update Ace, run it again
+to refresh the copies (it reports them as `updated`). A reference file that the new version no longer
+has is removed. Ace replaces and removes only what it wrote (each reference file says so in its first
+line), or a link to an Ace skill made by older versions: if anything else sits at one of those paths
+or inside it, Ace leaves the whole folder alone, names it (`skill_install_conflict:<agent>:<path>`)
+and still installs the other one; remove the conflict yourself and run it again. To remove the skill,
+delete the two `ace` folders.

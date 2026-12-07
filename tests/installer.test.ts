@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
+import { skillFiles } from './helpers/skillFiles.ts';
 import { denoBinDir, testRoot } from './helpers/testRoot.ts';
 
 const TEST_ROOT = join(testRoot, 'installer');
@@ -162,6 +163,16 @@ Deno.test(
 
         assertEquals(doctor.code, 0, doctor.output);
         assertStringIncludes(doctor.output, '"operation":"Diagnostics.Doctor"');
+      });
+
+      await t.step('the installed binary installs the whole skill it carries', async () => {
+        const result = await runInstalled(installed, ['skill', 'install', '--quiet'], elsewhere);
+
+        assertEquals(result.code, 0, result.output);
+        assertEquals(
+          await skillFiles(join(elsewhere, '.claude', 'skills', 'ace')),
+          await skillFiles(join(PROJECT, 'skills', 'ace')),
+        );
       });
 
       await t.step('running it again replaces the earlier binary', async () => {

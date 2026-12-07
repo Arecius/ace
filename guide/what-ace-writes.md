@@ -80,8 +80,8 @@ what running Ace processes and stacks need now. Everything Ace writes:
   its owner. A task with CPU limits also writes a temporary Compose override with its CPU and memory
   limits, removed when the run ends.
 
-Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
-in the project root** except what is listed above, and no state or log files anywhere (the slot and
+Ace writes **nothing in your home folder** (except the two skill folders of `ace skill install`),
+**nothing in the project root** except what is listed above, and no state or log files anywhere (the slot and
 proxy runtime folders above hold only what running processes and stacks need now; `ace proxy trust`
 modifies the system trust store only when explicitly run). `ace ops`
 adds nothing to this list: Ace is a tool, not a record, so a task leaves no file, no tag and no push

@@ -262,7 +262,7 @@ const messages: Record<string, string> = {
   skill_install_home_required: 'HOME is not set. Set HOME so Ace can find the skill roots.',
   skill_install_root_invalid: 'HOME and CODEX_HOME must be absolute paths.',
   skill_install_source_missing:
-    'The Ace skill (skills/ace/SKILL.md) is missing from this Ace build or checkout.',
+    'The Ace skill (skills/ace) is missing from this Ace build or checkout.',
   directory_required: 'A directory is needed to resolve the workspace.',
   workspace_marker_invalid:
     'The .ace/workspace.json marker is unreadable or malformed. Fix or remove it.',

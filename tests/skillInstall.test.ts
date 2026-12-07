@@ -2,6 +2,7 @@ import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { Install } from '@/skills/operations/install.ts';
 import { resultOf } from './helpers/result.ts';
+import { skillFiles } from './helpers/skillFiles.ts';
 import { denoBinDir, testRoot } from './helpers/testRoot.ts';
 
 const TEST_ROOT = join(testRoot, 'skill-install');
@@ -36,17 +37,24 @@ function install(home: string | undefined, codexHome?: string) {
   return resultOf(() => Install.execute({ home, codexHome }));
 }
 
-const SKILL_TEXT = await Deno.readTextFile(join(SKILL_SOURCE, 'SKILL.md'));
+const SKILL = await skillFiles(SKILL_SOURCE);
+const SKILL_TEXT = SKILL['SKILL.md'];
+const REFERENCES = Object.keys(SKILL).filter((path) => path !== 'SKILL.md');
+// The first line of every reference file: what says that Ace wrote it.
+const MARK = '<!-- Part of the ace skill:';
 
 // A real folder (not a link) holding the built-in skill and nothing else.
 async function copied(path: string): Promise<boolean> {
   try {
-    const entries = await Array.fromAsync(Deno.readDir(path));
+    if ((await Deno.lstat(path)).isSymlink) {
+      return false;
+    }
+
+    const files = await skillFiles(path);
 
     return (
-      !(await Deno.lstat(path)).isSymlink &&
-      entries.length === 1 &&
-      (await Deno.readTextFile(join(path, 'SKILL.md'))) === SKILL_TEXT
+      Object.keys(files).length === Object.keys(SKILL).length &&
+      Object.entries(SKILL).every(([name, text]) => files[name] === text)
     );
   } catch {
     return false;
@@ -104,6 +112,77 @@ Deno.test('[skill] an older copy of the Ace skill is updated', async () => {
   );
 
   assert(await copied(claude));
+});
+
+Deno.test('[skill] a copy with a missing or an edited reference is written again', async () => {
+  const home = await fresh('references-differ');
+  const claude = join(home, '.claude', 'skills', 'ace');
+  const codex = join(home, '.codex', 'skills', 'ace');
+
+  await install(home);
+  await Deno.remove(join(claude, 'references', 'setup.md'));
+  await Deno.writeTextFile(join(codex, 'references', 'setup.md'), `${MARK} -->\nedited\n`);
+
+  const result = await install(home);
+
+  assert(result.success, JSON.stringify(result));
+  assertEquals(
+    result.data.destinations.map((destination) => destination.status),
+    ['updated', 'updated'],
+  );
+
+  assert(await copied(claude));
+  assert(await copied(codex));
+});
+
+Deno.test('[skill] a reference that this version no longer ships is removed', async () => {
+  const home = await fresh('retired-reference');
+  const claude = join(home, '.claude', 'skills', 'ace');
+
+  await install(home);
+  await Deno.writeTextFile(join(claude, 'references', 'retired.md'), `${MARK} -->\nold topic\n`);
+
+  const result = await install(home);
+
+  assert(result.success, JSON.stringify(result));
+  assertEquals(
+    result.data.destinations.map((destination) => destination.status),
+    ['updated', 'unchanged'],
+  );
+
+  assert(await copied(claude));
+});
+
+Deno.test('[skill] what Ace did not write under references is refused intact', async () => {
+  const home = await fresh('foreign-reference');
+  const claude = join(home, '.claude', 'skills', 'ace');
+  const codex = join(home, '.codex', 'skills', 'ace');
+
+  const refused = [
+    { id: 'skill_install_conflict', agent: 'claude', path: claude },
+    { id: 'skill_install_conflict', agent: 'codex', path: codex },
+  ];
+
+  await install(home);
+
+  // A file of the user's own, and one under a shipped name without Ace's first line.
+  await Deno.writeTextFile(join(claude, 'references', 'notes.md'), 'mine');
+  await Deno.writeTextFile(join(codex, 'references', 'setup.md'), 'mine');
+
+  assertEquals((await install(home)).errors, refused);
+  assertEquals(await Deno.readTextFile(join(claude, 'references', 'notes.md')), 'mine');
+  assertEquals(await Deno.readTextFile(join(codex, 'references', 'setup.md')), 'mine');
+
+  // A folder inside references, and references that is a link to a folder of the user's.
+  await Deno.remove(join(claude, 'references', 'notes.md'));
+  await Deno.mkdir(join(claude, 'references', 'mine'));
+  await Deno.remove(join(codex, 'references'), { recursive: true });
+  await Deno.mkdir(join(home, 'elsewhere'));
+  await link(join(home, 'elsewhere'), join(codex, 'references'));
+
+  assertEquals((await install(home)).errors, refused);
+  assert((await Deno.lstat(join(claude, 'references', 'mine'))).isDirectory);
+  assertEquals(await Array.fromAsync(Deno.readDir(join(home, 'elsewhere'))), []);
 });
 
 Deno.test('[skill] CODEX_HOME replaces the default codex root', async () => {
@@ -427,12 +506,42 @@ Deno.test('[skill/cli] help lists skill install and malformed forms are rejected
   );
 });
 
-Deno.test('[skill/doc] the canonical SKILL.md and README document skill install', async () => {
-  const skill = await Deno.readTextFile(join(SKILL_SOURCE, 'SKILL.md'));
+Deno.test('[skill/doc] the canonical skill and README document skill install', async () => {
   const readme = await Deno.readTextFile(join(PROJECT, 'README.md'));
 
-  assertStringIncludes(skill, '`ace skill install [--json]`');
+  assertStringIncludes(Object.values(SKILL).join('\n'), '`ace skill install [--json]`');
   assertStringIncludes(readme, 'ace skill install');
+});
+
+Deno.test('[skill/doc] SKILL.md lists every reference, and every link leads somewhere', () => {
+  const readWhen = SKILL_TEXT.slice(SKILL_TEXT.indexOf('\n## Read when\n'));
+
+  const anchors = (text: string) =>
+    [...text.matchAll(/^#+ (.+)$/gm)].map(([, heading]) =>
+      heading
+        .toLowerCase()
+        .replace(/[^a-z0-9 -]/g, '')
+        .replaceAll(' ', '-'),
+    );
+
+  assert(REFERENCES.length > 0, 'the skill has reference files');
+
+  for (const reference of REFERENCES) {
+    assert(readWhen.includes(`](${reference})`), `${reference} is not under Read when`);
+    assert(SKILL[reference].startsWith(MARK), `${reference} does not start with Ace's line`);
+  }
+
+  for (const [file, text] of Object.entries(SKILL)) {
+    for (const [, target, anchor] of text.matchAll(/\]\(([\w./-]*\.md)(?:#([\w-]+))?\)/g)) {
+      const linked = join(file, '..', target);
+
+      assert(linked in SKILL, `${file} links to ${target}, which is not in the skill`);
+
+      if (anchor) {
+        assert(anchors(SKILL[linked]).includes(anchor), `${file}: no ${target}#${anchor}`);
+      }
+    }
+  }
 });
 
 Deno.test('[skill/launcher] the launcher grants no widening for skill install', async () => {
