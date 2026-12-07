@@ -54,58 +54,70 @@ need more than one copy of the same project running at once.
 
 ## Quickstart
 
-### 1. Install
-
-You need Docker with the Compose plugin and Git, plus [Deno](https://deno.com) to build Ace. macOS
-or Linux.
-
-```sh
-git clone <this repository> ace
-cd ace && ./install        # builds ace and puts it in ~/.local/bin
-ace --help
-```
-
-More in [Install](guide/install.md).
-
-### 2. Add `ace.yaml` to your project
-
-Put it at the project root, next to your Compose file, and publish ports through the variables Ace
-passes:
+Run your project, then a second copy of it on another branch, with its own port and its own copy of
+the data. The example is a Git repository `blog` whose `compose.yaml` is:
 
 ```yaml
-# compose.yaml
 services:
   web:
     image: nginx
     ports:
-      - '127.0.0.1:${ACE_PORT_WEB}:80'
+      - '8080:80'
+    volumes:
+      - pages:/usr/share/nginx/html
+volumes:
+  pages:
 ```
 
-The rules a Compose file must follow are in [ace.yaml and your Compose file](guide/compose.md), and
-two complete projects are in [Examples](guide/examples.md).
-
-### 3. Start it
+**1. Install Ace.** You need macOS or Linux, Docker with the Compose plugin, Git, and
+[Deno](https://deno.com) to build it. More in [Install](guide/install.md).
 
 ```sh
-ace up          # start the default services and run the startup tasks
-ace open        # open the default endpoint in a browser
-ace run         # list the project's tasks
-ace down        # remove containers and networks, keep data volumes
+git clone <this repository> ace
+cd ace && ./install          # builds ace and puts it in ~/.local/bin
 ```
 
-### 4. Work on another branch
+**2. Set up your project.** In the folder of your `compose.yaml`:
 
 ```sh
-ace up -w feature             # a folder, a Git worktree on ace/feature, and its own stack
-ace run test -w feature       # any command takes -w
-ace workspace remove feature
+ace init                     # writes ace.yaml and prints what to change in compose.yaml
 ```
 
-### 5. Give your coding agents the skill (optional)
+Make the change it prints, so that each copy can have a port of its own:
+
+```diff
+-      - '8080:80'
++      - '127.0.0.1:${ACE_PORT_WEB:-8080}:80'
+```
+
+**3. Commit both files.** The second copy is a Git worktree of the commit you are on, so it holds only
+what is committed.
 
 ```sh
-ace skill install             # for Claude Code and Codex
+git add ace.yaml compose.yaml
+git commit -m 'Run with Ace'
 ```
+
+**4. Start your stack,** and put some data in it:
+
+```sh
+ace up
+ace exec web sh -c 'echo "from the first copy" > /usr/share/nginx/html/index.html'
+```
+
+**5. Start the second copy.** `-w feature` checks out the branch `ace/feature` in
+`../blog-workspaces/feature` and runs it beside the first, with a copy of the volume. The first `web`
+stops while it is copied.
+
+```sh
+ace up -w feature
+ace open --print                           # http://127.0.0.1:8080/
+ace open -w feature --print                # the same, on another port
+curl "$(ace open -w feature --print)"      # from the first copy
+```
+
+To remove it and its data: `ace workspace remove feature --delete-data` (it asks first and keeps the
+branch).
 
 ## Stack domains and session isolation
 
@@ -225,6 +237,7 @@ The tunnel client still runs as a container; the installed tools only lend their
 | `ace deploy prod v1.2`   | Run the project's deploy script for a published commit               |
 | `ace ops prod backup`    | Run one of the project's own operations scripts                      |
 | `ace doctor`             | Report tools, workspaces and stacks left behind                      |
+| `ace skill install`      | Give Claude Code and Codex the Ace skill                             |
 
 Every command with its options is in [Commands](guide/commands.md).
 

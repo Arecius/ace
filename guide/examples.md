@@ -2,52 +2,94 @@
 
 [← Back to the README](../README.md)
 
-Both examples below were run with `ace up` against real Docker. To try one, put its files in a new
-Git repository with one commit.
+Both examples below were run against real Docker. To try one, put its files in a new Git repository
+with one commit. The Compose progress lines are left out of the first one.
 
 ## A minimal project
 
-`ace.yaml`:
+The [Quickstart](../README.md#quickstart) example: a Git repository `blog` with a web service and a
+volume. `compose.yaml`:
+
+```yaml
+services:
+  web:
+    image: nginx
+    ports:
+      - '8080:80'
+    volumes:
+      - pages:/usr/share/nginx/html
+volumes:
+  pages:
+```
+
+`ace init` drafts `ace.yaml` from it and prints the one line to change. It never edits the Compose
+file:
+
+```console
+$ ace init
+Wrote ace.yaml for blog: /home/me/blog/ace.yaml
+
+Change compose.yaml before ace up (Ace never edits it):
+Ace refuses the stack until then, as a second copy cannot share a fixed host port or a container's name.
+  compose.yaml:5 (web): publish through the variable
+    -       - '8080:80'
+    +       - '127.0.0.1:${ACE_PORT_WEB:-8080}:80'
+
+Notes:
+  - Commit compose.yaml before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.
+
+Next: ace up, then ace up -w <name> for a second copy.
+```
+
+The `ace.yaml` it wrote. `seed: default` is what gives a new workspace a copy of the volume
+([Volumes](volumes.md)):
 
 ```yaml
 schemaVersion: 1
 project:
-  id: hello
+  id: blog
 compose:
   files: [compose.yaml]
 defaults:
   services: [web]
   endpoint: web
+resources:
+  volumes:
+    pages: { scope: workspace, seed: default }
 ports:
-  web:
-    service: web
-    target: 80
-    variable: ACE_PORT_WEB
-    preferred: 8080
+  web: { service: web, target: 80, variable: ACE_PORT_WEB, preferred: 8080 }
 endpoints:
-  web:
-    service: web
-    port: web
+  web: { service: web, port: web }
 ```
 
-`compose.yaml`:
-
-```yaml
-services:
-  web:
-    image: nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
-    ports:
-      - '127.0.0.1:${ACE_PORT_WEB}:80'
-```
+Make the change to `compose.yaml`, commit both files, then:
 
 ```console
+$ git add ace.yaml compose.yaml
+$ git commit -m 'Run with Ace'
 $ ace up
-hello · default is up
+blog · default is up
+  web  running (no health check)
+$ ace exec web sh -c 'echo "from the first copy" > /usr/share/nginx/html/index.html'
+$ ace up -w feature
+Seeding volume pages from workspace default (reflink)
+Created workspace feature.
+blog · feature is up
   web  running (no health check)
 $ ace open --print
 http://127.0.0.1:8080/
-$ ace down
-hello · default is down
+$ ace open -w feature --print
+http://127.0.0.1:8081/
+$ curl "$(ace open -w feature --print)"
+from the first copy
+$ ace workspace remove feature --delete-data
+Remove workspace feature? [y/N]: y
+Removed workspace feature.
+Deleted volumes: ace-blog-feature-90623451_pages
+Kept branch ace/feature in project.
+$ ace down --volumes
+blog · default is down
+Deleted volumes: ace-blog-default-e240d84e_pages
 ```
 
 ## A fuller project
