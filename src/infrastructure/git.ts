@@ -91,6 +91,8 @@ export function createGit(deps: GitDependencies) {
     unpublishedCommits: (...args: Tail<Parameters<typeof unpublishedCommits>>) =>
       unpublishedCommits(deps, ...args),
     checkoutTop: (...args: Tail<Parameters<typeof checkoutTop>>) => checkoutTop(deps, ...args),
+    unignoredFiles: (...args: Tail<Parameters<typeof unignoredFiles>>) =>
+      unignoredFiles(deps, ...args),
     fetchOrigin: (...args: Tail<Parameters<typeof fetchOrigin>>) => fetchOrigin(deps, ...args),
     originTags: (...args: Tail<Parameters<typeof originTags>>) => originTags(deps, ...args),
     originUrl: (...args: Tail<Parameters<typeof originUrl>>) => originUrl(deps, ...args),
@@ -508,6 +510,31 @@ async function checkoutTop(deps: GitDependencies, path: string): Promise<string 
   const listed = await runGit(deps, path, ['-C', path, 'rev-parse', '--show-toplevel']);
 
   return processSucceeded(listed) ? listed.stdout.trim() : null;
+}
+
+// Those of the files, relative to the checkout, that Git neither tracks nor ignores.
+async function unignoredFiles(
+  deps: GitDependencies,
+  path: string,
+  files: string[],
+): Promise<string[]> {
+  if (!files.length) {
+    return [];
+  }
+
+  const listed = await execute(deps, path, [
+    '-C',
+    path,
+    '--literal-pathspecs',
+    'ls-files',
+    '-z',
+    '--others',
+    '--exclude-standard',
+    '--',
+    ...files,
+  ]);
+
+  return splitEntries(listed);
 }
 
 // Pruning drops the tracking refs of branches origin deleted, so they stop counting as published.

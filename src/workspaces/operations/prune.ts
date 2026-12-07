@@ -70,17 +70,17 @@ type Planned = {
 };
 
 /**
- * Workspaces.Prune: lists, and with `confirmed` removes, everything of this project that no live
- * workspace of this checkout owns, as `docker system prune` does: the safeguard is the listing and
+ * Workspaces.Prune: lists, and with `confirmed` removes, everything of this project that no folder
+ * still holding a workspace owns, as `docker system prune` does: the safeguard is the listing and
  * the yes. Two kinds, kept apart (`stackOwner` tells them):
  *   - `leftover`: a stack with containers that ran from a folder under this checkout's workspaces
- *     root whose workspace is gone.
+ *     root that holds no workspace any more (no `.git` and no marker).
  *   - `unknown`: a stack with no container (volumes, networks, with `images` built images): nothing
  *     on it says which checkout made it, so it may be another clone's.
  * Each goes with its networks, with `volumes` its volumes and with `images` its built images; an
  * unknown stack with nothing but volumes, and no `volumes`, is not listed and is named in
- * `onlyVolumes`. A stack with containers that ran anywhere else, and every stack of this checkout's
- * live workspaces, is never taken. Stacks are told apart by Compose's project label, and only names
+ * `onlyVolumes`. A stack with containers that ran anywhere else, and every stack of a folder that
+ * holds a workspace, of this checkout or another, is never taken. Stacks are told apart by Compose's project label, and only names
  * of this project's shape count. A refusal of the project selection or of Docker's listings passes
  * through.
  *
@@ -115,7 +115,7 @@ async function validate(input: PruneInput): Promise<Planned> {
     inspection,
     project,
     own: own.stacks,
-    validWorkspaces: own.named,
+    heldFolders: own.heldFolders,
     workspacesRoot: workspacesRoot(manifest, projectRoot),
     volumes,
     images,

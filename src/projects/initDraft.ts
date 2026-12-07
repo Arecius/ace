@@ -26,6 +26,8 @@ export type DraftInput = {
   // Whether the folder is the top of a Git repository. Ace then needs nothing declared: a named
   // workspace is a worktree of the folder, with its environment files copied.
   inRepository: boolean;
+  // The environment files that are there and Git neither tracks nor ignores.
+  unignored: string[];
 };
 
 export type InitDraft = {
@@ -211,7 +213,7 @@ function sayNotes(
   notice: NoticeSink,
 ): void {
   const { input, services, endpointKeys } = draft;
-  const { ignoredComposeFiles, composeFiles, contents, inRepository } = input;
+  const { ignoredComposeFiles, composeFiles, contents, inRepository, unignored } = input;
   const hidden = contents.services.filter(({ profiles }) => profiles.length > 0);
 
   if (ignoredComposeFiles.length) {
@@ -240,6 +242,10 @@ function sayNotes(
     notice({ id: 'init_repository_missing' });
 
     return;
+  }
+
+  if (unignored.length) {
+    notice({ id: 'init_environment_file_unignored', files: unignored });
   }
 
   notice({ id: 'init_commit_needed', files: composeFiles });

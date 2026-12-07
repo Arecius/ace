@@ -27,7 +27,8 @@ A project that already has a Compose file starts with `ace init` at the top of i
 run `ace plan init` first to read the `ace.yaml` it would write and the Compose lines it asks to
 change (a fixed or unbound host port, a `container_name`). It never edits the Compose file and
 never overwrites an `ace.yaml` (`manifest_exists`). It writes no `repositories` or `workspaces`:
-at the top of a Git repository neither is needed. Make the edits it prints, commit them and
+at the top of a Git repository neither is needed. When it names env files Git does not ignore,
+add them to `.gitignore`. Make the edits it prints, commit them and
 `ace.yaml` (a named workspace is a worktree of the commit you are on), then `ace up`. Adjust the
 file by hand afterwards with the steps below. Without a Compose file, or to write it yourself:
 
@@ -644,7 +645,8 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   `project`: `ace up` accepts a bind mount of it, and a named workspace is a worktree from the main
   checkout's commit, so commit the Compose files first (`workspace_commit_required`). `.env`, the
   services' `env_file` entries and `compose.environmentFiles` that Git does not hold are copied
-  when the worktree is created (keep them gitignored, or `workspace remove` lists them as unsaved).
+  when the worktree is created, and again by `up` and `down` when one is missing (keep them
+  gitignored, or `workspace remove` lists them as unsaved).
   A path that leaves the project folder or holds a variable is not copied.
   Outside Git a named workspace is refused
   (`workspace_git_required`): `git init`, or `workspaces: { mode: directory }` for an image-only

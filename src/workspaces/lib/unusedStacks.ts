@@ -3,7 +3,7 @@ import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName, hasComposeNameShape } from '@/projects/composeName.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { listHeldFolders, workspacesRoot } from '@/projects/marker.ts';
 import type { Select } from '@/projects/operations/select.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
 import type { OnlyVolumes, PrunedStack } from '@/workspaces/operations/prune.ts';
@@ -20,7 +20,7 @@ type UnusedStacksInput = {
   images: boolean;
   project: string;
   own: Set<string>;
-  validWorkspaces: Set<string>;
+  heldFolders: Set<string>;
   workspacesRoot: string;
 };
 
@@ -29,16 +29,17 @@ type Kind = 'container' | 'network' | 'volume' | 'image';
 // Every object of this project's shape, grouped by stack, for each kind.
 type Held = Record<Kind, Map<string, Inspection[]>>;
 
-// This checkout's default workspace and its named ones: never pruned.
+// The stacks never pruned: this checkout's default workspace and every folder under its workspaces
+// root that still holds a workspace.
 export async function ownStacks(input: OwnStacksInput): Promise<{
   stacks: Set<string>;
-  named: Set<string>;
+  heldFolders: Set<string>;
 }> {
   const { manifest, projectRoot } = input;
-  const named = await listNamedWorkspaces({ manifest, projectRoot });
+  const held = await listHeldFolders({ manifest, projectRoot });
   const own = new Set<string>();
 
-  for (const [workspace, folder] of workspaceFolders(input, named)) {
+  for (const [workspace, folder] of workspaceFolders(input, held)) {
     try {
       own.add(
         await composeProjectName({
@@ -55,7 +56,7 @@ export async function ownStacks(input: OwnStacksInput): Promise<{
     }
   }
 
-  return { stacks: own, named: new Set(named) };
+  return { stacks: own, heldFolders: new Set(held) };
 }
 
 // The stacks `stackOwner` calls this checkout's leftovers, then those of unknown owner, with what
@@ -99,14 +100,14 @@ export async function unusedStacks(
   return { unused: [...leftovers, ...unknown], onlyVolumes };
 }
 
-// The default workspace and each named one, with its folder.
-function workspaceFolders(input: OwnStacksInput, named: string[]): [string, string][] {
+// The default workspace and each held folder, with its path.
+function workspaceFolders(input: OwnStacksInput, held: string[]): [string, string][] {
   const { manifest, projectRoot } = input;
   const root = workspacesRoot(manifest, projectRoot);
 
   return [
     ['default', projectRoot],
-    ...named.map((name): [string, string] => [name, join(root, name)]),
+    ...held.map((name): [string, string] => [name, join(root, name)]),
   ];
 }
 
@@ -127,9 +128,9 @@ async function heldObjects(
   return { container, network, volume, image };
 }
 
-// This checkout's live workspaces are never listed, whatever their containers say.
+// A stack of a held folder is never listed, whatever its containers say.
 function ownerOf(input: UnusedStacksInput, held: Held, composeProject: string): StackOwner {
-  const { project, own, validWorkspaces, workspacesRoot: root } = input;
+  const { project, own, heldFolders, workspacesRoot: root } = input;
 
   if (own.has(composeProject)) {
     return 'foreign';
@@ -144,7 +145,7 @@ function ownerOf(input: UnusedStacksInput, held: Held, composeProject: string): 
       (container) => container.Config?.Labels?.[directoryLabel] ?? [],
     ),
     workspacesRoot: root,
-    validWorkspaces,
+    heldFolders,
   });
 }
 

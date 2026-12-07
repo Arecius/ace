@@ -203,9 +203,9 @@ const messages: Record<string, string> = {
   compose_file_not_found:
     'No Compose file here: ace init reads compose.yaml, compose.yml, docker-compose.yaml or docker-compose.yml in the current folder.',
   compose_file_invalid:
-    'The Compose file is not YAML with a services mapping. Check it with docker compose config.',
+    'A Compose file is not a YAML mapping, or its services is not one. Check it with docker compose config.',
   compose_services_missing:
-    'Every service of the Compose file has a profile, so ace up would start none. Write ace.yaml by hand and list the profile in compose.profiles.',
+    'The Compose files declare no service ace up would start: there is none, or each has a profile. Add one, or write ace.yaml by hand and list the profile in compose.profiles.',
   init_not_repository_root:
     "This folder is inside a Git repository but is not its top, and a workspace's worktree starts at the top. Run ace init at the top of the repository.",
   workspace_default_protected:

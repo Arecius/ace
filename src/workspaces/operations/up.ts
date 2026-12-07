@@ -22,6 +22,7 @@ import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress
 import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
+import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
 
 export type UpInput = {
@@ -169,9 +170,11 @@ async function process(
 ): Promise<(Started | AlreadyRunning) & UpNotes> {
   const { compose, docker, inspection, notice = ignored, signal } = input;
   const { services, build } = input;
-  const { context, created, resumed } = await reach(input, selected);
+  const reached = await reach(input, selected);
+  const { created, resumed } = reached;
+  const { context, restored } = await repaired(input, reached);
 
-  const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created });
+  const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created, restored });
 
   if (isRunning(prepared)) {
     await healProxy(input, context);
@@ -244,6 +247,39 @@ async function healProxy(input: UpInput, context: DerivedContext): Promise<void>
   if (proxyRoutesOfContext(context).length > 0) {
     await ProxySync.execute({ docker, inspection, composeProject: context.composeProject });
   }
+}
+
+// Copies again what a named workspace that was there lacks, before anything runs Compose, which
+// refuses a missing file it reads. It is then derived anew: the first time noted the file as missing.
+async function repaired(
+  input: UpInput,
+  { context, created, resumed }: Reached & { resumed: boolean },
+): Promise<{ context: DerivedContext; restored: string[] }> {
+  if (created || resumed || context.workspaceName === 'default') {
+    return { context, restored: [] };
+  }
+
+  const { restored } = await RestoreCopies.execute({ git: input.git, context });
+
+  if (!restored.length) {
+    return { context, restored };
+  }
+
+  const { inspection, probe, located = ignored } = input;
+  const { directory, workspace, variant } = input;
+
+  const anew = await Derive.execute({
+    inspection,
+    probe,
+    directory,
+    workspace,
+    variant,
+    changeVariant: true,
+  });
+
+  located({ context: anew, created: false });
+
+  return { context: anew, restored };
 }
 
 // The workspace to bring up: the one found, the one a call resumes, or the one created now.

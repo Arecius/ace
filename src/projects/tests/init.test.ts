@@ -66,6 +66,7 @@ Deno.test(
       assertEquals(written.success && written.data.edits, []);
 
       assertEquals(written.success && written.data.notes, [
+        { id: 'init_environment_file_unignored', files: ['.env'] },
         { id: 'init_commit_needed', files: ['compose.yaml'] },
       ]);
 
@@ -152,6 +153,12 @@ Deno.test('Projects.Init.Plan refuses what it cannot make an ace.yaml for', () =
     assertEquals(await refusal(), { success: false, errors: [{ id: 'compose_file_invalid' }] });
 
     await Deno.writeTextFile(join(root, 'compose.yaml'), 'name: shop\n');
+    assertEquals(await refusal(), {
+      success: false,
+      errors: [{ id: 'compose_services_missing' }],
+    });
+
+    await Deno.writeTextFile(join(root, 'compose.yaml'), 'services: [web]\n');
     assertEquals(await refusal(), { success: false, errors: [{ id: 'compose_file_invalid' }] });
 
     await Deno.writeTextFile(
@@ -176,5 +183,39 @@ Deno.test('Projects.Init.Plan refuses what it cannot make an ace.yaml for', () =
 
     await Deno.writeTextFile(join(root, 'ace.yaml'), 'schemaVersion: 1\n');
     assertEquals(await refusal(), { success: false, errors: [{ id: 'manifest_exists' }] });
+  }),
+);
+
+Deno.test('Projects.Init says nothing of an env file Git ignores or already holds', () =>
+  withFolder(async (root) => {
+    await repository(root);
+    await Deno.writeTextFile(join(root, '.gitignore'), '.env\n');
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: root }));
+
+    assertEquals(planned.success && planned.data.notes, [
+      { id: 'init_commit_needed', files: ['compose.yaml'] },
+    ]);
+  }),
+);
+
+Deno.test('Projects.Init.Plan reads an override file that has no services', () =>
+  withFolder(async (root) => {
+    await Deno.mkdir(root);
+    await Deno.writeTextFile(join(root, 'compose.yaml'), compose);
+    await Deno.writeTextFile(join(root, 'compose.override.yaml'), 'volumes:\n  cache:\n');
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: root }));
+    const lines = planned.success ? planned.data.manifest.split('\n') : [];
+
+    assertEquals(lines.slice(3, 5), ['compose:', '  files: [compose.yaml, compose.override.yaml]']);
+    assertEquals(lines.includes('    cache: { scope: workspace, seed: default }'), true);
+
+    await Deno.writeTextFile(join(root, 'compose.override.yaml'), '- web\n');
+
+    assertEquals(await resultOf(() => PlanInit.execute({ git, directory: root })), {
+      success: false,
+      errors: [{ id: 'compose_file_invalid' }],
+    });
   }),
 );

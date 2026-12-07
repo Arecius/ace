@@ -579,7 +579,7 @@ Deno.test(
           stack: proxyProject,
           workingDirectories: [],
           workspacesRoot: '/tmp/workspaces',
-          validWorkspaces: new Set(),
+          heldFolders: new Set(),
         }),
         'foreign',
       );

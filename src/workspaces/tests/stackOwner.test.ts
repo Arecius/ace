@@ -2,10 +2,10 @@ import { assertEquals } from '@std/assert';
 import { newestCreation, stackOwner } from '@/workspaces/stackOwner.ts';
 
 const root = '/work/shop-workspaces';
-const valid = new Set(['feature']);
+const held = new Set(['feature']);
 
 const owner = (stack: string, workingDirectories: string[], project = 'shop') =>
-  stackOwner({ project, stack, workingDirectories, workspacesRoot: root, validWorkspaces: valid });
+  stackOwner({ project, stack, workingDirectories, workspacesRoot: root, heldFolders: held });
 
 Deno.test('stackOwner: no container means unknown, whatever the name', () => {
   assertEquals(owner('ace-shop-gone-12345678', []), 'unknown');
@@ -21,7 +21,7 @@ Deno.test(
 );
 
 Deno.test('stackOwner: everything else with containers is foreign', () => {
-  // A workspace that exists, a folder outside the root, the root itself, mixed folders.
+  // A folder that holds a workspace, a folder outside the root, the root itself, mixed folders.
   assertEquals(owner('ace-shop-feature-12345678', [`${root}/feature`]), 'foreign');
   assertEquals(owner('ace-shop-gone-12345678', ['/elsewhere/shop-workspaces/gone']), 'foreign');
   assertEquals(owner('ace-shop-gone-12345678', [root]), 'foreign');

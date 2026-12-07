@@ -93,6 +93,55 @@ export async function listNamedWorkspaces({
   return names.sort();
 }
 
+// The folders under the workspaces root that still hold a workspace: a worktree's `.git` or a
+// marker, readable or not, whichever checkout made it. Their stacks are in use or may be.
+export async function listHeldFolders({
+  manifest,
+  projectRoot,
+}: {
+  manifest: Manifest;
+  projectRoot: string;
+}): Promise<string[]> {
+  const root = workspacesRoot(manifest, projectRoot);
+  const names: string[] = [];
+
+  try {
+    for (const { name } of await entriesOf(root)) {
+      const folder = join(root, name);
+
+      if (
+        (await mayExist(join(folder, '.git'))) ||
+        (await mayExist(join(folder, '.ace', 'workspace.json')))
+      ) {
+        names.push(name);
+      }
+    }
+  } catch (error) {
+    return reject(boundaryFailure(error));
+  }
+
+  return names.sort();
+}
+
+// Whether something is there, or cannot be told: only a missing path is a no.
+async function mayExist(path: string): Promise<boolean> {
+  try {
+    await Deno.lstat(path);
+
+    return true;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound || error instanceof Deno.errors.NotADirectory) {
+      return false;
+    }
+
+    if (isSystemError(error)) {
+      return true;
+    }
+
+    throw error;
+  }
+}
+
 // The entries of a folder; none when the folder is not there, the only missing thing that is no
 // refusal.
 async function entriesOf(folder: string): Promise<Deno.DirEntry[]> {

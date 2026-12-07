@@ -117,6 +117,14 @@ Deno.test('a notice renders as the sentence it always was', () => {
       'This folder is not a Git repository, so ace up -w <name> is refused. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
     ],
     [
+      { id: 'init_environment_file_unignored', files: ['.env.web'] },
+      'Git does not ignore .env.web: add it to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.',
+    ],
+    [
+      { id: 'init_environment_file_unignored', files: ['.env', '.env.web'] },
+      'Git does not ignore .env and .env.web: add them to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.',
+    ],
+    [
       { id: 'init_commit_needed', files: ['compose.yaml', 'compose.override.yaml'] },
       'Commit compose.yaml and compose.override.yaml before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.',
     ],

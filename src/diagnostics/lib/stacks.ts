@@ -11,12 +11,12 @@ type Project = NonNullable<DoctorOutput['project']>;
 export type Folder = { name: string; path: string };
 
 // What tells whose a stack is: the project, the folders its containers ran from, where this
-// checkout's workspaces live and the workspaces that exist.
+// checkout's workspaces live and the folders there that still hold a workspace.
 export type Owners = {
   project: string;
   directories: Map<string, string[]>;
   workspacesRoot: string;
-  validWorkspaces: Set<string>;
+  heldFolders: Set<string>;
 };
 
 type Held = { volumes: Inspection[]; networks: Inspection[] };
@@ -99,7 +99,7 @@ export async function leftoverStacks(
   return orphans;
 }
 
-// Stacks of this project's name shape with no container and not a workspace of this checkout:
+// Stacks of this project's name shape with no container and no folder that holds a workspace:
 // nothing on their volumes and networks says whose they are.
 export async function unownedStacks(
   inspection: DockerInspection,
@@ -125,7 +125,7 @@ export async function unownedStacks(
   return unknownStacks(objects);
 }
 
-// The names of the stacks of this checkout's own workspaces.
+// The names of the stacks of these folders.
 async function existingStacks(project: string, folders: Folder[]): Promise<Set<string>> {
   const existing = new Set<string>();
 
@@ -145,14 +145,14 @@ async function stackNameOf(project: string, workspace: string, path: string): Pr
 }
 
 function ownerOfStack(stack: string, owners: Owners): StackOwner {
-  const { project, directories, workspacesRoot: root, validWorkspaces } = owners;
+  const { project, directories, workspacesRoot: root, heldFolders } = owners;
 
   return stackOwner({
     project,
     stack,
     workingDirectories: directories.get(stack) ?? [],
     workspacesRoot: root,
-    validWorkspaces,
+    heldFolders,
   });
 }
 

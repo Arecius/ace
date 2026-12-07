@@ -19,7 +19,8 @@ what running Ace processes and stacks need now. Everything Ace writes:
 - **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository, or in the
   project's own repository when it declares none.
 - **Copied files**: environment files declared under `repositories`; with none declared, the `.env`,
-  `env_file` and `compose.environmentFiles` that Git does not hold, into a new worktree; and in a
+  `env_file` and `compose.environmentFiles` that Git does not hold, into a new worktree (and again,
+  by `ace up` and `ace down`, when a copy is missing); and in a
   named workspace `ace.yaml` and the Compose files where no worktree provides them (a folder
   workspace, or files outside every declared repository). `ace up` also
   creates a missing environment file in the main checkout; it appears as an untracked file in
@@ -93,10 +94,12 @@ output passes through Ace needs no such file.
 
 - Ports are kept while a workspace's containers exist, also after `ace stop`. After
   `ace down` they are chosen again, and may differ.
-- Moving or renaming a project folder changes its Compose project names (the hash comes from the
-  path). The stack started from the old path keeps running under the old name and is not listed by
-  `ace doctor`; remove it with `docker compose --project-name <old name> down` (`docker ps` shows
-  the name). The `.ace/workspace.json` of named workspaces still names the old path, and
+- Moving or renaming a project folder changes the Compose project name of `default` (the hash comes
+  from the path). The stack started from the old path keeps running under the old name and is not
+  listed by `ace doctor`; remove it with `docker compose --project-name <old name> down`
+  (`docker ps` shows the name). Once it has no containers, `ace workspace prune` lists what it left
+  as unknown. Named workspaces in a sibling workspaces folder stay where they are and keep their
+  stacks, which neither command takes, but their `.ace/workspace.json` still names the old path, and
   `ace doctor` reports them as `workspace_marker_mismatch`.
 - If you delete a named workspace folder by hand, its stack keeps running. `ace doctor` lists it as
   an orphan, with its volumes and two commands:

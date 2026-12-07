@@ -578,7 +578,8 @@ Deno.test('doctor reports tools, workspace isolation, orphan stacks and bad mark
 
   const stack = fakeStack({
     containers: [
-      // This project: a workspace folder that is gone, one whose marker is broken, and live ones.
+      // This project: a workspace folder that is gone; one whose marker is broken, which is no
+      // orphan as the folder still holds it; and live ones.
       at('ace-shop-gone-12345678', join(base, 'shop-workspaces', 'gone')),
       at('ace-shop-broken-12345678', join(base, 'shop-workspaces', 'broken')),
       at('ace-shop-feature-12345678', join(base, 'shop-workspaces', 'feature')),
@@ -620,13 +621,6 @@ Deno.test('doctor reports tools, workspace isolation, orphan stacks and bad mark
         { name: 'feature', path: join(base, 'shop-workspaces', 'feature'), isolation: 'ok' },
       ],
       orphans: [
-        {
-          composeProject: 'ace-shop-broken-12345678',
-          containers: 1,
-          command: 'docker compose --project-name ace-shop-broken-12345678 down --remove-orphans',
-          volumes: [],
-          deleteDataCommand: null,
-        },
         {
           composeProject: 'ace-shop-gone-12345678',
           containers: 1,

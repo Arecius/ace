@@ -1,6 +1,6 @@
-import { isAbsolute, join, relative, resolve } from '@std/path';
+import { join, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { isSystemError, onSystemError } from '@/core/systemError.ts';
+import { isSystemError } from '@/core/systemError.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical, containedPath } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -8,13 +8,12 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
 import { copyIfMissing, lstat, markerFolderSafe } from '@/workspaces/lib/folderFiles.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
-import {
-  composeSource,
-  environmentCandidates,
-  hasServices,
-  readCompose,
-} from '@/projects/composeFile.ts';
 import { definitionCopies } from '@/projects/definitionFiles.ts';
+import {
+  environmentFilesRead,
+  insideCheckout,
+  notInCommit,
+} from '@/workspaces/lib/environmentCopies.ts';
 import {
   ownCheckoutAt,
   ownCheckoutKey,
@@ -136,9 +135,8 @@ async function workspaceManifest(input: EnsureInput): Promise<Chosen> {
 }
 
 // The worktree is made from the branch when it exists, here or on origin, else from the commit the
-// main checkout is on. The environment files are those Compose reads: `.env`, the `env_file`
-// entries of the services `ace up` starts and the ones `compose.environmentFiles` names. A missing
-// ace.yaml is no refusal: the workspace then reads the main checkout's.
+// main checkout is on. A missing ace.yaml is no refusal: the workspace then reads the main
+// checkout's.
 async function lacking(input: EnsureInput): Promise<Lacking> {
   const { git, context, name, branches } = input;
   const { manifest, projectRoot } = context;
@@ -150,67 +148,13 @@ async function lacking(input: EnsureInput): Promise<Lacking> {
     (await git.commitOf(directory, `refs/remotes/origin/${branch}`)) ??
     (await git.commitOf(directory, 'HEAD'));
 
-  const inCheckout = (files: string[]) =>
-    files
-      .map((file) => relative(directory, resolve(projectRoot, file)))
-      .filter((file) => !isAbsolute(file) && !file.startsWith('..'));
-
-  const environmentFiles: string[] = [];
-
-  const read = [
-    ...(await serviceEnvironmentFiles(manifest, projectRoot)),
-    ...inCheckout(manifest.compose.environmentFiles),
-  ];
-
-  for (const file of new Set(read)) {
-    if ((await Deno.stat(join(directory, file)).catch(onSystemError(null)))?.isFile) {
-      environmentFiles.push(file);
-    }
-  }
+  const composeFiles = insideCheckout(directory, projectRoot, manifest.compose.files);
+  const environmentFiles = await environmentFilesRead({ manifest, projectRoot, directory });
 
   return {
-    composeFiles: await notInCommit(git, directory, commit, inCheckout(manifest.compose.files)),
-    environmentFiles: await notInCommit(git, directory, commit, environmentFiles),
+    composeFiles: await notInCommit({ git, directory, commit, files: composeFiles }),
+    environmentFiles: await notInCommit({ git, directory, commit, files: environmentFiles }),
   };
-}
-
-// `.env` and the `env_file` entries, as the main checkout's Compose files write them. A file that
-// cannot be read as Compose names none: Compose reports what it misses when it runs.
-async function serviceEnvironmentFiles(manifest: Manifest, projectRoot: string): Promise<string[]> {
-  const { files, profiles } = manifest.compose;
-
-  const sources = await Promise.all(
-    files.map(async (file) =>
-      composeSource(
-        file,
-        await Deno.readTextFile(resolve(projectRoot, file)).catch(onSystemError('')),
-      ),
-    ),
-  );
-
-  const contents = readCompose(sources.filter(hasServices));
-
-  return contents
-    ? environmentCandidates(contents, { profiles, services: manifest.defaults.services })
-    : [];
-}
-
-// The files a commit does not hold; all of them when there is no commit.
-async function notInCommit(
-  git: Git,
-  directory: string,
-  commit: string | null,
-  files: string[],
-): Promise<string[]> {
-  const missing: string[] = [];
-
-  for (const file of files) {
-    if (!commit || !(await git.fileMode(directory, commit, file))) {
-      missing.push(file);
-    }
-  }
-
-  return missing;
 }
 
 // The folder the workspace goes in and the repositories in it, once the manifest's paths, the

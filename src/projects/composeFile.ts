@@ -122,21 +122,23 @@ export function pickComposeFiles(present: string[]): { files: string[]; ignored:
 }
 
 // The services and volumes of the files, merged the way Compose merges an override: a later file
-// adds ports and environment files to a service and replaces its profiles. Null when a file is not
-// a Compose file with a `services` mapping.
+// adds ports and environment files to a service and replaces its profiles. A file may declare no
+// service. Null when a file is not a mapping, or its `services` is not one.
 export function readCompose(sources: Source[]): ComposeContents | null {
   const services = new Map<string, ComposeService>();
   const volumes = new Map<string, ComposeVolume>();
   let includes = false;
 
   for (const { file, parsed } of sources) {
-    if (!isRecord(parsed) || !isRecord(parsed.services)) {
+    const declared = isRecord(parsed) ? (parsed.services ?? {}) : null;
+
+    if (!isRecord(parsed) || !isRecord(declared)) {
       return null;
     }
 
     includes ||= parsed.include !== undefined;
 
-    for (const [name, value] of Object.entries(parsed.services)) {
+    for (const [name, value] of Object.entries(declared)) {
       const definition = isRecord(value) ? value : {};
       const service = services.get(name) ?? emptyService(name);
 

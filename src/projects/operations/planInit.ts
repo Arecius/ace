@@ -8,6 +8,7 @@ import {
   activeServices,
   composeFileNames,
   composeSource,
+  environmentCandidates,
   pickComposeFiles,
   readCompose,
 } from '@/projects/composeFile.ts';
@@ -44,8 +45,9 @@ const candidateNames = composeFileNames.flatMap((name) => {
  * @error `manifest_exists`: the folder already has an ace.yaml.
  * @error `compose_file_not_found`: the folder has no compose.yaml, compose.yml,
  *   docker-compose.yaml or docker-compose.yml.
- * @error `compose_file_invalid`: a Compose file is not YAML with a `services` mapping.
- * @error `compose_services_missing`: every service has a profile, so `ace up` would start none.
+ * @error `compose_file_invalid`: a Compose file is not a YAML mapping, or its `services` is not one.
+ * @error `compose_services_missing`: the files declare no service `ace up` would start: none at all,
+ *   or every one has a profile.
  * @error `init_not_repository_root`: the folder is inside a Git repository but is not its top.
  * @error `permission_required`: a file of the folder cannot be read.
  * @error `setup_file_failed`: the system refused to read a file in any other way.
@@ -101,6 +103,10 @@ async function draft(git: Git, root: string): Promise<InitPlan> {
 
   const inRepository = await repositoryTop(git, root);
 
+  const unignored = inRepository
+    ? await git.unignoredFiles(root, await presentFiles(root, environmentCandidates(contents)))
+    : [];
+
   const { projectId, text, edits, notes } = draftManifest({
     folderName: basename(root),
     composeFiles: files,
@@ -108,6 +114,7 @@ async function draft(git: Git, root: string): Promise<InitPlan> {
     texts,
     contents,
     inRepository,
+    unignored,
   });
 
   return { manifestPath, projectId, manifest: text, edits, notes };

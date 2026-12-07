@@ -223,6 +223,11 @@ export const notices: Record<string, Line> = {
     'No default endpoint: {notice.endpoints} all look like HTTP. Set defaults.endpoint for ace open.',
   init_repository_missing:
     'This folder is not a Git repository, so ace up -w <name> is refused. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
+  init_environment_file_unignored: (notice) => {
+    const files = notice.files as string[];
+
+    return `Git does not ignore ${files.join(' and ')}: add ${files.length > 1 ? 'them' : 'it'} to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.`;
+  },
   init_commit_needed: (notice) =>
     `Commit ${(notice.files as string[]).join(' and ')} before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.`,
 };

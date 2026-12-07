@@ -49,6 +49,7 @@ function input(texts: Record<string, string>, overrides: Partial<DraftInput> = {
     texts,
     contents,
     inRepository: true,
+    unignored: [],
     ...overrides,
   };
 }
@@ -109,7 +110,7 @@ Deno.test('readPort reads both forms, variables and protocols, and refuses range
   });
 });
 
-Deno.test('readCompose merges an override and is null for a file that is not Compose', () => {
+Deno.test('readCompose merges files, with or without services, and refuses a non-mapping', () => {
   const contents = readCompose([
     { file: 'compose.yaml', parsed: parse('services:\n  web:\n    ports: ["8080:80"]\n') },
     {
@@ -128,7 +129,13 @@ Deno.test('readCompose merges an override and is null for a file that is not Com
   );
 
   assertEquals(readCompose([{ file: 'compose.yaml', parsed: 'text' }]), null);
-  assertEquals(readCompose([{ file: 'compose.yaml', parsed: { version: '3' } }]), null);
+  assertEquals(readCompose([{ file: 'compose.yaml', parsed: { services: ['web'] } }]), null);
+
+  assertEquals(readCompose([{ file: 'compose.yaml', parsed: { version: '3' } }]), {
+    services: [],
+    volumes: [],
+    includes: false,
+  });
 });
 
 Deno.test('draftManifest writes the ace.yaml of a Git project and the edits it needs', () => {
@@ -350,4 +357,14 @@ Deno.test('environmentCandidates lists .env and the env files of started service
   ]);
 
   assertEquals(contents && environmentCandidates(contents), ['.env', 'config/web.env']);
+});
+
+Deno.test('draftManifest says which environment files Git does not ignore', () => {
+  const compose = 'services:\n  web:\n    image: nginx\n';
+  const draft = draftManifest(input({ 'compose.yaml': compose }, { unignored: ['.env', 'a.env'] }));
+
+  assertEquals(draft.notes, [
+    { id: 'init_environment_file_unignored', files: ['.env', 'a.env'] },
+    { id: 'init_commit_needed', files: ['compose.yaml'] },
+  ]);
 });

@@ -87,10 +87,13 @@ The exception is what Compose reads and Git does not hold: `.env`, the `env_file
 services (those without a profile, with a profile in `compose.profiles` or named in
 `defaults.services`) and the files in `compose.environmentFiles` are copied from the main checkout
 when the workspace is created. Keep them in `.gitignore`, or `ace workspace remove` lists the copy
-as an untracked file. A copy you delete is not made again, and Compose refuses to run that stack
-until you copy it back. Not copied: a path that leaves the project folder, one written with a
+as an untracked file. Not copied: a path that leaves the project folder, one written with a
 variable, and one named only in a file reached through `include` or `extends`. An absolute path
 needs no copy; for the others Compose may report the file as not found.
+
+If you delete a copied environment file, here or in a declared repository, `ace up` and `ace down`
+on that workspace copy it again from the same source before they run Compose. A copy that is there
+is never overwritten, and the other commands do not restore one.
 
 Two kinds of project get a **folder workspace** instead: no checkout, only copies of `ace.yaml` and
 the Compose files. One asks for it with `workspaces.mode: directory` (a stack that runs only
@@ -174,9 +177,10 @@ ace workspace prune -a          # also removes the images Compose built for them
 Like `docker system prune`, for this project's stacks only, from any checkout of it (a clone
 elsewhere, a deleted named workspace):
 
-- a stack whose containers ran from a workspace folder of this checkout that no longer exists
-  (under `../<project id>-workspaces` or your `workspaces.root`) loses its containers and networks,
-  and with `--volumes` its volumes;
+- a stack whose containers ran from a folder under this checkout's workspaces folder
+  (`../<project id>-workspaces` or your `workspaces.root`) that holds no workspace any more, that is,
+  neither a `.git` nor a `.ace/workspace.json`, loses its containers and networks, and with
+  `--volumes` its volumes;
 - a stack with no container left (networks, volumes or images) is listed apart, as unknown, with
   the newest date Docker gives for its volumes and networks. Nothing on it says which checkout made
   it (it may be another clone of the project), so read the list before you answer: what it holds
@@ -187,8 +191,11 @@ elsewhere, a deleted named workspace):
   them. A removed image costs a rebuild, not data. An image a container still uses stays, as Docker
   refuses to remove it.
 
-This checkout's own workspaces are never touched, nor a stack with containers running from
-elsewhere or one of another project, nor an external volume. Another project whose id starts with this one's can have names of the same shape
+A folder that still holds a workspace keeps its stack, whoever made it: a workspace of this
+checkout, of another clone, of the project before you renamed its folder, or with a marker this Ace
+cannot read. Two clones side by side share one workspaces folder, so once a workspace folder there is
+deleted, either clone lists its stack. Never touched either: a stack with containers running from
+elsewhere or one of another project, or an external volume. Another project whose id starts with this one's can have names of the same shape
 (`ace-shop-…` and `ace-shop-api-…`); the list shows each stack's name. Without `-f`, a script or
 `--json` gets `confirmation_required` (exit 2) with the list in `report.prune`; `--json -f` lists
 what was removed in `stacks`.

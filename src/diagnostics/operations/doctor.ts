@@ -4,7 +4,7 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { listHeldFolders, listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
@@ -73,23 +73,31 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   const markers = { project: manifest.project.id, projectRoot, root };
   const invalidMarkers = await invalidMarkersIn(markers, listed instanceof Rejection);
 
-  // Stacks whose working directory is a workspace folder of this project that no longer exists or
-  // no longer holds a valid marker. Compose records the directory on every container it starts.
+  // Stacks whose working directory is a folder under the workspaces root that holds no workspace
+  // any more. Compose records the directory on every container it starts.
   const containers = await refusalOr(inspection.listByLabel('container', workingDirectoryLabel));
+  const held = await refusalOr(listHeldFolders({ manifest, projectRoot }));
 
   const owners: Owners = {
     project: manifest.project.id,
     directories: workingDirectories(containers instanceof Rejection ? [] : containers),
     workspacesRoot: root,
-    validWorkspaces: new Set(named),
+    heldFolders: new Set(held instanceof Rejection ? [] : held),
   };
 
   const orphans =
-    containers instanceof Rejection || listed instanceof Rejection
+    containers instanceof Rejection || held instanceof Rejection
       ? []
       : await leftoverStacks(inspection, owners);
 
-  const ownerUnknown = await unownedStacks(inspection, folders, owners);
+  const ownerUnknown = await unownedStacks(
+    inspection,
+    [
+      { name: 'default', path: projectRoot },
+      ...[...owners.heldFolders].map((name) => ({ name, path: join(root, name) })),
+    ],
+    owners,
+  );
 
   return {
     ...refused,

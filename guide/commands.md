@@ -71,14 +71,16 @@ ace up -w feature # a worktree on ace/feature, env files copied, volumes seeded,
 Ace reads the Compose file as written, not as Compose renders it, so it can point at the exact line
 of a hardcoded port. It does not follow `include` or `extends`, and services with a profile are left
 out (the output names them). A port below 1024 gets no `preferred` (Ace looks from 20000), and a
-port range is not declared. Commit the Compose files, with their changes, before the first named
-workspace: its worktree starts at the commit the main checkout is on and holds only what is
-committed. Commit `ace.yaml` too, so each branch carries its own. The `.env` and `env_file` files
-Git does not hold are copied from the main checkout ([Workspaces](workspaces.md)). Seeding copies
-the `default` workspace's volumes on the first `ace up -w`; on a large database without reflinks
-that is a full copy that stops the source's service while it runs ([Volumes](volumes.md)). Outside
-Git, `ace up -w` is refused until you run `git init` and commit, or set `workspaces.mode: directory`
-for a stack that runs only images.
+port range is not declared. A file with no `services`, such as an override that only adds volumes,
+is fine as long as the files together declare one. `ace init` names the env files Git neither tracks
+nor ignores: ignore them, or the copy a workspace gets blocks removing it. Commit the Compose files,
+with their changes, before the first named workspace: its worktree starts at the commit the main
+checkout is on and holds only what is committed. Commit `ace.yaml` too, so each branch carries its
+own. The `.env` and `env_file` files Git does not hold are copied from the main checkout
+([Workspaces](workspaces.md)). Seeding copies the `default` workspace's volumes on the first `ace up
+-w`; on a large database without reflinks that is a full copy that stops the source's service while
+it runs ([Volumes](volumes.md)). Outside Git, `ace up -w` is refused until you run `git init` and
+commit, or set `workspaces.mode: directory` for a stack that runs only images.
 
 ### Errors in `--json`
 

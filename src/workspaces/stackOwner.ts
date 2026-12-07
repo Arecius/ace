@@ -14,22 +14,23 @@ type StackOwnerInput = {
   // The Compose working-directory label of each container of the stack.
   workingDirectories: string[];
   workspacesRoot: string;
-  validWorkspaces: Set<string>;
+  // The folders under the workspaces root that still hold a workspace, of any checkout.
+  heldFolders: Set<string>;
 };
 
 /**
  * Whose a stack of this project's name shape is. The one rule behind `ace doctor` and
- * `ace workspace prune`; callers leave out the stacks of the checkout's existing workspaces.
+ * `ace workspace prune`; callers leave out the stacks of the folders that still hold a workspace.
  *   - A stack without containers is `unknown`: its volumes and networks carry only Compose's
  *     project label, which names no folder and no checkout.
  *   - A stack with containers is `leftover` only when it ran from a folder under this checkout's
- *     workspaces root whose workspace no longer exists (or has no valid marker), and that folder's
- *     name is the workspace part of the stack's name. The second condition keeps project `shop`
- *     from claiming `ace-shop-admin-gone-<hash>`, which ran from `shop-admin-workspaces/gone`.
+ *     workspaces root that no longer holds a workspace, and that folder's name is the workspace
+ *     part of the stack's name. The second condition keeps project `shop` from claiming
+ *     `ace-shop-admin-gone-<hash>`, which ran from `shop-admin-workspaces/gone`.
  *   - Any other stack with containers is `foreign`.
  */
 export function stackOwner(input: StackOwnerInput): StackOwner {
-  const { project, stack, workingDirectories, workspacesRoot, validWorkspaces } = input;
+  const { project, stack, workingDirectories, workspacesRoot, heldFolders } = input;
 
   if (stack === proxyProject || !hasComposeNameShape(project, stack)) {
     return 'foreign';
@@ -51,7 +52,7 @@ export function stackOwner(input: StackOwnerInput): StackOwner {
 
   const named = stack.slice(composeNamePrefix(project).length).replace(/-[0-9a-f]{8}$/, '');
 
-  return slug(workspace) === named && !validWorkspaces.has(workspace) ? 'leftover' : 'foreign';
+  return slug(workspace) === named && !heldFolders.has(workspace) ? 'leftover' : 'foreign';
 }
 
 /**
