@@ -82,11 +82,14 @@ async function fresh(name: string): Promise<string> {
 }
 
 // A copy of what the installer needs from the checkout, in a folder whose name has a space.
+// package.json comes along and node_modules does not, as in a fresh clone.
 async function copyCheckout(base: string): Promise<string> {
   const copy = join(base, 'ace checkout');
   await Deno.mkdir(copy, { recursive: true });
 
-  for (const item of ['bin', 'install', 'scripts', 'skills', 'src', 'deno.json', 'deno.lock']) {
+  const items = ['bin', 'install', 'scripts', 'skills', 'src', 'deno.json', 'deno.lock'];
+
+  for (const item of [...items, 'package.json']) {
     const cp = await new Deno.Command('/bin/sh', {
       args: ['-c', `cp -R "$1" "$2"`, 'cp', join(PROJECT, item), join(copy, item)],
     }).output();
@@ -423,6 +426,33 @@ async function fakeDocker(dir: string, compose: boolean): Promise<void> {
   await Deno.chmod(join(dir, 'docker'), 0o755);
 }
 
+// The system tools the installer starts, linked into a folder of their own: as the whole PATH it
+// shows neither Docker nor Deno, whatever the machine keeps next to those tools.
+async function systemTools(dir: string): Promise<string> {
+  await Deno.mkdir(dir, { recursive: true });
+
+  const tools = [
+    'basename',
+    'cp',
+    'dirname',
+    'grep',
+    'head',
+    'mkdir',
+    'mv',
+    'readlink',
+    'rm',
+    'sed',
+  ];
+
+  for (const tool of tools) {
+    const inBin = await Deno.stat(`/bin/${tool}`).catch(() => null);
+
+    await symlink(inBin ? `/bin/${tool}` : `/usr/bin/${tool}`, join(dir, tool));
+  }
+
+  return dir;
+}
+
 Deno.test(
   '[installer] reports docker and deno availability and never fails over docker',
   async () => {
@@ -438,7 +468,7 @@ Deno.test(
     try {
       const missingDocker = await install(checkout, [], {
         ACE_INSTALL_PREFIX: prefix,
-        PATH: '/bin:/usr/bin',
+        PATH: await systemTools(join(base, 'system tools')),
       });
 
       assertEquals(missingDocker.code, 0, missingDocker.output);

@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its running check; runs on main finish.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+          cache: npm
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version-file: .tool-versions
+          cache: true
+      - run: npm ci
+      - run: deno task lint
+      - run: npm run format:check
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # While the repository is private, pull requests skip macOS: its minutes cost more.
+        os: ${{ fromJSON((github.event_name == 'pull_request' && github.event.repository.private) && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version-file: .tool-versions
+          cache: true
+      # The terminal tests skip themselves without util-linux `script`; fail here instead.
+      - if: runner.os == 'Linux'
+        run: script --version | grep -q util-linux
+      # No `npm ci` in this job: it builds from a bare clone, as a user does.
+      - run: deno task check
+      - run: deno task compile
+      - run: dist/ace --help
+      - run: deno task test
+      - run: ./install --prefix "$RUNNER_TEMP/bin" && "$RUNNER_TEMP/bin/ace" doctor --json
+      # Nothing above may rewrite deno.lock or another tracked file.
+      - run: git diff --exit-code
+
+  # One result for branch protection to require.
+  ok:
+    if: always()
+    needs: [lint, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

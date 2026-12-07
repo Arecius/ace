@@ -241,9 +241,11 @@ Every command with its options is in [Commands](guide/commands.md).
 
 ## Contributing
 
+The Deno and Node versions are in `.tool-versions`. Building and testing need only Deno; Node is for
+lint and format.
+
 ```sh
-export PATH=/path/to/deno-2.4.5:$PATH
-deno task test          # the whole suite; it needs no Docker
+deno task test          # the whole suite; it needs no Docker daemon
 deno task check         # type-check src and tests
 deno task compile       # build the single executable into dist/ace (what ./install installs)
 bin/ace --help          # run straight from the checkout, without compiling
@@ -251,7 +253,8 @@ npm install && deno task lint && npm run format:check   # lint also checks the l
 ```
 
 The tests write only under `ace-tests` in `/tmp` (`ACE_TEST_ROOT` moves it) and use a fake Docker
-plus real Git. They run the same on Linux and macOS.
+plus real Git. They run on Linux and macOS, except that the terminal tests and several
+process-cleanup tests run only on Linux; on macOS those are skipped or pass without running.
 
 <details>
 <summary>Where things are</summary>
