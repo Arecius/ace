@@ -47,7 +47,8 @@ function shellText(program: string, reason: string, edits: [string, string][]): 
   return edits.reduce((text, [from, to]) => {
     assertStringIncludes(text, from);
 
-    return text.replace(from, to);
+    // A function, so the `$$` of the replacement stays two characters.
+    return text.replace(from, () => to);
   }, `exec 2>${reason}\n${start}`);
 }
 

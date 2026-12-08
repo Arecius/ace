@@ -410,10 +410,10 @@ for (const delayed of [false, true]) {
       const runner = createProcessRunner();
       for (let index = 0; index < 25; index++) {
         const fast = await runner.run({ executable: 'docker', argv: ['fast'], cwd: Deno.cwd(), env: Deno.env.toObject(), stdin: 'inherit', output: 'inherit', timeoutMs: 2000, signal: new AbortController().signal });
-        if (!fast.success || fast.data.exitCode !== 7) Deno.exit(14);
+        if (fast.exitCode !== 7) Deno.exit(14);
       }
       const result = await createProcessRunner().run({ executable: 'docker', argv: ['exec'], cwd: Deno.cwd(), env: Deno.env.toObject(), stdin: 'inherit', output: 'inherit', timeoutMs: 2000, signal: new AbortController().signal });
-      Deno.exit(result.success ? result.data.exitCode ?? 11 : 13);`,
+      Deno.exit(result.timedOut || result.cancelled ? 13 : result.exitCode ?? 11);`,
         );
 
         const command = [

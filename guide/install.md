@@ -9,7 +9,7 @@
 | **Deno** (any version), only to build                                        | The installer compiles Ace with it when there is no `dist/ace` yet. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
 | **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                           |
 | **Git**                                                                      | For named workspaces (worktrees), cloning declared `repositories`, and `ace deploy`.                        |
-| macOS or Linux                                                               | Native Windows is not supported.                                                                            |
+| macOS, or Linux with `/bin/bash`                                             | Native Windows is not supported.                                                                            |
 
 ### Commands that work without Docker
 
@@ -65,9 +65,10 @@ The installer replaces an earlier `ace` it installed (a compiled `ace`, or the l
 your `PATH`; the installer warns when it is not and prints the line to add.
 
 Ace reads and writes files like any other command-line tool; the only programs it may start are
-`git`, `docker`, `/bin/sh` and the browser openers (`/usr/bin/open`, `/usr/bin/xdg-open`). These
-grants are compiled in. `/bin/sh` is what starts a project's deploy, status and ops scripts, whose
-own paths cannot be listed in a compiled grant.
+`git`, `docker`, `/bin/sh`, `/bin/bash` and the browser openers (`/usr/bin/open`,
+`/usr/bin/xdg-open`). These grants are compiled in. `/bin/sh` is what starts a project's deploy,
+status and ops scripts, whose own paths cannot be listed in a compiled grant. On Linux `/bin/bash`
+runs the supervisor that ends Docker commands when Ace is stopped or killed, so Linux needs bash.
 
 ## The Ace skill for coding agents
 
