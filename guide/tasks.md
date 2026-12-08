@@ -11,22 +11,22 @@ A task runs one command in a container of one service. Give it **exactly one** o
   error and exit code. Your Compose file must make the file visible in the container, as the [fuller example](examples.md#a-fuller-project)
   does with `./bin:/app/bin:ro`.
 
-| Key                      | Default                                  | Meaning                                                                                                    |
-| ------------------------ | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `service` (**required**) |                                          | The service the task runs in.                                                                              |
-| `repository`             | none                                     | The repository its `environmentFiles` are relative to. Needed when the service maps to several.            |
-| `mode`                   | `run`                                    | `run`: a new container (`compose run --rm --no-deps`). `exec`: inside the running service (it must be up). |
-| `interactive`            | `false`                                  | Attach the terminal. Not allowed with `--json`.                                                            |
-| `requires`               | `[]`                                     | Services started (and waited for) first.                                                                   |
-| `dependsOn`              | `[]`                                     | Tasks run first, once each.                                                                                |
-| `forwardArgs`            | `append` for `script`, `none` for `argv` | `append` passes the words after `--` to the command.                                                       |
-| `targetedArgv`           | none                                     | For `argv` tasks only: the command used instead of `argv` when arguments are forwarded.                    |
-| `environmentFiles`       | `[]`                                     | Files read into the task's environment, in order.                                                          |
-| `environment`            | `{}`                                     | Variables set for the task. They win over files.                                                           |
-| `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                  |
-| `parallel`               | none                                     | Run the task as several shards at once. See [Running a task in shards](#running-a-task-in-shards).         |
+| Key                      | Default                                  | Meaning                                                                                                                       |
+| ------------------------ | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `service` (**required**) |                                          | The service the task runs in.                                                                                                 |
+| `repository`             | none                                     | The repository its `environmentFiles` are relative to. Needed when the service maps to several.                               |
+| `mode`                   | `run`                                    | `run`: a new container (`compose run --rm --no-deps`). `exec`: inside the running service (it must be up).                    |
+| `interactive`            | `false`                                  | Attach the terminal. Not allowed with `--json`.                                                                               |
+| `requires`               | `[]`                                     | Services started (and waited for) first.                                                                                      |
+| `dependsOn`              | `[]`                                     | Tasks run first, once each.                                                                                                   |
+| `forwardArgs`            | `append` for `script`, `none` for `argv` | `append` passes the words after `--` to the command.                                                                          |
+| `targetedArgv`           | none                                     | For `argv` tasks only: the command used instead of `argv` when arguments are forwarded.                                       |
+| `environmentFiles`       | `[]`                                     | Files read into the task's environment, in order.                                                                             |
+| `environment`            | `{}`                                     | Variables set for the task. They win over files.                                                                              |
+| `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                                     |
+| `parallel`               | none                                     | Run the task as several shards at once. See [Running a task in shards](#running-a-task-in-shards).                            |
 | `cpus`                   | none                                     | CPUs held from the machine pool and enforced on its one-off container. See [Heavy tasks take turns](#heavy-tasks-take-turns). |
-| `memory`                 | none                                     | With `cpus`: memory held from the pool and enforced on the one-off container (`2g`).                                                 |
+| `memory`                 | none                                     | With `cpus`: memory held from the pool and enforced on the one-off container (`2g`).                                          |
 
 The environment reaches the container with `-e KEY=VALUE`.
 
@@ -107,13 +107,13 @@ How many shards run, first match wins:
 
 To run the suite serially, as before, use `ace run test --shards 1`.
 
-| Key                      | Default | Meaning                                                                                              |
-| ------------------------ | ------- | ---------------------------------------------------------------------------------------------------- |
-| `parallel.shards`        | `auto`  | `auto`, or a number from 1 to 64.                                                                    |
-| `parallel.max`           | `4`     | The most shards `auto` picks, 1 to 64.                                                               |
-| `parallel.cpus`          | `1`     | CPUs per shard; fractions such as `0.5` are fine. Counted against the machine and set as the limit.  |
-| `parallel.memory`        | none    | Memory per shard, as Docker writes it (`512m`, `1g`, `1.5GB`). Counted and set as the limit.         |
-| `parallel.shardSetup`    | none    | A task run before each shard, with that shard's `ACE_SHARD` and `ACE_SHARDS`.                        |
+| Key                      | Default | Meaning                                                                                             |
+| ------------------------ | ------- | --------------------------------------------------------------------------------------------------- |
+| `parallel.shards`        | `auto`  | `auto`, or a number from 1 to 64.                                                                   |
+| `parallel.max`           | `4`     | The most shards `auto` picks, 1 to 64.                                                              |
+| `parallel.cpus`          | `1`     | CPUs per shard; fractions such as `0.5` are fine. Counted against the machine and set as the limit. |
+| `parallel.memory`        | none    | Memory per shard, as Docker writes it (`512m`, `1g`, `1.5GB`). Counted and set as the limit.        |
+| `parallel.shardSetup`    | none    | A task run before each shard, with that shard's `ACE_SHARD` and `ACE_SHARDS`.                       |
 | `parallel.shardTeardown` | none    | A task run after each shard, with the same variables; it runs after a failure or Ctrl-C too.        |
 
 ### Setup and teardown

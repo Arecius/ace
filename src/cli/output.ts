@@ -202,6 +202,10 @@ const messages: Record<string, string> = {
     'A named workspace is a Git worktree and this project is in no Git repository. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
   workspace_commit_required:
     'A named workspace is a Git worktree and holds only what is committed. Commit the Compose files listed below first, or set workspaces.mode: directory in ace.yaml.',
+  project_id_shared:
+    '{error.folder} of this repository is also project {error.project}. Give one of them another id in its ace.yaml.',
+  workspace_project_folder_missing:
+    "Branch {error.branch} has no {error.folder}, where this project's ace.yaml is. Commit the project to that branch, or pick another branch with --branch.",
   manifest_exists:
     'This folder already has an ace.yaml, and ace init never overwrites it. Edit it, or remove it and run ace init again.',
   compose_file_not_found:
@@ -212,8 +216,6 @@ const messages: Record<string, string> = {
     'The Compose files declare no service ace up would start: there is none, or each has a profile. Add one, or write ace.yaml by hand and list the profile in compose.profiles.',
   seed_volume_unknown:
     '--seed names {error.volume}, which is not under volumes in the Compose files. Name one that is, or use all or none.',
-  init_not_repository_root:
-    "This folder is inside a Git repository but is not its top, and a workspace's worktree starts at the top. Run ace init at the top of the repository.",
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
   compose_command_failed: 'docker compose ended with an error; its own output is above.',

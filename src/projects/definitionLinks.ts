@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve } from '@std/path';
 import { canonical, contains } from '@/infrastructure/paths.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { type CopiedFile, definitionCopies } from '@/projects/definitionFiles.ts';
+import { checkoutOf, upFrom } from '@/projects/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type Folders = { workspaceRoot: string; projectDirectory: string };
@@ -67,12 +68,14 @@ export async function brokenDefinitionLinks(input: {
   projectRoot: string;
   workspaceRoot: string;
 }): Promise<CopiedFile[]> {
-  const { manifest, workspaceRoot } = input;
+  const { manifest, projectRoot, workspaceRoot } = input;
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
+  const tree = upFrom(workspaceRoot, projectPath);
   const worktrees: string[] = [];
 
   for (const { path } of Object.values(manifest.repositories)) {
-    if (await there(join(workspaceRoot, path, '.git'))) {
-      worktrees.push(join(workspaceRoot, path));
+    if (await there(join(tree, path, '.git'))) {
+      worktrees.push(join(tree, path));
     }
   }
 

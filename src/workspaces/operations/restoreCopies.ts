@@ -5,8 +5,12 @@ import type { Git } from '@/infrastructure/git.ts';
 import { canonical, containedPath } from '@/infrastructure/paths.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { CopiedFile } from '@/projects/definitionFiles.ts';
-import { Resolve, type ResolveOutput } from '@/projects/operations/resolve.ts';
-import { usesOwnCheckout } from '@/projects/ownCheckout.ts';
+import {
+  Resolve,
+  type ResolvedWorkspace,
+  type ResolveOutput,
+} from '@/projects/operations/resolve.ts';
+import { checkoutAnchor, usesOwnCheckout, worktreeTop } from '@/projects/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import {
   environmentFilesRead,
@@ -24,7 +28,8 @@ type RestoreInput = {
 };
 
 // The main checkout's project and the folder of the workspace that gets the copies.
-type Sources = { main: ResolveOutput; workspaceRoot: string };
+// `workspaceRoot` is the project's folder in the workspace, `worktreeRoot` the workspace's.
+type Sources = { main: ResolvedWorkspace; workspaceRoot: string; worktreeRoot: string };
 
 /**
  * Workspaces.RestoreCopies: gives a named workspace what it lacks of what `Workspaces.Ensure` would
@@ -50,7 +55,8 @@ async function validate({ git, context }: RestoreInput): Promise<CopiedFile[]> {
     return [];
   }
 
-  const sources = { main, workspaceRoot };
+  const worktreeRoot = await worktreeTop(workspaceRoot, main.projectPath, workspaceName);
+  const sources = { main, workspaceRoot, worktreeRoot };
 
   const inWorktrees = usesOwnCheckout(main.manifest)
     ? await ownCheckoutCopies(git, sources)
@@ -100,7 +106,7 @@ async function process(
 // A workspace has its own definition and must still stop when the main checkout is gone or its
 // ace.yaml cannot be used. A moved checkout's old path may lead up to another project's ace.yaml,
 // which is not the one the copies came from.
-async function mainProject(projectRoot: string): Promise<ResolveOutput | null> {
+async function mainProject(projectRoot: string): Promise<ResolvedWorkspace | null> {
   try {
     const main = await Resolve.execute({ directory: projectRoot });
 
@@ -116,10 +122,10 @@ async function mainProject(projectRoot: string): Promise<ResolveOutput | null> {
 
 // Those of the project's own checkout that the workspace lacks and its commit does not hold.
 async function ownCheckoutCopies(git: Git, sources: Sources): Promise<CopiedFile[]> {
-  const { main, workspaceRoot } = sources;
+  const { main, workspaceRoot, worktreeRoot } = sources;
   const { manifest, projectRoot } = main;
 
-  if (!(await lstat(join(workspaceRoot, '.git')))) {
+  if (!(await lstat(join(worktreeRoot, '.git')))) {
     return [];
   }
 
@@ -149,12 +155,13 @@ async function ownCheckoutCopies(git: Git, sources: Sources): Promise<CopiedFile
 }
 
 // The environment files of the declared repositories that have a worktree in the workspace.
-async function repositoryCopies({ main, workspaceRoot }: Sources): Promise<CopiedFile[]> {
-  const { manifest, projectRoot } = main;
+async function repositoryCopies({ main, worktreeRoot }: Sources): Promise<CopiedFile[]> {
+  const { manifest, projectRoot, projectPath } = main;
+  const anchor = checkoutAnchor(manifest, projectRoot, projectPath);
   const copies: CopiedFile[] = [];
 
-  for (const { repository, workspacePath } of await worktreesOf(main, workspaceRoot)) {
-    const primaryPath = resolve(projectRoot, manifest.compose.projectDirectory, repository.path);
+  for (const { repository, workspacePath } of await worktreesOf(main, worktreeRoot)) {
+    const primaryPath = resolve(anchor, repository.path);
 
     for (const file of repository.environmentFiles) {
       const from = file.workspaceSource === 'primary' ? primaryPath : workspacePath;
@@ -170,11 +177,11 @@ async function repositoryCopies({ main, workspaceRoot }: Sources): Promise<Copie
 }
 
 // The repositories that have a worktree in the workspace.
-async function worktreesOf({ manifest }: ResolveOutput, workspaceRoot: string) {
+async function worktreesOf({ manifest }: ResolveOutput, worktreeRoot: string) {
   const found: { repository: Manifest['repositories'][string]; workspacePath: string }[] = [];
 
   for (const repository of Object.values(manifest.repositories)) {
-    const workspacePath = await containedPath(workspaceRoot, repository.path);
+    const workspacePath = await containedPath(worktreeRoot, repository.path);
 
     if (workspacePath && (await lstat(join(workspacePath, '.git')))) {
       found.push({ repository, workspacePath });
@@ -186,9 +193,9 @@ async function worktreesOf({ manifest }: ResolveOutput, workspaceRoot: string) {
 
 // The files no worktree provides, as `workspaceCopies` says a workspace has them. Not ace.yaml: a
 // workspace without one reads the main checkout's.
-async function folderCopies({ main, workspaceRoot }: Sources): Promise<CopiedFile[]> {
+async function folderCopies({ main, workspaceRoot, worktreeRoot }: Sources): Promise<CopiedFile[]> {
   const { manifest, projectRoot } = main;
-  const found = await worktreesOf(main, workspaceRoot);
+  const found = await worktreesOf(main, worktreeRoot);
   const worktrees = found.map(({ workspacePath }) => workspacePath);
   const definition = resolve(projectRoot, 'ace.yaml');
   const copies: CopiedFile[] = [];

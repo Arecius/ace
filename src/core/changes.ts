@@ -28,8 +28,13 @@ export type Changes = {
   tagPushes: { tag: string; commit: string; pushed: boolean };
   // A branch a new worktree checked out in the project's repository.
   branchesCheckedOut: { branch: string; folder: string };
+  // The worktree another project of the repository made, which a new workspace of this one took.
+  worktreeShared: { folder: string; branch: string };
   // A worktree whose folder was deleted, which Git forgot while a workspace was made.
   worktreesForgotten: { folder: string };
+  // A worktree `workspace remove` left, as other projects of the repository still use it, or Ace
+  // could not tell; `usedBy` holds their paths below the top of the repository.
+  worktreeKept: { folder: string; usedBy: string[] };
   // A link a move of the project broke.
   linksRepaired: { path: string };
   // A file a workspace that was there lacked and was given again.

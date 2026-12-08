@@ -200,6 +200,18 @@ export const notices: Record<string, Line> = {
   workspace_files_added: (notice) =>
     `Added to workspace ${notice.workspace}: ${(notice.files as string[]).join(', ')}`,
   workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
+  workspace_worktree_shared:
+    'Workspace {notice.workspace} uses the worktree at {notice.folder}, already there for this repository on branch {notice.branch}.',
+  workspace_worktree_kept: (notice) => {
+    const projects = (notice.projects as string[]).join(', ');
+    const failure = notice.failure ? ` (${notice.failure})` : '';
+
+    const why = notice.known
+      ? `${projects} still ${(notice.projects as string[]).length === 1 ? 'has' : 'have'} a stack or data in workspace ${notice.workspace}`
+      : `Ace could not tell whether ${projects || 'the other projects of the repository'} still use it${failure}`;
+
+    return `The worktree at ${notice.folder} stays: ${why}. Only ${notice.project}'s containers, networks and volumes were removed.`;
+  },
   workspace_links_repaired: (notice) =>
     `Repaired the links a move of the project broke: ${(notice.paths as string[]).join(', ')}`,
 
@@ -272,6 +284,8 @@ export const notices: Record<string, Line> = {
 
     return `Git does not ignore ${files.join(' and ')}: add ${files.length > 1 ? 'them' : 'it'} to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.`;
   },
+  init_project_below_top:
+    'This project is in {notice.projectPath} of the repository at {notice.top}. Its workspaces will be worktrees of the whole repository in {notice.folder}.',
   init_workspaces_folder_shared:
     'Another checkout of this project ({notice.checkout}) uses the workspaces folder {notice.folder}. Give this checkout its own with git config ace.workspacesRoot {notice.suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml.',
   definition_files_copied: (notice) =>

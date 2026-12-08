@@ -1,8 +1,8 @@
-import { join } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
-import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
-import { Resolve, type ResolveOutput } from '@/projects/operations/resolve.ts';
+import { listNamedWorkspaces, workspaceFolder } from '@/projects/namedWorkspaces.ts';
+import { checkoutOf } from '@/projects/ownCheckout.ts';
+import { Resolve, type ResolvedWorkspace } from '@/projects/operations/resolve.ts';
 
 export type SelectInput = {
   directory: string;
@@ -36,13 +36,13 @@ async function validate({ directory, workspace }: SelectInput) {
   const resolved = await Resolve.execute({ directory });
 
   if (!workspace || workspace === resolved.workspaceName) {
-    return { resolved, folder: null };
+    return { resolved, folder: null, workspace };
   }
 
   const { manifest, projectRoot } = resolved;
 
   if (workspace === 'default') {
-    return { resolved, folder: projectRoot };
+    return { resolved, folder: projectRoot, workspace };
   }
 
   const named = await listNamedWorkspaces({ manifest, projectRoot });
@@ -51,23 +51,25 @@ async function validate({ directory, workspace }: SelectInput) {
     return reject('workspace_not_found');
   }
 
-  return { resolved, folder: join(await workspacesRoot(manifest, projectRoot), workspace) };
+  const root = await workspacesRoot(manifest, projectRoot);
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
+
+  return { resolved, folder: await workspaceFolder(root, workspace, projectPath), workspace };
 }
 
 function process(
   _input: SelectInput,
-  { resolved, folder }: Awaited<ReturnType<typeof validate>>,
-): ResolveOutput | Promise<ResolveOutput> {
+  { resolved, folder, workspace }: Awaited<ReturnType<typeof validate>>,
+): ResolvedWorkspace | Promise<ResolvedWorkspace> {
   if (!folder) {
     return resolved;
   }
 
   const { projectRoot } = resolved;
 
-  return Resolve.execute({
-    directory: folder,
-    primaryRoot: folder === projectRoot ? undefined : projectRoot,
-  });
+  return folder === projectRoot
+    ? Resolve.execute({ directory: folder })
+    : Resolve.execute({ directory: folder, primaryRoot: projectRoot, workspace });
 }
 
 // `folder` is where the selected workspace lives when it is not the one the directory is in.

@@ -1,3 +1,4 @@
+import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { resolve } from '@std/path';
 import { contains, canonical } from '@/infrastructure/paths.ts';
@@ -18,12 +19,13 @@ export async function checkIsolation(check: IsolationCheck): Promise<string[]> {
   const errors: string[] = [];
 
   // A bind source belongs to the workspace when it is in its project directory or in the checkout
-  // of one of its repositories.
+  // of one of its repositories: all of the repository for a project below its top.
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
+  const anchor = projectPath ? checkoutAnchor(manifest, projectRoot, projectPath) : projectRoot;
+
   const bindRoots = [
     projectRoot,
-    ...Object.values(manifest.repositories).map((repository) =>
-      resolve(projectRoot, repository.path),
-    ),
+    ...Object.values(manifest.repositories).map((repository) => resolve(anchor, repository.path)),
   ];
 
   for (const [name, service] of Object.entries(model.services)) {

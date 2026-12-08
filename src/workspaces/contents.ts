@@ -106,7 +106,8 @@ async function onlyAceLinks(input: ForeignContentsInput, folder: string): Promis
   return found;
 }
 
-async function sameBytes(left: string, right: string): Promise<boolean> {
+// Whether two files hold the same bytes; false when either is missing.
+export async function sameBytes(left: string, right: string): Promise<boolean> {
   try {
     const [a, b] = await Promise.all([Deno.readFile(left), Deno.readFile(right)]);
 

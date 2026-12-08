@@ -31,13 +31,29 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   Outside Git a named workspace is refused
   (`workspace_git_required`): `git init`, or `workspaces: { mode: directory }` for an image-only
   stack, which gets a folder with links to `ace.yaml` and the Compose files and copies of those
-  environment files. An `ace.yaml` below a repository's top, with no `repositories`, also gets that
-  folder. Those links are the project's files: editing one from the workspace edits the project's.
+  environment files. Those links are the project's files: editing one from the workspace edits the
+  project's.
   `up` and `down` link a Compose file `ace.yaml` names that the workspace lacks.
+- An `ace.yaml` below a repository's top, with no `repositories`, gets a worktree of the whole
+  repository in `../<repository folder>-workspaces/<name>`, and runs from the project's folder in
+  it (`.ace/` there too). Commands from that folder or below use the workspace; from the worktree's
+  top they find no project. A branch without the project's folder is refused
+  (`workspace_project_folder_missing`); `workspace remove` removes the whole worktree, unless another
+  project of the repository still has containers, networks or volumes of that workspace (or Ace
+  cannot tell): then the worktree stays, only this project's Docker objects, `.ace/` folder and
+  environment file copies go, and the notice `workspace_worktree_kept` and `report.worktreeKept`
+  (`folder`, `usedBy`) say so. Unsaved work in the shared worktree does not refuse that removal.
+- Projects of one repository (`acme/api`, `acme/web`) share a workspace's worktree: the first
+  `up -w fix` makes it on its branch; the others take it as it is (`--branch` switches nothing),
+  add only their own `.ace/` and copies, and say so (`workspace_worktree_shared`,
+  `report.worktreeShared`). Refused when that branch lacks the project's folder
+  (`workspace_project_folder_missing`) or another project of the repository has the same id
+  (`project_id_shared`). `workspace list` shows such a worktree once it holds the project's folder.
 - Two clones of a project each count only their own repository's workspaces. When they share a
   workspaces folder, `init` and `doctor` say so and `up -w` of the other's name is refused
   (`workspaces_folder_shared`): `git config ace.workspacesRoot <folder>` gives a clone its own
-  (relative to `ace.yaml`; remove its workspaces from the old folder first). Changing Git config is
+  (relative to `ace.yaml`, or to the repository's top for a project below it; remove its
+  workspaces from the old folder first). Changing Git config is
   the user's call.
 - `-w default` is the main checkout; `default` is never created or removed as a named workspace
   (`workspace_default_protected`). Inside a workspace folder, commands use that workspace without

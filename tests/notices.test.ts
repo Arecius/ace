@@ -145,6 +145,15 @@ Deno.test('a notice renders as the sentence it always was', () => {
       'Git does not ignore .env and .env.web: add them to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.',
     ],
     [
+      {
+        id: 'init_project_below_top',
+        projectPath: 'services/api',
+        top: '/work/acme',
+        folder: '/work/acme-workspaces',
+      },
+      'This project is in services/api of the repository at /work/acme. Its workspaces will be worktrees of the whole repository in /work/acme-workspaces.',
+    ],
+    [
       { id: 'init_commit_needed', files: ['compose.yaml', 'compose.override.yaml'] },
       'Commit compose.yaml and compose.override.yaml before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.',
     ],

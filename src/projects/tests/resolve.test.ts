@@ -90,16 +90,20 @@ Deno.test('Projects.Resolve finds the default workspace from a folder inside it'
       'project',
       'manifest',
       'projectRoot',
+      'projectPath',
       'workspaceName',
       'workspaceRoot',
+      'worktreeRoot',
       'composeProject',
     ]);
 
     assertEquals(resolved.manifest.project.id, 'shop');
     assertEquals(resolved.project.manifestPath, join(project, 'ace.yaml'));
     assertEquals(resolved.projectRoot, project);
+    assertEquals(resolved.projectPath, '');
     assertEquals(resolved.workspaceName, 'default');
     assertEquals(resolved.workspaceRoot, project);
+    assertEquals(resolved.worktreeRoot, project);
 
     assertEquals(
       resolved.composeProject,

@@ -1,10 +1,10 @@
-import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName, hasComposeNameShape } from '@/projects/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
-import { listHeldFolders } from '@/projects/namedWorkspaces.ts';
+import { listHeldFolders, workspaceFolder } from '@/projects/namedWorkspaces.ts';
+import { checkoutOf } from '@/projects/ownCheckout.ts';
 import type { OtherCheckouts } from '@/projects/otherCheckouts.ts';
 import type { Select } from '@/projects/operations/select.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
@@ -110,10 +110,18 @@ async function workspaceFolders(
 ): Promise<[string, string][]> {
   const { manifest, projectRoot } = input;
   const root = await workspacesRoot(manifest, projectRoot);
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
 
   return [
     ['default', projectRoot],
-    ...held.map((name): [string, string] => [name, join(root, name)]),
+    ...(await Promise.all(
+      held.map(
+        async (name): Promise<[string, string]> => [
+          name,
+          await workspaceFolder(root, name, projectPath),
+        ],
+      ),
+    )),
   ];
 }
 

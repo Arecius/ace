@@ -23,7 +23,7 @@ directory. Inside a named workspace's folder it uses that workspace without `-w`
 
 ## Setting a project up
 
-A project that has a Compose file starts at the top of its repository:
+A project that has a Compose file starts in the folder of that file:
 
 ```sh
 ace plan init   # the ace.yaml it would write, and the Compose lines it asks you to change
@@ -64,6 +64,8 @@ Use a declared task for tests, migrations and consoles when there is one. A task
 
 ```sh
 ace up -w feature             # ../<project id>-workspaces/feature, a worktree on branch ace/feature
+                              # (below a repository's top: ../<repository>-workspaces/feature,
+                              # a worktree of the whole repository)
 ace run test -w feature
 ace open -w feature --print   # its own URL
 ace workspace list

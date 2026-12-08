@@ -184,17 +184,6 @@ Deno.test(
   },
 );
 
-Deno.test('a project below the top of its repository keeps the folder workspace', async () => {
-  const { base, project, workspace } = await plainProject('checkout-below');
-
-  await commitAll(base);
-
-  const created = await create(project);
-
-  assertEquals(created.code, 0, created.stdout);
-  assertEquals(await names(workspace), ['.ace', 'ace.yaml', 'compose.yaml']);
-});
-
 Deno.test('a worktree reads the main ace.yaml when none is committed, and is removed', async () => {
   const { project, workspace } = await plainProject('checkout-untracked-manifest');
 

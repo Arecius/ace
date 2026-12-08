@@ -75,7 +75,9 @@ ace run test -w feature   # any command takes -w
 `ace up -w feature` creates, next to your project:
 
 - a folder, `../<project id>-workspaces/feature` (or `<workspaces.root>/feature`; a clone can
-  [say its own](#two-clones-of-one-project));
+  [say its own](#two-clones-of-one-project)); for a project
+  [below the top of its repository](#a-project-below-the-top-of-its-repository), a folder next to
+  the repository;
 - for each declared repository, a Git worktree in that folder on the branch `ace/feature`
   (`<branchPrefix>feature`). An existing branch of that name is used as it is; a new one starts at
   `baseRef`. `--branch repo:name` picks another branch for one repository;
@@ -94,6 +96,53 @@ repository, it counts as one repository named `project` whose `path` is `.`, in 
 holds what is committed, so commit the Compose files first, or the workspace is refused with
 `workspace_commit_required`; uncommitted changes stay in the main checkout. An uncommitted
 `ace.yaml` is not refused: the workspace reads the main checkout's.
+
+#### A project below the top of its repository
+
+A project whose `ace.yaml` is in a folder of a repository, with no `repositories` declared, gets a
+worktree of the whole repository:
+
+```text
+acme/                         the repository
+  services/api/ace.yaml       the project
+acme-workspaces/feature/      ace up -w feature: a worktree of all of acme
+  services/api/               the workspace's project folder, where its stack runs from
+```
+
+The workspaces folder is `../<repository folder>-workspaces` next to the repository, and
+`git config ace.workspacesRoot` starts at the repository's top; `workspaces.root` in `ace.yaml`
+still starts at the folder of `ace.yaml`. The `.ace/` folder goes in the project folder. Commands
+run from `services/api` in the workspace, or below it, use that workspace; from the top of the
+worktree they find no project. The branch the worktree is made from must hold the project's folder,
+or the workspace is refused with `workspace_project_folder_missing` before anything is created.
+`ace workspace remove` removes the whole worktree, and refuses while anything in it holds unsaved
+work, unless another project of the repository still uses it (see
+[A worktree two projects share](#a-worktree-two-projects-share)). A bind mount of any folder of the
+repository is accepted.
+
+Several projects of one repository share its workspaces folder, and a workspace's worktree:
+
+```text
+acme/                         the repository
+  api/ace.yaml                one project
+  web/ace.yaml                another
+acme-workspaces/fix/          ace up -w fix from api, then from web: one worktree
+  api/                        api's workspace fix, with its own .ace/ and stack
+  web/                        web's workspace fix
+```
+
+The first project to run `ace up -w fix` makes the worktree, on its branch. The others take it as
+it is: they add only their own `.ace/` folder, environment-file copies and links, and say
+`Workspace fix uses the worktree at …, already there for this repository on branch ace/fix.`
+(`report.worktreeShared` in `--json`, with `folder` and `branch`). A `--branch` or a
+`workspaces.branchPrefix` that asks for another branch switches nothing. When that branch lacks the
+project's folder, the workspace is refused with `workspace_project_folder_missing` before anything
+is written. `ace workspace list` shows a worktree another project made as soon as it holds this
+project's folder, with no stack until `ace up` starts one. A project whose `ace.yaml` is not
+committed reads the main checkout's, as at the top. Each project's stacks are named after its
+project id, so two projects of one repository with the same id are refused a workspace with
+`project_id_shared`: give one of them another id. A second clone of the repository that uses the
+same workspaces folder is still refused the names the first one has (`workspaces_folder_shared`).
 
 The exception is what Compose reads and Git does not hold: `.env`, the `env_file` entries of the
 services (those without a profile, with a profile in `compose.profiles` or named in
@@ -117,12 +166,13 @@ copies, which do not follow, and `ace` says so. Links are relative: they hold wh
 its workspaces move together, and after the project folder is renamed a command with `-w` points them
 at it again and says which.
 
-Two kinds of project get a **folder workspace** instead: no checkout, only links to `ace.yaml` and
-the Compose files, and copies of the environment files named above (all that are there, as no commit
-holds them). One asks for it with `workspaces.mode: directory` (a stack that runs only images). The
-other has its `ace.yaml` below the top of a repository and declares no `repositories`. A project in
-no Git repository that does not ask for it is refused with `workspace_git_required`: run `git init`
-and commit, or set the mode. Nothing is created by either refusal.
+A project that asks for it with `workspaces.mode: directory` (a stack that runs only images) gets a
+**folder workspace** instead: no checkout, only links to `ace.yaml` and the Compose files, and
+copies of the environment files named above (all that are there, as no commit holds them). A
+folder workspace made before for a project below the top of its repository keeps working from
+inside it. A project in no Git repository that does not ask for it is refused with
+`workspace_git_required`: run `git init` and commit, or set the mode. Nothing is created by either
+refusal.
 
 Then it starts the stack. The stack has its own Compose project, its own containers, network and
 volumes, and its own host ports: the preferred port when it is free, otherwise the next free one.
@@ -169,7 +219,8 @@ configuration, which no commit carries:
 git config ace.workspacesRoot ../shop-second-workspaces
 ```
 
-A relative path starts at the folder of `ace.yaml`, and the value comes before `workspaces.root`.
+A relative path starts at the folder of `ace.yaml` (at the top of the repository for a project
+below it), and the value comes before `workspaces.root`.
 Remove any workspace the clone has in the old folder first, or it no longer finds it. A copy of the
 project in no Git repository sets `workspaces.root` in its own `ace.yaml` instead. Stacks are named
 after the workspace folder's path, so the two clones' containers, networks and volumes never share a
@@ -208,6 +259,36 @@ The refusals for data volumes (`data_deletion_not_authorized`, exit 2) and for u
 The Git branch is left in place, and the output lists the branches left (`branchesLeft`). Delete a
 branch yourself with `git branch -D ace/feature` when you no longer want it. Running the command
 again after an interruption finishes the job.
+
+### A worktree two projects share
+
+Projects of one repository share a workspace's worktree: `acme/api` and `acme/web` both run in
+`acme-workspaces/fix`, each with its own stack. `ace workspace remove fix` run in `api` always
+removes `api`'s containers, networks and volumes for `fix`, its `.ace/` folder and its environment
+file copies. The worktree goes only when no other project of the repository still uses it: has
+containers, networks or volumes of `fix` in Docker. A project that never ran `ace up -w fix` there,
+or ran `ace down` and has no volumes, does not count; its folder is source, checked with the rest
+of the worktree.
+
+When another project still uses it, the worktree stays and Ace says so:
+
+```console
+$ ace workspace remove fix --yes
+The worktree at /code/acme-workspaces/fix stays: web still has a stack or data in workspace fix. Only api's containers, networks and volumes were removed.
+```
+
+Nothing is recorded: Ace finds the other `ace.yaml` files of the repository with Git and asks Docker
+for their stacks. When it cannot tell (an `ace.yaml` it cannot read, Git or Docker failing), the
+worktree stays too, and the line says Ace could not tell. Unsaved work in the worktree does not stop
+the removal then, as no source is deleted; an environment file copy of `api` you edited does, unless
+you pass `--discard-source`. `--delete-data` and `--discard-source` act only on `api`'s own volumes
+and files. `--json` adds `worktreeKept` to the report, with the `folder` and the paths of the
+projects that keep it (`usedBy`). The last project to remove `fix` removes the worktree, as for a
+single project.
+
+A project at the top of its repository pays one Git listing for this, and only asks Docker when the
+worktree holds another `ace.yaml`. After the worktree is deleted by hand, `ace workspace prune` in
+each project lists only that project's stack.
 
 ### Stacks whose folder is gone
 
