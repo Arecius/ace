@@ -17,6 +17,8 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
                                             # maybe another clone's); lists, asks; -a also removes
                                             # their built images; --volumes also lists and
                                             # deletes this checkout's unused seed snapshots
+                                            # (those of a checkout that is gone are only listed,
+                                            # with the command that deletes each; `ace doctor` too)
 ```
 
 - With no `repositories`, a project at the top of a Git repository is one repository named

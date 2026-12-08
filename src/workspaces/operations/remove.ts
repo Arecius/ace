@@ -8,8 +8,8 @@ import type { Git } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
-import { Release } from '@/volumes/operations/release.ts';
-import { checkoutStacks } from '@/projects/checkoutStacks.ts';
+import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
+import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
 import {
   disconnectProxyFromStack,
@@ -213,7 +213,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   }
 
   // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-  const own = (stacks: string[]) => checkoutStacks(loaded.main, stacks);
+  const own: OwnSnapshots = (snapshots) => snapshotOwners(loaded.main, snapshots);
   const released = await Release.execute({ docker, projectId, own });
 
   removed.volumes.push(...released.removed);

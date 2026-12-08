@@ -1,3 +1,4 @@
+import { currentTrace } from '@/core/trace.ts';
 import { dirname, join, resolve } from '@std/path';
 import { announce, type Changes, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
@@ -68,8 +69,8 @@ export const ProxySync = operation({
   process,
 });
 
-// The sync a teardown or a stop ends with: a conflict or a proxy that cannot be reached is the
-// proxy's problem to report on its own, never a reason to leave the teardown half done.
+// The sync a teardown or a stop ends with: a conflict or a proxy that cannot be reached is said
+// and kept in `proxyFailures`, never a reason to leave the teardown half done.
 export async function trySyncProxy(input: ProxySyncInput): Promise<void> {
   try {
     await ProxySync.execute(input);
@@ -77,7 +78,22 @@ export async function trySyncProxy(input: ProxySyncInput): Promise<void> {
     if (!(error instanceof Rejection)) {
       throw error;
     }
+
+    failed(error.errors[0].id, error.details?.stderr ?? '', input.workspace);
   }
+}
+
+// Said once: a `start` syncs again while its containers come up.
+function failed(error: string, stderr: string, workspace: string | undefined): void {
+  const failure = { error, stderr: stderr.trim(), workspace: workspace ?? null };
+  const known = (currentTrace().report.proxyFailures ?? []) as Changes['proxyFailures'][];
+
+  if (known.some((entry) => entry.error === error && entry.workspace === failure.workspace)) {
+    return;
+  }
+
+  announce({ id: 'proxy_step_failed', ...failure });
+  recordChange('proxyFailures', failure);
 }
 
 // Disconnects the proxy from the networks of one stack, so Docker can remove them: it refuses to
@@ -102,6 +118,8 @@ async function disconnect(docker: Docker, network: string, workspace?: string): 
   if (processSucceeded(left)) {
     announce({ id: 'proxy_network_disconnected', network });
     changed('disconnected', workspace, network);
+  } else if (!networkSettled.test(left.stderr) && !/is not connected/i.test(left.stderr)) {
+    failed('proxy_network_failed', left.stderr, workspace);
   }
 }
 
@@ -317,8 +335,14 @@ async function serve(request: ServeRequest): Promise<ProxySyncOutput> {
   }
 
   await startProxy(docker, proxy, caddyDir);
-  announce({ id: 'proxy_started', workspace: workspace ?? null });
-  changed('started', workspace);
+
+  if (proxy) {
+    announce({ id: 'proxy_replaced', workspace: workspace ?? null });
+  } else {
+    announce({ id: 'proxy_started', workspace: workspace ?? null });
+  }
+
+  changed(proxy ? 'replaced' : 'started', workspace);
   await connectNetworks(input, wanted, null);
 
   return { status: 'running', action: 'started', routes };

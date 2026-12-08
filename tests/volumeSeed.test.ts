@@ -285,7 +285,8 @@ function verbs(calls: string[][]): string[] {
 }
 
 // Every stack is this checkout's here.
-const allOwn = (stacks: string[]) => Promise.resolve(new Set(stacks));
+const allOwn = (snapshots: { name: string }[]) =>
+  Promise.resolve({ own: new Set(snapshots.map(({ name }) => name)), gone: new Set<string>() });
 
 Deno.test('a reflink seed pauses the running source service only for the clone', async () => {
   const fake = fakeDocker({ volumes: defaultStack, holders: runningDb, reflink: true });

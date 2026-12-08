@@ -539,6 +539,7 @@ cleanTest('--json reports a deploy that went through, in the order it happened',
   const data = envelope(done.stdout).result.data as Record<string, unknown>;
 
   assertEquals(Object.keys(report), [
+    'tagPushes',
     'childExitCode',
     'deploy',
     'cleanupRemaining',

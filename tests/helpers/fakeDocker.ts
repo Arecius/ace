@@ -525,6 +525,7 @@ export function fakeStack(options: FakeStackOptions = {}) {
                 labels['dev.ace.seed-base'] ?? '',
                 labels['dev.ace.seed-stack'] ?? '',
                 labels['com.docker.compose.project'] ?? '',
+                labels['dev.ace.seed-checkout'] ?? '',
               ].join('\t'),
             )
             .join('\n'),

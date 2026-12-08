@@ -1,6 +1,7 @@
 import type { PrunedStack, PruneOutput } from '@/workspaces/operations/prune.ts';
 import type { Style } from '@/cli/style.ts';
 import { type Data, list, paintState, table, type View } from '@/cli/human/shared.ts';
+import { unknownSnapshotLine } from './snapshots.ts';
 
 export function renderWorkspaces(view: View): string[] {
   const { data, style } = view;
@@ -76,10 +77,11 @@ function prunedLines(stack: PrunedStack, style: Style): string[] {
 
 export function renderPruned(view: View): string[] {
   const { data, style } = view;
-  const { stacks, skipped = [], onlyVolumes = [], snapshots = [] } = data as unknown as PruneOutput;
+  const pruned = data as unknown as PruneOutput;
+  const { stacks, skipped = [], onlyVolumes = [], snapshots = [], unknownSnapshots = [] } = pruned;
   const found = stacks.length || snapshots.length;
 
-  if (!found && !skipped.length && !onlyVolumes.length) {
+  if (!found && !skipped.length && !onlyVolumes.length && !unknownSnapshots.length) {
     return ['Nothing to prune.'];
   }
 
@@ -94,6 +96,7 @@ export function renderPruned(view: View): string[] {
     ...(found ? [] : ['Nothing to prune.']),
     ...stacks.flatMap((stack) => prunedLines(stack, style)),
     ...(snapshots.length ? [`Removed seed snapshots: ${list(snapshots)}`] : []),
+    ...unknownSnapshots.map(unknownSnapshotLine),
     ...onlyVolumes.map(
       ({ composeProject, volumes }) =>
         `${style.pending('Only volumes, kept:')} ${composeProject} (${list(volumes)}); use --volumes to remove them.`,

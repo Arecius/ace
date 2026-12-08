@@ -171,6 +171,13 @@ export const notices: Record<string, Line> = {
     `Started ${(notice.services as string[]).join(', ')} of workspace ${notice.from} again`,
 
   proxy_started: (notice) => `Started the shared proxy${forWorkspace(notice)}`,
+  proxy_replaced: (notice) =>
+    `Replaced the shared proxy container with a new one${forWorkspace(notice)}`,
+  proxy_step_failed: (notice) =>
+    `The shared proxy step failed${forWorkspace(notice)} (${notice.error})${
+      notice.stderr ? `: ${notice.stderr}` : ''
+    }. The command went on; ace proxy up brings the proxy up to date.`,
+  share_removed: 'Removed the share of endpoint {notice.endpoint} ({notice.provider} tunnel)',
   proxy_reloaded: (notice) => `Reloaded the routes of the shared proxy${forWorkspace(notice)}`,
   proxy_removed: (notice) =>
     `Removed the shared proxy${forWorkspace(notice)}, as no running stack routes through it`,

@@ -20,7 +20,7 @@ import { removeSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
-import { checkoutStacks } from '@/projects/checkoutStacks.ts';
+import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 
@@ -122,7 +122,7 @@ async function removeStack(input: DownInput, invocation: ComposeInvocation): Pro
     ? await Release.execute({
         docker,
         projectId: context.manifest.project.id,
-        own: (stacks) => checkoutStacks(context, stacks),
+        own: (snapshots) => snapshotOwners(context, snapshots),
         composeProject: context.composeProject,
       })
     : { removed: [], notRemoved: [] };

@@ -234,7 +234,8 @@ elsewhere, a deleted named workspace):
   them. A removed image costs a rebuild, not data. An image a container still uses stays, as Docker
   refuses to remove it.
 - with `--volumes`, this checkout's seed snapshots that nothing will use are listed and deleted too
-  (`snapshots` in the result, `report.pruneSnapshots` when it asks); see [volumes](volumes.md).
+  (`snapshots` in the result, `report.pruneSnapshots` when it asks). Unused snapshots of a checkout
+  that is no longer there are only listed (`unknownSnapshots`); see [volumes](volumes.md).
 
 A folder that still holds a workspace keeps its stack, whoever made it: a workspace of this
 checkout, of another clone, of the project before you renamed its folder, or with a marker this Ace

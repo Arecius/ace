@@ -2,8 +2,10 @@
 
 ## Stack domains and shared proxy
 
-Ace says each time it starts, reloads or removes the shared proxy, or connects it to or disconnects
-it from a network (`report.proxyChanges` in `--json`).
+Ace says each time it starts, replaces, reloads or removes the shared proxy, or connects it to or
+disconnects it from a network (`report.proxyChanges` in `--json`). When a proxy step fails during
+`stop`, `start`, `down` or `workspace remove`, the command finishes and succeeds, and says what
+failed (`report.proxyFailures`); `ace proxy up` tries again.
 
 Browsers scope cookies by hostname, not port, so stacks on `127.0.0.1:<port>` share cookies.
 Adding `domain:` to an endpoint in `ace.yaml` gives each workspace a 2-label `.localhost` domain

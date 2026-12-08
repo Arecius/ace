@@ -13,6 +13,7 @@ import { brokenDefinitionLinks } from '@/projects/definitionLinks.ts';
 import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { NoticeSink } from '@/core/notice.ts';
+import { unknownSnapshotLine } from './human/snapshots.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
 import { refuseArguments } from './refusal.ts';
@@ -194,7 +195,8 @@ function pruneParts({ containers, networks, volumes, images }: PrunedStack): str
 // What prune would remove, for the question: the leftovers, then, apart, the stacks Ace cannot
 // tell whose they are, each with what was measured, and the stacks left out for holding only
 // volumes.
-function pruneListing({ stacks, onlyVolumes = [], snapshots = [] }: PruneOutput): string {
+function pruneListing(listed: PruneOutput): string {
+  const { stacks, onlyVolumes = [], snapshots = [], unknownSnapshots = [] } = listed;
   const leftovers = stacks.filter(({ owner }) => owner === 'leftover');
   const unknown = stacks.filter(({ owner }) => owner === 'unknown');
   let text = '';
@@ -232,6 +234,10 @@ function pruneListing({ stacks, onlyVolumes = [], snapshots = [] }: PruneOutput)
 
   if (snapshots.length) {
     text += `Ace will remove these seed snapshots, which no workspace will use: ${snapshots.join(', ')}\n`;
+  }
+
+  for (const left of unknownSnapshots) {
+    text += `${unknownSnapshotLine(left)}\n`;
   }
 
   return text;

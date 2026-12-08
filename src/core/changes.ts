@@ -10,10 +10,17 @@ export type Changes = {
   // The shared proxy: `workspace` is the one the command works on, `network` only when it joined or
   // left one.
   proxyChanges: {
-    action: 'started' | 'reloaded' | 'removed' | 'connected' | 'disconnected';
+    action: 'started' | 'replaced' | 'reloaded' | 'removed' | 'connected' | 'disconnected';
     network: string | null;
     workspace: string | null;
   };
+  // A step on the shared proxy that failed while the command went on: the identifier of the
+  // failure and what Docker said.
+  proxyFailures: { error: string; stderr: string; workspace: string | null };
+  // A share tunnel a `stop` or `down` removed.
+  sharesRemoved: { endpoint: string; service: string; provider: string };
+  // A deploy's tag sent to origin; `pushed` stays false when it could not be.
+  tagPushes: { tag: string; commit: string; pushed: boolean };
   // A branch a new worktree checked out in the project's repository.
   branchesCheckedOut: { branch: string; folder: string };
   // A worktree whose folder was deleted, which Git forgot while a workspace was made.

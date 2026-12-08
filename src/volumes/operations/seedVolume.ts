@@ -9,6 +9,7 @@ import { Copy } from '@/volumes/operations/copy.ts';
 import { imageFor } from '@/volumes/operations/plan.ts';
 import {
   baseKeyLabel,
+  checkoutLabel,
   roleLabel,
   type SeededVolume,
   type SeedInput,
@@ -132,7 +133,12 @@ async function process(
             source,
             target: base,
             image,
-            labels: { [roleLabel]: 'base', [baseKeyLabel]: key, [stackLabel]: sourceProject },
+            labels: {
+              [roleLabel]: 'base',
+              [baseKeyLabel]: key,
+              [stackLabel]: sourceProject,
+              ...(input.checkout ? { [checkoutLabel]: input.checkout } : {}),
+            },
           }),
         source,
         image,

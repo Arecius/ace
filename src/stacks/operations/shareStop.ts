@@ -1,3 +1,4 @@
+import { announce, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -76,13 +77,19 @@ export async function sharesOfStack(
   );
 }
 
-async function removeShares(docker: Docker, shares: RunningShare[]): Promise<void> {
+async function removeShares(
+  docker: Docker,
+  shares: RunningShare[],
+  gone: (share: RunningShare) => void = () => {},
+): Promise<void> {
   for (const share of shares) {
     const removed = await docker.command(['rm', '--force', share.container]);
 
     if (!processSucceeded(removed)) {
       rejectTool('docker', 'share_stop_failed', removed);
     }
+
+    gone(share);
 
     if (share.auth) {
       await removeAuthContainer(docker, share);
@@ -117,7 +124,14 @@ export async function removeSharesOfStack(
   await removeShares(
     docker,
     services.length ? shares.filter((share) => services.includes(share.service)) : shares,
+    sayRemoved,
   );
+}
+
+// The command that got here did not name the share, so it is said.
+function sayRemoved({ endpoint, service, provider }: RunningShare): void {
+  announce({ id: 'share_removed', endpoint, provider });
+  recordChange('sharesRemoved', { endpoint, service, provider });
 }
 
 // The same, for a stop that goes on whatever Docker says about the shares.

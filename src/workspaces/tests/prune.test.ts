@@ -3,6 +3,7 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
+import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
@@ -521,5 +522,48 @@ Deno.test('Workspaces.Prune asks about snapshots even when no stack is left over
     );
 
     assertEquals(unasked.errors, [{ id: 'confirmation_required' }]);
+  }),
+);
+
+Deno.test('Workspaces.Prune lists a snapshot whose checkout is gone, and leaves it', () =>
+  withProject(async ({ root, primary }) => {
+    const lost = 'ace-shop-default-44444444_db_seedbase';
+    const checkout = join(root, 'moved-away');
+    const rows = `${lost}\tbase\t\tace-shop-default-44444444\t\t${checkout}`;
+
+    const answer = {
+      answer: ([command, subcommand]: string[]) =>
+        command === 'volume' && subcommand === 'ls' ? { stdout: rows } : undefined,
+    };
+
+    const nothing = { container: [], network: [], volume: [], image: [] };
+    const { prune, calls } = pruning(primary, nothing, answer);
+    const done = await prune({ volumes: true, apply: true, confirmed: false });
+
+    assertEquals((done as { unknownSnapshots?: unknown }).unknownSnapshots, [
+      { snapshot: lost, checkout, command: `docker volume rm ${lost}` },
+    ]);
+
+    assertEquals(
+      calls.filter((call) => call.startsWith('volume rm')),
+      [],
+    );
+
+    // With something to confirm, the question carries them too.
+    const mine = `mine\tbase\t\tace-shop-default-44444444\t\t${await canonical(primary)}`;
+
+    const both = pruning(primary, nothing, {
+      answer: ([command, subcommand]: string[]) =>
+        command === 'volume' && subcommand === 'ls' ? { stdout: `${rows}\n${mine}` } : undefined,
+    });
+
+    const asked = await assertRejects(
+      () => both.prune({ volumes: true, apply: true, confirmed: false }),
+      Rejection,
+    );
+
+    assertEquals(asked.fields.unknownSnapshots, [
+      { snapshot: lost, checkout, command: `docker volume rm ${lost}` },
+    ]);
   }),
 );

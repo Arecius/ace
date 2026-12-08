@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects } from '@std/assert';
+import { assertEquals, assertRejects, assertStringIncludes } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
@@ -329,18 +329,27 @@ Deno.test('Volumes.Seed does not say a source started again when it did not', as
 });
 
 Deno.test('Volumes.Seed notes the snapshot it makes of the source for overlays', async () => {
+  const asked: string[] = [];
+
   const fake = fakeDocker({
     volumes: [source],
-    answer: (argv) =>
-      argv[1] === 'inspect' && argv[0] === 'volume'
+    answer: (argv) => {
+      asked.push(argv.join(' '));
+
+      return argv[1] === 'inspect' && argv[0] === 'volume'
         ? { stdout: `/var/lib/docker/volumes/${argv.at(-1)}/_data\n` }
-        : undefined,
+        : undefined;
+    },
   });
 
   const trace = { ...fake.trace, report: {} as Record<string, unknown> };
-  const overlay = { ...input, strategy: 'overlay' as const };
+  const overlay = { ...input, strategy: 'overlay' as const, checkout: '/projects/shop' };
 
   await runWithTrace(trace, () => Seed.execute({ ...fake.tools, ...overlay }));
+
+  const created = asked.find((call) => call.includes('dev.ace.seed-role=base'));
+
+  assertStringIncludes(String(created), 'dev.ace.seed-checkout=/projects/shop');
 
   assertEquals(trace.report.snapshotsCreated, [
     { workspace: 'default', volume: 'pgdata', snapshot: `${source}_seedbase` },

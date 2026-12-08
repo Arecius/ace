@@ -34,8 +34,13 @@ resources:
 - `--seed-strategy reflink|overlay|copy` forces one, and fails if it cannot work here.
 - `ace down -v`, `ace workspace remove --delete-data` and `ace workspace prune --volumes` also
   delete a workspace's upper volumes, and a snapshot of this checkout that no workspace uses any
-  more. `prune` lists those snapshots before it asks. A snapshot Ace cannot tie to this checkout
-  (another clone's, or one made from a folder that was since moved or renamed) stays.
+  more. `prune` lists those snapshots before it asks.
+- Each snapshot carries the Docker label `dev.ace.seed-checkout`: the folder of the checkout that
+  made it. Another checkout's snapshot stays. A snapshot does not follow a checkout that is moved,
+  renamed or deleted: once no checkout of the project is at that folder, `ace doctor` and
+  `ace workspace prune --volumes` list it (when no workspace uses it) as of unknown owner, with the
+  `docker volume rm` that deletes it; Ace never deletes it. A snapshot made by an earlier build has
+  no label and is told from the name of the stack it was copied from.
 
 ## Bringing data from a stack that ran before Ace
 

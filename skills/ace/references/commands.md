@@ -41,7 +41,7 @@ With progress events on, each entry is also a `change` event (`context.kind` and
 | Field | Entries | What happened |
 | ----- | ------- | ------------- |
 | `sourceStops` | `workspace`, `volume`, `services`, `startedAgain` | Services of another workspace stopped to seed a volume |
-| `proxyChanges` | `action` (`started`, `reloaded`, `removed`, `connected`, `disconnected`), `network`, `workspace` | The shared proxy changed; `network` is null unless connected or disconnected |
+| `proxyChanges` | `action` (`started`, `replaced`, `reloaded`, `removed`, `connected`, `disconnected`), `network`, `workspace` | The shared proxy changed; `network` is null unless connected or disconnected |
 | `branchesCheckedOut` | `branch`, `folder` | A worktree made for a new workspace |
 | `worktreesForgotten` | `folder` | Git forgot a deleted worktree while a new one was added |
 | `linksRepaired` | `path` | A link into the main checkout pointed again after it moved |
@@ -50,4 +50,6 @@ With progress events on, each entry is also a `change` event (`context.kind` and
 | `snapshotsDeleted` | `snapshot`, `stack` | A seed snapshot deleted |
 | `buildCachePrunes` | `unusedForHours`, `finished` | Old BuildKit cache removed (machine-wide) |
 | `buildImagesRemoved` | `count`, `unusedForHours` | Old shared build images removed |
-
+| `proxyFailures` | `error`, `stderr`, `workspace` | A step on the shared proxy failed during `stop`, `start`, `down` or `workspace remove`; the command still succeeds (exit 0) |
+| `sharesRemoved` | `endpoint`, `service`, `provider` | A share tunnel `stop` or `down` removed |
+| `tagPushes` | `tag`, `commit`, `pushed` | A deploy's tag sent to origin |

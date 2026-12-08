@@ -1,3 +1,4 @@
+import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, Rejection } from '@/core/operation.ts';
 import { pushTagCommand } from '@/deploys/tags.ts';
@@ -71,8 +72,11 @@ async function pushTag(tagGit: Git, cleanupGit: Git, tagged: Tagged): Promise<vo
     operation_timeout: `The push hit its deadline of ${tagTimeoutMs / 1000} seconds.`,
   };
 
+  const push = recordChange('tagPushes', { tag, commit, pushed: false });
+
   try {
     await tagGit.pushTag(repository, commit, tag);
+    updateChange('tagPushes', push, { pushed: true });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;

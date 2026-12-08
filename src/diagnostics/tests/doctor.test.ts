@@ -208,3 +208,27 @@ Deno.test('Diagnostics.Doctor carries a refused workspace listing and names no o
     );
   }),
 );
+
+Deno.test('Diagnostics.Doctor lists a seed snapshot whose checkout is gone', () =>
+  withProject(async ({ root, primary }) => {
+    const lost = 'ace-shop-default-44444444_db_seedbase';
+    const checkout = join(root, 'moved-away');
+    const { deps, trace } = diagnosing();
+
+    const { docker } = fakeDocker({
+      listed: () => [],
+      answer: ([command, subcommand]) =>
+        command === 'volume' && subcommand === 'ls'
+          ? { stdout: `${lost}\tbase\t\tace-shop-default-44444444\t\t${checkout}` }
+          : { stdout: '27.3.1\n' },
+    });
+
+    const found = await runWithTrace(trace, () =>
+      Doctor.execute({ ...deps, docker, directory: primary }),
+    );
+
+    assertEquals(found.project?.unknownSnapshots, [
+      { snapshot: lost, checkout, command: `docker volume rm ${lost}` },
+    ]);
+  }),
+);

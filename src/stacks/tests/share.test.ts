@@ -23,8 +23,9 @@ import { ShareStart, type ShareStartInput } from '@/stacks/operations/shareStart
 import { ShareStop } from '@/stacks/operations/shareStop.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import { Stop } from '@/stacks/operations/stop.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
-import { composeProject, container, contextOf, fakeCompose, modelOf } from './fakes.ts';
+import { composeProject, container, contextOf, fakeCompose, modelOf, tracing } from './fakes.ts';
 
 const cloudflareBanner = [
   '2026-12-02T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...',
@@ -774,14 +775,22 @@ Deno.test('Stacks.Stop ends the shares of the services it stops and keeps the ot
   assertEquals(one.calls, [['rm', '--force', `${composeProject}-share-admin`]]);
 
   const all = fakeEngine({ containers: both() });
+  const { trace } = tracing();
 
-  await Stop.execute({
-    compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
-    docker: all.docker,
-    inspection: all.inspection,
-    context,
-    services: [],
-  });
+  await runWithTrace(trace, () =>
+    Stop.execute({
+      compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+      docker: all.docker,
+      inspection: all.inspection,
+      context,
+      services: [],
+    }),
+  );
+
+  assertEquals(trace.report.sharesRemoved, [
+    { endpoint: 'admin', service: 'admin', provider: 'cloudflare' },
+    { endpoint: 'web', service: 'web', provider: 'cloudflare' },
+  ]);
 
   assertEquals(all.calls, [
     ['rm', '--force', `${composeProject}-share-admin`],
@@ -811,12 +820,20 @@ Deno.test('Stacks.Down removes the shares before Compose removes the network', a
     },
   });
 
-  await Down.execute({
-    compose,
-    docker: engine.docker,
-    inspection: engine.inspection,
-    context: sharedContext(),
-  });
+  const { trace } = tracing();
+
+  await runWithTrace(trace, () =>
+    Down.execute({
+      compose,
+      docker: engine.docker,
+      inspection: engine.inspection,
+      context: sharedContext(),
+    }),
+  );
+
+  assertEquals(trace.report.sharesRemoved, [
+    { endpoint: 'web', service: 'web', provider: 'cloudflare' },
+  ]);
 
   assertEquals(order, [
     `docker rm --force ${composeProject}-share-web`,

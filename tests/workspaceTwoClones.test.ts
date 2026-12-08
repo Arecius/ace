@@ -383,3 +383,37 @@ for (const [setup, folders] of [
     },
   );
 }
+
+Deno.test(
+  'the label keeps another clone its snapshot, and lists one whose clone is gone',
+  async () => {
+    const { a, b } = await ownFolder('snapshots-labelled');
+    // Both named after a stack of `b`, so only the label tells them apart.
+    const { name, object } = await snapshotOf(b);
+    const lost = `${name}-lost`;
+    const gone = join(a, 'was-here');
+
+    const stack = fakeStack({
+      objects: {
+        [`volume:${name}`]: { ...object, 'dev.ace.seed-checkout': a },
+        [`volume:${lost}`]: { ...object, 'dev.ace.seed-checkout': gone },
+      },
+    });
+
+    const line =
+      `Seed snapshot of unknown owner, left alone: ${lost}, made by the checkout at ${gone}, ` +
+      `where no checkout of this project is now. Delete it with: docker volume rm ${lost}`;
+
+    for (const args of [['workspace', 'prune', '--volumes', '-f'], ['doctor']]) {
+      const done = await runAce({ args, cwd: b, runner: withRealGit(stack.runner) });
+
+      assertStringIncludes(done.stdout, line);
+      assertEquals(done.stdout.includes(`${name},`), false);
+    }
+
+    assertEquals(
+      stack.requests.filter(({ argv }) => argv[0] === 'volume' && argv[1] === 'rm'),
+      [],
+    );
+  },
+);

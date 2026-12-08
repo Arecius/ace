@@ -1,8 +1,10 @@
+import type { UnknownSnapshot } from '@/volumes/operations/release.ts';
 import type { RejectionError } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { Style } from '@/cli/style.ts';
 import { describeParallel, errorText, list, table, type View } from '@/cli/human/shared.ts';
+import { unknownSnapshotLine } from './snapshots.ts';
 
 type Orphan = {
   composeProject: string;
@@ -25,6 +27,7 @@ type DoctorProject = {
   workspaces: { name: string; path: string; isolation: 'ok' | RejectionError[] }[];
   orphans: Orphan[];
   ownerUnknown: OwnerUnknown[];
+  unknownSnapshots?: UnknownSnapshot[];
   invalidMarkers: { folder: string; error: RejectionError }[];
   sharedWorkspaces?: { folder: string; checkouts: string[]; suggested: string };
   workspacesRefusal?: RejectionError;
@@ -147,6 +150,7 @@ function projectLines(project: DoctorProject, style: Style): string[] {
     ...workspaceLines(project.workspaces, style),
     ...project.orphans.flatMap((orphan) => orphanLines(orphan, style)),
     ...project.ownerUnknown.flatMap((stack) => ownerUnknownLines(stack, style)),
+    ...(project.unknownSnapshots ?? []).map(unknownSnapshotLine),
     ...parallelTaskLines(project.parallelTasks, style),
     ...(project.workspacesRefusal
       ? [

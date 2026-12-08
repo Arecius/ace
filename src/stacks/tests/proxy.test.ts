@@ -1234,3 +1234,44 @@ Deno.test(
     }
   },
 );
+
+Deno.test(
+  'a proxy step that fails is said and kept in the report, and does not reject',
+  async () => {
+    const env = createFakeProxyEnv({ containers: [routedContainer('c1', [sampleRoute()])] });
+    const proxyDir = join(testRoot, 'proxy-failure');
+    await Deno.remove(proxyDir, { recursive: true }).catch(() => {});
+
+    // Only the run that starts the container, not the one that checks the configuration.
+    env.state.failOn = (argv) =>
+      argv[0] === 'run' && argv.includes('-d') ? failOutcome('no space left') : null;
+
+    const { said, report } = await saying(() =>
+      trySyncProxy({
+        docker: env.docker,
+        inspection: env.inspection,
+        proxyDir,
+        workspace: 'feature',
+      }),
+    );
+
+    const failure = { error: 'proxy_start_failed', stderr: 'no space left', workspace: 'feature' };
+
+    assertEquals(said, [{ id: 'proxy_step_failed', ...failure }]);
+    assertEquals(report.proxyFailures, [failure]);
+  },
+);
+
+Deno.test('replacing the proxy container says it was replaced', async () => {
+  const env = createFakeProxyEnv({ containers: [routedContainer('c1', [sampleRoute()])] });
+  const proxyDir = join(testRoot, 'proxy-replaced');
+  await Deno.remove(proxyDir, { recursive: true }).catch(() => {});
+
+  env.state.proxyStatus = 'exited';
+
+  const { said } = await saying(() =>
+    ProxySync.execute({ docker: env.docker, inspection: env.inspection, proxyDir }),
+  );
+
+  assertEquals(said[0], { id: 'proxy_replaced', workspace: null });
+});

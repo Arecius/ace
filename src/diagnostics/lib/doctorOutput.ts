@@ -1,3 +1,4 @@
+import type { UnknownSnapshot } from '@/volumes/operations/release.ts';
 import type { RejectionError } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
@@ -42,6 +43,8 @@ export type DoctorOutput = {
       measured: string | null;
     }[];
     invalidMarkers: { folder: string; error: RejectionError }[];
+    // Unused seed snapshots made at a folder where no checkout of the project is now; absent when none.
+    unknownSnapshots?: UnknownSnapshot[];
     // Present when the workspaces folder also holds the workspaces of other checkouts of the
     // project. `suggested` is a value of `git config ace.workspacesRoot` for one of its own.
     sharedWorkspaces?: { folder: string; checkouts: string[]; suggested: string };

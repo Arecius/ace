@@ -60,8 +60,8 @@ only its own, the project's `variables` and the running stack's variant; set one
 
 Ace says what it changes besides what a command names, and `report` carries it, with `--quiet` too:
 `sourceStops`, `proxyChanges`, `branchesCheckedOut`, `worktreesForgotten`, `linksRepaired`,
-`workspaceFiles`, `snapshotsCreated`, `snapshotsDeleted`, `buildCachePrunes` and
-`buildImagesRemoved`. Their fields are in the
+`workspaceFiles`, `snapshotsCreated`, `snapshotsDeleted`, `buildCachePrunes`,
+`buildImagesRemoved`, `proxyFailures`, `sharesRemoved` and `tagPushes`. Their fields are in the
 [skill's command reference](../skills/ace/references/commands.md#changes-in-report).
 
 ### Starting from a Compose project
