@@ -116,7 +116,7 @@ export type Arguments = {
 // A refusal names what was wrong, in a sentence, and the command words read so far.
 export type ArgumentsRefusal = Failure & { problem: string; command: string[] };
 
-// Each option whose value can be malformed, and what its value must be.
+// Each option that takes a value, and what its value must be.
 const valueProblems: Record<string, string> = {
   workspace: '--workspace needs a name.',
   root: '--root needs a folder.',
@@ -129,9 +129,14 @@ const valueProblems: Record<string, string> = {
   provider: '--provider needs cloudflare or ngrok.',
   hostname: '--hostname needs a hostname of your provider account, such as demo.example.com.',
   index: '--index needs the number of a container of the service, counted from 1.',
+  services: '--services needs service names separated by commas.',
+  branch: '--branch needs repo:branch.',
+  profile: '--profile needs a profile name.',
+  set: '--set needs NAME=value with a capitalized name.',
+  map: '--map needs old=new volume keys.',
+  seed: '--seed needs all, none or volume names separated by commas.',
+  format: '--format only takes json.',
 };
-
-const seedProblem = '--seed needs all, none or volume names separated by commas.';
 
 function refuse(problem: string, command: unknown): ArgumentsRefusal {
   const words = Array.isArray(command) ? command.map(String) : [];
@@ -224,6 +229,16 @@ function recordUnknownOption(argument: string, unknownOptions: string[]): boolea
   return true;
 }
 
+// The parser knows the options that take a value, so one of them is only unknown to it as `--name=`
+// with nothing after it.
+function unknownProblem(option: string): string {
+  const name = option.slice(2);
+
+  return option.startsWith('--') && Object.hasOwn(valueProblems, name)
+    ? valueProblems[name]
+    : `Unknown option ${option}.`;
+}
+
 export function parseArguments(given: string[]): Success<Arguments> | ArgumentsRefusal {
   const unknownOptions: string[] = [];
   const args = separateExecCommand(given);
@@ -264,13 +279,8 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   const result = ArgumentsSchema.safeParse(parsed);
   const [unknownOption = null] = unknownOptions;
 
-  // The parser knows --seed, so it is only unknown as `--seed=` with nothing after it.
-  if (unknownOption === '--seed') {
-    return refuse(seedProblem, parsed._);
-  }
-
   if (unknownOption !== null) {
-    return refuse(`Unknown option ${unknownOption}.`, parsed._);
+    return refuse(unknownProblem(unknownOption), parsed._);
   }
 
   if (!result.success) {
@@ -326,7 +336,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   } = result.data;
 
   if (format !== undefined && format !== 'json') {
-    return refuse('--format only takes json.', _);
+    return refuse(valueProblems.format, _);
   }
 
   const branches: Record<string, string> = {};
@@ -383,7 +393,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   const seeds = [...new Set(seed.flatMap((value) => value.split(',')).filter(Boolean))];
 
   if (seed.length && !seeds.length) {
-    return refuse(seedProblem, _);
+    return refuse(valueProblems.seed, _);
   }
 
   return succeed({
