@@ -2,6 +2,7 @@ import type { RejectionError } from '@/core/operation.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { Envelope } from '@/cli/output.ts';
 import { type Style, visibleLength } from '@/cli/style.ts';
+import type { WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 
 export type Data = Record<string, unknown>;
 
@@ -114,4 +115,22 @@ export function services(entries: Service[], style: Style): string[] {
   return table(
     entries.map(({ service, state, exitCode }) => [service, paintState(state, exitCode, style)]),
   );
+}
+
+// `Created workspace fix`, with where a new worktree of the project's own checkout starts.
+export function createdWorkspace(name: string, data: Data, style: Style): string {
+  const created = `Created workspace ${style.bold(name)}`;
+  const { branch, startCommit, startedFrom } = data as Partial<WorkspaceStart>;
+
+  if (!branch || !startCommit || !startedFrom) {
+    return created;
+  }
+
+  const where = {
+    checkout: 'the commit this checkout is on',
+    branch: `branch ${branch} here`,
+    origin_branch: `branch origin/${branch}`,
+  }[startedFrom];
+
+  return `${created} on branch ${style.bold(branch)}, from ${startCommit.slice(0, 12)} (${where})`;
 }
