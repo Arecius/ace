@@ -37,6 +37,7 @@ export type CallOptions = {
   notice: NoticeSink;
   holdsTerminal: () => Promise<boolean>;
   inputIsTerminal: () => boolean;
+  outputIsTerminal: () => boolean;
 };
 
 // One command line being answered: what was typed, what the commands share, and how the envelope

@@ -263,6 +263,8 @@ export const notices: Record<string, Line> = {
     '{notice.service} publishes {notice.port}, which Ace cannot reserve (a range or another protocol). Declare it by hand.',
   init_endpoint_unchosen:
     'No default endpoint: {notice.endpoints} all look like HTTP. Set defaults.endpoint for ace open.',
+  init_volumes_not_seeded:
+    'Not seeded: {notice.volumes}. A new workspace starts with them empty. To give it a copy of the ones in default, add seed: default to the volume in ace.yaml, or pass --seed all or --seed <volume> to ace init.',
   init_repository_missing:
     'This folder is not a Git repository, so ace up -w <name> is refused. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
   init_environment_file_unignored: (notice) => {

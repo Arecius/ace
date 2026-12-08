@@ -1,31 +1,88 @@
+import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
+import { createDocker, volumeSizes } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
+import type { SeedChoice } from '@/projects/initDraft.ts';
 import { Init } from '@/projects/operations/init.ts';
-import { PlanInit } from '@/projects/operations/planInit.ts';
+import { type InitVolume, PlanInit, type PlanInitInput } from '@/projects/operations/planInit.ts';
 import type { Call, Outcome } from './call.ts';
 
-// `ace init`: writes ace.yaml in the current folder from its Compose file.
+function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
+  return {
+    git: createGit({ runner, signal }),
+    directory: cwd,
+    seed: input.seed,
+    composeProjectName: Deno.env.get('COMPOSE_PROJECT_NAME'),
+  };
+}
+
+// The names of the volumes the person wants new workspaces to get a copy of.
+async function askSeeds(call: Call, volumes: InitVolume[]): Promise<OperationResult<SeedChoice>> {
+  const { runner, signal, question } = call;
+  const seedable = volumes.filter(({ scope }) => scope === 'workspace');
+
+  if (!seedable.length) {
+    return succeed([]);
+  }
+
+  const sizes = await volumeSizes(createDocker({ runner, signal }));
+  const chosen: string[] = [];
+
+  for (const { name, composeVolume } of seedable) {
+    const size = (composeVolume && sizes.get(composeVolume)) || 'size unknown';
+
+    const answer = await question(
+      `Give each new workspace a copy of volume ${name} (${size})?\n` +
+        "It is copied at the first ace up -w, with the source's service stopped meanwhile; a full copy asks first. [y/N] ",
+    );
+
+    if (!answer.success) {
+      return answer;
+    }
+
+    if (answer.data) {
+      chosen.push(name);
+    }
+  }
+
+  return succeed(chosen);
+}
+
+// `ace init`: writes ace.yaml in the current folder from its Compose file. On a terminal, and
+// without --seed, it first asks which volumes new workspaces get a copy of.
 export async function initCommand(call: Call): Promise<Outcome> {
-  const { cwd, trace, runner, signal, complete } = call;
+  const { input, trace, complete, inputIsTerminal, outputIsTerminal } = call;
 
   call.performs('Projects.Init');
 
-  return complete(
-    await attempt(trace, () =>
-      Init.execute({ git: createGit({ runner, signal }), directory: cwd }),
-    ),
-  );
+  const request = requestOf(call);
+  const asks = !input.seed && !input.json && inputIsTerminal() && outputIsTerminal();
+
+  if (asks) {
+    const planned = await attempt(trace, () => PlanInit.execute(request));
+
+    if (!planned.success) {
+      return complete(planned);
+    }
+
+    const answered = await askSeeds(call, planned.data.volumes);
+
+    if (!answered.success) {
+      return complete(answered);
+    }
+
+    request.seed = answered.data;
+  }
+
+  return complete(await attempt(trace, () => Init.execute(request)));
 }
 
-// `ace plan init`: the ace.yaml `ace init` would write and the Compose edits, writing nothing.
+// `ace plan init`: the ace.yaml `ace init` would write and the Compose edits, writing nothing. It
+// never asks.
 export async function planInitCommand(call: Call): Promise<Outcome> {
-  const { cwd, trace, runner, signal, complete } = call;
+  const { trace, complete } = call;
 
   call.performs('Projects.Init.Plan');
 
-  return complete(
-    await attempt(trace, () =>
-      PlanInit.execute({ git: createGit({ runner, signal }), directory: cwd }),
-    ),
-  );
+  return complete(await attempt(trace, () => PlanInit.execute(requestOf(call))));
 }

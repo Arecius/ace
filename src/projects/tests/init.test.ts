@@ -66,6 +66,7 @@ Deno.test(
       assertEquals(written.success && written.data.edits, []);
 
       assertEquals(written.success && written.data.notes, [
+        { id: 'init_volumes_not_seeded', volumes: ['data'] },
         { id: 'init_environment_file_unignored', files: ['.env'] },
         { id: 'init_commit_needed', files: ['compose.yaml'] },
       ]);
@@ -82,7 +83,7 @@ defaults:
   endpoint: web
 resources:
   volumes:
-    data: { scope: workspace, seed: default }
+    data: { scope: workspace }
 ports:
   web: { service: web, target: 80, variable: ACE_PORT_WEB, preferred: 8080 }
 endpoints:
@@ -132,7 +133,10 @@ Deno.test('Projects.Init outside Git writes no repository and says so', () =>
 
     const written = await resultOf(() => Init.execute({ git, directory: root }));
 
-    assertEquals(written.success && written.data.notes, [{ id: 'init_repository_missing' }]);
+    assertEquals(written.success && written.data.notes, [
+      { id: 'init_volumes_not_seeded', volumes: ['data'] },
+      { id: 'init_repository_missing' },
+    ]);
 
     const text = await Deno.readTextFile(join(root, 'ace.yaml'));
 
@@ -194,6 +198,7 @@ Deno.test('Projects.Init says nothing of an env file Git ignores or already hold
     const planned = await resultOf(() => PlanInit.execute({ git, directory: root }));
 
     assertEquals(planned.success && planned.data.notes, [
+      { id: 'init_volumes_not_seeded', volumes: ['data'] },
       { id: 'init_commit_needed', files: ['compose.yaml'] },
     ]);
   }),
@@ -209,7 +214,7 @@ Deno.test('Projects.Init.Plan reads an override file that has no services', () =
     const lines = planned.success ? planned.data.manifest.split('\n') : [];
 
     assertEquals(lines.slice(3, 5), ['compose:', '  files: [compose.yaml, compose.override.yaml]']);
-    assertEquals(lines.includes('    cache: { scope: workspace, seed: default }'), true);
+    assertEquals(lines.includes('    cache: { scope: workspace }'), true);
 
     await Deno.writeTextFile(join(root, 'compose.override.yaml'), '- web\n');
 
@@ -217,5 +222,51 @@ Deno.test('Projects.Init.Plan reads an override file that has no services', () =
       success: false,
       errors: [{ id: 'compose_file_invalid' }],
     });
+  }),
+);
+
+Deno.test('Projects.Init refuses a seed it cannot write, and writes nothing', () =>
+  withFolder(async (root) => {
+    await Deno.mkdir(root);
+    await Deno.writeTextFile(
+      join(root, 'compose.yaml'),
+      `${compose}  shared:\n    external: true\n`,
+    );
+
+    const refusal = (seed: string[]) =>
+      resultOf(() => Init.execute({ git, directory: root, seed }));
+
+    assertEquals(await refusal(['data', 'pgdata']), {
+      success: false,
+      errors: [{ id: 'seed_volume_unknown', volume: 'pgdata' }],
+    });
+
+    assertEquals(await refusal(['shared']), {
+      success: false,
+      errors: [{ id: 'volume_seed_invalid', volume: 'shared' }],
+    });
+
+    assertEquals(await Array.fromAsync(Deno.readDir(root), ({ name }) => name), ['compose.yaml']);
+  }),
+);
+
+Deno.test('Projects.Init.Plan names the volume plain Compose made, after .env when it says', () =>
+  withFolder(async (root) => {
+    await repository(root);
+
+    const volumes = async (composeProjectName?: string) => {
+      const planned = await resultOf(() =>
+        PlanInit.execute({ git, directory: root, composeProjectName }),
+      );
+
+      return planned.success && planned.data.volumes.map(({ composeVolume }) => composeVolume);
+    };
+
+    assertEquals(await volumes(), ['shop_data']);
+
+    await Deno.writeTextFile(join(root, '.env'), 'COMPOSE_PROJECT_NAME="acme"\n');
+
+    assertEquals(await volumes(), ['acme_data']);
+    assertEquals(await volumes('other'), ['other_data']);
   }),
 );

@@ -126,6 +126,7 @@ export async function runAce({
   now,
   cleanupTimeoutMs,
   inputIsTerminal = false,
+  outputIsTerminal = false,
 }: {
   args: string[];
   cwd: string;
@@ -136,6 +137,7 @@ export async function runAce({
   cleanupTimeoutMs?: number;
   // Whether Ace's own input is a terminal; tests do not depend on how they were started.
   inputIsTerminal?: boolean;
+  outputIsTerminal?: boolean;
 }): Promise<{ code: number; stdout: string; stderr: string; stateDirectory: string }> {
   let stdout = '';
   let stderr = '';
@@ -160,6 +162,7 @@ export async function runAce({
     // A test run may sit on a terminal; only tests/opsTerminal.test.ts means to use one.
     holdsTerminal: () => Promise.resolve(false),
     inputIsTerminal: () => inputIsTerminal,
+    outputIsTerminal: () => outputIsTerminal,
   });
 
   return { code, stdout, stderr, stateDirectory };

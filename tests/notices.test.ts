@@ -129,6 +129,10 @@ Deno.test('a notice renders as the sentence it always was', () => {
       'No default endpoint: web, admin all look like HTTP. Set defaults.endpoint for ace open.',
     ],
     [
+      { id: 'init_volumes_not_seeded', volumes: ['pgdata', 'cache'] },
+      'Not seeded: pgdata, cache. A new workspace starts with them empty. To give it a copy of the ones in default, add seed: default to the volume in ace.yaml, or pass --seed all or --seed <volume> to ace init.',
+    ],
+    [
       { id: 'init_repository_missing' },
       'This folder is not a Git repository, so ace up -w <name> is refused. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
     ],
