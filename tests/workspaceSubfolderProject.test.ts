@@ -428,6 +428,39 @@ Deno.test('taking the worktree of another project says so', async () => {
   );
 });
 
+// A repository of two projects where `api` made workspace `fix` and its worktree is on no branch.
+async function detachedWorktree(name: string) {
+  const { api, web, worktree } = await twoProjects(name);
+
+  assertEquals((await ace(api, 'workspace', 'create', 'fix')).code, 0);
+  await git(worktree, 'checkout', '-q', '--detach');
+
+  return { web, worktree, commit: await git(worktree, 'rev-parse', 'HEAD') };
+}
+
+Deno.test('taking a worktree on no branch reports the commit it is on', async () => {
+  const { web, worktree, commit } = await detachedWorktree('detached-report');
+
+  const created = await quietAce(web, 'workspace', 'create', 'fix');
+
+  assertEquals(created.code, 0, created.stdout);
+  assertEquals(reportOf(created.stdout).worktreeShared, [
+    { folder: worktree, branch: null, commit },
+  ]);
+});
+
+Deno.test('taking a worktree on no branch says which commit it is on', async () => {
+  const { web, worktree, commit } = await detachedWorktree('detached-notice');
+
+  const created = await loudAce(web, 'workspace', 'create', 'fix');
+
+  assertEquals(created.code, 0, created.stderr);
+  assertStringIncludes(
+    created.stderr,
+    `Workspace fix uses the worktree at ${worktree}, already there for this repository, on no branch (commit ${commit.slice(0, 12)}).`,
+  );
+});
+
 Deno.test('the first project to make the worktree chooses its branch', async () => {
   const { top, api, web, worktree } = await twoProjects('branch', {
     extra: ['workspaces: { branchPrefix: team/ }'],
@@ -470,6 +503,34 @@ Deno.test(
     assertEquals(await listTree(base), before);
   },
 );
+
+Deno.test('a worktree on no branch without the project folder is refused', async () => {
+  const { base, top, api, web, worktree } = await twoProjects('no-folder-detached');
+
+  await git(top, 'switch', '-q', '-c', 'bare');
+  await git(top, 'rm', '-q', '-r', 'web');
+  await git(top, 'commit', '-q', '-m', 'no web');
+  await git(top, 'switch', '-q', 'main');
+  assertEquals((await ace(api, 'workspace', 'create', 'fix', '--branch', 'project:bare')).code, 0);
+  await git(worktree, 'checkout', '-q', '--detach');
+  const commit = await git(worktree, 'rev-parse', 'HEAD');
+
+  const before = await listTree(base);
+  const refused = await ace(web, 'workspace', 'create', 'fix');
+
+  assertEquals(refused.code, 3, refused.stdout);
+  assertEquals(answer(refused.stdout).errors, [
+    {
+      id: 'workspace_project_folder_missing',
+      reason: 'detached',
+      worktree,
+      commit: commit.slice(0, 12),
+      folder: 'web',
+    },
+  ]);
+
+  assertEquals(await listTree(base), before);
+});
 
 Deno.test('the list shows the worktree another project made, with no stack', async () => {
   const { api, web, worktree } = await twoProjects('list');
