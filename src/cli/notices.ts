@@ -200,6 +200,16 @@ export const notices: Record<string, Line> = {
   workspace_files_added: (notice) =>
     `Added to workspace ${notice.workspace}: ${(notice.files as string[]).join(', ')}`,
   workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
+  workspace_worktree_kept: (notice) => {
+    const projects = (notice.projects as string[]).join(', ');
+    const failure = notice.failure ? ` (${notice.failure})` : '';
+
+    const why = notice.known
+      ? `${projects} still have a stack or data in workspace ${notice.workspace}`
+      : `Ace could not tell whether ${projects || 'the other projects of the repository'} still use it${failure}`;
+
+    return `The worktree at ${notice.folder} stays: ${why}. Only ${notice.project}'s containers, networks and volumes were removed.`;
+  },
   workspace_links_repaired: (notice) =>
     `Repaired the links a move of the project broke: ${(notice.paths as string[]).join(', ')}`,
 
