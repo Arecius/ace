@@ -2,15 +2,17 @@
 
 ## Setting a project up
 
-A project that already has a Compose file starts with `ace init` at the top of its repository: run
+A project that already has a Compose file starts with `ace init` in the folder of that file: run
 `ace plan init` first to read the `ace.yaml` it would write and the Compose lines it asks to change
 (a fixed or unbound host port, a `container_name`). It never edits the Compose file and never
-overwrites an `ace.yaml` (`manifest_exists`). It writes no `repositories` or `workspaces`: at the
-top of a Git repository neither is needed. New workspaces get a copy of a volume only with `seed:
-default`: on a terminal `ace init` asks for each volume; elsewhere pass `--seed all`, `--seed none`
-or `--seed <volume>,...`, or none is seeded (`init_volumes_not_seeded`). When it names env files Git
-does not ignore, add them to `.gitignore`. Make the edits it prints, commit them and `ace.yaml` (a
-named workspace is a worktree of the commit you are on), then `ace up`. Adjust the file by hand
+overwrites an `ace.yaml` (`manifest_exists`). It writes no `repositories` or `workspaces`: in a Git
+repository neither is needed. Below the top of the repository, the workspaces are worktrees of the
+whole repository, and a note says where (`init_project_below_top`). New workspaces get a copy of a
+volume only with `seed: default`: on a terminal `ace init` asks for each volume; elsewhere pass
+`--seed all`, `--seed none` or `--seed <volume>,...`, or none is seeded (`init_volumes_not_seeded`).
+When it names env files Git does not ignore, add them to `.gitignore`. Make the edits it prints,
+commit them and `ace.yaml` (a named workspace is a worktree of the commit you are on), then `ace up`.
+Adjust the file by hand
 afterwards with the steps below. Without a Compose file, or to write it yourself:
 
 1. Write `ace.yaml` at the project root. It is a routing file: it **points to the project's existing
@@ -22,7 +24,7 @@ afterwards with the steps below. Without a Compose file, or to write it yourself
      id: shop # lower case letters, digits, -
    compose:
      files: [compose.yaml] # exactly where the Compose file already is
-   repositories: # optional when the project is the top of a Git repository; declare several
+   repositories: # optional when the project is in a Git repository; declare several
      app: { path: ., baseRef: main }
    defaults:
      services: [web] # what `ace up` starts

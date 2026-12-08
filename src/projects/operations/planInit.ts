@@ -21,7 +21,9 @@ import {
   type DraftVolume,
   type SeedChoice,
 } from '@/projects/initDraft.ts';
+import { gitConfigBase } from '@/projects/marker.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
+import { repositoryPlace } from '@/projects/ownCheckout.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
 export type PlanInitInput = {
@@ -69,7 +71,6 @@ const candidateNames = composeFileNames.flatMap((name) => {
  *   or every one has a profile.
  * @error `seed_volume_unknown`: `seed` names a volume the Compose files do not declare.
  * @error `volume_seed_invalid`: `seed` names an external volume, which no workspace can copy.
- * @error `init_not_repository_root`: the folder is inside a Git repository but is not its top.
  * @error `permission_required`: a file of the folder cannot be read.
  * @error `setup_file_failed`: the system refused to read a file in any other way.
  * @error Git's own refusals (`git_failed`, `process_unavailable`) pass through.
@@ -126,7 +127,7 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
 
   refuseUnseedable(contents.volumes, seed);
 
-  const inRepository = await repositoryTop(git, root);
+  const inRepository = (await git.checkoutTop(root)) !== null;
 
   const unignored = inRepository
     ? await git.unignoredFiles(root, await presentFiles(root, environmentCandidates(contents)))
@@ -143,7 +144,7 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
     seed,
   });
 
-  await noteSharedWorkspaces(root, text, (note) => notes.push(note));
+  await noteWorkspaces(root, text, (note) => notes.push(note));
 
   const composeVolumes = plainVolumeNames(sources, {
     folderName: basename(root),
@@ -194,9 +195,10 @@ async function environmentFileProjectName(root: string): Promise<string | undefi
   }
 }
 
-// Says when the workspaces folder the drafted ace.yaml gives this checkout already holds the
-// workspaces of another one, which `ace up -w` would refuse to share.
-async function noteSharedWorkspaces(
+// Says where the workspaces the drafted ace.yaml gives this checkout go when the project is below
+// the top of its repository, and when that folder already holds the workspaces of another checkout,
+// which `ace up -w` would refuse to share.
+async function noteWorkspaces(
   root: string,
   text: string,
   notice: (note: Notice) => void,
@@ -208,31 +210,25 @@ async function noteSharedWorkspaces(
   }
 
   const others = await otherCheckouts({ manifest: manifest.data, projectRoot: root });
+  const place = await repositoryPlace(root);
+
+  if (place?.projectPath) {
+    notice({
+      id: 'init_project_below_top',
+      projectPath: place.projectPath,
+      top: place.top,
+      folder: others.root,
+    });
+  }
 
   if (others.shared) {
     notice({
       id: 'init_workspaces_folder_shared',
       checkout: others.checkouts.join(', '),
       folder: others.root,
-      suggested: ownWorkspacesRoot(root, others.root),
+      suggested: ownWorkspacesRoot(await gitConfigBase(manifest.data, root), others.root),
     });
   }
-}
-
-// Whether the folder is the top of a Git repository. One inside a repository cannot be a
-// worktree's root and is refused.
-async function repositoryTop(git: Git, root: string): Promise<boolean> {
-  const top = await git.checkoutTop(root);
-
-  if (top === null) {
-    return false;
-  }
-
-  if ((await canonical(top)) !== root) {
-    return reject('init_not_repository_root');
-  }
-
-  return true;
 }
 
 // Those of the files, relative to the folder, that are there as plain files (or links to them).

@@ -32,8 +32,8 @@ export type DraftInput = {
   // The text of each Compose file, by name.
   texts: Record<string, string>;
   contents: ComposeContents;
-  // Whether the folder is the top of a Git repository. Ace then needs nothing declared: a named
-  // workspace is a worktree of the folder, with its environment files copied.
+  // Whether the folder is in a Git repository. Ace then needs nothing declared: a named workspace
+  // is a worktree of the repository, with the project's environment files copied.
   inRepository: boolean;
   // The environment files that are there and Git neither tracks nor ignores.
   unignored: string[];
