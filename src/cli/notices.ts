@@ -200,6 +200,8 @@ export const notices: Record<string, Line> = {
   workspace_files_added: (notice) =>
     `Added to workspace ${notice.workspace}: ${(notice.files as string[]).join(', ')}`,
   workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
+  workspace_worktree_shared:
+    'Workspace {notice.workspace} uses the worktree at {notice.folder}, already there for this repository on branch {notice.branch}.',
   workspace_links_repaired: (notice) =>
     `Repaired the links a move of the project broke: ${(notice.paths as string[]).join(', ')}`,
 

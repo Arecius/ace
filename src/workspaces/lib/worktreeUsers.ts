@@ -6,6 +6,7 @@ import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 import { manifestIn } from '@/projects/worktreeWorkspaces.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -41,7 +42,7 @@ type WorktreeUsersInput = Workspace & {
 export async function worktreeUsers(input: WorktreeUsersInput): Promise<WorktreeUser[]> {
   const { top, workspace, projectPath, git, inspection } = input;
   const worktreeRoot = await canonical(input.worktreeRoot);
-  const projects = await repositoryProjects(git, worktreeRoot, top);
+  const projects = await repositoryProjects(git, [worktreeRoot, top]);
   const stacks = await dockerStacks(inspection);
 
   return usersAmong({ projects, stacks, worktreeRoot, workspace, projectPath });
@@ -72,23 +73,24 @@ export async function usersAmong(
   return users.sort((one, other) => one.projectPath.localeCompare(other.projectPath));
 }
 
-// Every project either checkout has an ace.yaml for; the worktree's copy says its id.
-async function repositoryProjects(
+// Every project any of the checkouts of one repository has an ace.yaml for; the first checkout
+// with a readable copy says its id.
+export async function repositoryProjects(
   git: Pick<Git, 'buildFiles'>,
-  worktreeRoot: string,
-  top: string,
+  checkouts: string[],
 ): Promise<RepositoryProject[]> {
-  const paths = new Set([
-    ...(await projectPaths(git, worktreeRoot)),
-    ...(await projectPaths(git, top)),
-  ]);
+  const paths = new Set<string>();
+
+  for (const checkout of checkouts) {
+    for (const path of await projectPaths(git, checkout)) {
+      paths.add(path);
+    }
+  }
 
   const projects: RepositoryProject[] = [];
 
   for (const projectPath of paths) {
-    const manifest =
-      (await manifestIn(join(worktreeRoot, projectPath))) ??
-      (await manifestIn(join(top, projectPath)));
+    const manifest = await firstManifest(checkouts.map((checkout) => join(checkout, projectPath)));
 
     if (manifest) {
       projects.push({ projectId: manifest.project.id, projectPath });
@@ -96,6 +98,18 @@ async function repositoryProjects(
   }
 
   return projects;
+}
+
+async function firstManifest(folders: string[]): Promise<Manifest | null> {
+  for (const folder of folders) {
+    const manifest = await manifestIn(folder);
+
+    if (manifest) {
+      return manifest;
+    }
+  }
+
+  return null;
 }
 
 // The folders of a checkout with an ace.yaml Git tracks or would add. A listing that fails must not

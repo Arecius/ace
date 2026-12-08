@@ -28,6 +28,8 @@ export type Changes = {
   tagPushes: { tag: string; commit: string; pushed: boolean };
   // A branch a new worktree checked out in the project's repository.
   branchesCheckedOut: { branch: string; folder: string };
+  // The worktree another project of the repository made, which a new workspace of this one took.
+  worktreeShared: { folder: string; branch: string };
   // A worktree whose folder was deleted, which Git forgot while a workspace was made.
   worktreesForgotten: { folder: string };
   // A link a move of the project broke.
