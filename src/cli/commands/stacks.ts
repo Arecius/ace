@@ -85,7 +85,7 @@ export async function stackCommand(call: Call): Promise<Outcome> {
   }
 
   if (command === 'down') {
-    const restored = await restoreCopies({ input, cwd, trace, runner, signal });
+    const restored = await restoreCopies({ input, cwd, trace, runner, signal, notice });
 
     if (!restored.success) {
       return complete(restored);

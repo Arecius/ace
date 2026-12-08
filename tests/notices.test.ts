@@ -25,6 +25,22 @@ Deno.test('a notice renders as the sentence it always was', () => {
       'Reusing the snapshot of volume pgdata of workspace default made for an earlier workspace',
     ],
     [
+      { id: 'volume_source_stopping', key: 'pgdata', from: 'default', services: ['db', 'job'] },
+      'Stopping db, job of workspace default so that volume pgdata is copied while nothing writes to it',
+    ],
+    [
+      { id: 'volume_source_started', key: 'pgdata', from: 'default', services: ['db', 'job'] },
+      'Started db, job of workspace default again',
+    ],
+    [
+      { id: 'workspace_branch_checked_out', branch: 'ace/feature', folder: '/w/feature' },
+      'Checked out branch ace/feature in /w/feature',
+    ],
+    [
+      { id: 'workspace_links_repaired', paths: ['/w/feature', '/w/feature/ace.yaml'] },
+      'Repaired the links a move of the project broke: /w/feature, /w/feature/ace.yaml',
+    ],
+    [
       { id: 'volume_seeding', key: 'pgdata', from: 'default', strategy: 'overlay' },
       'Seeding volume pgdata from workspace default (overlay)',
     ],

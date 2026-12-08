@@ -58,8 +58,9 @@ export async function worktreeWorkspaceAt(folder: string): Promise<WorktreeWorks
 }
 
 // Whether the folder, in which no workspace was found, is a workspace all the same: a linked
-// worktree named as a workspace, in a folder named as the project's workspaces folder. Its link is
-// broken or does not lead to the checkout; only that checkout can tell what it is.
+// worktree named as a workspace, in a folder named as the project's workspaces folder or holding
+// what Ace's creation of one wrote last. Its link is broken or does not lead to the checkout; only
+// that checkout can tell what it is, and where its workspaces folder is.
 export async function lostWorkspaceAt(folder: string): Promise<boolean> {
   const manifest = await manifestIn(folder);
 
@@ -69,9 +70,15 @@ export async function lostWorkspaceAt(folder: string): Promise<boolean> {
 
   const directory = resolve(folder, manifest.compose.projectDirectory);
 
+  if (!WorkspaceMarkerSchema.shape.workspace.safeParse(basename(directory)).success) {
+    return false;
+  }
+
+  const root = await workspacesRoot(manifest, folder);
+
   if (
-    !WorkspaceMarkerSchema.shape.workspace.safeParse(basename(directory)).success ||
-    basename(dirname(directory)) !== basename(workspacesRoot(manifest, folder))
+    basename(dirname(directory)) !== basename(root) &&
+    !(await exists(join(directory, '.ace', '.gitignore')))
   ) {
     return false;
   }
@@ -148,7 +155,7 @@ async function workspaceOf(input: {
     return null;
   }
 
-  if (dirname(workspaceRoot) !== (await canonical(workspacesRoot(manifest, projectRoot)))) {
+  if (dirname(workspaceRoot) !== (await canonical(await workspacesRoot(manifest, projectRoot)))) {
     return null;
   }
 

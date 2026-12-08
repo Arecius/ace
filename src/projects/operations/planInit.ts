@@ -1,4 +1,5 @@
 import { basename, join } from '@std/path';
+import { parse } from '@std/yaml';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { isSystemError } from '@/core/systemError.ts';
@@ -13,6 +14,8 @@ import {
   readCompose,
 } from '@/projects/composeFile.ts';
 import { type ComposeEdit, draftManifest } from '@/projects/initDraft.ts';
+import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
+import { ManifestSchema } from '@/projects/schemas.ts';
 
 type PlanInitInput = {
   git: Git;
@@ -117,7 +120,34 @@ async function draft(git: Git, root: string): Promise<InitPlan> {
     unignored,
   });
 
+  await noteSharedWorkspaces(root, text, (note) => notes.push(note));
+
   return { manifestPath, projectId, manifest: text, edits, notes };
+}
+
+// Says when the workspaces folder the drafted ace.yaml gives this checkout already holds the
+// workspaces of another one, which `ace up -w` would refuse to share.
+async function noteSharedWorkspaces(
+  root: string,
+  text: string,
+  notice: (note: Notice) => void,
+): Promise<void> {
+  const manifest = ManifestSchema.safeParse(parse(text));
+
+  if (!manifest.success) {
+    return;
+  }
+
+  const others = await otherCheckouts({ manifest: manifest.data, projectRoot: root });
+
+  if (others.shared) {
+    notice({
+      id: 'init_workspaces_folder_shared',
+      checkout: others.checkouts.join(', '),
+      folder: others.root,
+      suggested: ownWorkspacesRoot(root, others.root),
+    });
+  }
 }
 
 // Whether the folder is the top of a Git repository. One inside a repository cannot be a

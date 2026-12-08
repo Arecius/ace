@@ -26,6 +26,7 @@ type DoctorProject = {
   orphans: Orphan[];
   ownerUnknown: OwnerUnknown[];
   invalidMarkers: { folder: string; error: RejectionError }[];
+  sharedWorkspaces?: { folder: string; checkouts: string[]; suggested: string };
   workspacesRefusal?: RejectionError;
   helpWarnings: HelpWarning[];
   parallelTasks: { task: string; parallel: Parallel }[];
@@ -122,6 +123,19 @@ function warningLine(warning: HelpWarning, style: Style): string {
 }
 
 // What the project says about itself: its manifest, workspaces, stacks nobody owns and warnings.
+function sharedLines(shared: DoctorProject['sharedWorkspaces'], style: Style): string[] {
+  if (!shared) {
+    return [];
+  }
+
+  const { folder, checkouts, suggested } = shared;
+
+  return [
+    `${style.bad('Shared workspaces folder')} ${folder}: also used by ${checkouts.join(', ')}.`,
+    `  Give this checkout its own with git config ace.workspacesRoot ${suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml. Remove any workspace this checkout has in the old folder first.`,
+  ];
+}
+
 function projectLines(project: DoctorProject, style: Style): string[] {
   const manifest = project.manifest.valid
     ? style.good('valid')
@@ -143,6 +157,7 @@ function projectLines(project: DoctorProject, style: Style): string[] {
       (marker) =>
         `${style.bad('Bad workspace marker')} in ${marker.folder}: ${errorText(marker.error)}`,
     ),
+    ...sharedLines(project.sharedWorkspaces, style),
     ...project.helpWarnings.map((warning) => warningLine(warning, style)),
   ];
 }

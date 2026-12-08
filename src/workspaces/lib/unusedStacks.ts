@@ -5,6 +5,7 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName, hasComposeNameShape } from '@/projects/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
 import { listHeldFolders } from '@/projects/namedWorkspaces.ts';
+import type { OtherCheckouts } from '@/projects/otherCheckouts.ts';
 import type { Select } from '@/projects/operations/select.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
 import type { OnlyVolumes, PrunedStack } from '@/workspaces/operations/prune.ts';
@@ -23,6 +24,7 @@ type UnusedStacksInput = {
   own: Set<string>;
   heldFolders: Set<string>;
   workspacesRoot: string;
+  others: OtherCheckouts;
 };
 
 type Kind = 'container' | 'network' | 'volume' | 'image';
@@ -40,7 +42,7 @@ export async function ownStacks(input: OwnStacksInput): Promise<{
   const held = await listHeldFolders({ manifest, projectRoot });
   const own = new Set<string>();
 
-  for (const [workspace, folder] of workspaceFolders(input, held)) {
+  for (const [workspace, folder] of await workspaceFolders(input, held)) {
     try {
       own.add(
         await composeProjectName({
@@ -102,9 +104,12 @@ export async function unusedStacks(
 }
 
 // The default workspace and each held folder, with its path.
-function workspaceFolders(input: OwnStacksInput, held: string[]): [string, string][] {
+async function workspaceFolders(
+  input: OwnStacksInput,
+  held: string[],
+): Promise<[string, string][]> {
   const { manifest, projectRoot } = input;
-  const root = workspacesRoot(manifest, projectRoot);
+  const root = await workspacesRoot(manifest, projectRoot);
 
   return [
     ['default', projectRoot],
@@ -131,7 +136,7 @@ async function heldObjects(
 
 // A stack of a held folder is never listed, whatever its containers say.
 function ownerOf(input: UnusedStacksInput, held: Held, composeProject: string): StackOwner {
-  const { project, own, heldFolders, workspacesRoot: root } = input;
+  const { project, own, heldFolders, workspacesRoot: root, others } = input;
 
   if (own.has(composeProject)) {
     return 'foreign';
@@ -147,6 +152,7 @@ function ownerOf(input: UnusedStacksInput, held: Held, composeProject: string): 
     ),
     workspacesRoot: root,
     heldFolders,
+    others,
   });
 }
 

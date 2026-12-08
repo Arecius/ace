@@ -21,7 +21,7 @@ export async function listNamedWorkspaces({
   manifest: Manifest;
   projectRoot: string;
 }): Promise<string[]> {
-  const root = workspacesRoot(manifest, projectRoot);
+  const root = await workspacesRoot(manifest, projectRoot);
 
   const names: string[] = [];
 
@@ -52,7 +52,7 @@ export async function listHeldFolders({
   manifest: Manifest;
   projectRoot: string;
 }): Promise<string[]> {
-  const root = workspacesRoot(manifest, projectRoot);
+  const root = await workspacesRoot(manifest, projectRoot);
   const names: string[] = [];
 
   try {

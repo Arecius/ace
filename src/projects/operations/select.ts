@@ -51,7 +51,7 @@ async function validate({ directory, workspace }: SelectInput) {
     return reject('workspace_not_found');
   }
 
-  return { resolved, folder: join(workspacesRoot(manifest, projectRoot), workspace) };
+  return { resolved, folder: join(await workspacesRoot(manifest, projectRoot), workspace) };
 }
 
 function process(

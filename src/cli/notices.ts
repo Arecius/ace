@@ -161,6 +161,14 @@ export const notices: Record<string, Line> = {
   volume_snapshot_reused:
     'Reusing the snapshot of volume {notice.key} of workspace {notice.from} made for an earlier workspace',
   volume_seeding: 'Seeding volume {notice.key} from workspace {notice.from} ({notice.strategy})',
+  volume_source_stopping: (notice) =>
+    `Stopping ${(notice.services as string[]).join(', ')} of workspace ${notice.from} so that volume ${notice.key} is copied while nothing writes to it`,
+  volume_source_started: (notice) =>
+    `Started ${(notice.services as string[]).join(', ')} of workspace ${notice.from} again`,
+
+  workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
+  workspace_links_repaired: (notice) =>
+    `Repaired the links a move of the project broke: ${(notice.paths as string[]).join(', ')}`,
 
   build_maintenance_setting_invalid:
     '[build] {notice.variable} must be a finite number of hours at least zero; {notice.label} prune skipped',
@@ -228,6 +236,8 @@ export const notices: Record<string, Line> = {
 
     return `Git does not ignore ${files.join(' and ')}: add ${files.length > 1 ? 'them' : 'it'} to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.`;
   },
+  init_workspaces_folder_shared:
+    'Another checkout of this project ({notice.checkout}) uses the workspaces folder {notice.folder}. Give this checkout its own with git config ace.workspacesRoot {notice.suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml.',
   definition_files_copied: (notice) =>
     `Symbolic links were refused here, so workspace ${notice.workspace} holds copies of the project's definition files. They do not follow later changes to them.`,
   init_commit_needed: (notice) =>

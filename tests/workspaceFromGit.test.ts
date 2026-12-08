@@ -249,3 +249,33 @@ Deno.test('inside a workspace whose checkout Git cannot name, Ace refuses too', 
   assertEquals(inside.code, 3, inside.stdout);
   assertStringIncludes(inside.stdout, 'workspace_link_broken');
 });
+
+Deno.test('creating a workspace says the branch, repairing its links says what', async () => {
+  const { base, project, workspace } = await ownCheckout('git-says');
+
+  const created = await runAce({
+    args: ['workspace', 'create', 'other'],
+    cwd: project,
+    runner: withRealGit(fakeStack().runner),
+  });
+
+  assertStringIncludes(
+    created.stderr,
+    `Checked out branch ace/other in ${join(base, 'shop-workspaces', 'other')}`,
+  );
+
+  const renamed = join(base, 'store');
+
+  await Deno.rename(project, renamed);
+
+  const status = await runAce({
+    args: ['status', '-w', 'feature'],
+    cwd: renamed,
+    runner: withRealGit(fakeStack().runner),
+  });
+
+  assertStringIncludes(
+    status.stderr,
+    `Repaired the links a move of the project broke: ${workspace}`,
+  );
+});

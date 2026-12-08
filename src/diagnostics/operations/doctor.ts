@@ -1,4 +1,4 @@
-import { join } from '@std/path';
+import { basename, join } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
@@ -6,6 +6,7 @@ import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.t
 import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
 import { listHeldFolders, listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
+import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
@@ -63,7 +64,8 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   const { manifest, projectRoot } = selected;
   const listed = await refusalOr(listNamedWorkspaces({ manifest, projectRoot }));
   const named = listed instanceof Rejection ? [] : listed;
-  const root = workspacesRoot(manifest, projectRoot);
+  const root = await workspacesRoot(manifest, projectRoot);
+  const others = await otherCheckouts({ manifest, projectRoot });
 
   const folders = [
     { name: 'default', path: projectRoot },
@@ -72,7 +74,11 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
 
   const { workspaces, refused } = await isolationOfEach(input, projectRoot, folders);
   const markers = { project: manifest.project.id, projectRoot, root, workspaces: named };
-  const invalidMarkers = await invalidMarkersIn(markers, listed instanceof Rejection);
+
+  // Another checkout's workspaces are not this one's to report on.
+  const invalidMarkers = (await invalidMarkersIn(markers, listed instanceof Rejection)).filter(
+    ({ folder }) => !others.workspaces.has(basename(folder)),
+  );
 
   // Stacks whose working directory is a folder under the workspaces root that holds no workspace
   // any more. Compose records the directory on every container it starts.
@@ -84,6 +90,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
     directories: workingDirectories(containers instanceof Rejection ? [] : containers),
     workspacesRoot: root,
     heldFolders: new Set(held instanceof Rejection ? [] : held),
+    others,
   };
 
   const orphans =
@@ -111,6 +118,13 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       leftoverVolumes: [],
       ownerUnknown,
       invalidMarkers,
+      ...(others.shared && {
+        sharedWorkspaces: {
+          folder: others.root,
+          checkouts: others.checkouts,
+          suggested: ownWorkspacesRoot(projectRoot, others.root),
+        },
+      }),
       ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
       helpWarnings: await helpWarnings(selected),
       parallelTasks: parallelTasksOf(manifest.tasks),

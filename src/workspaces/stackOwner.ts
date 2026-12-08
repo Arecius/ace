@@ -16,6 +16,8 @@ type StackOwnerInput = {
   workspacesRoot: string;
   // The folders under the workspaces root that still hold a workspace, of any checkout.
   heldFolders: Set<string>;
+  // What `otherCheckouts` found when other checkouts of the project use the workspaces root.
+  others?: { stacks: Set<string>; shared: boolean; recorded: Set<string> };
 };
 
 /**
@@ -27,12 +29,14 @@ type StackOwnerInput = {
  *     workspaces root that no longer holds a workspace, and that folder's name is the workspace
  *     part of the stack's name. The second condition keeps project `shop` from claiming
  *     `ace-shop-admin-gone-<hash>`, which ran from `shop-admin-workspaces/gone`.
+ *   - Another checkout's stacks are `foreign`, and where checkouts share the workspaces root a
+ *     removed workspace is `leftover` only to the one whose Git records it.
  *   - Any other stack with containers is `foreign`.
  */
 export function stackOwner(input: StackOwnerInput): StackOwner {
-  const { project, stack, workingDirectories, workspacesRoot, heldFolders } = input;
+  const { project, stack, workingDirectories, workspacesRoot, heldFolders, others } = input;
 
-  if (stack === proxyProject || !hasComposeNameShape(project, stack)) {
+  if (stack === proxyProject || !hasComposeNameShape(project, stack) || others?.stacks.has(stack)) {
     return 'foreign';
   }
 
@@ -52,7 +56,10 @@ export function stackOwner(input: StackOwnerInput): StackOwner {
 
   const named = stack.slice(composeNamePrefix(project).length).replace(/-[0-9a-f]{8}$/, '');
 
-  return slug(workspace) === named && !heldFolders.has(workspace) ? 'leftover' : 'foreign';
+  const gone = slug(workspace) === named && !heldFolders.has(workspace);
+  const ours = !others?.shared || others.recorded.has(workspace);
+
+  return gone && ours ? 'leftover' : 'foreign';
 }
 
 /**

@@ -20,7 +20,8 @@ what running Ace processes and stacks need now. Everything Ace writes:
   project's own repository when it declares none.
 - **Copied files**: environment files declared under `repositories`; with none declared, the `.env`,
   `env_file` and `compose.environmentFiles` that Git does not hold, into a new worktree (and again,
-  by `ace up` and `ace down`, when a copy is missing); and in a
+  by `ace up` and `ace down`, when a copy is missing); the same files, whether Git holds them or
+  not, into a folder workspace; and in a
   named workspace `ace.yaml` and the Compose files where no worktree provides them (a folder
   workspace, or files outside every declared repository). `ace up` also
   creates a missing environment file in the main checkout; it appears as an untracked file in

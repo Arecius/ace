@@ -2,6 +2,7 @@ import { isAbsolute, join, resolve } from '@std/path';
 import { z } from 'zod';
 import { reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
+import { localSetting } from '@/projects/gitConfig.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The marker of a named workspace: it names the project and workspace itself, so nothing else is
@@ -53,7 +54,12 @@ function parsedJson(contents: string): unknown {
   }
 }
 
-// Where the named workspaces of a project live: `workspaces.root` or a sibling folder.
-export function workspacesRoot(manifest: Manifest, projectRoot: string): string {
-  return resolve(projectRoot, manifest.workspaces.root ?? `../${manifest.project.id}-workspaces`);
+// Where the named workspaces of a checkout live: what its own Git configuration says
+// (`ace.workspacesRoot`, which tells two clones apart), else `workspaces.root`, else a sibling
+// folder named after the project. A relative path starts at the folder of ace.yaml.
+export async function workspacesRoot(manifest: Manifest, projectRoot: string): Promise<string> {
+  const configured =
+    (await localSetting(projectRoot, 'ace', 'workspacesRoot')) ?? manifest.workspaces.root;
+
+  return resolve(projectRoot, configured ?? `../${manifest.project.id}-workspaces`);
 }

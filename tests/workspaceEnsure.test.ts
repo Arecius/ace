@@ -1,5 +1,5 @@
 import { assert, assertEquals } from '@std/assert';
-import { join } from '@std/path';
+import { basename, join } from '@std/path';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import {
   cloneProject,
@@ -48,9 +48,15 @@ Deno.test('a second clone cannot take over a workspace the first clone made', as
 
   const refused = await create('feature', copy);
 
+  const shared = {
+    id: 'workspaces_folder_shared',
+    checkout: project,
+    folder: join(base, 'shop-workspaces'),
+    suggested: `../${basename(copy)}-workspaces`,
+  };
+
   assertEquals(refused.code, 3);
-  assertEquals(refusal(refused.stdout).errors, [{ id: 'workspace_owned_elsewhere' }]);
-  assertEquals(refusal(refused.stdout).details?.stderr, `The workspace belongs to ${project}`);
+  assertEquals(refusal(refused.stdout).errors, [shared]);
 
   const upRefused = await runAce({
     args: ['up', '-w', 'feature', '--json'],
@@ -58,7 +64,7 @@ Deno.test('a second clone cannot take over a workspace the first clone made', as
     runner: withRealGit(fakeStack().runner),
   });
 
-  assertEquals(refusal(upRefused.stdout).errors, [{ id: 'workspace_owned_elsewhere' }]);
+  assertEquals(refusal(upRefused.stdout).errors, [shared]);
   assertEquals(await exists(markerFile), false);
 
   const listed = await runAce({
@@ -446,9 +452,15 @@ Deno.test('a compose file missing from the workspace is named in the failure', a
 
   await Deno.remove(missing);
 
-  const refused = await runAce({ args: ['up', '-w', 'feature', '--json'], cwd: project, runner });
+  const refused = await runAce({ args: ['logs', '-w', 'feature', '--json'], cwd: project, runner });
 
   assertEquals(refusal(refused.stdout).errors, [{ id: 'definition_missing', file: `${missing}` }]);
+
+  // `up` links it again, also one deleted by hand.
+  const up = await runAce({ args: ['up', '-w', 'feature', '--json'], cwd: project, runner });
+
+  assertEquals(up.code, 0, up.stdout);
+  assertEquals(await exists(missing), true);
 });
 
 Deno.test('task environment files of a named workspace come from the workspace', async () => {

@@ -2,7 +2,7 @@ import { join, resolve } from '@std/path';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
-import { definitionCopies } from '@/projects/definitionFiles.ts';
+import type { CopiedFile } from '@/projects/definitionFiles.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
@@ -18,6 +18,7 @@ import {
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
+import { workspaceCopies } from '@/workspaces/lib/environmentCopies.ts';
 import { exists } from '@/workspaces/lib/exists.ts';
 import { unsavedWork } from '@/workspaces/lib/unsavedWork.ts';
 import { RemoveWorktrees } from '@/workspaces/operations/removeWorktrees.ts';
@@ -57,7 +58,7 @@ type Loaded = {
   projectDirectory: string;
   composeProject: string;
   worktrees: Worktree[];
-  copies: ReturnType<typeof definitionCopies>;
+  copies: CopiedFile[];
   branchesLeft: RemoveOutput['branchesLeft'];
   containers: Inspection[];
   networks: Inspection[];
@@ -133,7 +134,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
   const { worktrees, unsaved } = await checkedWorktrees(git, selected, primaryRoot);
 
-  const copies = definitionCopies({
+  const copies = await workspaceCopies({
     manifest,
     projectRoot: primaryRoot,
     workspaceRoot,

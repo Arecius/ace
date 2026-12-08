@@ -1,16 +1,18 @@
 import { isAbsolute, join, relative, resolve } from '@std/path';
 import { onSystemError } from '@/core/systemError.ts';
 import type { Git } from '@/infrastructure/git.ts';
+import { canonical } from '@/infrastructure/paths.ts';
 import {
   composeSource,
   environmentCandidates,
   hasServices,
   readCompose,
 } from '@/projects/composeFile.ts';
+import { type CopiedFile, definitionCopies } from '@/projects/definitionFiles.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
-// The one rule for the environment files a worktree of a project's own checkout gets from the main
-// folder, when it is created and when a copy is missing later.
+// The one rule for the environment files a worktree of a project's own checkout, or a folder
+// workspace, gets from the main folder, when it is created and when a copy is missing later.
 
 // Those Compose reads that are files in the main folder: `.env`, the `env_file` entries of the
 // services `ace up` starts and the ones `compose.environmentFiles` names. Relative to the Compose
@@ -36,6 +38,31 @@ export async function environmentFilesRead(input: {
   }
 
   return files;
+}
+
+// The files a workspace is given beside its worktrees: the definition files and, in a folder
+// workspace, which has no checkout of the project, the environment files a worktree of it would get.
+export async function workspaceCopies(input: {
+  manifest: Manifest;
+  projectRoot: string;
+  workspaceRoot: string;
+  worktrees: string[];
+}): Promise<CopiedFile[]> {
+  const { manifest, projectRoot, workspaceRoot } = input;
+  const definitions = definitionCopies(input);
+
+  if (Object.keys(manifest.repositories).length) {
+    return definitions;
+  }
+
+  const directory = await canonical(resolve(projectRoot, manifest.compose.projectDirectory));
+  const given = new Set(definitions.map(({ destination }) => destination));
+
+  const environment = (await environmentFilesRead({ manifest, projectRoot, directory }))
+    .map((file) => ({ source: join(directory, file), destination: join(workspaceRoot, file) }))
+    .filter(({ destination }) => !given.has(destination));
+
+  return [...definitions, ...environment];
 }
 
 export async function isFile(path: string): Promise<boolean> {

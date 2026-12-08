@@ -1,3 +1,4 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { CopiedFile } from '@/projects/definitionFiles.ts';
@@ -10,6 +11,7 @@ type RepairInput = {
   git: Git;
   // The workspace as selected: its folder and the project of its main checkout.
   context: Pick<ResolveOutput, 'manifest' | 'projectRoot' | 'workspaceRoot'>;
+  notice?: NoticeSink;
 };
 
 type Broken = { worktrees: WorktreeLink[]; definitions: CopiedFile[] };
@@ -35,7 +37,8 @@ async function validate({ context }: RepairInput): Promise<Broken> {
   };
 }
 
-async function process({ git }: RepairInput, broken: Broken): Promise<{ repaired: string[] }> {
+async function process(input: RepairInput, broken: Broken): Promise<{ repaired: string[] }> {
+  const { git, notice = () => {} } = input;
   const { worktrees, definitions } = broken;
 
   for (const { repository, folder } of worktrees) {
@@ -47,10 +50,15 @@ async function process({ git }: RepairInput, broken: Broken): Promise<{ repaired
     await linkIfMissing(source, destination);
   }
 
-  return {
-    repaired: [
-      ...worktrees.map(({ folder }) => folder),
-      ...definitions.map(({ destination }) => destination),
-    ],
-  };
+  const repaired = [
+    ...worktrees.map(({ folder }) => folder),
+    ...definitions.map(({ destination }) => destination),
+  ];
+
+  // It can be a command on one workspace that changed files and Git's links of it.
+  if (repaired.length) {
+    notice({ id: 'workspace_links_repaired', paths: repaired });
+  }
+
+  return { repaired };
 }

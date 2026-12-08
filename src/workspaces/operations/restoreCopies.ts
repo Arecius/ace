@@ -2,28 +2,37 @@ import { join, resolve } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical, containedPath } from '@/infrastructure/paths.ts';
-import { type CopiedFile, definitionCopies } from '@/projects/definitionFiles.ts';
+import type { NoticeSink } from '@/core/notice.ts';
+import type { CopiedFile } from '@/projects/definitionFiles.ts';
 import { Resolve, type ResolveOutput } from '@/projects/operations/resolve.ts';
 import { usesOwnCheckout } from '@/projects/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { environmentFilesRead, isFile, notInCommit } from '@/workspaces/lib/environmentCopies.ts';
-import { copyIfMissing, lstat } from '@/workspaces/lib/folderFiles.ts';
+import {
+  environmentFilesRead,
+  isFile,
+  notInCommit,
+  workspaceCopies,
+} from '@/workspaces/lib/environmentCopies.ts';
+import { copyIfMissing, linkIfMissing, lstat } from '@/workspaces/lib/folderFiles.ts';
 
 type RestoreInput = {
   git: Git;
   // The workspace as selected: its name, its folder and the folder of the main checkout.
   context: Pick<ResolveOutput, 'workspaceName' | 'workspaceRoot' | 'projectRoot'>;
+  notice?: NoticeSink;
 };
 
 // The main checkout's project and the folder of the workspace that gets the copies.
 type Sources = { main: ResolveOutput; workspaceRoot: string };
 
 /**
- * Workspaces.RestoreCopies: copies again the environment files a named workspace was given and
- * lacks, from the same sources as `Workspaces.Ensure`. A copy that is there is never overwritten.
- * With no main checkout to read, or in `default`, there is nothing to restore.
+ * Workspaces.RestoreCopies: gives a named workspace what it lacks of what `Workspaces.Ensure` would
+ * give it: environment files are copied again, and the Compose files no worktree provides are
+ * linked (copied where the system makes no links), those ace.yaml started naming since included.
+ * What is there is never overwritten. With no main checkout to read, or in `default`, there is
+ * nothing to give.
  *
- * @returns The files copied.
+ * @returns The environment files copied (`restored`) and the Compose files given (`defined`).
  * @error Git's own refusals (`git_failed`, `process_unavailable`) pass through.
  */
 export const RestoreCopies = operation({
@@ -50,18 +59,31 @@ async function validate({ git, context }: RestoreInput): Promise<CopiedFile[]> {
 }
 
 async function process(
-  _input: RestoreInput,
+  { context, notice = () => {} }: RestoreInput,
   copies: Awaited<ReturnType<typeof validate>>,
-): Promise<{ restored: string[] }> {
+): Promise<{ restored: string[]; defined: string[] }> {
   const restored: string[] = [];
+  const defined: string[] = [];
+  let refused = false;
 
-  for (const { source, destination } of copies) {
-    if (await copyIfMissing(source, destination)) {
+  for (const { source, destination, link } of copies) {
+    if (link) {
+      const given = await linkIfMissing(source, destination);
+
+      if (given) {
+        defined.push(destination);
+        refused ||= given === 'copied';
+      }
+    } else if (await copyIfMissing(source, destination)) {
       restored.push(destination);
     }
   }
 
-  return { restored };
+  if (refused) {
+    notice({ id: 'definition_files_copied', workspace: context.workspaceName });
+  }
+
+  return { restored, defined };
 }
 
 // A workspace has its own definition and must still stop when the main checkout is gone or its
@@ -151,20 +173,17 @@ async function worktreesOf({ manifest }: ResolveOutput, workspaceRoot: string) {
   return found;
 }
 
-// The `compose.environmentFiles` no worktree provides, as a folder workspace has them.
+// The files no worktree provides, as `workspaceCopies` says a workspace has them. Not ace.yaml: a
+// workspace without one reads the main checkout's.
 async function folderCopies({ main, workspaceRoot }: Sources): Promise<CopiedFile[]> {
   const { manifest, projectRoot } = main;
   const found = await worktreesOf(main, workspaceRoot);
   const worktrees = found.map(({ workspacePath }) => workspacePath);
-
-  const environmentFiles = new Set(
-    manifest.compose.environmentFiles.map((file) => resolve(projectRoot, file)),
-  );
-
+  const definition = resolve(projectRoot, 'ace.yaml');
   const copies: CopiedFile[] = [];
 
-  for (const copy of definitionCopies({ manifest, projectRoot, workspaceRoot, worktrees })) {
-    if (environmentFiles.has(copy.source) && (await isFile(copy.source))) {
+  for (const copy of await workspaceCopies({ manifest, projectRoot, workspaceRoot, worktrees })) {
+    if (copy.source !== definition && (await isFile(copy.source))) {
       copies.push(copy);
     }
   }

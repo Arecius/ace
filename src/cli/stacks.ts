@@ -4,6 +4,7 @@ import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import type { NoticeSink } from '@/core/notice.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Down } from '@/stacks/operations/down.ts';
 import { Select } from '@/projects/operations/select.ts';
@@ -78,15 +79,18 @@ export function deriveContext(options: DeriveCommand): Promise<OperationResult<D
   );
 }
 
-// Before `ace down` derives its context: a named workspace gets again the environment files it
-// lacks, which Compose reads to take a stack down too.
-export function restoreCopies(options: DeriveCommand): Promise<OperationResult<unknown>> {
-  const { input, cwd, trace, runner, signal } = options;
+// Before `ace down` derives its context: a named workspace gets the files it lacks, which Compose
+// reads to take a stack down too.
+export function restoreCopies(
+  options: DeriveCommand & { notice: NoticeSink },
+): Promise<OperationResult<unknown>> {
+  const { input, cwd, trace, runner, signal, notice } = options;
 
   return attempt(trace, async () => {
     const context = await Select.execute({ directory: cwd, workspace: input.workspace });
+    const git = createGit({ runner, signal });
 
-    return RestoreCopies.execute({ git: createGit({ runner, signal }), context });
+    return RestoreCopies.execute({ git, context, notice });
   });
 }
 

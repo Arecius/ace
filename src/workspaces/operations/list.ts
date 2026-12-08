@@ -40,10 +40,11 @@ async function validate(input: ListInput): Promise<Loaded> {
   const { directory } = input;
   const { manifest, projectRoot } = await Select.execute({ directory });
   const named = await listNamedWorkspaces({ manifest, projectRoot });
+  const root = await workspacesRoot(manifest, projectRoot);
 
   const folders = [
     { name: 'default', path: projectRoot },
-    ...named.map((name) => ({ name, path: join(workspacesRoot(manifest, projectRoot), name) })),
+    ...named.map((name) => ({ name, path: join(root, name) })),
   ];
 
   return { manifest, folders };

@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { sizeScript } from '@/volumes/helper.ts';
@@ -69,7 +69,7 @@ async function seeding(name: string, answer = '', { withCache = false, withVaria
       }
 
       if (argv[0] === 'ps' && argv.includes(`volume=${source}`)) {
-        return answered('store-1\trunning\t\n');
+        return answered('store-1\trunning\t\tstore\n');
       }
 
       if (argv[0] === 'run') {
@@ -137,6 +137,12 @@ Deno.test('ace up asks before a seed stops a running source, and a yes goes on',
     ['start', 'store-1'],
   ]);
 
+  assertStringIncludes(
+    stderr,
+    'Stopping store of workspace default so that volume records is copied while nothing writes to it',
+  );
+
+  assertStringIncludes(stderr, 'Started store of workspace default again');
   assertEquals(`volume:${target}` in stack.objects, true);
   assertEquals(started(), 1);
   // The workspace this command created is still reported as created after the question.
@@ -190,7 +196,16 @@ Deno.test(
     assertEquals(data.created, true);
     assertEquals(data.seeded, seeded(forced.source, forced.target));
 
-    assertEquals(Object.keys(reportOf(stdout)), ['setup', 'readinessUnverified', 'startupTasks']);
+    assertEquals(reportOf(stdout).sourceStops, [
+      { workspace: 'default', volume: 'records', services: ['store'], startedAgain: true },
+    ]);
+
+    assertEquals(Object.keys(reportOf(stdout)).sort(), [
+      'readinessUnverified',
+      'setup',
+      'sourceStops',
+      'startupTasks',
+    ]);
 
     assertEquals(forced.pauses, [
       ['stop', 'store-1'],

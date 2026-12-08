@@ -666,7 +666,8 @@ async function dispatch(options: CallOptions): Promise<Outcome> {
 
   if (workspace) {
     const { cwd, trace, runner, signal } = options;
-    const repaired = await repairWorkspaceLinks({ cwd, trace, runner, signal, workspace });
+    const { notice } = call;
+    const repaired = await repairWorkspaceLinks({ cwd, trace, runner, signal, workspace, notice });
 
     if (!repaired.success) {
       return call.complete(repaired);

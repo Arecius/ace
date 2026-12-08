@@ -97,8 +97,24 @@ export async function checkoutsBehind(folder: string): Promise<string[]> {
   return [...(main ? [main] : []), ...linked.sort()].filter((checkout) => checkout !== own);
 }
 
+// The worktree folders the repository checked out at `checkout` records, deleted ones included.
+export async function recordedWorktrees(checkout: string): Promise<string[]> {
+  const common = await commonDirectory(checkout);
+  const folders: string[] = [];
+
+  for (const name of common ? await entryNames(join(common, 'worktrees')) : []) {
+    const recorded = await recordedFolder(join(common as string, 'worktrees', name));
+
+    if (recorded) {
+      folders.push(recorded);
+    }
+  }
+
+  return folders;
+}
+
 // The Git directory every worktree of a checkout shares; null when it is no checkout.
-async function commonDirectory(checkout: string): Promise<string | null> {
+export async function commonDirectory(checkout: string): Promise<string | null> {
   const target = (await gitPointer(checkout)) ?? join(checkout, '.git');
   const shared = (await textOf(join(target, 'commondir')))?.trim();
 

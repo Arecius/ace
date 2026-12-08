@@ -31,6 +31,18 @@ const kinds = {
 
 type Kind = keyof typeof kinds;
 
+// The project's ace.yaml starts naming a second Compose file.
+async function nameLater(project: string): Promise<void> {
+  const manifest = join(project, 'ace.yaml');
+  const text = await Deno.readTextFile(manifest);
+
+  await Deno.writeTextFile(join(project, 'extra.yaml'), 'services: {}\n');
+  await Deno.writeTextFile(
+    manifest,
+    text.replace('files: [compose.yaml]', 'files: [compose.yaml, extra.yaml]'),
+  );
+}
+
 async function withWorkspace(kind: Kind, name: string) {
   const { base, project } = await kinds[kind](`links-${name}-${kind}`);
   const workspace = join(base, 'shop-workspaces', 'feature');
@@ -285,3 +297,58 @@ Deno.test('a Compose file the project no longer names does not keep the workspac
 
   assertEquals(removed.code, 0, removed.stdout);
 });
+
+for (const kind of Object.keys(kinds) as Kind[]) {
+  for (const command of ['up', 'down']) {
+    Deno.test(`${command} links the Compose file named after a ${kind} workspace`, async () => {
+      const { project, workspace } = await withWorkspace(kind, `later-${command}`);
+
+      await nameLater(project);
+
+      const ran = await ace(project, command, '-w', 'feature');
+
+      assertEquals(ran.code, 0, ran.stdout);
+      assertEquals(await Deno.readLink(join(workspace, 'extra.yaml')), '../../shop/extra.yaml');
+      assertEquals((await remove(project)).code, 0);
+      assertEquals(await Deno.readTextFile(join(project, 'extra.yaml')), 'services: {}\n');
+    });
+  }
+
+  Deno.test(`a file of the user's where a later one goes stays in a ${kind} one`, async () => {
+    const { project, workspace } = await withWorkspace(kind, 'later-mine');
+    const own = join(workspace, 'extra.yaml');
+
+    await Deno.writeTextFile(own, '# mine\n');
+    await nameLater(project);
+
+    for (const command of ['up', 'down']) {
+      assertEquals((await ace(project, command, '-w', 'feature')).code, 0, command);
+      assertEquals(await isLink(own), false, command);
+      assertEquals(await Deno.readTextFile(own), '# mine\n', command);
+    }
+  });
+
+  Deno.test(`where links are refused up copies the later file into a ${kind} one`, async () => {
+    const { project, workspace } = await withWorkspace(kind, 'later-refused');
+    const { symlink } = Deno;
+
+    await nameLater(project);
+    Deno.symlink = () => Promise.reject(new Deno.errors.NotSupported('no links here'));
+
+    try {
+      const up = await runAce({
+        args: ['up', '-w', 'feature'],
+        cwd: project,
+        runner: withRealGit(fakeStack().runner),
+      });
+
+      assertEquals(up.code, 0, up.stderr);
+      assertEquals(up.stderr.match(/copies of the project's/g)?.length, 1, up.stderr);
+    } finally {
+      Deno.symlink = symlink;
+    }
+
+    assertEquals(await isLink(join(workspace, 'extra.yaml')), false);
+    assertEquals(await Deno.readTextFile(join(workspace, 'extra.yaml')), 'services: {}\n');
+  });
+}

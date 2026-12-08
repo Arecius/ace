@@ -338,8 +338,14 @@ Deno.test('a reflink seed pauses the running source service only for the clone',
   assertEquals(fake.volumes.has(`${workspace}_seedprobe`), false);
   assertEquals(fake.holders[`${source}_pgdata`], [{ id: 'db-1', state: 'running' }]);
   assertEquals(fake.volumes.get(`${source}_pgdata`)?.files, 'restored-dump');
+
+  // This Docker names no service, so the container's id stands for it.
+  const stopped = { key: 'pgdata', from: 'default', services: ['db-1'] };
+
   assertEquals(notices, [
     { id: 'volume_seeding', key: 'pgdata', from: 'default', strategy: 'reflink' },
+    { id: 'volume_source_stopping', ...stopped },
+    { id: 'volume_source_started', ...stopped },
   ]);
 });
 

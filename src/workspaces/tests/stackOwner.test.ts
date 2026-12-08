@@ -47,3 +47,39 @@ Deno.test('newestCreation: the newest readable creation time, or null', () => {
   assertEquals(newestCreation([undefined, 'not a date']), null);
   assertEquals(newestCreation([]), null);
 });
+
+Deno.test("stackOwner: another checkout's stack is foreign, containers or none", () => {
+  const others = {
+    stacks: new Set(['ace-shop-gone-12345678']),
+    shared: true,
+    recorded: new Set<string>(),
+  };
+
+  const seen = (workingDirectories: string[]) =>
+    stackOwner({
+      project: 'shop',
+      stack: 'ace-shop-gone-12345678',
+      workingDirectories,
+      workspacesRoot: root,
+      heldFolders: held,
+      others,
+    });
+
+  assertEquals(seen([`${root}/gone`]), 'foreign');
+  assertEquals(seen([]), 'foreign');
+});
+
+Deno.test('stackOwner: in a shared folder only what this checkout records is its leftover', () => {
+  const seen = (recorded: string[]) =>
+    stackOwner({
+      project: 'shop',
+      stack: 'ace-shop-gone-12345678',
+      workingDirectories: [`${root}/gone`],
+      workspacesRoot: root,
+      heldFolders: held,
+      others: { stacks: new Set<string>(), shared: true, recorded: new Set(recorded) },
+    });
+
+  assertEquals(seen(['gone']), 'leftover');
+  assertEquals(seen([]), 'foreign');
+});

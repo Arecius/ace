@@ -539,7 +539,11 @@ Deno.test('Workspaces.Up resumed keeps what the first call set up in the report'
 
       assertEquals([resumed.readinessUnverified, resumed.startupTasks], [false, []]);
 
-      assertEquals(stack.trace.report, {});
+      assertEquals(stack.trace.report, {
+        sourceStops: [
+          { workspace: 'default', volume: 'pgdata', services: ['db-1'], startedAgain: true },
+        ],
+      });
     },
     {
       manifest: [

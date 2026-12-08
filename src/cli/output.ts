@@ -295,6 +295,8 @@ const messages: Record<string, string> = {
   workspace_root_invalid: 'The workspace folder is the project itself or contains it.',
   workspace_owned_elsewhere:
     'The workspace folder belongs to another repository, checkout or project. Choose another name.',
+  workspaces_folder_shared:
+    'Another checkout of this project ({error.checkout}) uses the workspaces folder {error.folder}. Give this checkout its own with git config ace.workspacesRoot {error.suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml. Remove any workspace this checkout has in the old folder first.',
   definition_missing: 'A Compose file of the definition is missing from the workspace.',
   docker_remove_failed:
     'Docker could not remove an object of the workspace. Its own message is below.',

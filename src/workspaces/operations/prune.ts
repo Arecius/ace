@@ -1,6 +1,7 @@
 import { operation, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
+import { otherCheckouts } from '@/projects/otherCheckouts.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
@@ -116,7 +117,8 @@ async function validate(input: PruneInput): Promise<Planned> {
     project,
     own: own.stacks,
     heldFolders: own.heldFolders,
-    workspacesRoot: workspacesRoot(manifest, projectRoot),
+    workspacesRoot: await workspacesRoot(manifest, projectRoot),
+    others: await otherCheckouts({ manifest, projectRoot }),
     volumes,
     images,
   });

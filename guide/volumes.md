@@ -17,7 +17,9 @@ resources:
   again. A workspace never seeds from itself. If the source workspace does not exist or has no
   such volume, X starts with an empty one and Ace says so.
 - Ace stops the source's service that mounts the volume while it copies (a live database folder is
-  not consistent), then starts it again. A task running in the source refuses the seed.
+  not consistent), then starts it again. It says which services of which workspace before it stops
+  them, and when it has started them again; `--json` lists them in `report.sourceStops`
+  (`workspace`, `volume`, `services`, `startedAgain`). A task running in the source refuses the seed.
 - It uses the cheapest way that works here, in this order:
   - **Reflink.** A clone that shares the source's blocks until either side writes: a 50 GB volume
     takes under a second and almost no disk. It needs a filesystem with reflinks (OrbStack, btrfs,

@@ -55,9 +55,9 @@ function creationProblem(
 // main checkout broke, Git's and those to the definition files. A workspace that cannot be
 // selected is left for the command itself to refuse.
 export async function repairWorkspaceLinks(
-  command: Omit<WorkspaceCommand, 'input'> & { workspace: string },
+  command: Omit<WorkspaceCommand, 'input'> & { workspace: string; notice: NoticeSink },
 ): Promise<OperationResult<unknown>> {
-  const { cwd, trace, runner, signal, workspace } = command;
+  const { cwd, trace, runner, signal, workspace, notice } = command;
   const selected = await attempt(trace, () => Select.execute({ directory: cwd, workspace }));
 
   if (!selected.success) {
@@ -72,7 +72,7 @@ export async function repairWorkspaceLinks(
   }
 
   return attempt(trace, () =>
-    RepairLinks.execute({ git: createGit({ runner, signal }), context: selected.data }),
+    RepairLinks.execute({ git: createGit({ runner, signal }), context: selected.data, notice }),
   );
 }
 

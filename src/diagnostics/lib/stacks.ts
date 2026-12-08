@@ -4,6 +4,7 @@ import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
+import type { OtherCheckouts } from '@/projects/otherCheckouts.ts';
 import { stackOwner, type StackOwner, newestCreation } from '@/workspaces/stackOwner.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
@@ -17,6 +18,7 @@ export type Owners = {
   directories: Map<string, string[]>;
   workspacesRoot: string;
   heldFolders: Set<string>;
+  others: OtherCheckouts;
 };
 
 type Held = { volumes: Inspection[]; networks: Inspection[] };
@@ -145,7 +147,7 @@ async function stackNameOf(project: string, workspace: string, path: string): Pr
 }
 
 function ownerOfStack(stack: string, owners: Owners): StackOwner {
-  const { project, directories, workspacesRoot: root, heldFolders } = owners;
+  const { project, directories, workspacesRoot: root, heldFolders, others } = owners;
 
   return stackOwner({
     project,
@@ -153,6 +155,7 @@ function ownerOfStack(stack: string, owners: Owners): StackOwner {
     workingDirectories: directories.get(stack) ?? [],
     workspacesRoot: root,
     heldFolders,
+    others,
   });
 }
 

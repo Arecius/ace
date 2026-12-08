@@ -251,7 +251,7 @@ async function healProxy(input: UpInput, context: DerivedContext): Promise<void>
   }
 }
 
-// Copies again what a named workspace that was there lacks, before anything runs Compose, which
+// Gives a named workspace that was there what it lacks, before anything runs Compose, which
 // refuses a missing file it reads. It is then derived anew: the first time noted the file as missing.
 async function repaired(
   input: UpInput,
@@ -261,9 +261,10 @@ async function repaired(
     return { context, restored: [] };
   }
 
-  const { restored } = await RestoreCopies.execute({ git: input.git, context });
+  const { git, notice } = input;
+  const { restored, defined } = await RestoreCopies.execute({ git, context, notice });
 
-  if (!restored.length) {
+  if (!restored.length && !defined.length) {
     return { context, restored };
   }
 
