@@ -404,3 +404,38 @@ Deno.test(
     assertEquals(output.includes('cleanup_incomplete'), true);
   },
 );
+
+Deno.test('plain-text status shows each endpoint with its domain and each tunnel', () => {
+  const entry = { host: 'shop.localhost', wildcard: false, proxy: true };
+
+  const output = succeeded('Stacks.Status', {
+    services: [{ service: 'web', containerId: 'abc', state: 'running', exitCode: 0 }],
+    endpoints: [
+      { ...entry, key: 'web', url: 'https://shop.localhost/', domain: 'shop.localhost' },
+      { ...entry, key: 'mail', url: 'https://mail.shop.localhost/', domain: null },
+      {
+        key: 'admin',
+        url: 'http://127.0.0.1:8081/',
+        host: '127.0.0.1',
+        proxy: false,
+        domain: null,
+      },
+    ],
+    shares: [{ endpoint: 'web', provider: 'cloudflare', url: 'https://a.example/', auth: null }],
+  });
+
+  assertEquals(
+    output,
+    [
+      'shop · feature',
+      '  web  running',
+      'Endpoints',
+      '  web    https://shop.localhost/       shop.localhost',
+      '  mail   https://mail.shop.localhost/  not routed by the shared proxy; ace proxy up',
+      '  admin  http://127.0.0.1:8081/',
+      'Shared on the internet',
+      '  web  https://a.example/  cloudflare',
+      '',
+    ].join('\n'),
+  );
+});

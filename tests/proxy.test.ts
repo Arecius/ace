@@ -18,6 +18,7 @@ import {
   runAce,
   testRoot,
 } from './helpers/derivedProject.ts';
+import { within } from './helpers/deadline.ts';
 
 // Wraps fakeStack so proxy Docker calls (`ace-proxy`, its networks, `caddy validate/reload/cat`)
 // behave realistically alongside normal Compose stack operations.
@@ -448,7 +449,7 @@ function attachedStart(fake: ReturnType<typeof proxyAwareRunner>) {
       }
 
       if (request.output === 'stream' && composeTail(request.argv)[0] === 'up') {
-        await held;
+        await within('the test to free the proxy lock', held);
         fake.events.push('compose:exited');
       }
 
@@ -492,7 +493,7 @@ Deno.test(
 
       attached.release();
 
-      const result = await started;
+      const result = await within('the proxy command to end', started);
 
       assertEquals(result.code, 0, result.stdout);
 

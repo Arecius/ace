@@ -6,6 +6,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import { readHolders, type SlotOwner } from '@/slots/pool.ts';
 import { HoldCpus } from '@/stacks/operations/holdCpus.ts';
 import { contextOf, fakeDocker, tracing } from './fakes.ts';
+import { until, within } from '../../../tests/helpers/deadline.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 const owner: SlotOwner = { stack: 'ace-shop-feature-abcd1234', task: 'build web api' };
@@ -39,11 +40,6 @@ async function withSlots(run: (slotsDir: string) => Promise<void>): Promise<void
     await Deno.remove(folder, { recursive: true });
   }
 }
-
-const pause = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
 
 Deno.test('Stacks.HoldCpus holds the cpus the services want from the pool, until released', () =>
   withSlots(async (slotsDir) => {
@@ -149,16 +145,14 @@ Deno.test(
         wait: true,
       });
 
-      while (!notices.length) {
-        await pause(10);
-      }
+      await until('a notice that the build slots are full', () => notices.length > 0);
 
       assertEquals(notices, [{ id: 'build_slot_waiting', held: 3, capacity: 3 }]);
 
       await full();
 
       await (
-        await waiting
+        await within('a build slot to be freed', waiting)
       )();
 
       const pressing = await HoldCpus.execute({
@@ -223,9 +217,7 @@ Deno.test('Stacks.HoldCpus rejects when cancelled while it waits', () =>
       Rejection,
     );
 
-    while (!notices.length) {
-      await pause(10);
-    }
+    await until('a notice that the build slots are full', () => notices.length > 0);
 
     controller.abort();
 

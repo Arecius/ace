@@ -334,7 +334,19 @@ async function serve(request: ServeRequest): Promise<ProxySyncOutput> {
     return { status: 'running', action: 'reloaded', routes };
   }
 
-  await startProxy(docker, proxy, caddyDir);
+  try {
+    await startProxy(docker, proxy, caddyDir);
+  } catch (error) {
+    // The old container goes first, as the new one takes its name and ports.
+    const gone = error instanceof Rejection && error.errors[0].id !== 'proxy_stop_failed';
+
+    if (proxy && gone) {
+      announce({ id: 'proxy_replacement_failed', workspace: workspace ?? null });
+      changed('removed', workspace);
+    }
+
+    throw error;
+  }
 
   if (proxy) {
     announce({ id: 'proxy_replaced', workspace: workspace ?? null });

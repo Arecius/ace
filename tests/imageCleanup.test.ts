@@ -13,6 +13,7 @@ import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
+import { within } from './helpers/deadline.ts';
 
 const own = 'ace-shop-default-11111111';
 const other = 'ace-shop-default-22222222';
@@ -387,7 +388,7 @@ Deno.test(
           const budget = (deadline ?? 0) - Date.now();
           assert(budget > 20000 && budget <= 30000, `budget ${budget}`);
           started();
-          await held;
+          await within('the test to release maintenance', held);
 
           throw new Rejection(['operation_timeout']);
         }
@@ -416,7 +417,7 @@ Deno.test(
           force: true,
           build: async () => {
             building = true;
-            await maintenanceStarted;
+            await within('maintenance to start', maintenanceStarted);
             release();
           },
         }),

@@ -108,8 +108,23 @@ const fileKey = Array.from(new Uint8Array(digest).slice(0, 4), (byte) =>
 
 export const slotsDir = join(testRoot, `s-${fileKey}`);
 
+// The shared proxy's lock and files are one per user in production, and a lock waits for as long as
+// it is held: here they are one per test file too.
+export const proxyDir = join(testRoot, `p-${fileKey}`);
+
 // Every task holds an owner socket, including plain runs and startup tasks. Keep both the parent
 // runtime and its subprocesses within the test runner's write grant, and never in a developer's
 // real slot pool or temporary folder.
 Deno.env.set('TMPDIR', testRoot);
 Deno.env.set('ACE_SLOTS_DIR', slotsDir);
+Deno.env.set('ACE_PROXY_DIR', proxyDir);
+// Linux's runtime folder is where Ace would otherwise keep both for the user.
+Deno.env.delete('XDG_RUNTIME_DIR');
+
+// The same folders for a command started with a cleared environment, which would otherwise use the
+// machine's own.
+export const ownFolders = (): Record<string, string> => ({
+  TMPDIR: testRoot,
+  ACE_SLOTS_DIR: slotsDir,
+  ACE_PROXY_DIR: proxyDir,
+});

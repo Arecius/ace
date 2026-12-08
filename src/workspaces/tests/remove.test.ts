@@ -5,6 +5,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
+import { shareLabels } from '@/stacks/lib/shareConfig.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { fakeDocker, fakeRunner, markerOf, named, withProject } from '@/workspaces/tests/fakes.ts';
@@ -59,6 +60,7 @@ function removing(
       ),
     calls,
     events,
+    report: trace.report,
   };
 }
 
@@ -320,4 +322,36 @@ Deno.test('Workspaces.Remove removes untouched copies after the project files ch
     assertEquals(await present(feature), false);
     assertEquals(await Deno.readTextFile(join(primary, 'compose.yaml')), 'services: {}\n');
   }),
+);
+
+Deno.test('Workspaces.Remove names the shares it takes down', () =>
+  withProject(
+    async ({ primary }) => {
+      const tunnel = named('/shop-share-web', {
+        'com.docker.compose.project': 'shop',
+        ...shareLabels({
+          composeProject: 'shop',
+          endpoint: 'web',
+          service: 'web',
+          provider: 'cloudflare',
+          target: 'http://web:80',
+          hostHeader: null,
+          hostname: null,
+          auth: null,
+          localUrl: 'http://127.0.0.1:8080/',
+          path: '/',
+        }),
+      });
+
+      const objects = { ...holding, container: [named('/shop-web-1'), tunnel] };
+      const { remove, report } = removing(primary, { objects });
+
+      await remove();
+
+      assertEquals(report.sharesRemoved, [
+        { endpoint: 'web', service: 'web', provider: 'cloudflare' },
+      ]);
+    },
+    { manifest: disposable },
+  ),
 );

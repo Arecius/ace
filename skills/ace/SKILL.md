@@ -41,7 +41,7 @@ The commands that act on a stack take `-w <workspace>`; for `ace exec` it goes b
 | Command                                      | What it does                                                          |
 | -------------------------------------------- | --------------------------------------------------------------------- |
 | `ace up [service ...]`                       | Start what is missing, wait until ready, run startup tasks            |
-| `ace status`                                 | State of each service                                                 |
+| `ace status`                                 | Services, URLs of what runs, share tunnels                            |
 | `ace logs [service] [--tail <n>] [--follow]` | Logs; 200 lines by default                                            |
 | `ace restart [service ...]`                  | Restart containers                                                    |
 | `ace stop [service ...]`                     | Stop containers                                                       |

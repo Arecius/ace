@@ -23,7 +23,22 @@ type EndpointEntry = {
   url: string;
   host: string;
   wildcard?: boolean;
+  proxy?: boolean;
+  // Only `ace status` says it: null while the shared proxy does not route the endpoint.
+  domain?: string | null;
 };
+
+function domainNote({ host, wildcard, proxy, domain }: EndpointEntry, style: Style): string {
+  if (domain === undefined) {
+    return wildcard ? style.dim(`*.${host}`) : '';
+  }
+
+  if (domain) {
+    return style.dim(wildcard ? `${domain}, *.${domain}` : domain);
+  }
+
+  return proxy ? style.pending('not routed by the shared proxy; ace proxy up') : '';
+}
 
 function endpointLines(entries: EndpointEntry[], style: Style): string[] {
   if (!entries.length) {
@@ -33,11 +48,7 @@ function endpointLines(entries: EndpointEntry[], style: Style): string[] {
   return [
     style.bold('Endpoints'),
     ...table(
-      entries.map(({ key, url, host, wildcard }) => [
-        key,
-        style.action(url),
-        wildcard ? style.dim(`*.${host}`) : '',
-      ]),
+      entries.map((entry) => [entry.key, style.action(entry.url), domainNote(entry, style)]),
     ),
   ];
 }

@@ -77,75 +77,108 @@ export async function sharesOfStack(
   );
 }
 
+// What a command that goes on says of each share; without it a refusal of Docker rejects.
+type Telling = {
+  removed: (share: RunningShare) => void;
+  refused: (share: RunningShare, stderr: string) => void;
+};
+
 async function removeShares(
   docker: Docker,
   shares: RunningShare[],
-  gone: (share: RunningShare) => void = () => {},
+  telling?: Telling,
 ): Promise<void> {
   for (const share of shares) {
-    const removed = await docker.command(['rm', '--force', share.container]);
+    if (await removeContainer(docker, share, share.container, telling)) {
+      telling?.removed(share);
 
-    if (!processSucceeded(removed)) {
-      rejectTool('docker', 'share_stop_failed', removed);
-    }
-
-    gone(share);
-
-    if (share.auth) {
-      await removeAuthContainer(docker, share);
+      if (share.auth) {
+        await removeAuthContainer(docker, share, telling);
+      }
     }
   }
 }
 
-async function removeAuthContainer(docker: Docker, share: RunningShare): Promise<void> {
-  const container = shareAuthContainerName(share.composeProject, share.endpoint);
-
-  if (!(await docker.inspect('container', container))) {
-    return;
-  }
-
+async function removeContainer(
+  docker: Docker,
+  share: RunningShare,
+  container: string,
+  telling?: Telling,
+): Promise<boolean> {
   const removed = await docker.command(['rm', '--force', container]);
 
-  if (!processSucceeded(removed)) {
-    rejectTool('docker', 'share_stop_failed', removed);
+  if (processSucceeded(removed)) {
+    return true;
+  }
+
+  if (!telling) {
+    return rejectTool('docker', 'share_stop_failed', removed);
+  }
+
+  telling.refused(share, removed.stderr);
+
+  return false;
+}
+
+async function removeAuthContainer(
+  docker: Docker,
+  share: RunningShare,
+  telling?: Telling,
+): Promise<void> {
+  const container = shareAuthContainerName(share.composeProject, share.endpoint);
+
+  if (await docker.inspect('container', container)) {
+    await removeContainer(docker, share, container, telling);
   }
 }
 
-// Removes the shares of a stack that is stopping or going away: those of the named services, or
-// every one. A share with nothing behind it would answer errors on a public URL, and its
-// container on the stack's network would keep Docker from removing that network.
-export async function removeSharesOfStack(
-  { docker, inspection }: { docker: Docker; inspection: DockerInspection },
-  composeProject: string,
-  services: string[] = [],
-): Promise<void> {
-  const shares = await sharesOfStack(inspection, composeProject);
-
-  await removeShares(
-    docker,
-    services.length ? shares.filter((share) => services.includes(share.service)) : shares,
-    sayRemoved,
-  );
-}
-
-// The command that got here did not name the share, so it is said.
-function sayRemoved({ endpoint, service, provider }: RunningShare): void {
+// A share a command removed without being asked about shares.
+export function sayShareRemoved({ endpoint, service, provider }: RunningShare): void {
   announce({ id: 'share_removed', endpoint, provider });
   recordChange('sharesRemoved', { endpoint, service, provider });
 }
 
-// The same, for a stop that goes on whatever Docker says about the shares.
+function sayShareLeft(
+  workspace: string,
+  share: Pick<RunningShare, 'endpoint' | 'provider'> | null,
+  said: string,
+): void {
+  const failure = {
+    endpoint: share?.endpoint ?? null,
+    provider: share?.provider ?? null,
+    stderr: said.trim(),
+  };
+
+  announce({ id: 'share_removal_failed', workspace, ...failure });
+  recordChange('shareFailures', failure);
+}
+
+// Removes the shares of a stack that is stopping or going away: those of the named services, or
+// every one. A share with nothing behind it would answer errors on a public URL, and its
+// container on the stack's network would keep Docker from removing that network. What Docker
+// refuses is said, and the caller goes on.
 export async function tryRemoveSharesOfStack(
-  tools: { docker: Docker; inspection: DockerInspection },
-  composeProject: string,
+  { docker, inspection }: { docker: Docker; inspection: DockerInspection },
+  { composeProject, workspaceName }: { composeProject: string; workspaceName: string },
   services: string[] = [],
 ): Promise<void> {
   try {
-    await removeSharesOfStack(tools, composeProject, services);
+    const shares = await sharesOfStack(inspection, composeProject);
+
+    await removeShares(
+      docker,
+      services.length ? shares.filter((share) => services.includes(share.service)) : shares,
+      {
+        removed: sayShareRemoved,
+        refused: (share, stderr) => sayShareLeft(workspaceName, share, stderr),
+      },
+    );
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;
     }
+
+    sayShareLeft(workspaceName, null, error.details?.stderr ?? error.errors[0].id);
   }
 }
 

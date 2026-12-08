@@ -301,6 +301,24 @@ Deno.test(
         { service: 'web', containerId: 'abc', state: 'running', exitCode: 0 },
         { service: 'store', containerId: null, state: 'absent', exitCode: null },
       ],
+      endpoints: [
+        {
+          key: 'web',
+          service: 'web',
+          portKey: 'web',
+          target: 80,
+          hostPort: 24567,
+          host: '127.0.0.1',
+          scheme: 'http',
+          path: '/',
+          url: 'http://127.0.0.1:24567/',
+          hasDomain: false,
+          wildcard: false,
+          tls: false,
+          proxy: false,
+          domain: null,
+        },
+      ],
     });
 
     const inspects = requests.filter((r) => r.argv[1] === 'inspect');

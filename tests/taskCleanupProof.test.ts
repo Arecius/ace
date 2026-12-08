@@ -13,6 +13,7 @@ import { createProject, runAce } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
+import { within } from './helpers/deadline.ts';
 
 async function project(name: string) {
   return (await createProject(`proof-${name}`, ['tasks: { test: { service: web, argv: [test] } }']))
@@ -530,7 +531,7 @@ cleanTest(
           watchOpenBeforeCleanup = !stack.requests.find(({ argv: args }) => args[0] === 'system')
             ?.signal.aborted;
 
-          await appearance;
+          await within('the container to appear', appearance);
         } finally {
           clearTimeout(timer);
         }

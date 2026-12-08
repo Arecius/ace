@@ -8,7 +8,7 @@ Run these from any folder inside the project.
 
 ```sh
 ace up                    # start the default services (and run the startup tasks)
-ace status                # the state of each service
+ace status                # services, URLs of what runs and share tunnels
 ace logs web              # last 200 lines (--tail 50, --follow)
 ace open                  # open the default endpoint in a browser (--print: only print the URL)
 ace run test              # run a task            (ace run alone lists them)

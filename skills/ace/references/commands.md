@@ -8,7 +8,7 @@
 | `ace up [-w <workspace>] [service ...] [--branch repo:branch] [--build] [--variant <name>] [--set NAME=value] [--seed-strategy reflink\|overlay\|copy] [-f] [--json]` | Volumes with `seed: <workspace>` in ace.yaml that the workspace lacks are copied from that workspace first (reflink, else an overlay over a shared snapshot, else a full copy; the source's service is stopped meanwhile, which Ace says and `--json` lists in `report.sourceStops`, and a full copy asks first, `-f` yes). `--variant` uses a variant from `ace.yaml` (`variants.<name>.variables`), `--set` sets one variable; both stick to the running stack (later commands reuse them, `ace down` forgets them; `run`/`exec` with a different one are refused). `--build` builds images even when an identical build exists. Clone missing repositories (those with a `remote`) and copy missing environment files, start `defaults.services` (or the services named), wait until ready, run startup tasks. With `-w` it creates the workspace first when it does not exist. Starts what is missing; when everything it would start is already running it says it is already up, does nothing and exits 0 (`alreadyRunning: true` in `--json`). |
 | `ace stop [service ...] [-w <workspace>] [--json]` | Stop containers. |
 | `ace down [-w <workspace>] [-v\|--volumes] [--force] [--rmi local] [--json]` | Remove containers and networks; data volumes stay unless `--volumes` (as `docker compose down -v`; external volumes always stay, `deletedVolumes` in `--json`). `--force` cancels live task runs first. |
-| `ace status [-w <workspace>] [--json]` | State of each service. `ace ps` is the same. |
+| `ace status [-w <workspace>] [--json]` | Everything running of the stack: each service and its state, the URL of each endpoint whose service runs, and each share tunnel. Reads only. `ace ps` is the same. Fields under [Status data](#status-data). |
 | `ace logs [service] [--tail <count>] [--follow] [--raw] [-w <workspace>] [--json]` | Logs; 200 lines by default. JSON log lines are shown as `time LEVEL message key=value`; `--raw` shows them exactly as written. |
 | `ace restart [service ...] [-w <workspace>] [--json]` | Restart containers. |
 | `ace start [service ...] [-w <workspace>]` | Start in the foreground (attached). |
@@ -33,6 +33,17 @@
 | `ace proxy trust [--print] [--json]` | Export Caddy's public root CA certificate (never private keys) and install it in the local system trust store (uses `sudo`); `--print` prints the certificate path and install command without modifying the system trust store. |
 | `ace skill install [--json]` | Write this skill into the Claude Code and Codex folders in the home directory (the copy built into Ace). |
 
+## Status data
+
+`data` of `ace status --json`. `endpoints` and `shares` are left out when empty.
+
+| Field | Entries |
+| ----- | ------- |
+| `variant` | `name`, `set` |
+| `services` | `service`, `containerId`, `state` (`absent`, `created`, `running`, `healthy`, `unhealthy`, `exited`, `unknown`), `exitCode` |
+| `endpoints` | Only those whose service runs: `key`, `service`, `url` (as `ace open <key> --print`), `domain` (the `.localhost` domain while the shared proxy routes it, else null), `proxy`, `host`, `hostPort`, `target`, `portKey`, `scheme`, `path`, `hasDomain`, `wildcard`, `tls` |
+| `shares` | `endpoint`, `service`, `provider`, `url` (null while the tunnel is not up), `localUrl`, `running`, `auth` |
+
 ## Changes in `report`
 
 Each kind is a list in the envelope's `report`, there only when it happened, also with `--quiet`.
@@ -51,5 +62,8 @@ With progress events on, each entry is also a `change` event (`context.kind` and
 | `buildCachePrunes` | `unusedForHours`, `finished` | Old BuildKit cache removed (machine-wide) |
 | `buildImagesRemoved` | `count`, `unusedForHours` | Old shared build images removed |
 | `proxyFailures` | `error`, `stderr`, `workspace` | A step on the shared proxy failed during `stop`, `start`, `down` or `workspace remove`; the command still succeeds (exit 0) |
-| `sharesRemoved` | `endpoint`, `service`, `provider` | A share tunnel `stop` or `down` removed |
+| `sharesRemoved` | `endpoint`, `service`, `provider` | A share tunnel `stop`, `down` or `workspace remove` removed |
 | `tagPushes` | `tag`, `commit`, `pushed` | A deploy's tag sent to origin |
+| `shareFailures` | `endpoint`, `provider`, `stderr` | A share tunnel `stop` or `down` could not remove (null endpoint: they could not be listed); the command still succeeds |
+| `localTags` | `tag`, `commit` | A deploy's tag kept in the checkout only |
+

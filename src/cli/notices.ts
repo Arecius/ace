@@ -177,6 +177,16 @@ export const notices: Record<string, Line> = {
     `The shared proxy step failed${forWorkspace(notice)} (${notice.error})${
       notice.stderr ? `: ${notice.stderr}` : ''
     }. The command went on; ace proxy up brings the proxy up to date.`,
+  proxy_replacement_failed: (notice) =>
+    `Removed the previous shared proxy container${forWorkspace(notice)}, and its replacement did not start: no proxy is running. Once the cause is fixed, ace proxy up starts it.`,
+  share_removal_failed: (notice) =>
+    `Could not remove ${
+      notice.endpoint
+        ? `the share of endpoint ${notice.endpoint} (${notice.provider} tunnel)`
+        : 'the shares of the stack'
+    }: ${notice.stderr}. The command went on; ace share --stop${
+      notice.workspace === 'default' ? '' : ` -w ${notice.workspace}`
+    } tries again.`,
   share_removed: 'Removed the share of endpoint {notice.endpoint} ({notice.provider} tunnel)',
   proxy_reloaded: (notice) => `Reloaded the routes of the shared proxy${forWorkspace(notice)}`,
   proxy_removed: (notice) =>
@@ -223,6 +233,7 @@ export const notices: Record<string, Line> = {
       'Leave with Ctrl-P then Ctrl-Q; Ctrl-C goes to the service and may stop it.',
     ].join('\n'),
 
+  deploy_tag_kept: 'Kept the deploy tag {notice.tag} in this checkout only; it is not pushed.',
   deploy_tag_pushing:
     'Pushing the deploy tag {notice.tag} to origin; approve the SSH key if your agent asks.',
 

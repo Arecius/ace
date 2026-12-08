@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { composeProjectOf, composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
+import { within } from './helpers/deadline.ts';
 
 const cases = [
   ['healthy', false],
@@ -201,7 +202,7 @@ Deno.test('warm prerequisite probes start before the hash command finishes', asy
         const timer = setTimeout(release, 100);
 
         try {
-          await ready;
+          await within('the prerequisite probe to start', ready);
           overlapped = listed && images;
         } finally {
           clearTimeout(timer);

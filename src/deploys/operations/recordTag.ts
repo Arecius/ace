@@ -44,10 +44,12 @@ async function process(input: RecordTagInput): Promise<void> {
   if (mode === 'push') {
     notice({ id: 'deploy_tag_pushing', tag });
 
-    return pushTag(tagGit, cleanupGit, { repository, commit, tag });
+    await pushTag(tagGit, cleanupGit, { repository, commit, tag });
+  } else {
+    await keepLocally(cleanupGit, { repository, commit, tag });
+    notice({ id: 'deploy_tag_kept', tag });
+    recordChange('localTags', { tag, commit });
   }
-
-  return keepLocally(cleanupGit, { repository, commit, tag });
 }
 
 async function keepLocally(git: Git, { repository, commit, tag }: Tagged): Promise<void> {

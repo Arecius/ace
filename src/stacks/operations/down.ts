@@ -16,7 +16,7 @@ import {
   trySyncProxy,
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
-import { removeSharesOfStack } from '@/stacks/operations/shareStop.ts';
+import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
@@ -86,7 +86,7 @@ async function takeDown(input: DownInput): Promise<DownOutput> {
 
   // A tunnel client sits on the stack's network, which Docker would refuse to remove with it on.
   if (inspection) {
-    await removeSharesOfStack({ docker, inspection }, context.composeProject);
+    await tryRemoveSharesOfStack({ docker, inspection }, context);
   }
 
   try {

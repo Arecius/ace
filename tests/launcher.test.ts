@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import { denoBinDir, testRoot } from './helpers/testRoot.ts';
+import { denoBinDir, ownFolders, testRoot } from './helpers/testRoot.ts';
 
 const TEST_ROOT = join(testRoot, 'launcher');
 const PROJECT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -28,7 +28,7 @@ async function launch(
     args: [executable, ...args],
     cwd,
     clearEnv: true,
-    env: { HOME: join(TEST_ROOT, 'home'), PATH, ...env },
+    env: { HOME: join(TEST_ROOT, 'home'), PATH, ...ownFolders(), ...env },
     stdout: 'piped',
     stderr: 'piped',
   }).output();

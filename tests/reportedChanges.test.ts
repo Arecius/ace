@@ -73,3 +73,29 @@ Deno.test('--json --quiet carries the links repaired after a rename', async () =
     JSON.stringify(repaired),
   );
 });
+
+Deno.test('status gives the URL open prints, and changes nothing', async () => {
+  const { project } = await createProject('status-urls');
+  const stack = fakeStack();
+  const ace = (args: string[]) => runAce({ args, cwd: project, runner: stack.runner });
+
+  assertEquals((await ace(['up'])).code, 0);
+
+  const before = stack.requests.length;
+  const status = await ace(['status', '--json']);
+  const opened = await ace(['open', 'web', '--print', '--json']);
+
+  const dataOf = (stdout: string) =>
+    (JSON.parse(stdout) as { result: { data: Record<string, unknown> } }).result.data;
+
+  assertEquals(
+    (dataOf(status.stdout).endpoints as { url: string }[]).map(({ url }) => url),
+    [dataOf(opened.stdout).url],
+  );
+
+  const wrote = stack.requests
+    .slice(before)
+    .filter(({ argv }) => ['run', 'rm', 'start', 'stop', 'create'].includes(argv[0]));
+
+  assertEquals(wrote, []);
+});

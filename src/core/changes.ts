@@ -17,8 +17,13 @@ export type Changes = {
   // A step on the shared proxy that failed while the command went on: the identifier of the
   // failure and what Docker said.
   proxyFailures: { error: string; stderr: string; workspace: string | null };
-  // A share tunnel a `stop` or `down` removed.
+  // A share tunnel a `stop`, `down` or `workspace remove` removed.
   sharesRemoved: { endpoint: string; service: string; provider: string };
+  // A share tunnel a `stop` or `down` could not remove; `endpoint` and `provider` are null when
+  // the shares could not even be listed.
+  shareFailures: { endpoint: string | null; provider: string | null; stderr: string };
+  // A deploy's tag kept in the checkout only.
+  localTags: { tag: string; commit: string };
   // A deploy's tag sent to origin; `pushed` stays false when it could not be.
   tagPushes: { tag: string; commit: string; pushed: boolean };
   // A branch a new worktree checked out in the project's repository.

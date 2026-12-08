@@ -108,6 +108,24 @@ Deno.test('status lists only containers of the derived compose project', async (
       { service: 'web', containerId: `cid-${composeProject}-web-1`, state: 'running', exitCode: 0 },
       { service: 'store', containerId: null, state: 'absent', exitCode: null },
     ],
+    endpoints: [
+      {
+        key: 'web',
+        service: 'web',
+        portKey: 'web',
+        target: 80,
+        hostPort: 24567,
+        host: '127.0.0.1',
+        scheme: 'http',
+        path: '/',
+        url: 'http://127.0.0.1:24567/',
+        hasDomain: false,
+        wildcard: false,
+        tls: false,
+        proxy: false,
+        domain: null,
+      },
+    ],
   });
 
   // Reading the project's own containers is the only Docker call there is.

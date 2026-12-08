@@ -1,3 +1,5 @@
+import { decodeShares } from '@/stacks/lib/shareConfig.ts';
+import { sayShareRemoved } from '@/stacks/operations/shareStop.ts';
 import { join, resolve } from '@std/path';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
@@ -303,12 +305,20 @@ async function removeDockerObjects(
   docker: Docker,
   { containers, networks, volumes }: Loaded,
 ): Promise<void> {
+  const shares = new Map(decodeShares(containers).map((share) => [share.container, share]));
+
   for (const [kind, objects] of [
     ['container', containers],
     ['network', networks],
     ['volume', volumes],
   ] as const) {
-    await removeObjects(docker, kind, objects.map(identity));
+    await removeObjects(docker, kind, objects.map(identity), (id) => {
+      const share = shares.get(id);
+
+      if (share) {
+        sayShareRemoved(share);
+      }
+    });
   }
 }
 
@@ -316,6 +326,7 @@ async function removeObjects(
   docker: Docker,
   kind: 'container' | 'network' | 'volume',
   ids: string[],
+  gone: (id: string) => void,
 ): Promise<void> {
   const argv = {
     container: ['rm', '--force'],
@@ -329,5 +340,7 @@ async function removeObjects(
     if (!processSucceeded(removed)) {
       rejectTool('docker', 'docker_remove_failed', removed);
     }
+
+    gone(id);
   }
 }

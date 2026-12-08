@@ -1275,3 +1275,20 @@ Deno.test('replacing the proxy container says it was replaced', async () => {
 
   assertEquals(said[0], { id: 'proxy_replaced', workspace: null });
 });
+
+Deno.test('a replacement that does not start says no proxy is running', async () => {
+  const env = createFakeProxyEnv({ containers: [routedContainer('c1', [sampleRoute()])] });
+  const proxyDir = join(testRoot, 'proxy-gone');
+  await Deno.remove(proxyDir, { recursive: true }).catch(() => {});
+
+  env.state.proxyStatus = 'exited';
+  env.state.failOn = (argv) =>
+    argv[0] === 'run' && argv.includes('-d') ? failOutcome('no space left') : null;
+
+  const { said, report } = await saying(() =>
+    trySyncProxy({ docker: env.docker, inspection: env.inspection, proxyDir }),
+  );
+
+  assertEquals(said[0], { id: 'proxy_replacement_failed', workspace: null });
+  assertEquals(report.proxyChanges, [{ action: 'removed', network: null, workspace: null }]);
+});

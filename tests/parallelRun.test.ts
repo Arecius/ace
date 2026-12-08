@@ -29,6 +29,7 @@ import {
   testRoot,
 } from './helpers/derivedProject.ts';
 import { resultOf } from './helpers/result.ts';
+import { within as waitFor } from './helpers/deadline.ts';
 
 // ── Harness ───────────────────────────────────────────────────────────────
 
@@ -1737,7 +1738,7 @@ Deno.test(
         }),
       );
 
-      await released;
+      await waitFor('the run to be released', released);
 
       assertEquals(code, 0, stderr);
       assertStringIncludes(
@@ -1771,7 +1772,7 @@ Deno.test('ace run --json: the result says how long each step with cpus waited',
       runAce({ args: ['run', 'e2e', '--json'], cwd: project, runner: shardStack().runner }),
     );
 
-    await released;
+    await waitFor('the run to be released', released);
     assertEquals(code, 0, stdout);
 
     const data = envelope(stdout).result.data as {

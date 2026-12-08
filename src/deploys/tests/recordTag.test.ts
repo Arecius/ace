@@ -44,17 +44,15 @@ Deno.test('Deploys.RecordTag pushes the tag and says so, without making a local 
   assertEquals(pushing.report.tagPushes, [{ tag, commit, pushed: true }]);
 });
 
-Deno.test(
-  'Deploys.RecordTag keeps the tag in the checkout with local, and says nothing',
-  async () => {
-    const keeping = recording('local');
+Deno.test('Deploys.RecordTag keeps the tag in the checkout with local, and says so', async () => {
+  const keeping = recording('local');
 
-    await keeping.record();
+  await keeping.record();
 
-    assertEquals(keeping.calls, ['createLocalTag']);
-    assertEquals(keeping.notices, []);
-  },
-);
+  assertEquals(keeping.calls, ['createLocalTag']);
+  assertEquals(keeping.notices, [{ id: 'deploy_tag_kept', tag }]);
+  assertEquals(keeping.report.localTags, [{ tag, commit }]);
+});
 
 Deno.test('Deploys.RecordTag rejects a push Git refused, and keeps the deploy listed', async () => {
   const refusal = failWithDetails('git_failed', { stderr: 'remote hung up', exitCode: 128 });

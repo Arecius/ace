@@ -1204,3 +1204,39 @@ Deno.test('Share.Start runs the images ace.yaml names in place of its own', asyn
     false,
   );
 });
+
+// A Docker that refuses to remove any container.
+function refusingRemovals({ docker }: ReturnType<typeof fakeEngine>): Docker {
+  const refused = { exitCode: 1, stdout: '', stderr: 'device busy', truncated: false };
+
+  return {
+    ...docker,
+    command: (argv: string[], deadline?: number) =>
+      argv[0] === 'rm'
+        ? Promise.resolve({ ...refused, signal: null, timedOut: false, cancelled: false })
+        : docker.command(argv, deadline),
+  };
+}
+
+Deno.test('a share stop or down cannot remove is said, and the command goes on', async () => {
+  const failure = { endpoint: 'web', provider: 'cloudflare', stderr: 'device busy' };
+  const compose = () => fakeCompose({ model: modelOf({ web: {} }) }).compose;
+
+  for (const work of [Stop, Down]) {
+    const engine = fakeEngine({ containers: [container('web'), shareContainer(webSpec)] });
+    const { trace } = tracing();
+
+    await runWithTrace(trace, () =>
+      work.execute({
+        compose: compose(),
+        docker: refusingRemovals(engine),
+        inspection: engine.inspection,
+        context: sharedContext(),
+        services: [],
+      }),
+    );
+
+    assertEquals(trace.report.shareFailures, [failure]);
+    assertEquals(trace.report.sharesRemoved, undefined);
+  }
+});

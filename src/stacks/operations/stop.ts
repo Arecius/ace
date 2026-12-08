@@ -63,7 +63,7 @@ async function process(
   }
 
   if (docker && inspection) {
-    await tryRemoveSharesOfStack({ docker, inspection }, context.composeProject, services);
+    await tryRemoveSharesOfStack({ docker, inspection }, context, services);
   }
 
   if (docker && inspection && proxyRoutesOfContext(context).length > 0) {

@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Install } from '@/skills/operations/install.ts';
 import { resultOf } from './helpers/result.ts';
 import { skillFiles } from './helpers/skillFiles.ts';
-import { denoBinDir, testRoot } from './helpers/testRoot.ts';
+import { denoBinDir, ownFolders, testRoot } from './helpers/testRoot.ts';
 
 const TEST_ROOT = join(testRoot, 'skill-install');
 const PROJECT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -386,6 +386,7 @@ async function ace(base: string, args: string[], env: Record<string, string>) {
     env: {
       PATH,
       DENO_DIR: await dependencyCache(),
+      ...ownFolders(),
       ...env,
     },
     stdout: 'piped',

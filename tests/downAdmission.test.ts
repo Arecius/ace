@@ -5,6 +5,7 @@ import { createProject, runAce, testRoot } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
+import { within } from './helpers/deadline.ts';
 
 const pause = (ms: number) =>
   new Promise<void>((done) => {
@@ -60,7 +61,7 @@ for (const force of [false, true]) {
     });
 
     try {
-      await ready;
+      await within('the task to reach compose run', ready);
       assertEquals(stack.containers.size, 0);
 
       const down = await runAce({
@@ -77,7 +78,7 @@ for (const force of [false, true]) {
       );
     } finally {
       controller.abort();
-      await running;
+      await within('the cancelled task to end', running);
       clearTimeout(timer);
 
       if (previous === undefined) {
@@ -135,10 +136,10 @@ cleanTest('down excludes run admission until teardown ends', async () => {
     const down = await runAce({ args: ['down', '--json'], cwd: project, runner });
     assertEquals(down.code, 0, down.stdout);
     assertEquals(admittedDuringTeardown, false);
-    assertEquals((await running)?.code, 0);
+    assertEquals((await within('the task to end', Promise.resolve(running)))?.code, 0);
     assertEquals(admitted, true);
   } finally {
-    await running;
+    await within('the task to end', Promise.resolve(running));
 
     if (previous === undefined) {
       Deno.env.delete('ACE_SLOTS_DIR');
@@ -216,7 +217,7 @@ for (const force of [true]) {
       });
 
       try {
-        await ready;
+        await within('the task to reach compose run', ready);
 
         const down = await runAce({
           args: ['down', ...(force ? ['--force'] : []), '--json'],
@@ -233,7 +234,7 @@ for (const force of [true]) {
         );
       } finally {
         controller.abort();
-        await running;
+        await within('the task to end', Promise.resolve(running));
         clearTimeout(timer);
 
         if (previous === undefined) {
