@@ -39,6 +39,12 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   it (`.ace/` there too). Commands from that folder or below use the workspace; from the worktree's
   top they find no project. A branch without the project's folder is refused
   (`workspace_project_folder_missing`); `workspace remove` removes the whole worktree.
+- Projects of one repository (`acme/api`, `acme/web`) share a workspace's worktree: the first
+  `up -w fix` makes it on its branch; the others take it as it is (`--branch` switches nothing),
+  add only their own `.ace/` and copies, and say so (`workspace_worktree_shared`,
+  `report.worktreeShared`). Refused when that branch lacks the project's folder
+  (`workspace_project_folder_missing`) or another project of the repository has the same id
+  (`project_id_shared`). `workspace list` shows such a worktree once it holds the project's folder.
 - Two clones of a project each count only their own repository's workspaces. When they share a
   workspaces folder, `init` and `doctor` say so and `up -w` of the other's name is refused
   (`workspaces_folder_shared`): `git config ace.workspacesRoot <folder>` gives a clone its own

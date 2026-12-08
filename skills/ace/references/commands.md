@@ -54,6 +54,7 @@ With progress events on, each entry is also a `change` event (`context.kind` and
 | `sourceStops` | `workspace`, `volume`, `services`, `startedAgain` | Services of another workspace stopped to seed a volume |
 | `proxyChanges` | `action` (`started`, `replaced`, `reloaded`, `removed`, `connected`, `disconnected`), `network`, `workspace` | The shared proxy changed; `network` is null unless connected or disconnected |
 | `branchesCheckedOut` | `branch`, `folder` | A worktree made for a new workspace |
+| `worktreeShared` | `folder`, `branch` | A new workspace took the worktree another project of the repository made |
 | `worktreesForgotten` | `folder` | Git forgot a deleted worktree while a new one was added |
 | `linksRepaired` | `path` | A link into the main checkout pointed again after it moved |
 | `workspaceFiles` | `workspace`, `path` | A definition or env file given to a workspace that lacked it |

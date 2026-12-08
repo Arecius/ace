@@ -118,6 +118,30 @@ or the workspace is refused with `workspace_project_folder_missing` before anyth
 `ace workspace remove` removes the whole worktree, and refuses while anything in it holds unsaved
 work. A bind mount of any folder of the repository is accepted.
 
+Several projects of one repository share its workspaces folder, and a workspace's worktree:
+
+```text
+acme/                         the repository
+  api/ace.yaml                one project
+  web/ace.yaml                another
+acme-workspaces/fix/          ace up -w fix from api, then from web: one worktree
+  api/                        api's workspace fix, with its own .ace/ and stack
+  web/                        web's workspace fix
+```
+
+The first project to run `ace up -w fix` makes the worktree, on its branch. The others take it as
+it is: they add only their own `.ace/` folder, environment-file copies and links, and say
+`Workspace fix uses the worktree at …, already there for this repository on branch ace/fix.`
+(`report.worktreeShared` in `--json`, with `folder` and `branch`). A `--branch` or a
+`workspaces.branchPrefix` that asks for another branch switches nothing. When that branch lacks the
+project's folder, the workspace is refused with `workspace_project_folder_missing` before anything
+is written. `ace workspace list` shows a worktree another project made as soon as it holds this
+project's folder, with no stack until `ace up` starts one. A project whose `ace.yaml` is not
+committed reads the main checkout's, as at the top. Each project's stacks are named after its
+project id, so two projects of one repository with the same id are refused a workspace with
+`project_id_shared`: give one of them another id. A second clone of the repository that uses the
+same workspaces folder is still refused the names the first one has (`workspaces_folder_shared`).
+
 The exception is what Compose reads and Git does not hold: `.env`, the `env_file` entries of the
 services (those without a profile, with a profile in `compose.profiles` or named in
 `defaults.services`) and the files in `compose.environmentFiles` are copied from the main checkout
