@@ -262,7 +262,9 @@ deno task test          # the whole suite; it needs no Docker daemon
 deno task check         # type-check src and tests
 deno task compile       # build the single executable into dist/ace (what ./install installs)
 bin/ace --help          # run straight from the checkout, without compiling
-npm install && deno task lint && npm run format:check   # lint also checks the layer order and the fixtures
+npm ci --prefix tools   # once: ESLint and Prettier, kept in tools/ so the executable leaves them out
+deno task lint          # also checks the layer order and the fixtures
+npm run format:check    # deno task fmt fixes what it can
 ```
 
 The tests write only under `ace-tests` in `/tmp` (`ACE_TEST_ROOT` moves it) and use a fake Docker

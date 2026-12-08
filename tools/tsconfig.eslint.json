@@ -1,9 +1,9 @@
 {
   "compilerOptions": {
-    "baseUrl": ".",
+    "baseUrl": "..",
     "paths": { "@/*": ["src/*"] },
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "checks/**/*.ts"]
+  "include": ["../src/**/*.ts", "../tests/**/*.ts", "../checks/**/*.ts"]
 }
