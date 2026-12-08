@@ -502,6 +502,13 @@ async function lifetimePipe() {
   };
 }
 
+// The shell of the Docker supervisor. It needs job control without a terminal, so that the client
+// has a group to end, and a background job that keeps its standard input. macOS's /bin/sh is bash
+// in POSIX mode and gives both. Linux's is often dash, which turns `set -m` off without a terminal,
+// gives a background job /dev/null and prints nothing for `$(jobs -p)`; so Linux runs bash, in the
+// same mode, which also keeps it from reading BASH_ENV.
+const supervisorShell = Deno.build.os === 'linux' ? ['/bin/bash', '--posix'] : ['/bin/sh'];
+
 // Keep even an immediately exiting client alive until fg has assigned its job the terminal.
 const supervisedTerminal = [
   'trap - INT HUP',
@@ -536,7 +543,7 @@ const supervisedStart = [
   'set -m',
   'case "$ace_mode" in',
   '  bytes) { printf "%s" "$ace_input"; IFS= read -r ace_line; } <&0 | "$@" 2>&3 3>&- & ;;',
-  `  terminal) /bin/sh -c ${shellQuote(supervisedTerminal)} ace-terminal "$@" <"$ace_input" & ;;`,
+  `  terminal) ${supervisorShell.join(' ')} -c ${shellQuote(supervisedTerminal)} ace-terminal "$@" <"$ace_input" & ;;`,
   '  native) "$@" <&0 2>&3 3>&- & ;;',
   '  *) "$@" </dev/null 2>&3 3>&- & ;;',
   'esac',
@@ -670,9 +677,12 @@ export function createProcessRunner({
         const inputMode = terminal ? 'terminal' : 'closed';
         const supervisedInputMode = pipe ? 'native' : inputMode;
 
-        const child = new Deno.Command(parentBound ? '/bin/sh' : executable, {
+        const [supervisor, ...supervisorFlags] = supervisorShell;
+
+        const child = new Deno.Command(parentBound ? supervisor : executable, {
           args: parentBound
             ? [
+                ...supervisorFlags,
                 '-c',
                 supervisedStart,
                 'app-observer',

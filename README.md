@@ -69,8 +69,8 @@ volumes:
   pages:
 ```
 
-**1. Install Ace.** You need macOS or Linux, Docker with the Compose plugin, Git, and
-[Deno](https://deno.com) to build it. More in [Install](guide/install.md).
+**1. Install Ace.** You need macOS or Linux (with `/bin/bash`), Docker with the Compose plugin,
+Git, and [Deno](https://deno.com) to build it. More in [Install](guide/install.md).
 
 ```sh
 git clone <this repository> ace

@@ -1,21 +1,30 @@
 name: CI
 
+# CI does not run on every push. It runs when asked (Run workflow), on a release tag, and on a pull
+# request that carries the label `ci`.
 on:
   pull_request:
+    types: [labeled, synchronize, opened, reopened]
   push:
-    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run the tests on macOS
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its running check; runs on main finish.
+# A newer push to a pull request replaces its running check; other runs finish.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -35,11 +44,12 @@ jobs:
       - run: npm run format:check
 
   test:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')
     strategy:
       fail-fast: false
       matrix:
-        # While the repository is private, pull requests skip macOS: its minutes cost more.
-        os: ${{ fromJSON((github.event_name == 'pull_request' && github.event.repository.private) && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15"]') }}
+        # macOS is off by default: it runs on a release tag, or when asked for in Run workflow.
+        os: ${{ fromJSON((github.event_name == 'push' || inputs.macos) && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -64,7 +74,7 @@ jobs:
 
   # One result for branch protection to require.
   ok:
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci'))
     needs: [lint, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

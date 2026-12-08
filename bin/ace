@@ -33,10 +33,11 @@ _root="$(cd "$(dirname "$_self")/.." && pwd)"
 _deno="$(command -v deno 2>/dev/null || true)"
 [ -n "$_deno" ] || fail "'deno' not found in PATH; install Deno 2.4.5 or add it to PATH" 127
 
-# Trusted executables: git and docker, plus /bin/sh and the browser openers by absolute path only.
-# /bin/sh starts a project's deploy script, whose own path cannot be listed here. The same
-# grants are compiled into the installed binary (the `compile` task in deno.json). The network grant covers the host-port probe that decides which ports
-# are free: loopback, every IPv4 interface and every IPv6 interface.
+# Trusted executables: git and docker, plus /bin/sh, /bin/bash and the browser openers by absolute
+# path only. /bin/sh starts a project's deploy script, whose own path cannot be listed here, and on
+# Linux /bin/bash supervises Docker. The same grants are compiled into the installed binary (the
+# `compile` task in deno.json). The network grant covers the host-port probe that decides which
+# ports are free: loopback, every IPv4 interface and every IPv6 interface.
 exec "$_deno" run \
   --no-prompt \
   --config="$_root/deno.json" \
@@ -44,5 +45,5 @@ exec "$_deno" run \
   --allow-write \
   --allow-env \
   '--allow-net=127.0.0.1,0.0.0.0,[::]' \
-  --allow-run=git,docker,/bin/sh,/usr/bin/open,/usr/bin/xdg-open \
+  --allow-run=git,docker,/bin/sh,/bin/bash,/usr/bin/open,/usr/bin/xdg-open \
   "$_root/src/cli.ts" "$@"

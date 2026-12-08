@@ -413,7 +413,7 @@ Deno.test('child output reaches stderr while stdout is exactly one envelope', as
       '--allow-env',
       `--allow-write=${testRoot}`,
       '--allow-net=127.0.0.1,0.0.0.0,[::]',
-      '--allow-run=docker,git,/bin/sh',
+      '--allow-run=docker,git,/bin/sh,/bin/bash',
       join(sourceRoot, 'src', 'cli.ts'),
       'run',
       'fails',

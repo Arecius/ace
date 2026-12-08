@@ -37,6 +37,6 @@ exec "$_deno" test \
   --allow-read \
   "--allow-write=$ACE_TEST_ROOT" \
   --allow-env \
-  --allow-run=deno,git,/bin/ln,/bin/sh \
+  --allow-run=deno,git,/bin/ln,/bin/sh,/bin/bash \
   '--allow-net=127.0.0.1,0.0.0.0,[::]' \
   "$@"
