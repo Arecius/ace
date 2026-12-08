@@ -274,7 +274,7 @@ When another project still uses it, the worktree stays and Ace says so:
 
 ```console
 $ ace workspace remove fix --yes
-The worktree at /code/acme-workspaces/fix stays: web still have a stack or data in workspace fix. Only api's containers, networks and volumes were removed.
+The worktree at /code/acme-workspaces/fix stays: web still has a stack or data in workspace fix. Only api's containers, networks and volumes were removed.
 ```
 
 Nothing is recorded: Ace finds the other `ace.yaml` files of the repository with Git and asks Docker

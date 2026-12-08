@@ -207,7 +207,7 @@ export const notices: Record<string, Line> = {
     const failure = notice.failure ? ` (${notice.failure})` : '';
 
     const why = notice.known
-      ? `${projects} still have a stack or data in workspace ${notice.workspace}`
+      ? `${projects} still ${(notice.projects as string[]).length === 1 ? 'has' : 'have'} a stack or data in workspace ${notice.workspace}`
       : `Ace could not tell whether ${projects || 'the other projects of the repository'} still use it${failure}`;
 
     return `The worktree at ${notice.folder} stays: ${why}. Only ${notice.project}'s containers, networks and volumes were removed.`;
