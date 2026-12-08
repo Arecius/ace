@@ -1,3 +1,7 @@
+// ESLint runs from the repository root (see package.json here), so paths in rules are from there.
+// What this folder holds is named by full path, because the files it checks are outside it.
+const { join } = require('node:path');
+
 // Each folder of src imports only from the folders listed before it.
 const layers = [
   'core',
@@ -23,7 +27,7 @@ const layerZones = layers.flatMap((target, index) =>
     target: `./src/${target}`,
     from: `./src/${from}`,
     except: (wrongWay[`${target} > ${from}`] ?? []).map((file) => `./${file}`),
-    message: `src/${target} is below src/${from} in the layer order (.eslintrc.cjs).`,
+    message: `src/${target} is below src/${from} in the layer order (tools/.eslintrc.cjs).`,
   })),
 );
 
@@ -46,7 +50,11 @@ module.exports = {
     clearTimeout: 'readonly',
   },
   settings: {
-    'import/resolver': { typescript: { project: './tsconfig.eslint.json' } },
+    'import/resolver': {
+      [require.resolve('eslint-import-resolver-typescript')]: {
+        project: join(__dirname, 'tsconfig.eslint.json'),
+      },
+    },
     'import/core-modules': ['@std/assert', '@std/path', '@std/yaml', '@std/cli/parse-args', 'zod'],
   },
   rules: {
