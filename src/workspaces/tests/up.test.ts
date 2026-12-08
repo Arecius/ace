@@ -222,6 +222,8 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Workspaces.Up started',
         'Stacks.Derive started',
         'Stacks.Derive completed',
+        'Workspaces.RestoreCopies started',
+        'Workspaces.RestoreCopies completed',
         'Workspaces.PrepareUp started',
         'Stacks.UpCheck started',
         'Stacks.UpCheck completed',
@@ -327,12 +329,15 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
       const { up, commands, events } = upping(primary, { before: [container('web')] });
 
       assertEquals(await up(), { alreadyRunning: true, workspace: 'feature', services: ['web'] });
-      assertEquals(commands, []);
+      // Only a read: the hashes that say whether the definition changed.
+      assertEquals(commands, [['config', '--hash', 'web']]);
 
       assertEquals(steps(events), [
         'Workspaces.Up started',
         'Stacks.Derive started',
         'Stacks.Derive completed',
+        'Workspaces.RestoreCopies started',
+        'Workspaces.RestoreCopies completed',
         'Workspaces.PrepareUp started',
         'Stacks.UpCheck started',
         'Stacks.UpCheck rejected',
@@ -453,6 +458,8 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
           'Volumes.PickSeedStrategy started',
           'Volumes.PickSeedStrategy completed',
           'Volumes.CopyPaused started',
+          'Ace change',
+          'Ace change',
           'Volumes.CopyPaused completed',
           'Volumes.SeedVolume completed',
           'Volumes.Seed completed',
@@ -535,7 +542,12 @@ Deno.test('Workspaces.Up resumed keeps what the first call set up in the report'
 
       assertEquals([resumed.readinessUnverified, resumed.startupTasks], [false, []]);
 
-      assertEquals(stack.trace.report, {});
+      assertEquals(stack.trace.report, {
+        workspaceFiles: [{ workspace: 'feature', path: join(feature, 'api', '.env') }],
+        sourceStops: [
+          { workspace: 'default', volume: 'pgdata', services: ['db-1'], startedAgain: true },
+        ],
+      });
     },
     {
       manifest: [

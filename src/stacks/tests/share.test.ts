@@ -23,8 +23,9 @@ import { ShareStart, type ShareStartInput } from '@/stacks/operations/shareStart
 import { ShareStop } from '@/stacks/operations/shareStop.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import { Stop } from '@/stacks/operations/stop.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
-import { composeProject, container, contextOf, fakeCompose, modelOf } from './fakes.ts';
+import { composeProject, container, contextOf, fakeCompose, modelOf, tracing } from './fakes.ts';
 
 const cloudflareBanner = [
   '2026-12-02T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...',
@@ -774,14 +775,22 @@ Deno.test('Stacks.Stop ends the shares of the services it stops and keeps the ot
   assertEquals(one.calls, [['rm', '--force', `${composeProject}-share-admin`]]);
 
   const all = fakeEngine({ containers: both() });
+  const { trace } = tracing();
 
-  await Stop.execute({
-    compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
-    docker: all.docker,
-    inspection: all.inspection,
-    context,
-    services: [],
-  });
+  await runWithTrace(trace, () =>
+    Stop.execute({
+      compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+      docker: all.docker,
+      inspection: all.inspection,
+      context,
+      services: [],
+    }),
+  );
+
+  assertEquals(trace.report.sharesRemoved, [
+    { endpoint: 'admin', service: 'admin', provider: 'cloudflare' },
+    { endpoint: 'web', service: 'web', provider: 'cloudflare' },
+  ]);
 
   assertEquals(all.calls, [
     ['rm', '--force', `${composeProject}-share-admin`],
@@ -811,12 +820,20 @@ Deno.test('Stacks.Down removes the shares before Compose removes the network', a
     },
   });
 
-  await Down.execute({
-    compose,
-    docker: engine.docker,
-    inspection: engine.inspection,
-    context: sharedContext(),
-  });
+  const { trace } = tracing();
+
+  await runWithTrace(trace, () =>
+    Down.execute({
+      compose,
+      docker: engine.docker,
+      inspection: engine.inspection,
+      context: sharedContext(),
+    }),
+  );
+
+  assertEquals(trace.report.sharesRemoved, [
+    { endpoint: 'web', service: 'web', provider: 'cloudflare' },
+  ]);
 
   assertEquals(order, [
     `docker rm --force ${composeProject}-share-web`,
@@ -1186,4 +1203,40 @@ Deno.test('Share.Start runs the images ace.yaml names in place of its own', asyn
     ManifestSchema.shape.share.safeParse({ images: { other: 'caddy:2' } }).success,
     false,
   );
+});
+
+// A Docker that refuses to remove any container.
+function refusingRemovals({ docker }: ReturnType<typeof fakeEngine>): Docker {
+  const refused = { exitCode: 1, stdout: '', stderr: 'device busy', truncated: false };
+
+  return {
+    ...docker,
+    command: (argv: string[], deadline?: number) =>
+      argv[0] === 'rm'
+        ? Promise.resolve({ ...refused, signal: null, timedOut: false, cancelled: false })
+        : docker.command(argv, deadline),
+  };
+}
+
+Deno.test('a share stop or down cannot remove is said, and the command goes on', async () => {
+  const failure = { endpoint: 'web', provider: 'cloudflare', stderr: 'device busy' };
+  const compose = () => fakeCompose({ model: modelOf({ web: {} }) }).compose;
+
+  for (const work of [Stop, Down]) {
+    const engine = fakeEngine({ containers: [container('web'), shareContainer(webSpec)] });
+    const { trace } = tracing();
+
+    await runWithTrace(trace, () =>
+      work.execute({
+        compose: compose(),
+        docker: refusingRemovals(engine),
+        inspection: engine.inspection,
+        context: sharedContext(),
+        services: [],
+      }),
+    );
+
+    assertEquals(trace.report.shareFailures, [failure]);
+    assertEquals(trace.report.sharesRemoved, undefined);
+  }
 });

@@ -65,13 +65,16 @@ Deno.test(
   },
 );
 
-Deno.test('remove deletes the definition files Ace copied but keeps an edited copy', async () => {
+Deno.test('remove deletes the definition files Ace gave but keeps one put in place', async () => {
   const { base, project } = await createNestedRepositoryProject('remove-copies');
   const workspace = join(base, 'shop-workspaces', 'feature');
 
   assertEquals((await create('feature', project)).code, 0);
   assertEquals(await exists(join(workspace, 'compose.yaml')), true);
 
+  // A file of the user's own in place of the link; writing through the link would edit the
+  // project's.
+  await Deno.remove(join(workspace, 'compose.yaml'));
   await Deno.writeTextFile(join(workspace, 'compose.yaml'), 'services: {}\n');
 
   const refused = await remove('feature', project);

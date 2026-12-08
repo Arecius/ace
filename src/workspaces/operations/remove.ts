@@ -1,14 +1,17 @@
+import { decodeShares } from '@/stacks/lib/shareConfig.ts';
+import { sayShareRemoved } from '@/stacks/operations/shareStop.ts';
 import { join, resolve } from '@std/path';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
-import { definitionCopies } from '@/projects/definitionFiles.ts';
+import type { CopiedFile } from '@/projects/definitionFiles.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { listNamedWorkspaces } from '@/projects/marker.ts';
-import { Release } from '@/volumes/operations/release.ts';
+import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
+import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
+import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
 import {
   disconnectProxyFromStack,
@@ -18,6 +21,7 @@ import {
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
+import { workspaceCopies } from '@/workspaces/lib/environmentCopies.ts';
 import { exists } from '@/workspaces/lib/exists.ts';
 import { unsavedWork } from '@/workspaces/lib/unsavedWork.ts';
 import { RemoveWorktrees } from '@/workspaces/operations/removeWorktrees.ts';
@@ -53,10 +57,13 @@ type Worktree = { key: string; primaryPath: string; path: string };
 // What the validation found and the removal needs.
 type Loaded = {
   projectId: string;
+  // The project as the main checkout has it, which says which snapshots are its own.
+  main: { manifest: ResolveOutput['manifest']; projectRoot: string };
   workspaceRoot: string;
+  projectDirectory: string;
   composeProject: string;
   worktrees: Worktree[];
-  copies: ReturnType<typeof definitionCopies>;
+  copies: CopiedFile[];
   branchesLeft: RemoveOutput['branchesLeft'];
   containers: Inspection[];
   networks: Inspection[];
@@ -132,7 +139,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
   const { worktrees, unsaved } = await checkedWorktrees(git, selected, primaryRoot);
 
-  const copies = definitionCopies({
+  const copies = await workspaceCopies({
     manifest,
     projectRoot: primaryRoot,
     workspaceRoot,
@@ -140,9 +147,12 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   });
 
   // Anything else in the folder is not Ace's to delete.
+  const projectDirectory = resolve(primaryRoot, manifest.compose.projectDirectory);
+
   unsaved.push(
     ...(await foreignContents({
       workspaceRoot,
+      projectDirectory,
       worktrees: worktrees.map(({ path }) => path),
       copies,
       identical: true,
@@ -163,7 +173,9 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
   return {
     projectId: manifest.project.id,
+    main: { manifest: project.manifest, projectRoot: primaryRoot },
     workspaceRoot,
+    projectDirectory,
     composeProject,
     worktrees,
     copies,
@@ -177,7 +189,8 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
 async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput> {
   const { docker, inspection, runner, git, name, discardSource } = input;
-  const { projectId, workspaceRoot, composeProject, worktrees, copies } = loaded;
+  const { projectId, workspaceRoot, projectDirectory, composeProject } = loaded;
+  const { worktrees, copies } = loaded;
   const { containers, networks, volumes, branchesLeft, hadProxyRoutes } = loaded;
 
   const removed: RemoveOutput = {
@@ -194,7 +207,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     // The proxy is on the networks of a stack that routes and Docker will not remove those with it
     // on; no sync may join it again until they are gone.
     await withProxyLock(docker, async () => {
-      await disconnectProxyFromStack(docker, composeProject);
+      await disconnectProxyFromStack(docker, composeProject, name);
       await removeDockerObjects(docker, loaded);
     });
   } else {
@@ -202,7 +215,8 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   }
 
   // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-  const released = await Release.execute({ docker, projectId });
+  const own: OwnSnapshots = (snapshots) => snapshotOwners(loaded.main, snapshots);
+  const released = await Release.execute({ docker, projectId, own });
 
   removed.volumes.push(...released.removed);
 
@@ -214,6 +228,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     runner,
     git,
     workspaceRoot,
+    projectDirectory,
     composeProject,
     worktrees,
     copies,
@@ -221,7 +236,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   });
 
   if (hadProxyRoutes) {
-    await trySyncProxy({ docker, inspection });
+    await trySyncProxy({ docker, inspection, workspace: name });
   }
 
   return removed;
@@ -290,12 +305,20 @@ async function removeDockerObjects(
   docker: Docker,
   { containers, networks, volumes }: Loaded,
 ): Promise<void> {
+  const shares = new Map(decodeShares(containers).map((share) => [share.container, share]));
+
   for (const [kind, objects] of [
     ['container', containers],
     ['network', networks],
     ['volume', volumes],
   ] as const) {
-    await removeObjects(docker, kind, objects.map(identity));
+    await removeObjects(docker, kind, objects.map(identity), (id) => {
+      const share = shares.get(id);
+
+      if (share) {
+        sayShareRemoved(share);
+      }
+    });
   }
 }
 
@@ -303,6 +326,7 @@ async function removeObjects(
   docker: Docker,
   kind: 'container' | 'network' | 'volume',
   ids: string[],
+  gone: (id: string) => void,
 ): Promise<void> {
   const argv = {
     container: ['rm', '--force'],
@@ -316,5 +340,7 @@ async function removeObjects(
     if (!processSucceeded(removed)) {
       rejectTool('docker', 'docker_remove_failed', removed);
     }
+
+    gone(id);
   }
 }

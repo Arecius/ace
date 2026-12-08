@@ -6,6 +6,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import type { SlotOwner } from '@/slots/pool.ts';
 import { HoldBuilds } from '@/stacks/operations/holdBuilds.ts';
 import { tracing } from './fakes.ts';
+import { until, within } from '../../../tests/helpers/deadline.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 const first: SlotOwner = { stack: 'ace-shop-first-0000abcd', task: 'build web' };
@@ -37,11 +38,6 @@ async function held(slotsDir: () => string): Promise<string[]> {
 
   return names.sort();
 }
-
-const pause = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
 
 Deno.test('Stacks.HoldBuilds holds each hash once, however many are given, until released', () =>
   withSlots(async (slotsDir) => {
@@ -90,16 +86,14 @@ Deno.test('Stacks.HoldBuilds waits for another holder, says who it waits for, th
       return later;
     });
 
-    while (!notices.length) {
-      await pause(10);
-    }
+    await until('a notice that the build lock is held', () => notices.length > 0);
 
     assertEquals(notices, [{ id: 'build_identical_waiting', stack: first.stack }]);
     assertEquals(holding, false);
 
     await release();
 
-    const later = await waiting;
+    const later = await within('the build lock to be released', waiting);
 
     assertEquals(holding, true);
     assertEquals(notices.length, 1);
@@ -163,9 +157,7 @@ Deno.test(
         Rejection,
       );
 
-      while (!notices.length) {
-        await pause(10);
-      }
+      await until('a notice that the build lock is held', () => notices.length > 0);
 
       assertEquals(await held(slotsDir), [`${'a'.repeat(16)}.sock`, `${'b'.repeat(16)}.sock`]);
 

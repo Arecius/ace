@@ -31,7 +31,7 @@ function recording(mode: 'push' | 'local', answers: Answers = {}) {
       }),
     );
 
-  return { record, calls, notices, events };
+  return { record, calls, notices, events, report: trace.report };
 }
 
 Deno.test('Deploys.RecordTag pushes the tag and says so, without making a local one', async () => {
@@ -41,20 +41,18 @@ Deno.test('Deploys.RecordTag pushes the tag and says so, without making a local 
 
   assertEquals(pushing.calls, ['pushTag']);
   assertEquals(pushing.notices, [{ id: 'deploy_tag_pushing', tag }]);
-  assertEquals(pushing.events, ['Deploys.RecordTag started', 'Deploys.RecordTag completed']);
+  assertEquals(pushing.report.tagPushes, [{ tag, commit, pushed: true }]);
 });
 
-Deno.test(
-  'Deploys.RecordTag keeps the tag in the checkout with local, and says nothing',
-  async () => {
-    const keeping = recording('local');
+Deno.test('Deploys.RecordTag keeps the tag in the checkout with local, and says so', async () => {
+  const keeping = recording('local');
 
-    await keeping.record();
+  await keeping.record();
 
-    assertEquals(keeping.calls, ['createLocalTag']);
-    assertEquals(keeping.notices, []);
-  },
-);
+  assertEquals(keeping.calls, ['createLocalTag']);
+  assertEquals(keeping.notices, [{ id: 'deploy_tag_kept', tag }]);
+  assertEquals(keeping.report.localTags, [{ tag, commit }]);
+});
 
 Deno.test('Deploys.RecordTag rejects a push Git refused, and keeps the deploy listed', async () => {
   const refusal = failWithDetails('git_failed', { stderr: 'remote hung up', exitCode: 128 });
@@ -72,8 +70,13 @@ Deno.test('Deploys.RecordTag rejects a push Git refused, and keeps the deploy li
     },
   });
 
+  assertEquals(refused.report.tagPushes, [{ tag, commit, pushed: false }]);
   assertEquals(refused.calls, ['pushTag', 'recordPendingTag']);
-  assertEquals(refused.events, ['Deploys.RecordTag started', 'Deploys.RecordTag rejected']);
+  assertEquals(refused.events, [
+    'Deploys.RecordTag started',
+    'Ace change',
+    'Deploys.RecordTag rejected',
+  ]);
 
   const unrecorded = recording('push', { pushTag: refusal, recordPendingTag: fail('git_failed') });
   const both = await assertRejects(() => unrecorded.record(), Rejection);
@@ -111,5 +114,9 @@ Deno.test('Deploys.RecordTag rejects a local tag Git refused, and passes a defec
   });
 
   assertEquals((await assertRejects(() => broken.record(), TypeError)).message, 'a defect');
-  assertEquals(broken.events, ['Deploys.RecordTag started', 'Deploys.RecordTag failed']);
+  assertEquals(broken.events, [
+    'Deploys.RecordTag started',
+    'Ace change',
+    'Deploys.RecordTag failed',
+  ]);
 });

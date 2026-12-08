@@ -165,7 +165,9 @@ async function startStack(input: UpInput, preflight: Preflight): Promise<Service
   });
 
   if (proxyRoutesOfContext(context).length > 0) {
-    await ProxySync.execute({ docker, inspection, composeProject: context.composeProject });
+    const { composeProject, workspaceName: workspace } = context;
+
+    await ProxySync.execute({ docker, inspection, composeProject, workspace });
   }
 
   return ready;

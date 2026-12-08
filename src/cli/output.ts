@@ -194,6 +194,20 @@ const messages: Record<string, string> = {
     'The system refused a file Ace needed for the setup (a full disk, a folder where a file is expected). Check the space and the paths.',
   workspace_mode_unsupported:
     'workspaces.mode directory cannot be used together with repositories.',
+  workspace_git_required:
+    'A named workspace is a Git worktree and this project is in no Git repository. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
+  workspace_commit_required:
+    'A named workspace is a Git worktree and holds only what is committed. Commit the Compose files listed below first, or set workspaces.mode: directory in ace.yaml.',
+  manifest_exists:
+    'This folder already has an ace.yaml, and ace init never overwrites it. Edit it, or remove it and run ace init again.',
+  compose_file_not_found:
+    'No Compose file here: ace init reads compose.yaml, compose.yml, docker-compose.yaml or docker-compose.yml in the current folder.',
+  compose_file_invalid:
+    'A Compose file is not a YAML mapping, or its services is not one. Check it with docker compose config.',
+  compose_services_missing:
+    'The Compose files declare no service ace up would start: there is none, or each has a profile. Add one, or write ace.yaml by hand and list the profile in compose.profiles.',
+  init_not_repository_root:
+    "This folder is inside a Git repository but is not its top, and a workspace's worktree starts at the top. Run ace init at the top of the repository.",
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
   compose_command_failed: 'docker compose ended with an error; its own output is above.',
@@ -248,12 +262,14 @@ const messages: Record<string, string> = {
   skill_install_home_required: 'HOME is not set. Set HOME so Ace can find the skill roots.',
   skill_install_root_invalid: 'HOME and CODEX_HOME must be absolute paths.',
   skill_install_source_missing:
-    'The Ace skill (skills/ace/SKILL.md) is missing from this Ace build or checkout.',
+    'The Ace skill (skills/ace) is missing from this Ace build or checkout.',
   directory_required: 'A directory is needed to resolve the workspace.',
   workspace_marker_invalid:
     'The .ace/workspace.json marker is unreadable or malformed. Fix or remove it.',
+  workspace_link_broken:
+    'Git does not link this workspace folder to a checkout of the project, as after the main checkout moved. Run the command in the main checkout with -w and the workspace name.',
   workspace_project_mismatch:
-    'The workspace marker belongs to a different project than its manifest.',
+    'The workspace belongs to a different project than its manifest names.',
   workspace_resolution_failed: 'Ace could not resolve the workspace for this directory.',
   project_name_invalid: 'The project name is empty or cannot be used in a Compose project name.',
   workspace_name_invalid:
@@ -278,7 +294,9 @@ const messages: Record<string, string> = {
     'The workspace folder already exists and holds files Ace did not put there (listed below). Move them or choose another name.',
   workspace_root_invalid: 'The workspace folder is the project itself or contains it.',
   workspace_owned_elsewhere:
-    'The workspace folder belongs to another checkout or project. Choose another name.',
+    'The workspace folder belongs to another repository, checkout or project. Choose another name.',
+  workspaces_folder_shared:
+    'Another checkout of this project ({error.checkout}) uses the workspaces folder {error.folder}. Give this checkout its own with git config ace.workspacesRoot {error.suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml. Remove any workspace this checkout has in the old folder first.',
   definition_missing: 'A Compose file of the definition is missing from the workspace.',
   docker_remove_failed:
     'Docker could not remove an object of the workspace. Its own message is below.',
@@ -418,6 +436,8 @@ const exitCodes: Record<number, string[]> = {
     'arguments_invalid',
     'branch_invalid',
     'build_owner_invalid',
+    'compose_file_invalid',
+    'compose_services_missing',
     'confirmation_required',
     'data_deletion_not_authorized',
     'definition_path_invalid',

@@ -18,6 +18,7 @@ import {
 } from './arguments.ts';
 import { type CallOptions, createCall, type Handler, type Outcome } from './commands/call.ts';
 import { deployCommand, helpCommand, opsCommand } from './commands/deploys.ts';
+import { initCommand } from './commands/init.ts';
 import { doctorCommand, skillCommand } from './commands/misc.ts';
 import { planCommand } from './commands/plan.ts';
 import { proxyCommand } from './commands/proxy.ts';
@@ -27,6 +28,7 @@ import { composeCommand, imagesCommand, stackCommand } from './commands/stacks.t
 import { slotsCommand, taskCommand } from './commands/tasks.ts';
 import { volumeCommand } from './commands/volumes.ts';
 import { workspaceCommand } from './commands/workspaces.ts';
+import { repairWorkspaceLinks } from './workspaces.ts';
 import { renderDeployHistory } from './human.ts';
 import { foregroundOnTerminal } from './ops.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
@@ -72,6 +74,10 @@ function stdinIsTerminal(): boolean {
 
 // Grouped by what people reach for; each entry is [usage after `ace `, what it does].
 const helpSections: Array<[string, Array<[string, string]>]> = [
+  [
+    'Setup',
+    [['init', 'Write ace.yaml from the Compose file in this folder, and say what to change in it']],
+  ],
   [
     'Stack',
     [
@@ -167,6 +173,7 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'Show what ace deploy would do, as of the last fetch',
       ],
       ['plan ops <environment> <task> [-- args...]', 'Show what ace ops would run'],
+      ['plan init', 'Show the ace.yaml ace init would write and the Compose edits, write nothing'],
     ],
   ],
   [
@@ -419,6 +426,10 @@ function showTraceEvent(
     terminal.working.step(String(event.operation));
   }
 
+  if (event.event === 'notice') {
+    showNotice(session, event.context as Notice);
+  }
+
   // A step Compose reports while a stack command runs, shortened as in a task's output.
   if (event.event === 'compose_step' && !input.json) {
     const { line } = event.context as { line: string };
@@ -635,6 +646,7 @@ const handlers: Record<string, Handler> = {
   proxy: proxyCommand,
   share: shareCommand,
   debug: (call) => debugCommand(call),
+  init: initCommand,
 };
 
 // Refuses a command line that does not fit, then hands it to the command it names.
@@ -654,5 +666,25 @@ async function dispatch(options: CallOptions): Promise<Outcome> {
     return call.refuse(`Unknown command ${call.command}.`);
   }
 
+  const workspace = workspaceWorkedOn(call);
+
+  if (workspace) {
+    const { cwd, trace, runner, signal } = options;
+    const { notice } = call;
+    const repaired = await repairWorkspaceLinks({ cwd, trace, runner, signal, workspace, notice });
+
+    if (!repaired.success) {
+      return call.complete(repaired);
+    }
+  }
+
   return handlers[call.command](call);
+}
+
+// The named workspace the command works on, when its command line names one.
+function workspaceWorkedOn(call: ReturnType<typeof createCall>): string | undefined {
+  const removed = call.command === 'workspace' && call.action === 'remove';
+  const name = removed ? call.operands[0] : call.input.workspace;
+
+  return name === 'default' ? undefined : name;
 }

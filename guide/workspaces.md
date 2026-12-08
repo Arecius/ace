@@ -8,7 +8,7 @@ Run these from any folder inside the project.
 
 ```sh
 ace up                    # start the default services (and run the startup tasks)
-ace status                # the state of each service
+ace status                # services, URLs of what runs and share tunnels
 ace logs web              # last 200 lines (--tail 50, --follow)
 ace open                  # open the default endpoint in a browser (--print: only print the URL)
 ace run test              # run a task            (ace run alone lists them)
@@ -46,6 +46,12 @@ $ ace up
 shop · default is already up (services: web, tools). Nothing was started and no setup or startup task ran; ace restart restarts it.
 ```
 
+If the definition changed since the containers were created (a Compose file added or edited), it
+adds `The definition of web has changed since its containers were created; ace up --build applies
+it.` `ace restart` restarts the same containers and applies nothing. It compares the hash Compose
+puts on each container, which does not cover `build`, `depends_on`, `profiles`, `replicas`,
+`pull_policy` or the top-level `volumes`, `networks`, `configs` and `secrets`.
+
 `-d`/`--detach` is accepted and changes nothing: `ace up` always runs detached.
 
 When only some of those services are running, or their containers exist but are stopped (after
@@ -68,12 +74,55 @@ ace run test -w feature   # any command takes -w
 
 `ace up -w feature` creates, next to your project:
 
-- a folder, `../<project id>-workspaces/feature` (or `<workspaces.root>/feature`);
+- a folder, `../<project id>-workspaces/feature` (or `<workspaces.root>/feature`; a clone can
+  [say its own](#two-clones-of-one-project));
 - for each declared repository, a Git worktree in that folder on the branch `ace/feature`
   (`<branchPrefix>feature`). An existing branch of that name is used as it is; a new one starts at
   `baseRef`. `--branch repo:name` picks another branch for one repository;
-- the environment files and, where no worktree provides them, `ace.yaml` and the Compose files;
+- the environment files and, where no worktree provides them, links to the project's `ace.yaml`
+  and Compose files;
 - a small `.ace/` folder inside it (see [What Ace writes](what-ace-writes.md)).
+
+Git says which workspaces exist: a worktree of the project's repositories in the workspaces folder
+is the workspace named after its folder. Nothing else records it. A worktree you add by hand
+anywhere else is not a workspace.
+
+A project that declares no `repositories` needs none: when its folder is the top of a Git
+repository, it counts as one repository named `project` whose `path` is `.`, in the main checkout
+(so a bind mount of the project is accepted) and in a named workspace, which is a worktree of it
+(`--branch project:name`). A new branch starts at the commit the main checkout is on. The worktree
+holds what is committed, so commit the Compose files first, or the workspace is refused with
+`workspace_commit_required`; uncommitted changes stay in the main checkout. An uncommitted
+`ace.yaml` is not refused: the workspace reads the main checkout's.
+
+The exception is what Compose reads and Git does not hold: `.env`, the `env_file` entries of the
+services (those without a profile, with a profile in `compose.profiles` or named in
+`defaults.services`) and the files in `compose.environmentFiles` are copied from the main checkout
+when the workspace is created. Keep them in `.gitignore`, or `ace workspace remove` lists the copy
+as an untracked file. Not copied: a path that leaves the project folder, one written with a
+variable, and one named only in a file reached through `include` or `extends`. An absolute path
+needs no copy; for the others Compose may report the file as not found.
+
+If you delete a copied environment file, here, in a declared repository or in a folder workspace,
+`ace up` and `ace down` on that workspace copy it again from the same source before they run Compose. A copy that is there
+is never overwritten, and the other commands do not restore one.
+
+A linked `ace.yaml` or Compose file is the project's own: the workspace follows its changes at
+once, and editing it from the workspace edits the project's. To change it for one workspace, put a
+file of your own in the link's place; Ace leaves it there, and `ace workspace remove` lists it when it
+differs from the project's. A Compose file the project's `ace.yaml` starts naming later is linked
+into an existing workspace by its next `ace up` or `ace down`; so is one you deleted there. Where the
+system makes no symbolic links (Windows without the privilege, some filesystems), the workspace gets
+copies, which do not follow, and `ace` says so. Links are relative: they hold when the project and
+its workspaces move together, and after the project folder is renamed a command with `-w` points them
+at it again and says which.
+
+Two kinds of project get a **folder workspace** instead: no checkout, only links to `ace.yaml` and
+the Compose files, and copies of the environment files named above (all that are there, as no commit
+holds them). One asks for it with `workspaces.mode: directory` (a stack that runs only images). The
+other has its `ace.yaml` below the top of a repository and declares no `repositories`. A project in
+no Git repository that does not ask for it is refused with `workspace_git_required`: run `git init`
+and commit, or set the mode. Nothing is created by either refusal.
 
 Then it starts the stack. The stack has its own Compose project, its own containers, network and
 volumes, and its own host ports: the preferred port when it is free, otherwise the next free one.
@@ -107,6 +156,25 @@ ace workspace path feature
 ace workspace remove feature
 ```
 
+### Two clones of one project
+
+A clone's workspaces are the worktrees of its own repository (and the folder workspaces whose marker
+names it): `workspace list`, `prune`, `doctor` and `-w` leave the other clone's alone. By default two
+clones side by side would use the same workspaces folder. `ace init` and `ace doctor` say when the
+folder already holds another checkout's workspaces, and `ace up -w <name>` is refused with
+`workspaces_folder_shared` for a name the other one has. Give a clone its own folder in its Git
+configuration, which no commit carries:
+
+```sh
+git config ace.workspacesRoot ../shop-second-workspaces
+```
+
+A relative path starts at the folder of `ace.yaml`, and the value comes before `workspaces.root`.
+Remove any workspace the clone has in the old folder first, or it no longer finds it. A copy of the
+project in no Git repository sets `workspaces.root` in its own `ace.yaml` instead. Stacks are named
+after the workspace folder's path, so the two clones' containers, networks and volumes never share a
+name. An endpoint with a `domain` gets the same host name in both.
+
 ## Removing
 
 ### A workspace
@@ -119,7 +187,9 @@ It removes the workspace's containers and networks, its volumes, its Git worktre
 It stops before removing anything when:
 
 - the workspace holds **uncommitted changes, untracked files or commits that no other branch has**:
-  pass `--discard-source` to remove it anyway. A copied environment file does not count;
+  pass `--discard-source` to remove it anyway. A copied environment file does not count (with no
+  declared `repositories`, only when Git ignores it; in a folder workspace, only while it is the same
+  as the project's);
 - it has **data volumes** (every volume not marked `persistent: false` in `ace.yaml`): pass
   `--delete-data`;
 - it is `default`: the main checkout is never removed (`workspace_default_protected`, exit 3).
@@ -150,9 +220,10 @@ ace workspace prune -a          # also removes the images Compose built for them
 Like `docker system prune`, for this project's stacks only, from any checkout of it (a clone
 elsewhere, a deleted named workspace):
 
-- a stack whose containers ran from a workspace folder of this checkout that no longer exists
-  (under `../<project id>-workspaces` or your `workspaces.root`) loses its containers and networks,
-  and with `--volumes` its volumes;
+- a stack whose containers ran from a folder under this checkout's workspaces folder
+  (`../<project id>-workspaces`, your `workspaces.root` or the clone's `ace.workspacesRoot`) that holds no workspace any more, that is,
+  no `.git` (its own or a declared repository's) and no `.ace/workspace.json`, loses its containers and networks, and with
+  `--volumes` its volumes;
 - a stack with no container left (networks, volumes or images) is listed apart, as unknown, with
   the newest date Docker gives for its volumes and networks. Nothing on it says which checkout made
   it (it may be another clone of the project), so read the list before you answer: what it holds
@@ -162,9 +233,16 @@ elsewhere, a deleted named workspace):
 - with `-a` (`--all`, as in `docker system prune -a`), both also lose the images Compose built for
   them. A removed image costs a rebuild, not data. An image a container still uses stays, as Docker
   refuses to remove it.
+- with `--volumes`, this checkout's seed snapshots that nothing will use are listed and deleted too
+  (`snapshots` in the result, `report.pruneSnapshots` when it asks). Unused snapshots of a checkout
+  that is no longer there are only listed (`unknownSnapshots`); see [volumes](volumes.md).
 
-This checkout's own workspaces are never touched, nor a stack with containers running from
-elsewhere or one of another project, nor an external volume. Another project whose id starts with this one's can have names of the same shape
+A folder that still holds a workspace keeps its stack, whoever made it: a workspace of this
+checkout, of another clone, of the project before you renamed its folder, or with a marker this Ace
+cannot read. Where another checkout has workspaces in the same folder, its stacks are not listed, and
+a deleted workspace is listed only by the checkout whose Git records it (a deleted folder workspace
+by neither). Another clone with nothing left in the folder cannot be told apart. Never touched either: a stack with containers running from
+elsewhere or one of another project, or an external volume. Another project whose id starts with this one's can have names of the same shape
 (`ace-shop-…` and `ace-shop-api-…`); the list shows each stack's name. Without `-f`, a script or
 `--json` gets `confirmation_required` (exit 2) with the list in `report.prune`; `--json -f` lists
 what was removed in `stacks`.
@@ -175,7 +253,7 @@ what was removed in `stacks`.
 2. `ace workspace remove <name> --yes` for each named workspace (add `--delete-data` to delete its
    volumes, `--discard-source` to drop unsaved work). `ace workspace list` shows them.
 3. Delete the data volumes of the default workspace if you want them gone: `ace down --volumes`.
-4. Delete the leftover `ace/*` branches and the empty `../<project id>-workspaces` folder.
+4. Delete the leftover `ace/*` branches and the empty workspaces folder.
 5. Delete `ace.yaml`, and the `.env` files Ace copied if you do not want them.
 
 To remove Ace itself, delete the `ace` executable that `scripts/install.sh` installed, the two

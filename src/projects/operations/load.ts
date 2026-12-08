@@ -5,13 +5,21 @@ import { isSystemError } from '@/core/systemError.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import { ManifestSchema, type Manifest, type Project } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/validation.ts';
+import { leadsNowhere, leadsTo } from '@/projects/definitionLinks.ts';
 
-export type LoadInput = { manifestFile: string; definitionDirectory?: string };
+export type LoadInput = {
+  manifestFile: string;
+  definitionDirectory?: string;
+  // The folder of the project's ace.yaml, for a workspace, whose definition files may be links to
+  // the project's.
+  primaryDirectory?: string;
+};
 
 /**
  * Projects.Load: reads an ace.yaml and checks everything it names. `definitionDirectory` is where every relative
  * path of the manifest resolves from; it is the manifest's own folder unless a workspace reads the
- * primary's manifest for a folder of its own.
+ * primary's manifest for a folder of its own. With `primaryDirectory`, a Compose file or environment
+ * file may be a link to the file at the same place in that folder, or beside the manifest read.
  *
  * @returns The project: its manifest, where it lives and the hash of its definition files.
  * @error `manifest_invalid`: the file cannot be read or parsed, or does not match the schema.
@@ -31,7 +39,7 @@ export const Load = operation({
   process,
 });
 
-async function validate({ manifestFile, definitionDirectory }: LoadInput) {
+async function validate({ manifestFile, definitionDirectory, primaryDirectory }: LoadInput) {
   try {
     const manifestPath = await canonical(manifestFile);
     const directory = definitionDirectory ?? dirname(manifestPath);
@@ -91,7 +99,11 @@ async function validate({ manifestFile, definitionDirectory }: LoadInput) {
     const unresolvedDefinitions: string[] = [];
 
     for (const file of [...manifest.compose.files, ...manifest.compose.environmentFiles]) {
-      const path = await containedPath(root, resolve(directory, file));
+      const linked = primaryDirectory ? [primaryDirectory, dirname(manifestPath)] : [];
+
+      const path =
+        (await containedPath(root, resolve(directory, file))) ??
+        (await linkedPath({ root, path: resolve(directory, file), file, linked }));
 
       if (!path) {
         return reject('definition_path_invalid');
@@ -100,7 +112,8 @@ async function validate({ manifestFile, definitionDirectory }: LoadInput) {
       try {
         contents.push(await Deno.readTextFile(path));
       } catch (error) {
-        if (error instanceof Deno.errors.NotFound) {
+        // Deno reads a link that leads nowhere as a loop of links unless it may do everything.
+        if (error instanceof Deno.errors.NotFound || (await leadsNowhere(path))) {
           unresolvedDefinitions.push(path);
         } else {
           throw error;
@@ -142,6 +155,28 @@ async function process(
     hash,
     unresolvedDefinitions,
   };
+}
+
+// A definition file that is a link out of the workspace, to the project's file of that name.
+async function linkedPath(input: {
+  root: string;
+  path: string;
+  file: string;
+  linked: string[];
+}): Promise<string | null> {
+  const { root, path, file, linked } = input;
+
+  if (!(await containedPath(root, dirname(path)))) {
+    return null;
+  }
+
+  for (const folder of linked) {
+    if (await leadsTo(path, resolve(folder, file))) {
+      return path;
+    }
+  }
+
+  return null;
 }
 
 async function validateTaskFiles(input: {

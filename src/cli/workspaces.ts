@@ -7,8 +7,13 @@ import type { Trace } from '@/core/trace.ts';
 import { Create } from '@/workspaces/operations/create.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
+import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
+import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
+import { brokenDefinitionLinks } from '@/projects/definitionLinks.ts';
 import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
+import type { NoticeSink } from '@/core/notice.ts';
+import { unknownSnapshotLine } from './human/snapshots.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
 import { refuseArguments } from './refusal.ts';
@@ -47,12 +52,37 @@ function creationProblem(
   return given ? `${given} does not go with workspace create.` : null;
 }
 
+// Before a command that works on a named workspace: mends the links a move or a rename of the
+// main checkout broke, Git's and those to the definition files. A workspace that cannot be
+// selected is left for the command itself to refuse.
+export async function repairWorkspaceLinks(
+  command: Omit<WorkspaceCommand, 'input'> & { workspace: string; notice: NoticeSink },
+): Promise<OperationResult<unknown>> {
+  const { cwd, trace, runner, signal, workspace, notice } = command;
+  const selected = await attempt(trace, () => Select.execute({ directory: cwd, workspace }));
+
+  if (!selected.success) {
+    return succeed(null);
+  }
+
+  const links = await worktreeLinks(selected.data);
+  const definitions = await brokenDefinitionLinks(selected.data);
+
+  if (!definitions.length && !links.some(({ broken }) => broken)) {
+    return succeed(null);
+  }
+
+  return attempt(trace, () =>
+    RepairLinks.execute({ git: createGit({ runner, signal }), context: selected.data, notice }),
+  );
+}
+
 // `ace workspace create <name> [--branch repo:branch]`: makes the workspace without starting it.
 // An existing workspace is left exactly as it is.
 export async function createWorkspace(
-  command: WorkspaceCommand,
+  command: WorkspaceCommand & { notice: NoticeSink },
 ): Promise<OperationResult<unknown>> {
-  const { input, cwd, trace, runner, signal } = command;
+  const { input, cwd, trace, runner, signal, notice } = command;
   const [, , name, ...extra] = input.command;
 
   const problem = creationProblem(input, name, extra);
@@ -67,6 +97,7 @@ export async function createWorkspace(
       directory: cwd,
       name,
       branches: input.branches,
+      notice,
     }),
   );
 }
@@ -164,7 +195,8 @@ function pruneParts({ containers, networks, volumes, images }: PrunedStack): str
 // What prune would remove, for the question: the leftovers, then, apart, the stacks Ace cannot
 // tell whose they are, each with what was measured, and the stacks left out for holding only
 // volumes.
-function pruneListing({ stacks, onlyVolumes = [] }: PruneOutput): string {
+function pruneListing(listed: PruneOutput): string {
+  const { stacks, onlyVolumes = [], snapshots = [], unknownSnapshots = [] } = listed;
   const leftovers = stacks.filter(({ owner }) => owner === 'leftover');
   const unknown = stacks.filter(({ owner }) => owner === 'unknown');
   let text = '';
@@ -200,6 +232,14 @@ function pruneListing({ stacks, onlyVolumes = [] }: PruneOutput): string {
     text += `Only volumes, left alone: ${composeProject} (${volumes.join(', ')}); use --volumes.\n`;
   }
 
+  if (snapshots.length) {
+    text += `Ace will remove these seed snapshots, which no workspace will use: ${snapshots.join(', ')}\n`;
+  }
+
+  for (const left of unknownSnapshots) {
+    text += `${unknownSnapshotLine(left)}\n`;
+  }
+
   return text;
 }
 
@@ -231,7 +271,7 @@ export async function pruneWorkspaces(
     Prune.execute({ ...request, apply: false, confirmed: false }),
   );
 
-  if (!listed.success || !listed.data.stacks.length) {
+  if (!listed.success || !(listed.data.stacks.length || listed.data.snapshots?.length)) {
     return listed;
   }
 

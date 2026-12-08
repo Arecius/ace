@@ -69,7 +69,25 @@ function inOwnTemp<Made>(make: (options?: Deno.MakeTempOptions) => Made) {
     make(options?.dir ? options : { ...options, dir: ownEnv.get('TMPDIR') });
 }
 
+// `Deno.symlink` needs write access to every path, which the tests do not have; `ln` needs only
+// permission to run. It still writes nowhere but the test root.
+async function symlinkInTestRoot(target: string | URL, path: string | URL): Promise<void> {
+  if (!String(path).startsWith(`${testRoot}/`)) {
+    throw new Error(`a test may not link outside the test root: ${path}`);
+  }
+
+  const { success, stderr } = await new OwnCommand('/bin/ln', {
+    args: ['-s', String(target), String(path)],
+    stderr: 'piped',
+  }).output();
+
+  if (!success) {
+    throw new Error(new TextDecoder().decode(stderr));
+  }
+}
+
 Object.defineProperties(Deno, {
+  symlink: { value: symlinkInTestRoot, writable: true },
   env: { value: ownEnv },
   Command: { value: OwnCommand },
   makeTempDir: { value: inOwnTemp(Deno.makeTempDir) },
@@ -90,8 +108,23 @@ const fileKey = Array.from(new Uint8Array(digest).slice(0, 4), (byte) =>
 
 export const slotsDir = join(testRoot, `s-${fileKey}`);
 
+// The shared proxy's lock and files are one per user in production, and a lock waits for as long as
+// it is held: here they are one per test file too.
+export const proxyDir = join(testRoot, `p-${fileKey}`);
+
 // Every task holds an owner socket, including plain runs and startup tasks. Keep both the parent
 // runtime and its subprocesses within the test runner's write grant, and never in a developer's
 // real slot pool or temporary folder.
 Deno.env.set('TMPDIR', testRoot);
 Deno.env.set('ACE_SLOTS_DIR', slotsDir);
+Deno.env.set('ACE_PROXY_DIR', proxyDir);
+// Linux's runtime folder is where Ace would otherwise keep both for the user.
+Deno.env.delete('XDG_RUNTIME_DIR');
+
+// The same folders for a command started with a cleared environment, which would otherwise use the
+// machine's own.
+export const ownFolders = (): Record<string, string> => ({
+  TMPDIR: testRoot,
+  ACE_SLOTS_DIR: slotsDir,
+  ACE_PROXY_DIR: proxyDir,
+});

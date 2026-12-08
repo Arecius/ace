@@ -119,8 +119,10 @@ Deno.test('Deploys.RunScript records the tag the environment asks for, in the ou
 
     assertEquals((await pushed.run('pushed')).tag, 'deploy/pushed/20261031T050817Z-succeeded');
     assertEquals(pushed.calls, ['pushTag']);
-    assertEquals(pushed.events.slice(1, 3), [
+    assertEquals(pushed.events.slice(1, 5), [
       'Deploys.RecordTag started',
+      'Ace change',
+      'Ace change',
       'Deploys.RecordTag completed',
     ]);
 
@@ -250,7 +252,7 @@ Deno.test(
         'a defect',
       );
 
-      assertEquals(Object.keys(broken.trace.report), ['childExitCode', 'deploy']);
+      assertEquals(Object.keys(broken.trace.report), ['tagPushes', 'childExitCode', 'deploy']);
       assertEquals(broken.trace.report.childExitCode, 0);
     }),
 );

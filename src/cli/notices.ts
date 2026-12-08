@@ -149,6 +149,10 @@ function holdersOf(notice: Notice): SlotHolder[] {
 // A notice whose line depends on its numbers: the entry is the function that writes it.
 type Line = string | ((notice: Notice) => string);
 
+// The workspace a command works on, where there is one.
+const forWorkspace = (notice: Notice) =>
+  notice.workspace === null ? '' : ` for workspace ${notice.workspace}`;
+
 // What a person reads for each identifier. `{notice.<parameter>}` is filled from the notice's
 // parameter of that name; a line under `<id>:<reason>` goes with that `reason` of the notice.
 export const notices: Record<string, Line> = {
@@ -161,6 +165,43 @@ export const notices: Record<string, Line> = {
   volume_snapshot_reused:
     'Reusing the snapshot of volume {notice.key} of workspace {notice.from} made for an earlier workspace',
   volume_seeding: 'Seeding volume {notice.key} from workspace {notice.from} ({notice.strategy})',
+  volume_source_stopping: (notice) =>
+    `Stopping ${(notice.services as string[]).join(', ')} of workspace ${notice.from} so that volume ${notice.key} is copied while nothing writes to it`,
+  volume_source_started: (notice) =>
+    `Started ${(notice.services as string[]).join(', ')} of workspace ${notice.from} again`,
+
+  proxy_started: (notice) => `Started the shared proxy${forWorkspace(notice)}`,
+  proxy_replaced: (notice) =>
+    `Replaced the shared proxy container with a new one${forWorkspace(notice)}`,
+  proxy_step_failed: (notice) =>
+    `The shared proxy step failed${forWorkspace(notice)} (${notice.error})${
+      notice.stderr ? `: ${notice.stderr}` : ''
+    }. The command went on; ace proxy up brings the proxy up to date.`,
+  proxy_replacement_failed: (notice) =>
+    `Removed the previous shared proxy container${forWorkspace(notice)}, and its replacement did not start: no proxy is running. Once the cause is fixed, ace proxy up starts it.`,
+  share_removal_failed: (notice) =>
+    `Could not remove ${
+      notice.endpoint
+        ? `the share of endpoint ${notice.endpoint} (${notice.provider} tunnel)`
+        : 'the shares of the stack'
+    }: ${notice.stderr}. The command went on; ace share --stop${
+      notice.workspace === 'default' ? '' : ` -w ${notice.workspace}`
+    } tries again.`,
+  share_removed: 'Removed the share of endpoint {notice.endpoint} ({notice.provider} tunnel)',
+  proxy_reloaded: (notice) => `Reloaded the routes of the shared proxy${forWorkspace(notice)}`,
+  proxy_removed: (notice) =>
+    `Removed the shared proxy${forWorkspace(notice)}, as no running stack routes through it`,
+  proxy_network_connected: 'Connected the shared proxy to network {notice.network}',
+  proxy_network_disconnected: 'Disconnected the shared proxy from network {notice.network}',
+
+  snapshot_deleted: 'Deleted seed snapshot {notice.snapshot}, which no workspace uses any more',
+  worktree_forgotten:
+    'Git no longer records the worktree deleted from {notice.folder}: it forgets deleted worktrees before it adds one',
+  workspace_files_added: (notice) =>
+    `Added to workspace ${notice.workspace}: ${(notice.files as string[]).join(', ')}`,
+  workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
+  workspace_links_repaired: (notice) =>
+    `Repaired the links a move of the project broke: ${(notice.paths as string[]).join(', ')}`,
 
   build_maintenance_setting_invalid:
     '[build] {notice.variable} must be a finite number of hours at least zero; {notice.label} prune skipped',
@@ -192,6 +233,7 @@ export const notices: Record<string, Line> = {
       'Leave with Ctrl-P then Ctrl-Q; Ctrl-C goes to the service and may stop it.',
     ].join('\n'),
 
+  deploy_tag_kept: 'Kept the deploy tag {notice.tag} in this checkout only; it is not pushed.',
   deploy_tag_pushing:
     'Pushing the deploy tag {notice.tag} to origin; approve the SSH key if your agent asks.',
 
@@ -210,6 +252,30 @@ export const notices: Record<string, Line> = {
       notice.capacityMemoryBytes !== null,
     )}`,
   slot_acquired: '[{notice.task}] got a machine slot after {notice.seconds}s',
+
+  init_compose_files_ignored:
+    'Also found {notice.files}: Compose reads only the first default name, and so does ace.yaml. Add them to compose.files if they belong.',
+  init_compose_include_unread:
+    'The Compose file includes other files: their services and ports are not in ace.yaml. Add them by hand.',
+  init_services_with_profiles:
+    'Left out because they have a profile: {notice.services}. Add the profile to compose.profiles to start them.',
+  init_port_unsupported:
+    '{notice.service} publishes {notice.port}, which Ace cannot reserve (a range or another protocol). Declare it by hand.',
+  init_endpoint_unchosen:
+    'No default endpoint: {notice.endpoints} all look like HTTP. Set defaults.endpoint for ace open.',
+  init_repository_missing:
+    'This folder is not a Git repository, so ace up -w <name> is refused. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
+  init_environment_file_unignored: (notice) => {
+    const files = notice.files as string[];
+
+    return `Git does not ignore ${files.join(' and ')}: add ${files.length > 1 ? 'them' : 'it'} to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.`;
+  },
+  init_workspaces_folder_shared:
+    'Another checkout of this project ({notice.checkout}) uses the workspaces folder {notice.folder}. Give this checkout its own with git config ace.workspacesRoot {notice.suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml.',
+  definition_files_copied: (notice) =>
+    `Symbolic links were refused here, so workspace ${notice.workspace} holds copies of the project's definition files. They do not follow later changes to them.`,
+  init_commit_needed: (notice) =>
+    `Commit ${(notice.files as string[]).join(' and ')} before ace up -w <name>: a new workspace is a worktree of the commit you are on and holds only what is committed. Commit ace.yaml too, so each branch carries its own.`,
 };
 
 export function renderNotice(notice: Notice): string {

@@ -2,9 +2,13 @@ import { fail, failWithDetails, type OperationResult } from '@/core/operation.ts
 import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createGit } from '@/infrastructure/git.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import type { NoticeSink } from '@/core/notice.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Down } from '@/stacks/operations/down.ts';
+import { Select } from '@/projects/operations/select.ts';
+import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
 import { Logs } from '@/stacks/operations/logs.ts';
 import { Open, resolveOpener } from '@/stacks/operations/open.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
@@ -73,6 +77,21 @@ export function deriveContext(options: DeriveCommand): Promise<OperationResult<D
       variant: requestedVariant(input),
     }),
   );
+}
+
+// Before `ace down` derives its context: a named workspace gets the files it lacks, which Compose
+// reads to take a stack down too.
+export function restoreCopies(
+  options: DeriveCommand & { notice: NoticeSink },
+): Promise<OperationResult<unknown>> {
+  const { input, cwd, trace, runner, signal, notice } = options;
+
+  return attempt(trace, async () => {
+    const context = await Select.execute({ directory: cwd, workspace: input.workspace });
+    const git = createGit({ runner, signal });
+
+    return RestoreCopies.execute({ git, context, notice });
+  });
 }
 
 // Whether the operands fit the stack action; checked before anything is derived or run.

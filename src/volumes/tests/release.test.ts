@@ -2,9 +2,12 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import { Release } from '@/volumes/operations/release.ts';
+import { unusedSnapshots, Release } from '@/volumes/operations/release.ts';
 
 const project = 'ace-cru-feature-2222bbbb';
+
+const all = (snapshots: { name: string }[]) =>
+  Promise.resolve({ own: new Set(snapshots.map(({ name }) => name)), gone: new Set<string>() });
 
 function releasing({ listFails = false, undeletable = [] as string[] } = {}) {
   const calls: string[][] = [];
@@ -57,7 +60,7 @@ Deno.test(
 
     assertEquals(
       await runWithTrace(trace, () =>
-        Release.execute({ docker, projectId: 'cru', composeProject: project }),
+        Release.execute({ docker, projectId: 'cru', own: all, composeProject: project }),
       ),
       {
         removed: [`${project}_pgdata_seedupper`, 'ace-cru-default-1111aaaa_redis_seedbase'],
@@ -73,7 +76,7 @@ Deno.test(
       ],
     );
 
-    assertEquals(events, ['started', 'completed']);
+    assertEquals(events, ['started', 'notice', 'change', 'completed']);
   },
 );
 
@@ -85,7 +88,7 @@ Deno.test(
     const rejection = await assertRejects(
       () =>
         runWithTrace(trace, () =>
-          Release.execute({ docker, projectId: 'cru', composeProject: project }),
+          Release.execute({ docker, projectId: 'cru', own: all, composeProject: project }),
         ),
       Rejection,
     );
@@ -104,7 +107,7 @@ Deno.test('Volumes.Release names the volumes Docker refused to remove', async ()
 
   assertEquals(
     await runWithTrace(trace, () =>
-      Release.execute({ docker, projectId: 'cru', composeProject: project }),
+      Release.execute({ docker, projectId: 'cru', own: all, composeProject: project }),
     ),
     {
       removed: ['ace-cru-default-1111aaaa_redis_seedbase'],
@@ -113,5 +116,80 @@ Deno.test('Volumes.Release names the volumes Docker refused to remove', async ()
   );
 
   assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 2);
-  assertEquals(events, ['started', 'completed']);
+  assertEquals(events, ['started', 'notice', 'change', 'completed']);
 });
+
+Deno.test(
+  'Volumes.Release deletes only the snapshots of this checkout, and notes each one',
+  async () => {
+    const { docker, trace, calls } = releasing();
+    const mine = 'ace-cru-default-1111aaaa';
+
+    const run = (own: string[]) =>
+      runWithTrace(trace, () =>
+        Release.execute({
+          docker,
+          projectId: 'cru',
+          own: (snapshots) =>
+            Promise.resolve({
+              own: new Set(
+                snapshots.filter(({ stack }) => own.includes(stack)).map(({ name }) => name),
+              ),
+              gone: new Set<string>(),
+            }),
+          composeProject: project,
+        }),
+      );
+
+    assertEquals((await run([])).removed, [`${project}_pgdata_seedupper`]);
+    assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 1);
+    assertEquals(trace.report, {});
+
+    await run([mine]);
+
+    assertEquals(trace.report, {
+      snapshotsDeleted: [{ snapshot: `${mine}_redis_seedbase`, stack: mine }],
+    });
+  },
+);
+
+Deno.test(
+  'a snapshot whose checkout is gone is listed with its command, never deleted',
+  async () => {
+    const stack = 'ace-cru-default-1111aaaa';
+    const calls: string[][] = [];
+    const rows = [`mine\tbase\t\t${stack}\t\t/here`, `lost\tbase\t\t${stack}\t\t/moved`];
+
+    const docker = {
+      command: (argv: string[]) => {
+        calls.push(argv);
+
+        return Promise.resolve({ exitCode: 0, stdout: rows.join('\n'), stderr: '' });
+      },
+    } as unknown as Docker;
+
+    const own = (snapshots: { name: string; checkout: string }[]) => {
+      assertEquals(
+        snapshots.map(({ name, checkout }) => [name, checkout]),
+        [
+          ['mine', '/here'],
+          ['lost', '/moved'],
+        ],
+      );
+
+      return Promise.resolve({ own: new Set(['mine']), gone: new Set(['lost']) });
+    };
+
+    assertEquals(await unusedSnapshots({ docker, projectId: 'cru', own, going: [] }), {
+      own: ['mine'],
+      unknown: [{ snapshot: 'lost', checkout: '/moved', command: 'docker volume rm lost' }],
+    });
+
+    await Release.execute({ docker, projectId: 'cru', own });
+
+    assertEquals(
+      calls.filter((argv) => argv[1] === 'rm'),
+      [['volume', 'rm', 'mine']],
+    );
+  },
+);

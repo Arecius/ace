@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import { denoBinDir, testRoot } from './helpers/testRoot.ts';
+import { denoBinDir, ownFolders, testRoot } from './helpers/testRoot.ts';
 
 const TEST_ROOT = join(testRoot, 'launcher');
 const PROJECT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -28,7 +28,7 @@ async function launch(
     args: [executable, ...args],
     cwd,
     clearEnv: true,
-    env: { HOME: join(TEST_ROOT, 'home'), PATH, ...env },
+    env: { HOME: join(TEST_ROOT, 'home'), PATH, ...ownFolders(), ...env },
     stdout: 'piped',
     stderr: 'piped',
   }).output();
@@ -73,8 +73,23 @@ Deno.test('[launcher] source grants no all-permissions and no ps or hostname', a
   ]);
 });
 
+// Deno's own cache, which holds the packages the suite itself just loaded.
+async function dependencyCache(): Promise<string> {
+  const { success, stdout } = await new Deno.Command(Deno.execPath(), {
+    args: ['info', '--json', '--no-config'],
+    stdout: 'piped',
+    stderr: 'null',
+  }).output();
+
+  assert(success, 'deno info failed');
+
+  return JSON.parse(new TextDecoder().decode(stdout)).denoDir;
+}
+
 Deno.test('[launcher] help works by direct path from outside the checkout', async () => {
-  const run = await launch(LAUNCHER, ['--help'], {});
+  // Not the suite's home: it outlives a run, and a system that clears old temporary files leaves
+  // its cache as empty folders Deno takes for the packages.
+  const run = await launch(LAUNCHER, ['--help'], { DENO_DIR: await dependencyCache() });
 
   assertEquals(run.code, 0, run.output);
   assertStringIncludes(run.output, 'workspace create <name>');
@@ -86,7 +101,7 @@ Deno.test('[launcher] relocated via symlink, copied to a path with spaces', asyn
 
   await Deno.mkdir(copy);
 
-  for (const item of ['bin', 'src', 'deno.json', 'deno.lock']) {
+  for (const item of ['bin', 'src', 'deno.json', 'deno.lock', 'package.json']) {
     const cp = await new Deno.Command('/bin/sh', {
       args: ['-c', 'cp -R "$1" "$2"', 'cp', join(PROJECT, item), copy],
     }).output();
@@ -100,9 +115,10 @@ Deno.test('[launcher] relocated via symlink, copied to a path with spaces', asyn
 
   assert(link.success);
 
-  // The copy has no node_modules, so Deno fetches its packages into the home's cache. A home of
-  // its own, made anew with the folder: the suite's shared home outlives a run, and a system that
-  // clears old temporary files leaves its cache as empty folders Deno takes for the packages.
+  // The copy has package.json and no node_modules, as a fresh clone does, so Deno fetches the
+  // packages into the home's cache. A home of its own, made anew with the folder: the suite's
+  // shared home outlives a run, and a system that clears old temporary files leaves its cache as
+  // empty folders Deno takes for the packages.
   const run = await launch(join(base, 'ace-link'), ['doctor', '--json'], {
     HOME: join(base, 'home'),
   });

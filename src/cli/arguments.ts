@@ -417,7 +417,7 @@ export const missingFirst: Record<string, string> = {
   deploy: 'The environment to deploy to is missing.',
   exec: 'The service to run the command in is missing.',
   workspace: 'The workspace action is missing: use create, list, path, remove or prune.',
-  plan: 'What to plan is missing: use up, task, deploy or ops.',
+  plan: 'What to plan is missing: use up, task, deploy, ops or init.',
   skill: 'The skill action is missing: use install.',
   volume: 'The volume action is missing: use import.',
   proxy: 'The proxy action is missing: use status, up, down or trust.',
@@ -436,6 +436,8 @@ export function commandProblem(
   const planningUp = command === 'plan' && action === 'up';
   const planningDeploy = command === 'plan' && action === 'deploy';
   const planningOps = command === 'plan' && action === 'ops';
+  const planningInit = command === 'plan' && action === 'init';
+  const initializing = command === 'init';
   const deploying = command === 'deploy';
   const listingDeploys = command === 'deploys';
   const opsing = command === 'ops';
@@ -503,7 +505,8 @@ export function commandProblem(
     listingDeploys ||
     opsing ||
     sharing ||
-    debugging;
+    debugging ||
+    initializing;
 
   if (!known.has(command) || command === 'project') {
     return `Unknown command ${command}.`;
@@ -699,8 +702,24 @@ export function commandProblem(
     return `Unexpected argument ${action}.`;
   }
 
-  if (command === 'plan' && !planningUp && !planningTask && !planningDeploy && !planningOps) {
-    return `Unknown plan ${action}: use up, task, deploy or ops.`;
+  if (
+    command === 'plan' &&
+    !planningUp &&
+    !planningTask &&
+    !planningDeploy &&
+    !planningOps &&
+    !planningInit
+  ) {
+    return `Unknown plan ${action}: use up, task, deploy, ops or init.`;
+  }
+
+  // ace.yaml goes in the current folder: there is no workspace yet, and nothing follows the command.
+  if ((initializing && action !== undefined) || (planningInit && operands.length)) {
+    return `Unexpected argument ${initializing ? action : operands[0]}.`;
+  }
+
+  if ((initializing || planningInit) && input.workspace) {
+    return 'init takes no -w: it writes ace.yaml in the current folder, before any workspace exists.';
   }
 
   // The skill roots belong to the user, not to a project or workspace.

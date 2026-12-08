@@ -43,13 +43,22 @@ function validate({ context, endpoint: named }: OpenInput): ResolvedEndpoint {
     return reject('endpoint_unknown');
   }
 
-  const url = context.environment[endpointVariableName(endpoint)];
+  const url = endpointUrl(context, endpoint);
 
   return url ? { endpoint, url } : reject('endpoint_unavailable');
 }
 
 function process(_input: OpenInput, resolved: ResolvedEndpoint): ResolvedEndpoint {
   return resolved;
+}
+
+// The URL of a declared endpoint, the one `ace open` and `ace status` give; undefined when the
+// derived environment has none.
+export function endpointUrl(
+  context: Pick<DerivedContext, 'environment'>,
+  endpoint: string,
+): string | undefined {
+  return context.environment[endpointVariableName(endpoint)];
 }
 
 // Platform-aware opener by absolute path, matching the launcher's run grant; never a PATH lookup.

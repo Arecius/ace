@@ -21,6 +21,10 @@ export const upperLabel = 'dev.ace.seed-upper';
 // The Compose project of the workspace a base snapshots, so cleanup keeps to its own project.
 export const stackLabel = 'dev.ace.seed-stack';
 
+// On a snapshot: the folder of the checkout that made it. Git keeps nothing that tells one clone
+// from another, so a checkout that is moved or renamed no longer answers to it.
+export const checkoutLabel = 'dev.ace.seed-checkout';
+
 export type SeedInput = {
   docker: Docker;
   // Starts the source's service again; built on a signal the caller never aborts. The same Docker
@@ -31,6 +35,8 @@ export type SeedInput = {
   composeProject: string;
   workspaceName: string;
   manifest: Manifest;
+  // The folder of the main checkout, which a snapshot made here is labelled with.
+  checkout?: string;
   model: ComposeModel;
   // The Compose project of each workspace named by a `seed`; a workspace that does not exist is
   // absent, and its volumes start empty.

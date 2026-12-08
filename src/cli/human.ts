@@ -19,6 +19,7 @@ import {
   renderProxyTrust,
 } from '@/cli/human/proxy.ts';
 import { renderDebuggers, renderDetached } from '@/cli/human/debug.ts';
+import { renderInit, renderPlanInit } from '@/cli/human/init.ts';
 import { renderShareStart, renderShareStop } from '@/cli/human/share.ts';
 import {
   renderDown,
@@ -118,6 +119,8 @@ const views: Record<string, (view: View) => string[]> = {
   'Share.Stop': renderShareStop,
   'Debug.Fetch': renderDebuggers,
   'Debug.Attach': renderDetached,
+  'Projects.Init': renderInit,
+  'Projects.Init.Plan': renderPlanInit,
 };
 
 // A list as lines: each item behind a dash, its own fields indented under it.

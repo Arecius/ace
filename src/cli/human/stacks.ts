@@ -1,3 +1,4 @@
+import type { DefinitionChanged } from '@/workspaces/lib/definitionChange.ts';
 import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
 import type { Style } from '@/cli/style.ts';
 import {
@@ -22,7 +23,22 @@ type EndpointEntry = {
   url: string;
   host: string;
   wildcard?: boolean;
+  proxy?: boolean;
+  // Only `ace status` says it: null while the shared proxy does not route the endpoint.
+  domain?: string | null;
 };
+
+function domainNote({ host, wildcard, proxy, domain }: EndpointEntry, style: Style): string {
+  if (domain === undefined) {
+    return wildcard ? style.dim(`*.${host}`) : '';
+  }
+
+  if (domain) {
+    return style.dim(wildcard ? `${domain}, *.${domain}` : domain);
+  }
+
+  return proxy ? style.pending('not routed by the shared proxy; ace proxy up') : '';
+}
 
 function endpointLines(entries: EndpointEntry[], style: Style): string[] {
   if (!entries.length) {
@@ -32,11 +48,7 @@ function endpointLines(entries: EndpointEntry[], style: Style): string[] {
   return [
     style.bold('Endpoints'),
     ...table(
-      entries.map(({ key, url, host, wildcard }) => [
-        key,
-        style.action(url),
-        wildcard ? style.dim(`*.${host}`) : '',
-      ]),
+      entries.map((entry) => [entry.key, style.action(entry.url), domainNote(entry, style)]),
     ),
   ];
 }
@@ -45,6 +57,15 @@ function endpointLines(entries: EndpointEntry[], style: Style): string[] {
 function alreadyUp(view: View): string[] {
   const { data, style } = view;
   const running = (data.services as string[]).join(', ');
+  const changed = data.definitionChanged as DefinitionChanged | undefined;
+
+  const stale = changed
+    ? [
+        `The definition of ${list(changed.services)} has changed since its containers were created; ${style.action(
+          changed.command,
+        )} applies it.`,
+      ]
+    : [];
 
   return [
     `${title(view)} is already ${style.good(
@@ -52,6 +73,7 @@ function alreadyUp(view: View): string[] {
     )} (services: ${running}). Nothing was started and no setup or startup task ran; ${style.action(
       'ace restart',
     )} restarts it.`,
+    ...stale,
   ];
 }
 

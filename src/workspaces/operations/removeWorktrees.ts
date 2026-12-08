@@ -14,6 +14,7 @@ type RemoveWorktreesInput = {
   runner: ProcessRunner;
   git: Git;
   workspaceRoot: string;
+  projectDirectory: string;
   composeProject: string;
   worktrees: Worktree[];
   copies: ReturnType<typeof definitionCopies>;
@@ -33,7 +34,7 @@ export const RemoveWorktrees = operation({
 });
 
 async function process(input: RemoveWorktreesInput): Promise<void> {
-  const { runner, workspaceRoot, composeProject, copies, discardSource } = input;
+  const { runner, workspaceRoot, projectDirectory, composeProject, copies, discardSource } = input;
 
   const blocked = await removeWorktrees(input);
 
@@ -46,7 +47,13 @@ async function process(input: RemoveWorktreesInput): Promise<void> {
   const left =
     discardSource || !(await exists(workspaceRoot))
       ? []
-      : await foreignContents({ workspaceRoot, worktrees: [], copies, identical: true });
+      : await foreignContents({
+          workspaceRoot,
+          projectDirectory,
+          worktrees: [],
+          copies,
+          identical: true,
+        });
 
   if (left.length) {
     rejectWithWords('workspace_dirty', left.join('\n'));
@@ -84,13 +91,14 @@ async function removeWorktrees(input: RemoveWorktreesInput): Promise<Worktree[]>
 // Recheck foreign contents before authorizing removal of the whole workspace. A single isolated
 // mount handles all its blocked repositories, never one container per shard.
 async function removeBlocked(input: RemoveWorktreesInput, blocked: Worktree[]): Promise<void> {
-  const { runner, git, workspaceRoot, composeProject } = input;
+  const { runner, git, workspaceRoot, projectDirectory, composeProject } = input;
   const { worktrees, copies, discardSource } = input;
 
   const foreign = discardSource
     ? []
     : await foreignContents({
         workspaceRoot,
+        projectDirectory,
         worktrees: worktrees.map(({ path }) => path),
         copies,
         identical: true,

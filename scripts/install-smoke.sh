@@ -47,7 +47,7 @@ ln -s "$_copy/bin/ace" "$_base/link-dir/ace"
 # /usr/bin (Linux distributions do) and /usr/local/bin is never exposed.
 _tool_dir="$_base/tool-dir"
 mkdir -p "$_tool_dir"
-for _tool in sh dirname readlink git ps docker; do
+for _tool in sh dirname readlink git ps; do
   _found=""
   for _dir in /bin /usr/bin /usr/local/bin; do
     [ -x "$_dir/$_tool" ] && { _found="$_dir/$_tool"; break; }
@@ -55,6 +55,17 @@ for _tool in sh dirname readlink git ps docker; do
   [ -n "$_found" ] || { echo "smoke: $_tool not found in /bin, /usr/bin or /usr/local/bin" >&2; exit 127; }
   ln -s "$_found" "$_tool_dir/$_tool" || { echo "smoke: failed to link $_tool into the tool directory" >&2; exit 1; }
 done
+
+# A stand-in Docker that answers what doctor asks, so the smoke needs none on the machine.
+cat >"$_tool_dir/docker" <<'EOF'
+#!/bin/sh
+case "$1 $2" in
+  "version --format") echo "27.0.3" ;;
+  "compose version") echo "2.29.1" ;;
+  *) echo "smoke: the stand-in docker has no answer for: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$_tool_dir/docker"
 
 # Runtime PATH: the linked tools and Deno's directory. Node must be absent.
 _path="$_tool_dir:$_denodir"

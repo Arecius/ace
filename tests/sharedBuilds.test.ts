@@ -16,11 +16,7 @@ import { runAce, testRoot } from './helpers/derivedProject.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import { slotsDir } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
-
-const pause = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
+import { until } from './helpers/deadline.ts';
 
 async function sh(cwd: string, ...args: string[]): Promise<void> {
   const result = await new Deno.Command('git', {
@@ -312,9 +308,9 @@ cleanTest(
     );
 
     // The first holds the hash before the second asks for it.
-    while (!fake.calls.some(([verb]) => verb === 'info')) {
-      await pause(10);
-    }
+    await until('the first build to reach Docker', () =>
+      fake.calls.some(([verb]) => verb === 'info'),
+    );
 
     const b = resultOf(() =>
       Build.execute({
@@ -326,9 +322,9 @@ cleanTest(
       }),
     );
 
-    while (!notices.some(({ id }) => id === 'build_identical_waiting')) {
-      await pause(10);
-    }
+    await until('the second build to say it waits', () =>
+      notices.some(({ id }) => id === 'build_identical_waiting'),
+    );
 
     finish();
     const [built, reused] = await Promise.all([a, b]);

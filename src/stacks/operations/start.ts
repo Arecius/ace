@@ -53,8 +53,10 @@ async function process(input: StartInput, loaded: ValidatedStart): Promise<Start
   const proxied = docker && inspection && proxyRoutesOfContext(context).length > 0;
 
   // Compose stays attached, so the proxy is synced as soon as a routed container runs, not after.
+  const { composeProject, workspaceName: workspace } = context;
+
   const watch = proxied
-    ? watchRoutedContainers({ docker, inspection, composeProject: context.composeProject })
+    ? watchRoutedContainers({ docker, inspection, composeProject, workspace })
     : null;
 
   try {
@@ -84,12 +86,17 @@ async function process(input: StartInput, loaded: ValidatedStart): Promise<Start
 
     // Whatever the attached run left running or stopped is what the proxy serves.
     if (proxied) {
-      await trySyncProxy({ docker, inspection });
+      await trySyncProxy({ docker, inspection, workspace });
     }
   }
 }
 
-type RouteWatch = { docker: Docker; inspection: DockerInspection; composeProject: string };
+type RouteWatch = {
+  docker: Docker;
+  inspection: DockerInspection;
+  composeProject: string;
+  workspace: string;
+};
 
 // Starts the watcher; `stop` ends it, even in the middle of its wait, and returns once it is over.
 function watchRoutedContainers(watch: RouteWatch): { stop: () => Promise<void> } {
@@ -109,11 +116,11 @@ function watchRoutedContainers(watch: RouteWatch): { stop: () => Promise<void> }
 // failed look is not worth stopping the attached run for, and the sync when it ends has the last
 // word.
 async function syncOnceRouted(watch: RouteWatch, signal: AbortSignal): Promise<void> {
-  const { docker, inspection, composeProject } = watch;
+  const { docker, inspection, composeProject, workspace } = watch;
 
   for (let attempt = 0; attempt < watchAttempts && !signal.aborted; attempt += 1) {
     if (await routedContainerRunning(inspection, composeProject)) {
-      await trySyncProxy({ docker, inspection, composeProject });
+      await trySyncProxy({ docker, inspection, composeProject, workspace });
 
       return;
     }

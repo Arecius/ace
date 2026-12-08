@@ -1,0 +1,221 @@
+import { assertEquals } from '@std/assert';
+import { join } from '@std/path';
+import { createGit } from '@/infrastructure/git.ts';
+import { createProcessRunner } from '@/infrastructure/process.ts';
+import { Init } from '@/projects/operations/init.ts';
+import { Load } from '@/projects/operations/load.ts';
+import { PlanInit } from '@/projects/operations/planInit.ts';
+import { resultOf } from '../../../tests/helpers/result.ts';
+import { testRoot } from '../../../tests/helpers/testRoot.ts';
+
+const git = createGit({ runner: createProcessRunner(), signal: new AbortController().signal });
+
+const compose = `services:
+  web:
+    image: nginx:1.27-alpine
+    ports:
+      - '127.0.0.1:\${ACE_PORT_WEB:-8080}:80'
+    env_file: [config/web.env]
+volumes:
+  data:
+`;
+
+async function gitIn(cwd: string, ...args: string[]): Promise<void> {
+  const { success, stderr } = await new Deno.Command('git', {
+    args,
+    cwd,
+    stderr: 'piped',
+  }).output();
+
+  if (!success) {
+    throw new Error(new TextDecoder().decode(stderr));
+  }
+}
+
+async function withFolder(run: (root: string) => Promise<void>): Promise<void> {
+  await Deno.mkdir(testRoot, { recursive: true });
+
+  const root = await Deno.realPath(await Deno.makeTempDir({ dir: testRoot }));
+
+  try {
+    await run(join(root, 'shop'));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+// A Git repository with a Compose file, an untracked `.env` and a tracked env file.
+async function repository(root: string): Promise<void> {
+  await Deno.mkdir(join(root, 'config'), { recursive: true });
+  await Deno.writeTextFile(join(root, 'compose.yaml'), compose);
+  await Deno.writeTextFile(join(root, '.env'), 'SECRET=1\n');
+  await Deno.writeTextFile(join(root, 'config', 'web.env'), 'MODE=dev\n');
+  await gitIn(root, 'init', '--quiet', '--initial-branch=trunk');
+  await gitIn(root, 'add', 'config/web.env');
+}
+
+Deno.test(
+  'Projects.Init writes an ace.yaml that loads and declares nothing Ace does by itself',
+  () =>
+    withFolder(async (root) => {
+      await repository(root);
+
+      const written = await resultOf(() => Init.execute({ git, directory: root }));
+
+      assertEquals(written.success && written.data.manifestPath, join(root, 'ace.yaml'));
+      assertEquals(written.success && written.data.edits, []);
+
+      assertEquals(written.success && written.data.notes, [
+        { id: 'init_environment_file_unignored', files: ['.env'] },
+        { id: 'init_commit_needed', files: ['compose.yaml'] },
+      ]);
+
+      assertEquals(
+        await Deno.readTextFile(join(root, 'ace.yaml')),
+        `schemaVersion: 1
+project:
+  id: shop
+compose:
+  files: [compose.yaml]
+defaults:
+  services: [web]
+  endpoint: web
+resources:
+  volumes:
+    data: { scope: workspace, seed: default }
+ports:
+  web: { service: web, target: 80, variable: ACE_PORT_WEB, preferred: 8080 }
+endpoints:
+  web: { service: web, port: web }
+`,
+      );
+
+      const loaded = await resultOf(() => Load.execute({ manifestFile: join(root, 'ace.yaml') }));
+
+      assertEquals(loaded.success && loaded.data.manifest.project.id, 'shop');
+
+      assertEquals(await resultOf(() => Init.execute({ git, directory: root })), {
+        success: false,
+        errors: [{ id: 'manifest_exists' }],
+      });
+    }),
+);
+
+Deno.test('Projects.Init.Plan gives the same file and writes nothing', () =>
+  withFolder(async (root) => {
+    await repository(root);
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: root }));
+
+    assertEquals(planned.success && planned.data.projectId, 'shop');
+    assertEquals(planned.success && planned.data.manifest.split('\n').slice(0, 6), [
+      'schemaVersion: 1',
+      'project:',
+      '  id: shop',
+      'compose:',
+      '  files: [compose.yaml]',
+      'defaults:',
+    ]);
+
+    assertEquals(
+      await Array.fromAsync(Deno.readDir(root), ({ name }) => name).then((names) => names.sort()),
+      ['.env', '.git', 'compose.yaml', 'config'],
+    );
+  }),
+);
+
+Deno.test('Projects.Init outside Git writes no repository and says so', () =>
+  withFolder(async (root) => {
+    await Deno.mkdir(root);
+    await Deno.writeTextFile(join(root, 'docker-compose.yml'), compose);
+    await Deno.writeTextFile(join(root, '.env'), 'SECRET=1\n');
+
+    const written = await resultOf(() => Init.execute({ git, directory: root }));
+
+    assertEquals(written.success && written.data.notes, [{ id: 'init_repository_missing' }]);
+
+    const text = await Deno.readTextFile(join(root, 'ace.yaml'));
+
+    assertEquals(text.includes('repositories'), false);
+    assertEquals(text.includes('files: [docker-compose.yml]'), true);
+  }),
+);
+
+Deno.test('Projects.Init.Plan refuses what it cannot make an ace.yaml for', () =>
+  withFolder(async (root) => {
+    await Deno.mkdir(root);
+
+    const refusal = (directory = root) => resultOf(() => PlanInit.execute({ git, directory }));
+
+    assertEquals(await refusal(), { success: false, errors: [{ id: 'compose_file_not_found' }] });
+
+    await Deno.writeTextFile(join(root, 'compose.yaml'), 'services: [web\n');
+    assertEquals(await refusal(), { success: false, errors: [{ id: 'compose_file_invalid' }] });
+
+    await Deno.writeTextFile(join(root, 'compose.yaml'), 'name: shop\n');
+    assertEquals(await refusal(), {
+      success: false,
+      errors: [{ id: 'compose_services_missing' }],
+    });
+
+    await Deno.writeTextFile(join(root, 'compose.yaml'), 'services: [web]\n');
+    assertEquals(await refusal(), { success: false, errors: [{ id: 'compose_file_invalid' }] });
+
+    await Deno.writeTextFile(
+      join(root, 'compose.yaml'),
+      'services:\n  web:\n    profiles: [dev]\n',
+    );
+
+    assertEquals(await refusal(), {
+      success: false,
+      errors: [{ id: 'compose_services_missing' }],
+    });
+
+    await Deno.writeTextFile(join(root, 'compose.yaml'), compose);
+    await Deno.mkdir(join(root, 'api'));
+    await Deno.writeTextFile(join(root, 'api', 'compose.yaml'), compose);
+    await gitIn(root, 'init', '--quiet');
+
+    assertEquals(await refusal(join(root, 'api')), {
+      success: false,
+      errors: [{ id: 'init_not_repository_root' }],
+    });
+
+    await Deno.writeTextFile(join(root, 'ace.yaml'), 'schemaVersion: 1\n');
+    assertEquals(await refusal(), { success: false, errors: [{ id: 'manifest_exists' }] });
+  }),
+);
+
+Deno.test('Projects.Init says nothing of an env file Git ignores or already holds', () =>
+  withFolder(async (root) => {
+    await repository(root);
+    await Deno.writeTextFile(join(root, '.gitignore'), '.env\n');
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: root }));
+
+    assertEquals(planned.success && planned.data.notes, [
+      { id: 'init_commit_needed', files: ['compose.yaml'] },
+    ]);
+  }),
+);
+
+Deno.test('Projects.Init.Plan reads an override file that has no services', () =>
+  withFolder(async (root) => {
+    await Deno.mkdir(root);
+    await Deno.writeTextFile(join(root, 'compose.yaml'), compose);
+    await Deno.writeTextFile(join(root, 'compose.override.yaml'), 'volumes:\n  cache:\n');
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: root }));
+    const lines = planned.success ? planned.data.manifest.split('\n') : [];
+
+    assertEquals(lines.slice(3, 5), ['compose:', '  files: [compose.yaml, compose.override.yaml]']);
+    assertEquals(lines.includes('    cache: { scope: workspace, seed: default }'), true);
+
+    await Deno.writeTextFile(join(root, 'compose.override.yaml'), '- web\n');
+
+    assertEquals(await resultOf(() => PlanInit.execute({ git, directory: root })), {
+      success: false,
+      errors: [{ id: 'compose_file_invalid' }],
+    });
+  }),
+);

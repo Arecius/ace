@@ -1,14 +1,18 @@
-import { join } from '@std/path';
+import { basename, join } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { workspacesRoot } from '@/projects/marker.ts';
+import { listHeldFolders, listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
+import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Select } from '@/projects/operations/select.ts';
+import { snapshotOwners } from '@/projects/snapshotOwners.ts';
+import { unusedSnapshots } from '@/volumes/operations/release.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
 import { invalidMarkersIn } from '@/diagnostics/lib/invalidMarkers.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
@@ -62,7 +66,8 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   const { manifest, projectRoot } = selected;
   const listed = await refusalOr(listNamedWorkspaces({ manifest, projectRoot }));
   const named = listed instanceof Rejection ? [] : listed;
-  const root = workspacesRoot(manifest, projectRoot);
+  const root = await workspacesRoot(manifest, projectRoot);
+  const others = await otherCheckouts({ manifest, projectRoot });
 
   const folders = [
     { name: 'default', path: projectRoot },
@@ -70,26 +75,51 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   ];
 
   const { workspaces, refused } = await isolationOfEach(input, projectRoot, folders);
-  const markers = { project: manifest.project.id, projectRoot, root };
-  const invalidMarkers = await invalidMarkersIn(markers, listed instanceof Rejection);
+  const markers = { project: manifest.project.id, projectRoot, root, workspaces: named };
 
-  // Stacks whose working directory is a workspace folder of this project that no longer exists or
-  // no longer holds a valid marker. Compose records the directory on every container it starts.
+  // Another checkout's workspaces are not this one's to report on.
+  const invalidMarkers = (await invalidMarkersIn(markers, listed instanceof Rejection)).filter(
+    ({ folder }) => !others.workspaces.has(basename(folder)),
+  );
+
+  // Stacks whose working directory is a folder under the workspaces root that holds no workspace
+  // any more. Compose records the directory on every container it starts.
   const containers = await refusalOr(inspection.listByLabel('container', workingDirectoryLabel));
+  const held = await refusalOr(listHeldFolders({ manifest, projectRoot }));
 
   const owners: Owners = {
     project: manifest.project.id,
     directories: workingDirectories(containers instanceof Rejection ? [] : containers),
     workspacesRoot: root,
-    validWorkspaces: new Set(named),
+    heldFolders: new Set(held instanceof Rejection ? [] : held),
+    others,
   };
 
   const orphans =
-    containers instanceof Rejection || listed instanceof Rejection
+    containers instanceof Rejection || held instanceof Rejection
       ? []
       : await leftoverStacks(inspection, owners);
 
-  const ownerUnknown = await unownedStacks(inspection, folders, owners);
+  const ownerUnknown = await unownedStacks(
+    inspection,
+    [
+      { name: 'default', path: projectRoot },
+      ...[...owners.heldFolders].map((name) => ({ name, path: join(root, name) })),
+    ],
+    owners,
+  );
+
+  // Without a listing of the seed volumes there is nothing to say about them.
+  const seeds = await refusalOr(
+    unusedSnapshots({
+      docker: input.docker,
+      projectId: manifest.project.id,
+      own: (found) => snapshotOwners({ manifest, projectRoot }, found),
+      going: [],
+    }),
+  );
+
+  const unknownSnapshots = seeds instanceof Rejection ? [] : seeds.unknown;
 
   return {
     ...refused,
@@ -102,6 +132,14 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       leftoverVolumes: [],
       ownerUnknown,
       invalidMarkers,
+      ...(unknownSnapshots.length ? { unknownSnapshots } : {}),
+      ...(others.shared && {
+        sharedWorkspaces: {
+          folder: others.root,
+          checkouts: others.checkouts,
+          suggested: ownWorkspacesRoot(projectRoot, others.root),
+        },
+      }),
       ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
       helpWarnings: await helpWarnings(selected),
       parallelTasks: parallelTasksOf(manifest.tasks),

@@ -1,8 +1,8 @@
 import { isAbsolute, join, resolve } from '@std/path';
 import { z } from 'zod';
-import { canonical } from '@/infrastructure/paths.ts';
-import { reject, Rejection } from '@/core/operation.ts';
+import { reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
+import { localSetting } from '@/projects/gitConfig.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The marker of a named workspace: it names the project and workspace itself, so nothing else is
@@ -19,7 +19,7 @@ export const WorkspaceMarkerSchema = z.strictObject({
 
 export type WorkspaceMarker = z.infer<typeof WorkspaceMarkerSchema>;
 
-function boundaryFailure(error: unknown): string {
+export function boundaryFailure(error: unknown): string {
   if (error instanceof Deno.errors.PermissionDenied) {
     return 'permission_required';
   }
@@ -54,72 +54,12 @@ function parsedJson(contents: string): unknown {
   }
 }
 
-// Where the named workspaces of a project live: `workspaces.root` or a sibling folder.
-export function workspacesRoot(manifest: Manifest, projectRoot: string): string {
-  return resolve(projectRoot, manifest.workspaces.root ?? `../${manifest.project.id}-workspaces`);
-}
+// Where the named workspaces of a checkout live: what its own Git configuration says
+// (`ace.workspacesRoot`, which tells two clones apart), else `workspaces.root`, else a sibling
+// folder named after the project. A relative path starts at the folder of ace.yaml.
+export async function workspacesRoot(manifest: Manifest, projectRoot: string): Promise<string> {
+  const configured =
+    (await localSetting(projectRoot, 'ace', 'workspacesRoot')) ?? manifest.workspaces.root;
 
-export async function listNamedWorkspaces({
-  manifest,
-  projectRoot,
-}: {
-  manifest: Manifest;
-  projectRoot: string;
-}): Promise<string[]> {
-  const root = workspacesRoot(manifest, projectRoot);
-
-  const names: string[] = [];
-
-  try {
-    const primaryRoot = await canonical(projectRoot);
-
-    for (const entry of await entriesOf(root)) {
-      const marker = entry.isDirectory ? await usableMarker(join(root, entry.name)) : null;
-
-      // A folder without a usable marker, or one that belongs to another project or checkout, or
-      // claims another name, is not a workspace of this project.
-      if (
-        marker?.project === manifest.project.id &&
-        marker.workspace === entry.name &&
-        (await canonical(marker.primaryRoot)) === primaryRoot
-      ) {
-        names.push(entry.name);
-      }
-    }
-  } catch (error) {
-    return reject(boundaryFailure(error));
-  }
-
-  return names.sort();
-}
-
-// The entries of a folder; none when the folder is not there, the only missing thing that is no
-// refusal.
-async function entriesOf(folder: string): Promise<Deno.DirEntry[]> {
-  const entries: Deno.DirEntry[] = [];
-
-  try {
-    for await (const entry of Deno.readDir(folder)) {
-      entries.push(entry);
-    }
-  } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) {
-      throw error;
-    }
-  }
-
-  return entries;
-}
-
-// The marker of a folder, or `null` when it has none or the one it has cannot be used.
-async function usableMarker(folder: string): Promise<WorkspaceMarker | null> {
-  try {
-    return await readWorkspaceMarker(folder);
-  } catch (error) {
-    if (error instanceof Rejection) {
-      return null;
-    }
-
-    throw error;
-  }
+  return resolve(projectRoot, configured ?? `../${manifest.project.id}-workspaces`);
 }

@@ -17,7 +17,9 @@ resources:
   again. A workspace never seeds from itself. If the source workspace does not exist or has no
   such volume, X starts with an empty one and Ace says so.
 - Ace stops the source's service that mounts the volume while it copies (a live database folder is
-  not consistent), then starts it again. A task running in the source refuses the seed.
+  not consistent), then starts it again. It says which services of which workspace before it stops
+  them, and when it has started them again; `--json` lists them in `report.sourceStops`
+  (`workspace`, `volume`, `services`, `startedAgain`). A task running in the source refuses the seed.
 - It uses the cheapest way that works here, in this order:
   - **Reflink.** A clone that shares the source's blocks until either side writes: a 50 GB volume
     takes under a second and almost no disk. It needs a filesystem with reflinks (OrbStack, btrfs,
@@ -31,7 +33,14 @@ resources:
     service for minutes, so Ace asks first; `-f` answers yes.
 - `--seed-strategy reflink|overlay|copy` forces one, and fails if it cannot work here.
 - `ace down -v`, `ace workspace remove --delete-data` and `ace workspace prune --volumes` also
-  delete a workspace's upper volumes, and a snapshot no workspace uses any more.
+  delete a workspace's upper volumes, and a snapshot of this checkout that no workspace uses any
+  more. `prune` lists those snapshots before it asks.
+- Each snapshot carries the Docker label `dev.ace.seed-checkout`: the folder of the checkout that
+  made it. Another checkout's snapshot stays. A snapshot does not follow a checkout that is moved,
+  renamed or deleted: once no checkout of the project is at that folder, `ace doctor` and
+  `ace workspace prune --volumes` list it (when no workspace uses it) as of unknown owner, with the
+  `docker volume rm` that deletes it; Ace never deletes it. A snapshot made by an earlier build has
+  no label and is told from the name of the stack it was copied from.
 
 ## Bringing data from a stack that ran before Ace
 

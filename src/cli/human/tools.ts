@@ -1,8 +1,10 @@
+import type { UnknownSnapshot } from '@/volumes/operations/release.ts';
 import type { RejectionError } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { Style } from '@/cli/style.ts';
 import { describeParallel, errorText, list, table, type View } from '@/cli/human/shared.ts';
+import { unknownSnapshotLine } from './snapshots.ts';
 
 type Orphan = {
   composeProject: string;
@@ -25,7 +27,9 @@ type DoctorProject = {
   workspaces: { name: string; path: string; isolation: 'ok' | RejectionError[] }[];
   orphans: Orphan[];
   ownerUnknown: OwnerUnknown[];
+  unknownSnapshots?: UnknownSnapshot[];
   invalidMarkers: { folder: string; error: RejectionError }[];
+  sharedWorkspaces?: { folder: string; checkouts: string[]; suggested: string };
   workspacesRefusal?: RejectionError;
   helpWarnings: HelpWarning[];
   parallelTasks: { task: string; parallel: Parallel }[];
@@ -122,6 +126,19 @@ function warningLine(warning: HelpWarning, style: Style): string {
 }
 
 // What the project says about itself: its manifest, workspaces, stacks nobody owns and warnings.
+function sharedLines(shared: DoctorProject['sharedWorkspaces'], style: Style): string[] {
+  if (!shared) {
+    return [];
+  }
+
+  const { folder, checkouts, suggested } = shared;
+
+  return [
+    `${style.bad('Shared workspaces folder')} ${folder}: also used by ${checkouts.join(', ')}.`,
+    `  Give this checkout its own with git config ace.workspacesRoot ${suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml. Remove any workspace this checkout has in the old folder first.`,
+  ];
+}
+
 function projectLines(project: DoctorProject, style: Style): string[] {
   const manifest = project.manifest.valid
     ? style.good('valid')
@@ -133,6 +150,7 @@ function projectLines(project: DoctorProject, style: Style): string[] {
     ...workspaceLines(project.workspaces, style),
     ...project.orphans.flatMap((orphan) => orphanLines(orphan, style)),
     ...project.ownerUnknown.flatMap((stack) => ownerUnknownLines(stack, style)),
+    ...(project.unknownSnapshots ?? []).map(unknownSnapshotLine),
     ...parallelTaskLines(project.parallelTasks, style),
     ...(project.workspacesRefusal
       ? [
@@ -143,6 +161,7 @@ function projectLines(project: DoctorProject, style: Style): string[] {
       (marker) =>
         `${style.bad('Bad workspace marker')} in ${marker.folder}: ${errorText(marker.error)}`,
     ),
+    ...sharedLines(project.sharedWorkspaces, style),
     ...project.helpWarnings.map((warning) => warningLine(warning, style)),
   ];
 }

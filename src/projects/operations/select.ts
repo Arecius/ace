@@ -1,6 +1,7 @@
 import { join } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
-import { listNamedWorkspaces, workspacesRoot } from '@/projects/marker.ts';
+import { workspacesRoot } from '@/projects/marker.ts';
+import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import { Resolve, type ResolveOutput } from '@/projects/operations/resolve.ts';
 
 export type SelectInput = {
@@ -50,14 +51,23 @@ async function validate({ directory, workspace }: SelectInput) {
     return reject('workspace_not_found');
   }
 
-  return { resolved, folder: join(workspacesRoot(manifest, projectRoot), workspace) };
+  return { resolved, folder: join(await workspacesRoot(manifest, projectRoot), workspace) };
 }
 
 function process(
   _input: SelectInput,
   { resolved, folder }: Awaited<ReturnType<typeof validate>>,
 ): ResolveOutput | Promise<ResolveOutput> {
-  return folder ? Resolve.execute({ directory: folder }) : resolved;
+  if (!folder) {
+    return resolved;
+  }
+
+  const { projectRoot } = resolved;
+
+  return Resolve.execute({
+    directory: folder,
+    primaryRoot: folder === projectRoot ? undefined : projectRoot,
+  });
 }
 
 // `folder` is where the selected workspace lives when it is not the one the directory is in.

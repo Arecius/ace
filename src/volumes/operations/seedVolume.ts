@@ -1,3 +1,4 @@
+import { recordChange } from '@/core/changes.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -8,6 +9,7 @@ import { Copy } from '@/volumes/operations/copy.ts';
 import { imageFor } from '@/volumes/operations/plan.ts';
 import {
   baseKeyLabel,
+  checkoutLabel,
   roleLabel,
   type SeededVolume,
   type SeedInput,
@@ -20,7 +22,7 @@ type SeedVolumeInput = SeedInput & {
   key: string;
   from: string;
 };
-type Holder = { id: string; running: boolean; task: boolean };
+type Holder = { id: string; running: boolean; task: boolean; service: string };
 
 /** Seeds one volume from its source.
  * @returns The seeded volume.
@@ -50,7 +52,7 @@ async function validate(input: SeedVolumeInput) {
   if (!sourceProject) {
     notice({ id: 'volume_starts_empty', reason: 'no_workspace', key, from });
 
-    return { entry, sourceProject: null, source: null, image: null, running: [] };
+    return { entry, sourceProject: null, source: null, image: null, running: [], services: [] };
   }
 
   const source = `${sourceProject}_${key}`;
@@ -58,7 +60,7 @@ async function validate(input: SeedVolumeInput) {
   if (!(await exists({ docker }, source))) {
     notice({ id: 'volume_starts_empty', reason: 'no_volume', key, from });
 
-    return { entry, sourceProject: null, source: null, image: null, running: [] };
+    return { entry, sourceProject: null, source: null, image: null, running: [], services: [] };
   }
 
   entry.source = source;
@@ -76,16 +78,18 @@ async function validate(input: SeedVolumeInput) {
     return reject('volume_in_use');
   }
 
-  const running = holding.filter((holder) => holder.running).map((holder) => holder.id);
+  const stopping = holding.filter((holder) => holder.running);
+  const running = stopping.map((holder) => holder.id);
+  const services = [...new Set(stopping.map((holder) => holder.service))];
 
-  return { entry, sourceProject, source, image, running };
+  return { entry, sourceProject, source, image, running, services };
 }
 
 async function process(
   input: SeedVolumeInput,
   inputData: Awaited<ReturnType<typeof validate>>,
 ): Promise<SeededVolume> {
-  const { entry: validatedEntry, sourceProject, source, image, running } = inputData;
+  const { entry: validatedEntry, sourceProject, source, image, running, services } = inputData;
 
   const entry = { ...validatedEntry };
 
@@ -95,6 +99,8 @@ async function process(
 
   const { docker, restartDocker, notice, key, from, composeProject, confirmCopy } = input;
   const { target } = entry;
+  // What the copy says when it stops the source's services and starts them again.
+  const stops = { notice, workspace: from, volume: key, services };
 
   const strategy = await PickSeedStrategy.execute({
     docker,
@@ -114,6 +120,7 @@ async function process(
       notice({ id: 'volume_snapshot_started', key, from });
 
       entry.paused = await CopyPaused.execute({
+        ...stops,
         docker,
         restartDocker,
         running,
@@ -126,11 +133,18 @@ async function process(
             source,
             target: base,
             image,
-            labels: { [roleLabel]: 'base', [baseKeyLabel]: key, [stackLabel]: sourceProject },
+            labels: {
+              [roleLabel]: 'base',
+              [baseKeyLabel]: key,
+              [stackLabel]: sourceProject,
+              ...(input.checkout ? { [checkoutLabel]: input.checkout } : {}),
+            },
           }),
         source,
         image,
       });
+
+      recordChange('snapshotsCreated', { workspace: from, volume: key, snapshot: base });
     } else {
       notice({ id: 'volume_snapshot_reused', key, from });
     }
@@ -145,6 +159,7 @@ async function process(
   notice({ id: 'volume_seeding', key, from, strategy });
 
   const paused = await CopyPaused.execute({
+    ...stops,
     docker,
     restartDocker,
     running,
@@ -178,7 +193,7 @@ async function holders({ docker }: { docker: Docker }, volume: string): Promise<
     '--filter',
     `volume=${volume}`,
     '--format',
-    '{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.oneoff"}}',
+    '{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.oneoff"}}\t{{.Label "com.docker.compose.service"}}',
   ]);
 
   if (!processSucceeded(listed)) {
@@ -189,9 +204,10 @@ async function holders({ docker }: { docker: Docker }, volume: string): Promise<
     .split('\n')
     .filter(Boolean)
     .map((line) => {
-      const [id, state, oneoff] = line.split('\t');
+      const [id, state, oneoff, service] = line.split('\t');
 
-      return { id, running: state === 'running', task: oneoff === 'True' };
+      // A container Compose did not make has no service name to say: its id is the name then.
+      return { id, running: state === 'running', task: oneoff === 'True', service: service || id };
     });
 }
 

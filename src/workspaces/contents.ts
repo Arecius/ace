@@ -1,9 +1,12 @@
 import { join, relative } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
 import type { CopiedFile } from '@/projects/definitionFiles.ts';
+import { aceLink } from '@/projects/definitionLinks.ts';
 
 type ForeignContentsInput = {
   workspaceRoot: string;
+  // The project's, which the links of the definition files lead into.
+  projectDirectory: string;
   worktrees: string[];
   copies: CopiedFile[];
   identical: boolean;
@@ -12,8 +15,9 @@ type ForeignContentsInput = {
 type Kind = 'ours' | 'search' | 'foreign';
 
 // What a workspace folder holds that Ace did not put there: everything except the `.ace` folder,
-// the given worktrees and the given copied files. With `identical`, a copied file only counts as
-// Ace's while it still has the bytes of its source (an edited copy is the user's work).
+// the given worktrees, the links to the project's files and the given copied files. With
+// `identical`, a copied file only counts as Ace's while it still has the bytes of its source (an
+// edited copy is the user's work). A link is never followed.
 export async function foreignContents(input: ForeignContentsInput): Promise<string[]> {
   const { workspaceRoot, worktrees } = input;
 
@@ -46,8 +50,9 @@ async function walk(input: ForeignContentsInput, folder: string): Promise<string
   return found;
 }
 
-// `ace` is Ace's own folder and a worktree is Git's; a folder leading to one is searched; a
-// copy is Ace's while it is a plain file (and, with `identical`, still the source's bytes).
+// `ace` is Ace's own folder and a worktree is Git's; a folder leading to one is searched, as is
+// one holding only links of Ace's; a copy is Ace's while it is a plain file (and, with
+// `identical`, still the source's bytes).
 async function classify(
   input: ForeignContentsInput,
   folder: string,
@@ -61,6 +66,10 @@ async function classify(
     return 'ours';
   }
 
+  if (entry.isSymlink) {
+    return (await aceLink(path, input, copy?.link ? copy.source : undefined)) ? 'ours' : 'foreign';
+  }
+
   if (copy) {
     return entry.isFile && (!identical || (await sameBytes(copy.source, path)))
       ? 'ours'
@@ -71,7 +80,30 @@ async function classify(
     (inside) => contains(path, inside),
   );
 
-  return entry.isDirectory && leadsToOurs ? 'search' : 'foreign';
+  // A folder Ace made for links the project's ace.yaml no longer names is searched too.
+  return entry.isDirectory && (leadsToOurs || (await onlyAceLinks(input, path)))
+    ? 'search'
+    : 'foreign';
+}
+
+async function onlyAceLinks(input: ForeignContentsInput, folder: string): Promise<boolean> {
+  let found = false;
+
+  for await (const entry of Deno.readDir(folder)) {
+    const path = join(folder, entry.name);
+
+    const ours = entry.isSymlink
+      ? await aceLink(path, input)
+      : entry.isDirectory && (await onlyAceLinks(input, path));
+
+    if (!ours) {
+      return false;
+    }
+
+    found = true;
+  }
+
+  return found;
 }
 
 async function sameBytes(left: string, right: string): Promise<boolean> {

@@ -7,6 +7,7 @@ import { ComposeCommand } from '@/stacks/operations/composeCommand.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { Plan } from '@/stacks/operations/plan.ts';
 import {
+  restoreCopies,
   runOpen,
   runRestart,
   runStack,
@@ -81,6 +82,14 @@ export async function stackCommand(call: Call): Promise<Outcome> {
     });
 
     return complete(started);
+  }
+
+  if (command === 'down') {
+    const restored = await restoreCopies({ input, cwd, trace, runner, signal, notice });
+
+    if (!restored.success) {
+      return complete(restored);
+    }
   }
 
   const derived = await call.derive();

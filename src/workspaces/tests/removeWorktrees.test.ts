@@ -16,6 +16,7 @@ Deno.test(
       const input = {
         ...deps,
         workspaceRoot: feature,
+        projectDirectory: join(feature, '..', '..', 'shop'),
         composeProject: 'shop',
         worktrees: [],
         copies: [],
@@ -74,6 +75,7 @@ Deno.test('RemoveWorktrees preserves Git refusal and remaining paths', () =>
             ...deps,
             git,
             workspaceRoot: feature,
+            projectDirectory: '/primary',
             composeProject: 'shop',
             worktrees: [{ key: 'repo', primaryPath: '/primary', path }],
             copies: [],

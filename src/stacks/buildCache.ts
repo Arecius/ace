@@ -1,3 +1,4 @@
+import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { join } from '@std/path';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
@@ -75,6 +76,8 @@ export async function pruneBuildCache(
     if (await claimMaintenance(dir, 'build-cache', hours)) {
       notice({ id: 'build_cache_pruning', hours });
 
+      const pruned = recordChange('buildCachePrunes', { unusedForHours: hours, finished: false });
+
       const result = await tryCommand(
         docker,
         ['builder', 'prune', '--filter', `until=${hours}h`, '-f'],
@@ -83,6 +86,8 @@ export async function pruneBuildCache(
 
       if (!result || !processSucceeded(result)) {
         notice({ id: 'build_cache_prune_unfinished' });
+      } else {
+        updateChange('buildCachePrunes', pruned, { finished: true });
       }
     }
   } catch {

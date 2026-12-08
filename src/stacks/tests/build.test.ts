@@ -108,6 +108,8 @@ Deno.test('Stacks.Build builds what no earlier build holds, and says so', () =>
       'Stacks.ListBuilds completed',
       'Stacks.HoldCpus started',
       'Stacks.HoldCpus completed',
+      'Ace change',
+      'Ace change',
       'Stacks.Build completed',
     ]);
   }),
@@ -238,6 +240,8 @@ Deno.test('Stacks.Build passes on what the build rejects with', () =>
       'Stacks.ListBuilds completed',
       'Stacks.HoldCpus started',
       'Stacks.HoldCpus completed',
+      'Ace change',
+      'Ace change',
       'Stacks.Build rejected',
     ]);
   }),

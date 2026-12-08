@@ -5,6 +5,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
+import { shareLabels } from '@/stacks/lib/shareConfig.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { fakeDocker, fakeRunner, markerOf, named, withProject } from '@/workspaces/tests/fakes.ts';
@@ -59,6 +60,7 @@ function removing(
       ),
     calls,
     events,
+    report: trace.report,
   };
 }
 
@@ -112,13 +114,19 @@ Deno.test('Workspaces.Remove removes the Docker objects, then the folder', () =>
 Deno.test('Workspaces.Remove says which seed snapshots Docker refused to delete', () =>
   withProject(
     async ({ primary }) => {
-      const base = 'ace-shop-default-44444444_cache_seedbase';
+      const own = await composeProjectName({
+        project: 'shop',
+        workspace: 'default',
+        folder: primary,
+      });
+
+      const base = `${own}_cache_seedbase`;
 
       const { remove } = removing(primary, {
         answer: {
           answer: ([command, subcommand, name]) => {
             if (command === 'volume' && subcommand === 'ls') {
-              return { stdout: `${base}\tbase\t\tace-shop-default-44444444\t\n` };
+              return { stdout: `${base}\tbase\t\t${own}\t\n` };
             }
 
             return name === base ? { exitCode: 1, stderr: 'volume is in use' } : undefined;
@@ -263,4 +271,87 @@ Deno.test('Workspaces.Remove rejects a removal nobody said yes to, before it rea
       { id: 'workspace_default_protected' },
     ]);
   }),
+);
+
+Deno.test('Workspaces.Remove takes a folder workspace with its copies, not with work in it', () =>
+  withProject(async ({ primary, feature }) => {
+    const compose = join(feature, 'compose.yaml');
+
+    await Deno.writeTextFile(join(primary, 'compose.yaml'), 'services: {}\n');
+    await Deno.copyFile(join(primary, 'ace.yaml'), join(feature, 'ace.yaml'));
+    await Deno.copyFile(join(primary, 'compose.yaml'), compose);
+    await Deno.writeTextFile(join(feature, 'notes.txt'), 'mine');
+
+    const added = await removing(primary, { objects: {} }).refusal();
+
+    assertEquals(added.errors, [{ id: 'workspace_dirty' }]);
+    assertEquals(added.details, { stderr: 'notes.txt', exitCode: null, truncated: false });
+
+    await Deno.remove(join(feature, 'notes.txt'));
+    await Deno.writeTextFile(compose, 'services: { mine: {} }\n');
+
+    const changed = await removing(primary, { objects: {} }).refusal();
+
+    assertEquals(changed.errors, [{ id: 'workspace_dirty' }]);
+    assertEquals(changed.details, { stderr: 'compose.yaml', exitCode: null, truncated: false });
+    assertEquals(await Deno.readTextFile(compose), 'services: { mine: {} }\n');
+
+    await Deno.copyFile(join(primary, 'compose.yaml'), compose);
+
+    assertEquals((await removing(primary, { objects: {} }).remove()).folder, feature);
+    assertEquals(await present(feature), false);
+  }),
+);
+
+Deno.test('Workspaces.Remove removes untouched copies after the project files changed', () =>
+  withProject(async ({ primary, feature }) => {
+    await Deno.writeTextFile(join(primary, 'compose.yaml'), 'services: {}\n');
+
+    // As Ace gives a workspace its definition files: links to the project's.
+    for (const file of ['ace.yaml', 'compose.yaml']) {
+      await Deno.symlink(`../../shop/${file}`, join(feature, file));
+    }
+
+    const manifest = await Deno.readTextFile(join(primary, 'ace.yaml'));
+
+    await Deno.writeTextFile(join(primary, 'ace.yaml'), `${manifest}\n# changed later\n`);
+
+    const removed = await removing(primary, { objects: {} }).remove();
+
+    assertEquals(removed.folder, feature);
+    assertEquals(await present(feature), false);
+    assertEquals(await Deno.readTextFile(join(primary, 'compose.yaml')), 'services: {}\n');
+  }),
+);
+
+Deno.test('Workspaces.Remove names the shares it takes down', () =>
+  withProject(
+    async ({ primary }) => {
+      const tunnel = named('/shop-share-web', {
+        'com.docker.compose.project': 'shop',
+        ...shareLabels({
+          composeProject: 'shop',
+          endpoint: 'web',
+          service: 'web',
+          provider: 'cloudflare',
+          target: 'http://web:80',
+          hostHeader: null,
+          hostname: null,
+          auth: null,
+          localUrl: 'http://127.0.0.1:8080/',
+          path: '/',
+        }),
+      });
+
+      const objects = { ...holding, container: [named('/shop-web-1'), tunnel] };
+      const { remove, report } = removing(primary, { objects });
+
+      await remove();
+
+      assertEquals(report.sharesRemoved, [
+        { endpoint: 'web', service: 'web', provider: 'cloudflare' },
+      ]);
+    },
+    { manifest: disposable },
+  ),
 );

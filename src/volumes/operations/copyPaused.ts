@@ -1,4 +1,6 @@
+import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
+import { type Changes, recordChange, updateChange } from '@/core/changes.ts';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { runHelper, sizeScript } from '@/volumes/helper.ts';
@@ -12,6 +14,11 @@ type CopyPausedInput = {
   source: string;
   image: string;
   full?: boolean;
+  // Whose volume this is and which services hold it, for what is said about stopping them.
+  notice?: NoticeSink;
+  workspace?: string;
+  volume?: string;
+  services?: string[];
 };
 
 /** Stops the source around a copy and restarts it.
@@ -42,6 +49,7 @@ async function validate(input: CopyPausedInput) {
 // containers it stopped and started.
 async function process(input: CopyPausedInput): Promise<string[]> {
   const { docker, restartDocker, running, copy } = input;
+  const stop = running.length ? announceStop(input) : null;
 
   let resumed = false;
 
@@ -50,9 +58,32 @@ async function process(input: CopyPausedInput): Promise<string[]> {
     await copy();
   } finally {
     resumed = await resume({ restartDocker }, running);
+
+    if (stop && resumed) {
+      announceStarted(input, stop);
+    }
   }
 
   return resumed ? running : reject('volume_seed_source_restart_failed');
+}
+
+// The source is another workspace than the one being acted on, so stopping it is said before it
+// happens, and noted in the report, which a `--json` caller reads.
+function announceStop(input: CopyPausedInput): Changes['sourceStops'] {
+  const { notice = () => {}, workspace = '', volume = '', services = [] } = input;
+  notice({ id: 'volume_source_stopping', key: volume, from: workspace, services });
+
+  return recordChange('sourceStops', { workspace, volume, services, startedAgain: false });
+}
+
+function announceStarted(
+  { notice = () => {} }: CopyPausedInput,
+  stop: Changes['sourceStops'],
+): void {
+  const { workspace: from, volume: key, services } = stop;
+
+  updateChange('sourceStops', stop, { startedAgain: true });
+  notice({ id: 'volume_source_started', key, from, services });
 }
 
 // A full copy needs the source's size, with a tenth spare, free on Docker's disk.

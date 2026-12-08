@@ -5,7 +5,8 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress.ts';
 import type { AlreadyRunning, UpInput, UpNotes } from '@/workspaces/operations/up.ts';
 
-type PrepareInput = UpInput & { context: DerivedContext; created: boolean };
+// `restored`: the environment files already copied again into a workspace that lacked them.
+type PrepareInput = UpInput & { context: DerivedContext; created: boolean; restored?: string[] };
 
 /**
  * Workspaces.PrepareUp: checks for an already running stack and sets the project up.
@@ -18,7 +19,7 @@ export const PrepareUp = operation({ name: 'Workspaces.PrepareUp', process });
 // notes of that.
 async function process(input: PrepareInput): Promise<UpNotes | (AlreadyRunning & UpNotes)> {
   const { compose, inspection, runner, signal } = input;
-  const { services, build, context, created } = input;
+  const { services, build, context, created, restored = [] } = input;
   let checked: UpNotes = {};
 
   // A stack that is already running has nothing to set up or start: say so before touching
@@ -28,7 +29,9 @@ async function process(input: PrepareInput): Promise<UpNotes | (AlreadyRunning &
     checked = await unlessRunning(UpCheck.execute({ compose, inspection, context, services }));
 
     if (isRunning(checked)) {
-      return checked;
+      return restored.length
+        ? { ...checked, setup: { cloned: [], environmentFiles: restored } }
+        : checked;
     }
   }
 
@@ -39,5 +42,5 @@ async function process(input: PrepareInput): Promise<UpNotes | (AlreadyRunning &
     Setup.execute({ runner, signal, project: context.project }),
   );
 
-  return { ...checked, setup: { cloned, environmentFiles } };
+  return { ...checked, setup: { cloned, environmentFiles: [...restored, ...environmentFiles] } };
 }

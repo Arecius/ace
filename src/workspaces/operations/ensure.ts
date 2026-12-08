@@ -1,14 +1,37 @@
+import { recordChange } from '@/core/changes.ts';
 import { join, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical, containedPath } from '@/infrastructure/paths.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
-import { copyIfMissing, lstat, markerFolderSafe } from '@/workspaces/lib/folderFiles.ts';
+import {
+  copyIfMissing,
+  linkIfMissing,
+  lstat,
+  markerFolderSafe,
+} from '@/workspaces/lib/folderFiles.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
-import { definitionCopies } from '@/projects/definitionFiles.ts';
+import type { CopiedFile } from '@/projects/definitionFiles.ts';
+import type { NoticeSink } from '@/core/notice.ts';
+import {
+  environmentFilesRead,
+  insideCheckout,
+  notInCommit,
+  workspaceCopies,
+} from '@/workspaces/lib/environmentCopies.ts';
+import {
+  ownCheckoutAt,
+  ownCheckoutKey,
+  usesOwnCheckout,
+  withOwnCheckoutCopies,
+} from '@/projects/ownCheckout.ts';
 import { readWorkspaceMarker, WorkspaceMarkerSchema, workspacesRoot } from '@/projects/marker.ts';
+import { checkoutsBehind, recordedWorktrees } from '@/projects/worktreeLinks.ts';
+import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
+import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
 
 export type EnsureInput = {
   git: Git;
@@ -17,30 +40,51 @@ export type EnsureInput = {
   name: string;
   // Branch per repository key; the default is `<branchPrefix><name>`.
   branches: Record<string, string>;
+  notice?: NoticeSink;
 };
 
 type Repository = { key: string; primaryPath: string; workspacePath: string };
 
-// What the validation found: the folder of the workspace and where each repository goes in it.
-type Loaded = { workspaceRoot: string; repositories: Repository[] };
+// The folder of the workspace and where each repository goes in it.
+type Located = { workspaceRoot: string; repositories: Repository[] };
 
-type InspectInput = EnsureInput & Loaded;
+// What the validation found: that, and the manifest the workspace is made from.
+type Loaded = Located & { manifest: Manifest };
+
+type InspectInput = EnsureInput & Located;
+
+// `gitMissing`: the workspace needs a worktree and the project is in no Git repository.
+type Chosen = { manifest: Manifest; gitMissing: boolean };
+
+// What the commit a worktree of the project's own checkout is made from lacks: the Compose files,
+// which must be committed, and the environment files to copy from the main checkout.
+type Lacking = { composeFiles: string[]; environmentFiles: string[] };
 
 /**
  * Workspaces.Ensure: creates the named workspace folder next to the project: a Git worktree per
- * declared repository, the definition files no worktree provides and, last, the marker that makes
- * the folder a workspace. An existing folder is only used when it is empty, already this
- * workspace's, or what an interrupted creation of it left; every step skips what already exists,
- * so an interrupted run is finished by running it again.
+ * declared repository and the definition files no worktree provides, as links to the project's
+ * (copies where the system makes no links; the environment files always). A folder workspace, which has
+ * no worktree, also gets the marker that makes it one, last. A project that declares no repository gets a worktree of its own
+ * checkout, unless `workspaces.mode` is `directory` or it lies below the top of its repository:
+ * those get a folder with the definition files. An existing folder is only used when it is empty,
+ * already this workspace's, or what an interrupted creation of it left; every step skips what
+ * already exists, so an interrupted run is finished by running it again.
  *
  * @returns The folder of the workspace.
  * @error `workspace_name_invalid`: the name is not one a workspace can have.
  * @error `repository_unknown`: a branch was given for a repository the project does not declare.
+ * @error `workspace_git_required`: no repository is declared, `workspaces.mode` is not
+ *   `directory` and the project is in no Git repository.
+ * @error `workspace_commit_required`: the commit the project's own checkout would be made from
+ *   lacks a Compose file; the details list them. Environment files it lacks are copied instead.
  * @error `repository_path_invalid`: a declared repository would land outside the workspace folder.
  * @error `source_path_invalid`: an environment file to copy from the project is missing, the
  *   workspace folder is a link, or the marker would be written through a link.
  * @error `workspace_path_exists`: the path is not a folder, or holds what Ace did not put there.
- * @error `workspace_owned_elsewhere`: the folder is the workspace of another project or checkout.
+ * @error `workspaces_folder_shared`: another checkout of the project has a workspace of this name
+ *   in the same workspaces folder; the fields `checkout`, `folder` and `suggested` say which, where
+ *   and what `git config ace.workspacesRoot` can be set to.
+ * @error `workspace_owned_elsewhere`: the folder is the workspace of another project or repository.
  * @error `permission_required`: the system refused access to a path.
  * @error `workspace_creation_failed`: the system refused a step in any other way.
  */
@@ -52,25 +96,91 @@ export const Ensure = operation({
 
 // Everything that can refuse is checked here, before the first change.
 async function validate(input: EnsureInput): Promise<Loaded> {
-  const errors = inputErrors(input);
+  const { manifest, gitMissing } = await refusingSystemErrors(workspaceManifest(input));
+  const asked = withManifest(input, manifest);
+  const errors = inputErrors(asked);
 
   if (errors.length) {
     return reject(...errors);
   }
 
-  return refusingSystemErrors(locate(input));
+  if (gitMissing) {
+    return reject('workspace_git_required');
+  }
+
+  const located = await refusingSystemErrors(locate(asked));
+
+  if (!usesOwnCheckout(manifest)) {
+    return { ...located, manifest };
+  }
+
+  const { composeFiles, environmentFiles } = await refusingSystemErrors(lacking(asked));
+
+  if (composeFiles.length) {
+    return rejectWithWords('workspace_commit_required', composeFiles.join('\n'));
+  }
+
+  return { ...located, manifest: withOwnCheckoutCopies(manifest, environmentFiles) };
 }
 
 async function process(input: EnsureInput, loaded: Loaded): Promise<{ workspaceRoot: string }> {
-  return refusingSystemErrors(create(input, loaded));
+  return refusingSystemErrors(create(withManifest(input, loaded.manifest), loaded));
+}
+
+function withManifest(input: EnsureInput, manifest: Manifest): EnsureInput {
+  return { ...input, context: { ...input.context, manifest } };
+}
+
+// The manifest the workspace is made from, by the rule of `default`: a project that declares no
+// repository is its own checkout there too. Below the top of a repository it is not, and gets a
+// folder; in no repository it can only have the folder it must ask for.
+async function workspaceManifest(input: EnsureInput): Promise<Chosen> {
+  const { git, context } = input;
+  const { projectRoot } = context;
+
+  const directory = await canonical(
+    resolve(projectRoot, context.manifest.compose.projectDirectory),
+  );
+
+  const manifest = await ownCheckoutAt(context.manifest, projectRoot);
+
+  const folderUnasked =
+    !Object.keys(manifest.repositories).length && manifest.workspaces.mode !== 'directory';
+
+  return { manifest, gitMissing: folderUnasked && (await git.checkoutTop(directory)) === null };
+}
+
+// The worktree is made from the branch when it exists, here or on origin, else from the commit the
+// main checkout is on. A missing ace.yaml is no refusal: the workspace then reads the main
+// checkout's.
+async function lacking(input: EnsureInput): Promise<Lacking> {
+  const { git, context, name, branches } = input;
+  const { manifest, projectRoot } = context;
+  const directory = await canonical(resolve(projectRoot, manifest.compose.projectDirectory));
+  const branch = branches[ownCheckoutKey] ?? `${manifest.workspaces.branchPrefix}${name}`;
+
+  const commit =
+    (await git.commitOf(directory, `refs/heads/${branch}`)) ??
+    (await git.commitOf(directory, `refs/remotes/origin/${branch}`)) ??
+    (await git.commitOf(directory, 'HEAD'));
+
+  const composeFiles = insideCheckout(directory, projectRoot, manifest.compose.files);
+  const environmentFiles = await environmentFilesRead({ manifest, projectRoot, directory });
+
+  return {
+    composeFiles: await notInCommit({ git, directory, commit, files: composeFiles }),
+    environmentFiles: await notInCommit({ git, directory, commit, files: environmentFiles }),
+  };
 }
 
 // The folder the workspace goes in and the repositories in it, once the manifest's paths, the
 // environment files to copy and the folder itself are found fit.
-async function locate(input: EnsureInput): Promise<Loaded> {
+async function locate(input: EnsureInput): Promise<Located> {
   const { context, name } = input;
   const { manifest, projectRoot } = context;
-  const workspaceRoot = join(await canonical(workspacesRoot(manifest, projectRoot)), name);
+  const workspaceRoot = join(await canonical(await workspacesRoot(manifest, projectRoot)), name);
+  await refuseOtherCheckout(input);
+
   const repositories: Repository[] = [];
 
   for (const [key, repository] of Object.entries(manifest.repositories)) {
@@ -102,9 +212,25 @@ async function locate(input: EnsureInput): Promise<Loaded> {
   return { workspaceRoot, repositories };
 }
 
+// Refuses a name another checkout of the project has in the same workspaces folder, there or
+// deleted by hand and still recorded by its Git.
+async function refuseOtherCheckout({ context, name }: EnsureInput): Promise<void> {
+  const others = await otherCheckouts(context);
+  const checkout = others.workspaces.get(name);
+
+  if (checkout) {
+    reject({
+      id: 'workspaces_folder_shared',
+      checkout,
+      folder: others.root,
+      suggested: ownWorkspacesRoot(context.projectRoot, others.root),
+    });
+  }
+}
+
 // Makes the folder: the worktrees and the files that go with them, the definition files and, last,
-// the marker.
-async function create(input: EnsureInput, loaded: Loaded): Promise<{ workspaceRoot: string }> {
+// Ace's own folder.
+async function create(input: EnsureInput, loaded: Located): Promise<{ workspaceRoot: string }> {
   const { context } = input;
   const { manifest, projectRoot } = context;
   const { workspaceRoot, repositories } = loaded;
@@ -115,37 +241,58 @@ async function create(input: EnsureInput, loaded: Loaded): Promise<{ workspaceRo
     await addWorktree(input, repository);
   }
 
-  const copies = definitionCopies({
+  const copies = await workspaceCopies({
     manifest,
     projectRoot,
     workspaceRoot,
     worktrees: repositories.map(({ workspacePath }) => workspacePath),
   });
 
-  for (const { source, destination } of copies) {
-    if (await lstat(source)) {
-      await copyIfMissing(source, destination);
-    }
-  }
-
-  await writeMarker(input, workspaceRoot);
+  await giveDefinitions(input, copies);
+  await writeAceFolder(input, loaded);
 
   return { workspaceRoot };
 }
 
+// The files no worktree provides: links the definition files where it can, and says when it could
+// not; copies the rest.
+async function giveDefinitions(input: EnsureInput, copies: CopiedFile[]): Promise<void> {
+  const { name, notice = () => {} } = input;
+  let refused = false;
+
+  for (const { source, destination, link } of copies) {
+    if (await lstat(source)) {
+      if (link) {
+        refused = (await linkIfMissing(source, destination)) === 'copied' || refused;
+      } else {
+        await copyIfMissing(source, destination);
+      }
+    }
+  }
+
+  if (refused) {
+    notice({ id: 'definition_files_copied', workspace: name });
+  }
+}
+
 // The worktree of a repository, unless it is there, and the environment files copied into it.
 async function addWorktree(input: EnsureInput, repository: Repository): Promise<void> {
-  const { git, context, name, branches } = input;
+  const { git, context, name, branches, notice = () => {} } = input;
   const { manifest } = context;
   const { key, primaryPath, workspacePath } = repository;
 
   if (!(await lstat(join(workspacePath, '.git')))) {
-    await git.worktree({
-      primaryPath,
-      workspacePath,
-      branch: branches[key] ?? `${manifest.workspaces.branchPrefix}${name}`,
-      baseRef: manifest.repositories[key].baseRef ?? '',
-    });
+    const branch = branches[key] ?? `${manifest.workspaces.branchPrefix}${name}`;
+    const baseRef = manifest.repositories[key].baseRef ?? '';
+
+    // Git refuses a path it still records a deleted worktree at, so making one has it forget
+    // every worktree whose folder is gone.
+    const recorded = await recordedWorktrees(primaryPath);
+
+    await git.worktree({ primaryPath, workspacePath, branch, baseRef });
+    notice({ id: 'workspace_branch_checked_out', branch, folder: workspacePath });
+    recordChange('branchesCheckedOut', { branch, folder: workspacePath });
+    await sayForgotten(primaryPath, recorded, notice);
   }
 
   for (const file of manifest.repositories[key].environmentFiles) {
@@ -156,10 +303,25 @@ async function addWorktree(input: EnsureInput, repository: Repository): Promise<
   }
 }
 
-// The `.ace` folder and the marker that makes the workspace folder a workspace.
-async function writeMarker(input: EnsureInput, workspaceRoot: string): Promise<void> {
+async function sayForgotten(
+  repository: string,
+  before: string[],
+  notice: NoticeSink,
+): Promise<void> {
+  const after = new Set(await recordedWorktrees(repository));
+
+  for (const folder of before.filter((recorded) => !after.has(recorded))) {
+    notice({ id: 'worktree_forgotten', folder });
+    recordChange('worktreesForgotten', { folder });
+  }
+}
+
+// The `.ace` folder, which Git ignores, and in a workspace with no worktree the marker that makes
+// the folder a workspace.
+async function writeAceFolder(input: EnsureInput, loaded: Located): Promise<void> {
   const { context, name } = input;
   const { manifest, projectRoot } = context;
+  const { workspaceRoot, repositories } = loaded;
 
   // Only known once the worktrees are checked out: one of them can bring the `.ace` folder.
   if (!(await markerFolderSafe(workspaceRoot))) {
@@ -173,7 +335,7 @@ async function writeMarker(input: EnsureInput, workspaceRoot: string): Promise<v
   await Deno.writeTextFile(join(markerDirectory, '.gitignore'), '*\n');
 
   // An existing marker is never rewritten; `inspectFolder` already proved it is this one's.
-  if (!(await lstat(markerFile))) {
+  if (!repositories.length && !(await lstat(markerFile))) {
     const marker = {
       schemaVersion: 1,
       project: manifest.project.id,
@@ -205,6 +367,13 @@ async function inspectFolder(input: InspectInput): Promise<void> {
     reject('workspace_path_exists');
   }
 
+  // A folder Git already links to this project is this workspace, whatever else it holds.
+  if ((await worktreeLinks({ manifest, projectRoot, workspaceRoot })).length) {
+    return;
+  }
+
+  await refuseOtherRepository(repositories);
+
   const marker = await readWorkspaceMarker(workspaceRoot);
 
   if (marker) {
@@ -233,13 +402,26 @@ async function inspectFolder(input: InspectInput): Promise<void> {
 
   const foreign = await foreignContents({
     workspaceRoot,
+    projectDirectory: resolve(projectRoot, manifest.compose.projectDirectory),
     worktrees,
-    copies: definitionCopies({ manifest, projectRoot, workspaceRoot, worktrees }),
+    copies: await workspaceCopies({ manifest, projectRoot, workspaceRoot, worktrees }),
     identical: false,
   });
 
   if (foreign.length) {
     rejectWithWords('workspace_path_exists', foreign.join('\n'));
+  }
+}
+
+// Refuses a folder holding the worktree of another repository: a second clone's workspace.
+async function refuseOtherRepository(repositories: Repository[]): Promise<void> {
+  for (const { primaryPath, workspacePath } of repositories) {
+    const [owner] = await checkoutsBehind(workspacePath);
+    const ours = owner ? await checkoutsBehind(primaryPath) : [];
+
+    if (owner && owner !== (await canonical(primaryPath)) && !ours.includes(owner)) {
+      rejectWithWords('workspace_owned_elsewhere', `The workspace belongs to ${owner}`);
+    }
   }
 }
 

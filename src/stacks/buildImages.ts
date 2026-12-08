@@ -1,3 +1,4 @@
+import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { join } from '@std/path';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
@@ -150,6 +151,7 @@ export async function pruneBuildImages(
 
     if (removed > 0) {
       notice({ id: 'build_images_removed', count: removed, hours });
+      recordChange('buildImagesRemoved', { count: removed, unusedForHours: hours });
     }
 
     if (!finished) {

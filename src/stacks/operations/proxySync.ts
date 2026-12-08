@@ -1,4 +1,6 @@
+import { currentTrace } from '@/core/trace.ts';
 import { dirname, join, resolve } from '@std/path';
+import { announce, type Changes, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
@@ -27,6 +29,8 @@ export type ProxySyncInput = {
   // The stack that asked for the sync: a hostname conflict it takes part in is its refusal. A
   // sync for no stack in particular refuses on any conflict.
   composeProject?: string;
+  // The workspace the command works on, to name it in what is said about the proxy.
+  workspace?: string;
 };
 
 export type ProxySyncOutput = {
@@ -44,7 +48,8 @@ const portConflictPattern = /port is already allocated|address already in use|bi
  * domain endpoints. Starts or reloads Caddy when routes exist, and stops it when none remain. The
  * proxy joins the one network each routed service has the alias on, and leaves the networks of
  * stacks that no longer route. A hostname claimed by two stacks is left out of the configuration
- * for both, and the other routes are served as usual.
+ * for both, and the other routes are served as usual. Every change to the proxy (started,
+ * reloaded, removed, a network joined or left) is announced and recorded in `proxyChanges`.
  *
  * @returns The proxy state, what action was taken, and the routes served.
  * @error `proxy_host_conflict` (`host`, `stacks`): two running stacks claim the same hostname and
@@ -64,8 +69,8 @@ export const ProxySync = operation({
   process,
 });
 
-// The sync a teardown or a stop ends with: a conflict or a proxy that cannot be reached is the
-// proxy's problem to report on its own, never a reason to leave the teardown half done.
+// The sync a teardown or a stop ends with: a conflict or a proxy that cannot be reached is said
+// and kept in `proxyFailures`, never a reason to leave the teardown half done.
 export async function trySyncProxy(input: ProxySyncInput): Promise<void> {
   try {
     await ProxySync.execute(input);
@@ -73,7 +78,22 @@ export async function trySyncProxy(input: ProxySyncInput): Promise<void> {
     if (!(error instanceof Rejection)) {
       throw error;
     }
+
+    failed(error.errors[0].id, error.details?.stderr ?? '', input.workspace);
   }
+}
+
+// Said once: a `start` syncs again while its containers come up.
+function failed(error: string, stderr: string, workspace: string | undefined): void {
+  const failure = { error, stderr: stderr.trim(), workspace: workspace ?? null };
+  const known = (currentTrace().report.proxyFailures ?? []) as Changes['proxyFailures'][];
+
+  if (known.some((entry) => entry.error === error && entry.workspace === failure.workspace)) {
+    return;
+  }
+
+  announce({ id: 'proxy_step_failed', ...failure });
+  recordChange('proxyFailures', failure);
 }
 
 // Disconnects the proxy from the networks of one stack, so Docker can remove them: it refuses to
@@ -81,14 +101,34 @@ export async function trySyncProxy(input: ProxySyncInput): Promise<void> {
 export async function disconnectProxyFromStack(
   docker: Docker,
   composeProject: string,
+  workspace?: string,
 ): Promise<void> {
   const proxy = await docker.inspect('container', proxyContainer);
 
   for (const network of connectedNetworks(proxy)) {
     if (network.startsWith(`${composeProject}_`)) {
-      await docker.command(['network', 'disconnect', network, proxyContainer]);
+      await disconnect(docker, network, workspace);
     }
   }
+}
+
+async function disconnect(docker: Docker, network: string, workspace?: string): Promise<void> {
+  const left = await docker.command(['network', 'disconnect', network, proxyContainer]);
+
+  if (processSucceeded(left)) {
+    announce({ id: 'proxy_network_disconnected', network });
+    changed('disconnected', workspace, network);
+  } else if (!networkSettled.test(left.stderr) && !/is not connected/i.test(left.stderr)) {
+    failed('proxy_network_failed', left.stderr, workspace);
+  }
+}
+
+function changed(
+  action: Changes['proxyChanges']['action'],
+  workspace: string | undefined,
+  network: string | null = null,
+): void {
+  recordChange('proxyChanges', { action, network, workspace: workspace ?? null });
 }
 
 function connectedNetworks(proxy: Inspection | null): string[] {
@@ -188,7 +228,7 @@ async function reconcile(input: ProxySyncInput, dir: string): Promise<ProxySyncO
         mountLost: target.mountLost,
         routes,
       })
-    : await stopIdle(docker, existing, target.caddyDir);
+    : await stopIdle(input, existing, target.caddyDir);
 
   rejectConflicts(conflicts, composeProject);
 
@@ -262,7 +302,7 @@ type ServeRequest = {
 
 async function serve(request: ServeRequest): Promise<ProxySyncOutput> {
   const { input, proxy, caddyDir, mountLost, routes } = request;
-  const { docker } = input;
+  const { docker, workspace } = input;
   const caddyfilePath = join(caddyDir, 'Caddyfile');
   const wanted = [...new Set(routes.map(({ network }) => network))].sort();
   const next = renderCaddyfile(routes);
@@ -270,11 +310,11 @@ async function serve(request: ServeRequest): Promise<ProxySyncOutput> {
   const running = !mountLost && proxy?.State?.Status === 'running';
 
   if (running) {
-    await connectNetworks(docker, wanted, proxy);
+    await connectNetworks(input, wanted, proxy);
   }
 
   if (running && previous === next) {
-    await disconnectStaleNetworks(docker, wanted, proxy);
+    await disconnectStaleNetworks(input, wanted, proxy);
 
     return { status: 'running', action: 'unchanged', routes };
   }
@@ -287,20 +327,42 @@ async function serve(request: ServeRequest): Promise<ProxySyncOutput> {
 
   if (running) {
     await reloadProxy(docker, caddyfilePath, previous);
-    await disconnectStaleNetworks(docker, wanted, proxy);
+    announce({ id: 'proxy_reloaded', workspace: workspace ?? null });
+    changed('reloaded', workspace);
+    await disconnectStaleNetworks(input, wanted, proxy);
 
     return { status: 'running', action: 'reloaded', routes };
   }
 
-  await startProxy(docker, proxy, caddyDir);
-  await connectNetworks(docker, wanted, null);
+  try {
+    await startProxy(docker, proxy, caddyDir);
+  } catch (error) {
+    // The old container goes first, as the new one takes its name and ports.
+    const gone = error instanceof Rejection && error.errors[0].id !== 'proxy_stop_failed';
+
+    if (proxy && gone) {
+      announce({ id: 'proxy_replacement_failed', workspace: workspace ?? null });
+      changed('removed', workspace);
+    }
+
+    throw error;
+  }
+
+  if (proxy) {
+    announce({ id: 'proxy_replaced', workspace: workspace ?? null });
+  } else {
+    announce({ id: 'proxy_started', workspace: workspace ?? null });
+  }
+
+  changed(proxy ? 'replaced' : 'started', workspace);
+  await connectNetworks(input, wanted, null);
 
   return { status: 'running', action: 'started', routes };
 }
 
 // Joins the proxy to every network a served route lives on that it is not on yet.
 async function connectNetworks(
-  docker: Docker,
+  { docker, workspace }: ProxySyncInput,
   wanted: string[],
   proxy: Inspection | null,
 ): Promise<void> {
@@ -309,7 +371,10 @@ async function connectNetworks(
   for (const network of wanted.filter((name) => !connected.has(name))) {
     const joined = await docker.command(['network', 'connect', network, proxyContainer]);
 
-    if (!processSucceeded(joined) && !networkSettled.test(joined.stderr)) {
+    if (processSucceeded(joined)) {
+      announce({ id: 'proxy_network_connected', network });
+      changed('connected', workspace, network);
+    } else if (!networkSettled.test(joined.stderr)) {
       rejectTool('docker', 'proxy_network_failed', joined);
     }
   }
@@ -317,23 +382,28 @@ async function connectNetworks(
 
 // Leaves the networks of stacks that serve no route any more; Docker's own `bridge` stays.
 async function disconnectStaleNetworks(
-  docker: Docker,
+  { docker, workspace }: ProxySyncInput,
   wanted: string[],
   proxy: Inspection | null,
 ): Promise<void> {
   for (const network of connectedNetworks(proxy)) {
     if (network !== 'bridge' && !wanted.includes(network)) {
-      await docker.command(['network', 'disconnect', network, proxyContainer]);
+      await disconnect(docker, network, workspace);
     }
   }
 }
 
 async function stopIdle(
-  docker: Docker,
+  { docker, workspace }: ProxySyncInput,
   proxy: Inspection | null,
   caddyDir: string,
 ): Promise<ProxySyncOutput> {
   await stopIdleProxy(docker, proxy, join(caddyDir, 'Caddyfile'));
+
+  if (proxy) {
+    announce({ id: 'proxy_removed', workspace: workspace ?? null });
+    changed('removed', workspace);
+  }
 
   return { status: 'stopped', action: 'stopped', routes: [] };
 }

@@ -16,10 +16,11 @@ import {
   trySyncProxy,
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
-import { removeSharesOfStack } from '@/stacks/operations/shareStop.ts';
+import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
+import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 
@@ -85,14 +86,14 @@ async function takeDown(input: DownInput): Promise<DownOutput> {
 
   // A tunnel client sits on the stack's network, which Docker would refuse to remove with it on.
   if (inspection) {
-    await removeSharesOfStack({ docker, inspection }, context.composeProject);
+    await tryRemoveSharesOfStack({ docker, inspection }, context);
   }
 
   try {
     return await removeStack(input, invocation);
   } finally {
     if (inspection && hasProxyRoutes(context)) {
-      await trySyncProxy({ docker, inspection });
+      await trySyncProxy({ docker, inspection, workspace: context.workspaceName });
     }
   }
 }
@@ -121,6 +122,7 @@ async function removeStack(input: DownInput, invocation: ComposeInvocation): Pro
     ? await Release.execute({
         docker,
         projectId: context.manifest.project.id,
+        own: (snapshots) => snapshotOwners(context, snapshots),
         composeProject: context.composeProject,
       })
     : { removed: [], notRemoved: [] };
@@ -158,7 +160,7 @@ async function composeDown(input: DownInput, invocation: ComposeInvocation) {
   }
 
   return withProxyLock(docker, async () => {
-    await disconnectProxyFromStack(docker, context.composeProject);
+    await disconnectProxyFromStack(docker, context.composeProject, context.workspaceName);
 
     return runComposeDown(input, invocation);
   });

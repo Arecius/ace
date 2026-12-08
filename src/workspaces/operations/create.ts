@@ -1,7 +1,9 @@
 import { operation, reject, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
+import type { NoticeSink } from '@/core/notice.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
+import { unfinished } from '@/projects/worktreeWorkspaces.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
 
 type CreateInput = {
@@ -11,6 +13,7 @@ type CreateInput = {
   name: string;
   // Branch per repository key; the default is `<branchPrefix><name>`.
   branches: Record<string, string>;
+  notice?: NoticeSink;
 };
 
 export type CreatedWorkspace = { name: string; workspaceRoot: string; created: boolean };
@@ -20,7 +23,7 @@ type Found = { existing: ResolveOutput } | { project: ResolveOutput };
 
 /**
  * Workspaces.Create: makes the named workspace of the project without starting it. An existing
- * workspace is left exactly as it is.
+ * workspace is left exactly as it is; one whose creation stopped half way is finished.
  *
  * @returns The name and the folder of the workspace, and whether this call created it.
  * @error `arguments_invalid`: branches were given for a workspace that already exists.
@@ -44,7 +47,8 @@ async function validate(input: CreateInput): Promise<Found> {
 
   const existing = await selectedIfExists(directory, name);
 
-  if (existing) {
+  // One whose creation stopped half way is created again, which finishes it.
+  if (existing && !(await unfinished(existing.workspaceRoot))) {
     if (Object.keys(branches).length > 0) {
       return rejectWith('arguments_invalid', {
         arguments: {
@@ -61,13 +65,14 @@ async function validate(input: CreateInput): Promise<Found> {
 }
 
 async function process(input: CreateInput, found: Found): Promise<CreatedWorkspace> {
-  const { git, name, branches } = input;
+  const { git, name, branches, notice } = input;
 
   if ('existing' in found) {
     return { name, workspaceRoot: found.existing.workspaceRoot, created: false };
   }
 
-  const ensured = await Ensure.execute({ git, context: found.project, name, branches });
+  const context = found.project;
+  const ensured = await Ensure.execute({ git, context, name, branches, notice });
 
   return { name, ...ensured, created: true };
 }

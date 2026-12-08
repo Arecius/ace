@@ -3,9 +3,12 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { Install } from '@/skills/operations/install.ts';
+import { skillFiles } from '../../../tests/helpers/skillFiles.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
-const skill = await Deno.readTextFile(new URL('../../../skills/ace/SKILL.md', import.meta.url));
+const source = new URL('../../../skills/ace', import.meta.url).pathname;
+const shipped = await skillFiles(source);
+const skill = shipped['SKILL.md'];
 
 function installing() {
   const events: string[] = [];
@@ -50,8 +53,8 @@ Deno.test('Skills.Install writes the skill for both agents, then leaves it as it
       ],
     });
 
-    assertEquals(await Deno.readTextFile(join(claude, 'SKILL.md')), skill);
-    assertEquals(await Deno.readTextFile(join(codex, 'SKILL.md')), skill);
+    assertEquals(await skillFiles(claude), shipped);
+    assertEquals(await skillFiles(codex), shipped);
     assertEquals(events, ['Skills.Install started', 'Skills.Install completed']);
     assertEquals(trace.report, {});
 

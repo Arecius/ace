@@ -22,10 +22,10 @@ const exists = (path: string) =>
     () => false,
   );
 
-// ── Ensure: a failed environment copy leaves no marker ────────────────────
+// ── Ensure: a failed environment copy leaves it unfinished ────────────────
 
 Deno.test(
-  'a failed environment copy leaves no marker and the next run finishes the workspace',
+  'a failed environment copy leaves the workspace unfinished and the next run finishes it',
   async () => {
     const { base, project } = await createRepositoryProject('restored-env');
 
@@ -49,7 +49,7 @@ Deno.test(
     });
 
     assertEquals(envelope(refused.stdout).result.errors, [{ id: 'workspace_creation_failed' }]);
-    assertEquals(await exists(join(workspace, '.ace', 'workspace.json')), false);
+    assertEquals(await exists(join(workspace, '.ace', '.gitignore')), false);
     assertEquals(await exists(join(workspace, '.env')), false);
 
     // The source appears in the branch the workspace is on; running the command again completes it.
@@ -63,10 +63,7 @@ Deno.test(
 
     assertEquals(finished.code, 0, finished.stdout);
     assertEquals(await Deno.readTextFile(join(workspace, '.env')), 'SEEDED=1\n');
-    assertEquals(
-      JSON.parse(await Deno.readTextFile(join(workspace, '.ace', 'workspace.json'))).workspace,
-      'feature',
-    );
+    assertEquals(await exists(join(workspace, '.ace', '.gitignore')), true);
   },
 );
 

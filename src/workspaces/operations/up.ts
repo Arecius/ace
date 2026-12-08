@@ -15,6 +15,7 @@ import { ProxySync } from '@/stacks/operations/proxySync.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
+import { type DefinitionChanged, definitionChange } from '@/workspaces/lib/definitionChange.ts';
 import { derivedIfExists } from '@/workspaces/lib/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
@@ -22,6 +23,8 @@ import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress
 import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
+import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
+import { unfinished } from '@/projects/worktreeWorkspaces.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
 
 export type UpInput = {
@@ -78,7 +81,13 @@ export type Started = {
 };
 
 // As `docker compose up` on a running stack: nothing to do is not a refusal.
-export type AlreadyRunning = { alreadyRunning: true; workspace: string; services: string[] };
+export type AlreadyRunning = {
+  alreadyRunning: true;
+  workspace: string;
+  services: string[];
+  // The services whose containers were made from another definition, and what applies it.
+  definitionChanged?: DefinitionChanged;
+};
 
 // What an `up` did on the way, in the order it happened. It comes beside what the `up` returns,
 // and as the first fields of its refusal.
@@ -105,7 +114,8 @@ export const branchProblem = '--branch only goes with up -w <name> when it creat
  * stack and runs the startup tasks in order.
  *
  * @returns What was started, with the volumes seeded and whether the workspace was created; or
- *   `alreadyRunning` with the workspace and its services when there was nothing to do. Either
+ *   `alreadyRunning` with the workspace and its services when there was nothing to do, and
+ *   `definitionChanged` when containers were made from another definition. Either
  *   one with the notes of what was done on the way (`UpNotes`); with startup tasks the notes are
  *   in the report instead, with those of each task.
  * @error `arguments_invalid`: a branch was given for a workspace that already exists; the field
@@ -139,7 +149,8 @@ async function validate(input: UpInput): Promise<Selected> {
     ? await derivedIfExists(input, asked)
     : await Derive.execute({ inspection, probe, ...asked });
 
-  if (!context) {
+  // A workspace whose creation stopped half way is created again, which finishes it.
+  if (!context || (named && (await unfinished(context.workspaceRoot)))) {
     return {
       project: await Derive.execute({
         inspection,
@@ -169,14 +180,14 @@ async function process(
 ): Promise<(Started | AlreadyRunning) & UpNotes> {
   const { compose, docker, inspection, notice = ignored, signal } = input;
   const { services, build } = input;
-  const { context, created, resumed } = await reach(input, selected);
+  const reached = await reach(input, selected);
+  const { created, resumed } = reached;
+  const { context, restored } = await repaired(input, reached);
 
-  const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created });
+  const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created, restored });
 
   if (isRunning(prepared)) {
-    await healProxy(input, context);
-
-    return prepared;
+    return alreadyUp(input, context, prepared);
   }
 
   const seeded = await withNotes(prepared, SeedWorkspaceVolumes.execute({ ...input, context }));
@@ -197,9 +208,7 @@ async function process(
   );
 
   if ('alreadyRunning' in started) {
-    await healProxy(input, context);
-
-    return { ...prepared, ...started };
+    return alreadyUp(input, context, { ...prepared, ...started });
   }
 
   const notes: UpNotes = {
@@ -236,14 +245,61 @@ async function process(
   return up;
 }
 
+// The answer of an `up` with nothing to start, which says when the definition changed since.
+async function alreadyUp(
+  input: UpInput,
+  context: DerivedContext,
+  answer: AlreadyRunning & UpNotes,
+): Promise<AlreadyRunning & UpNotes> {
+  await healProxy(input, context);
+
+  return { ...answer, ...(await definitionChange({ ...input, context })) };
+}
+
 // A stack that is already up still has its routes in the proxy: a proxy that was stopped or
 // restarted since is brought back by the `up` that has nothing else to do.
 async function healProxy(input: UpInput, context: DerivedContext): Promise<void> {
   const { docker, inspection } = input;
 
   if (proxyRoutesOfContext(context).length > 0) {
-    await ProxySync.execute({ docker, inspection, composeProject: context.composeProject });
+    const { composeProject, workspaceName: workspace } = context;
+
+    await ProxySync.execute({ docker, inspection, composeProject, workspace });
   }
+}
+
+// Gives a named workspace that was there what it lacks, before anything runs Compose, which
+// refuses a missing file it reads. It is then derived anew: the first time noted the file as missing.
+async function repaired(
+  input: UpInput,
+  { context, created, resumed }: Reached & { resumed: boolean },
+): Promise<{ context: DerivedContext; restored: string[] }> {
+  if (created || resumed || context.workspaceName === 'default') {
+    return { context, restored: [] };
+  }
+
+  const { git, notice } = input;
+  const { restored, defined } = await RestoreCopies.execute({ git, context, notice });
+
+  if (!restored.length && !defined.length) {
+    return { context, restored };
+  }
+
+  const { inspection, probe, located = ignored } = input;
+  const { directory, workspace, variant } = input;
+
+  const anew = await Derive.execute({
+    inspection,
+    probe,
+    directory,
+    workspace,
+    variant,
+    changeVariant: true,
+  });
+
+  located({ context: anew, created: false });
+
+  return { context: anew, restored };
 }
 
 // The workspace to bring up: the one found, the one a call resumes, or the one created now.
@@ -255,9 +311,10 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   }
 
   const { git, inspection, probe, located = ignored } = input;
-  const { directory, workspace, variant, branches } = input;
+  const { directory, workspace, variant, branches, notice } = input;
+  const name = workspace as string;
 
-  await Ensure.execute({ git, context: selected.project, name: workspace as string, branches });
+  await Ensure.execute({ git, context: selected.project, name, branches, notice });
 
   const reached = {
     context: await Derive.execute({

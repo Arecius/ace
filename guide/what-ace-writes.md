@@ -7,18 +7,23 @@ The two runtime exceptions are the slot folder and the proxy runtime folder belo
 what running Ace processes and stacks need now. Everything Ace writes:
 
 - **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
-- **A `.ace/` folder inside each workspace**: in named workspaces, `workspace.json` (the project,
-  the workspace name and the main checkout's path), a `.gitignore` containing `*`, so Git never sees
-  it, and, when a service mounts a worktree, `git-mounts.json` (an extra Compose file with the
+- **A `.ace/` folder inside each workspace**: in named workspaces, a `.gitignore` containing `*`,
+  so Git never sees it (in a folder workspace also `workspace.json`: the project, the workspace name
+  and the main checkout's path), and, when a service mounts a worktree, `git-mounts.json` (an extra Compose file with the
   read-only Git mounts, rewritten by every command). In any workspace (including `default`) whose
   stack declares proxied domain endpoints, Ace also writes `.ace/proxy-routes.json` (a Compose
   override adding unique aliases `ace-<slug>-<hash>` to routed services on their own stack
   network and attaching their `ace.proxy.routes` labels), and removes it when no endpoint is proxied. When
   a stack runs with `--variant` or `--set`, Ace also writes `.ace/variant.json`. Do not edit files
   in `.ace/`; add `.ace/` to your `.gitignore`.
-- **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository.
-- **Copied files**: environment files declared under `repositories`, and in a named workspace
-  `ace.yaml` and the Compose files where no worktree provides them. `ace up` also
+- **Git worktrees and branches** named `<branchPrefix><name>` in each declared repository, or in the
+  project's own repository when it declares none.
+- **Copied files**: environment files declared under `repositories`; with none declared, the `.env`,
+  `env_file` and `compose.environmentFiles` that Git does not hold, into a new worktree (and again,
+  by `ace up` and `ace down`, when a copy is missing); the same files, whether Git holds them or
+  not, into a folder workspace; and in a
+  named workspace `ace.yaml` and the Compose files where no worktree provides them (a folder
+  workspace, or files outside every declared repository). `ace up` also
   creates a missing environment file in the main checkout; it appears as an untracked file in
   `git status`, so add it to your `.gitignore`.
 - **Shared build tags**: `ace-build-<project id>:<hash>-<seconds>s` on each image Ace built, so
@@ -76,8 +81,8 @@ what running Ace processes and stacks need now. Everything Ace writes:
   its owner. A task with CPU limits also writes a temporary Compose override with its CPU and memory
   limits, removed when the run ends.
 
-Ace writes **nothing in your home folder** (except the two links of `ace skill install`), **nothing
-in the project root** except what is listed above, and no state or log files anywhere (the slot and
+Ace writes **nothing in your home folder** (except the two skill folders of `ace skill install`),
+**nothing in the project root** except what is listed above, and no state or log files anywhere (the slot and
 proxy runtime folders above hold only what running processes and stacks need now; `ace proxy trust`
 modifies the system trust store only when explicitly run). `ace ops`
 adds nothing to this list: Ace is a tool, not a record, so a task leaves no file, no tag and no push
@@ -90,11 +95,16 @@ output passes through Ace needs no such file.
 
 - Ports are kept while a workspace's containers exist, also after `ace stop`. After
   `ace down` they are chosen again, and may differ.
-- Moving or renaming a project folder changes its Compose project names (the hash comes from the
-  path). The stack started from the old path keeps running under the old name and is not listed by
-  `ace doctor`; remove it with `docker compose --project-name <old name> down` (`docker ps` shows
-  the name). The `.ace/workspace.json` of named workspaces still names the old path, and
-  `ace doctor` reports them as `workspace_marker_mismatch`.
+- Moving or renaming a project folder changes the Compose project name of `default` (the hash comes
+  from the path). The stack started from the old path keeps running under the old name and is not
+  listed by `ace doctor`; remove it with `docker compose --project-name <old name> down`
+  (`docker ps` shows the name). Once it has no containers, `ace workspace prune` lists what it left
+  as unknown. Named workspaces that are Git worktrees keep working from the renamed checkout, as
+  long as they are still in its workspaces folder: Ace reads from Git which they are, and a command
+  with `-w` (or `workspace remove`) first runs `git worktree repair` on the links the move broke.
+  Until then, commands run inside such a folder are refused with `workspace_link_broken`. Folder
+  workspaces still name the old path in `.ace/workspace.json`, and `ace doctor` reports them as
+  `workspace_marker_mismatch`.
 - If you delete a named workspace folder by hand, its stack keeps running. `ace doctor` lists it as
   an orphan, with its volumes and two commands:
 

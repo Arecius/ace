@@ -1,7 +1,9 @@
 import { operation } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import { proxyContainer } from '@/stacks/lib/proxyConfig.ts';
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
+import { endpointUrl } from '@/stacks/operations/open.ts';
 import { shareStatuses, type ShareStatus } from '@/stacks/operations/shareStop.ts';
 import { noVariant, type StackVariant } from '@/stacks/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -25,20 +27,26 @@ type ServiceStatus = {
   exitCode: number | null;
 };
 
+// `domain` is the endpoint's `.localhost` domain while the shared proxy routes it, else null.
+type StatusEndpoint = ResolvedEndpointInfo & { domain: string | null };
+
 // `variant` is the one the stack's containers carry; `name: null` and no `set` when none.
 type StatusOutput = {
   variant: StackVariant;
   services: ServiceStatus[];
-  endpoints?: ResolvedEndpointInfo[];
+  // The endpoints whose service is running; present only when there are some.
+  endpoints?: StatusEndpoint[];
   // The endpoints published on the internet; present only when there are some.
   shares?: ShareStatus[];
 };
 
 /**
- * Stacks.Status: the state of every default service and of every service that has a container,
- * and the endpoints shared on the internet with their public URLs.
+ * Stacks.Status: the state of every default service and of every service that has a container, the
+ * URL of each endpoint whose service is running, and the endpoints shared on the internet with
+ * their public URLs. Reads only.
  *
- * @returns The variant the stack's containers carry, one entry per service and one per share.
+ * @returns The variant the stack's containers carry, one entry per service, one per running
+ *   endpoint and one per share.
  */
 export const Status = operation({
   name: 'Stacks.Status',
@@ -55,18 +63,54 @@ async function process({ inspection, context, docker }: StatusInput): Promise<St
   const names = [...new Set([...context.manifest.defaults.services, ...observedServices(owned)])];
   const services = names.map((service) => statusOf(service, owned));
 
-  const endpoints = context.endpoints?.some((endpoint) => endpoint.hasDomain)
-    ? context.endpoints
-    : undefined;
+  const endpoints = await runningEndpoints(context, owned, docker);
 
   const shares = docker ? await shareStatuses(docker, decodeShares(owned)) : [];
 
   return {
     variant: context.runningVariant ?? noVariant,
     services,
-    ...(endpoints ? { endpoints } : {}),
+    ...(endpoints.length ? { endpoints } : {}),
     ...(shares.length ? { shares } : {}),
   };
+}
+
+async function runningEndpoints(
+  context: DerivedContext,
+  owned: Inspection[],
+  docker: Docker | undefined,
+): Promise<StatusEndpoint[]> {
+  // A task's container of a service serves nothing.
+  const running = new Set(
+    owned
+      .filter((container) => container.State?.Status === 'running' && !isTask(container))
+      .map(serviceOf),
+  );
+
+  const served = (context.endpoints ?? []).filter(({ service }) => running.has(service));
+  const routed = served.some(({ proxy }) => proxy) && (await proxyRoutes(context, docker));
+
+  return served.map((endpoint) => ({
+    ...endpoint,
+    url: endpointUrl(context, endpoint.key) ?? endpoint.url,
+    domain: endpoint.proxy && routed ? endpoint.host : null,
+  }));
+}
+
+// Whether the shared proxy runs and is on a network of this stack.
+async function proxyRoutes(context: DerivedContext, docker: Docker | undefined): Promise<boolean> {
+  const proxy = await docker?.inspect('container', proxyContainer);
+
+  return (
+    proxy?.State?.Status === 'running' &&
+    Object.keys(proxy.NetworkSettings?.Networks ?? {}).some((network) =>
+      network.startsWith(`${context.composeProject}_`),
+    )
+  );
+}
+
+function isTask(container: Inspection): boolean {
+  return container.Config?.Labels?.['com.docker.compose.oneoff'] === 'True';
 }
 
 function observedServices(containers: Inspection[]): string[] {

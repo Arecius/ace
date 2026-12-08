@@ -1,7 +1,14 @@
 import { operation, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
-import { Release } from '@/volumes/operations/release.ts';
+import { otherCheckouts } from '@/projects/otherCheckouts.ts';
+import {
+  type OwnSnapshots,
+  Release,
+  type UnknownSnapshot,
+  unusedSnapshots,
+} from '@/volumes/operations/release.ts';
+import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
 import { ownStacks, unusedStacks } from '@/workspaces/lib/unusedStacks.ts';
@@ -56,6 +63,12 @@ export type PruneOutput = {
   stacks: PrunedStack[];
   skipped?: string[];
   onlyVolumes?: OnlyVolumes[];
+  // Seed snapshots of this checkout that nothing will use; with `apply`, those deleted. Absent when
+  // none, and without `volumes`.
+  snapshots?: string[];
+  // Unused seed snapshots whose checkout is gone: listed with `volumes`, never deleted. Absent when
+  // none.
+  unknownSnapshots?: UnknownSnapshot[];
 };
 
 // What the operation gives: the listing, and the seed volumes Docker refused to delete.
@@ -67,26 +80,32 @@ type Planned = {
   stacks: PrunedStack[];
   skipped: string[];
   onlyVolumes: OnlyVolumes[];
+  snapshots: string[];
+  unknownSnapshots: UnknownSnapshot[];
+  own: OwnSnapshots;
 };
 
 /**
- * Workspaces.Prune: lists, and with `confirmed` removes, everything of this project that no live
- * workspace of this checkout owns, as `docker system prune` does: the safeguard is the listing and
+ * Workspaces.Prune: lists, and with `confirmed` removes, everything of this project that no folder
+ * still holding a workspace owns, as `docker system prune` does: the safeguard is the listing and
  * the yes. Two kinds, kept apart (`stackOwner` tells them):
  *   - `leftover`: a stack with containers that ran from a folder under this checkout's workspaces
- *     root whose workspace is gone.
+ *     root that holds no workspace any more (no `.git` and no marker).
  *   - `unknown`: a stack with no container (volumes, networks, with `images` built images): nothing
  *     on it says which checkout made it, so it may be another clone's.
  * Each goes with its networks, with `volumes` its volumes and with `images` its built images; an
  * unknown stack with nothing but volumes, and no `volumes`, is not listed and is named in
- * `onlyVolumes`. A stack with containers that ran anywhere else, and every stack of this checkout's
- * live workspaces, is never taken. Stacks are told apart by Compose's project label, and only names
+ * `onlyVolumes`. With `volumes` the seed snapshots of this checkout that nothing will use go too and
+ * are listed in `snapshots`; those of a checkout that is gone are listed in `unknownSnapshots` and
+ * left. A stack with containers that ran anywhere else, and every stack of a folder that
+ * holds a workspace, of this checkout or another, is never taken. Stacks are told apart by Compose's project label, and only names
  * of this project's shape count. A refusal of the project selection or of Docker's listings passes
  * through.
  *
  * @returns The stacks that go, or with `apply` the ones that went.
- * @error `confirmation_required`: there are stacks to remove and `confirmed` was not given; the
- *   field `prune` lists them.
+ * @error `confirmation_required`: there is something to remove and `confirmed` was not given; the
+ *   field `prune` lists the stacks, `pruneSnapshots` the snapshots and `unknownSnapshots` those that
+ *   would be left.
  * @error `docker_remove_failed`: Docker refused to remove an object of a stack.
  */
 export const Prune = operation({
@@ -100,13 +119,16 @@ async function validate(input: PruneInput): Promise<Planned> {
   const { apply, confirmed, shown, listed } = input;
   const { manifest, projectRoot } = await Select.execute({ directory });
   const project = manifest.project.id;
+  const ownership: OwnSnapshots = (found) => snapshotOwners({ manifest, projectRoot }, found);
 
   if (apply && listed) {
-    if (listed.stacks.length && !confirmed) {
-      return rejectWith('confirmation_required', { prune: listed.stacks });
-    }
+    const { stacks, snapshots = [], unknownSnapshots = [], onlyVolumes = [] } = listed;
 
-    return { project, stacks: listed.stacks, skipped: [], onlyVolumes: listed.onlyVolumes ?? [] };
+    refuseUnconfirmed(confirmed, { stacks, snapshots, unknownSnapshots });
+
+    const kept = { snapshots, unknownSnapshots, own: ownership };
+
+    return { project, stacks, skipped: [], onlyVolumes, ...kept };
   }
 
   const own = await ownStacks({ manifest, projectRoot });
@@ -115,8 +137,9 @@ async function validate(input: PruneInput): Promise<Planned> {
     inspection,
     project,
     own: own.stacks,
-    validWorkspaces: own.named,
-    workspacesRoot: workspacesRoot(manifest, projectRoot),
+    heldFolders: own.heldFolders,
+    workspacesRoot: await workspacesRoot(manifest, projectRoot),
+    others: await otherCheckouts({ manifest, projectRoot }),
     volumes,
     images,
   });
@@ -124,38 +147,72 @@ async function validate(input: PruneInput): Promise<Planned> {
   const { stacks, skipped } =
     apply && shown ? onlyShown(shown, unused) : { stacks: unused, skipped: [] };
 
-  if (apply && stacks.length && !confirmed) {
-    return rejectWith('confirmation_required', { prune: stacks });
+  const { own: snapshots, unknown: unknownSnapshots } = volumes
+    ? await unusedSnapshots({
+        docker: input.docker,
+        projectId: project,
+        own: ownership,
+        going: stacks.flatMap((stack) => stack.volumes),
+      })
+    : { own: [], unknown: [] };
+
+  if (apply) {
+    refuseUnconfirmed(confirmed, { stacks, snapshots, unknownSnapshots });
   }
 
-  return { project, stacks, skipped, onlyVolumes };
+  const kept = { snapshots, unknownSnapshots, own: ownership };
+
+  return { project, stacks, skipped, onlyVolumes, ...kept };
+}
+
+function refuseUnconfirmed(
+  confirmed: boolean,
+  {
+    stacks,
+    snapshots,
+    unknownSnapshots,
+  }: Pick<Planned, 'stacks' | 'snapshots' | 'unknownSnapshots'>,
+): void {
+  if ((stacks.length || snapshots.length) && !confirmed) {
+    rejectWith('confirmation_required', {
+      prune: stacks,
+      ...(snapshots.length ? { pruneSnapshots: snapshots } : {}),
+      ...(unknownSnapshots.length ? { unknownSnapshots } : {}),
+    });
+  }
 }
 
 async function process(input: PruneInput, planned: Planned): Promise<PruneResult> {
   const { docker, volumes, apply } = input;
-  const { project, stacks, skipped, onlyVolumes } = planned;
+  const { project, stacks, skipped, onlyVolumes, snapshots, unknownSnapshots, own } = planned;
 
   const notes = {
     ...(skipped.length ? { skipped } : {}),
     ...(onlyVolumes.length ? { onlyVolumes } : {}),
+    ...(unknownSnapshots.length ? { unknownSnapshots } : {}),
   };
 
-  if (!apply || !stacks.length) {
-    return { stacks, ...notes };
+  const found = snapshots.length ? { snapshots } : {};
+
+  if (!apply || (!stacks.length && !snapshots.length)) {
+    return { stacks, ...notes, ...found };
   }
 
   for (const stack of stacks) {
     await RemoveDockerObjects.execute({ docker, ...stack });
   }
 
-  // A seed snapshot that no remaining workspace uses goes with the volumes.
-  if (volumes) {
-    const { notRemoved } = await Release.execute({ docker, projectId: project });
-
-    if (notRemoved.length) {
-      return { stacks, ...notes, volumesNotRemoved: notRemoved };
-    }
+  // The snapshots listed go with the volumes, once nothing uses them.
+  if (!volumes || !snapshots.length) {
+    return { stacks, ...notes };
   }
 
-  return { stacks, ...notes };
+  const released = await Release.execute({ docker, projectId: project, own, only: snapshots });
+
+  return {
+    stacks,
+    ...notes,
+    ...(released.removed.length ? { snapshots: released.removed } : {}),
+    ...(released.notRemoved.length ? { volumesNotRemoved: released.notRemoved } : {}),
+  };
 }

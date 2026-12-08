@@ -1,3 +1,4 @@
+import { canonical } from '@/infrastructure/paths.ts';
 import { operation } from '@/core/operation.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
@@ -63,6 +64,7 @@ async function process(input: SeedWorkspaceVolumesInput): Promise<SeededVolume[]
     composeProject: context.composeProject,
     workspaceName: context.workspaceName,
     manifest: context.manifest,
+    checkout: await canonical(context.projectRoot),
     model,
     sources,
     strategy: seedStrategy,

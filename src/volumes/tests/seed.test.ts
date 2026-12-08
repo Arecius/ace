@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects } from '@std/assert';
+import { assertEquals, assertRejects, assertStringIncludes } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
@@ -103,8 +103,10 @@ Deno.test('Volumes.Seed clones the source volume the workspace does not have yet
     'Volumes.PickSeedStrategy started',
     'Volumes.PickSeedStrategy completed',
     'Volumes.CopyPaused started',
+    'Ace change',
     'Volumes.Copy started',
     'Volumes.Copy completed',
+    'Ace change',
     'Volumes.CopyPaused completed',
     'Volumes.SeedVolume completed',
     'Volumes.Seed completed',
@@ -265,4 +267,91 @@ Deno.test('Volumes.Seed deletes an overlay that does not list what its base list
 
   // The snapshot of the source stays for the next workspace.
   assertEquals([...fake.existing].sort(), [source, `${source}_seedbase`]);
+});
+
+// What a seed said and what it asked Docker to stop and start, in the order they happened.
+async function seededSaying(startExit: number) {
+  const log: unknown[] = [];
+
+  const fake = fakeDocker({
+    volumes: [source],
+    answer: (argv) => {
+      if (argv[0] === 'ps') {
+        return { stdout: 'db-1\trunning\t\tdb\ndb-2\trunning\t\tdb\n' };
+      }
+
+      if (argv[0] === 'stop' || argv[0] === 'start') {
+        log.push(argv.join(' '));
+      }
+
+      return argv[0] === 'start' ? { exitCode: startExit } : undefined;
+    },
+  });
+
+  const run = runWithTrace(fake.trace, () =>
+    Seed.execute({ ...fake.tools, ...input, notice: (notice) => log.push(notice) }),
+  );
+
+  await run.catch((error) => {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+  });
+
+  return { log, report: fake.trace.report };
+}
+
+const said = { key: 'pgdata', from: 'default', services: ['db'] };
+
+Deno.test('Volumes.Seed says which services it stops before it stops them', async () => {
+  const { log, report } = await seededSaying(0);
+
+  assertEquals(log, [
+    { id: 'volume_seeding', key: 'pgdata', from: 'default', strategy: 'reflink' },
+    { id: 'volume_source_stopping', ...said },
+    'stop db-1 db-2',
+    'start db-1 db-2',
+    { id: 'volume_source_started', ...said },
+  ]);
+
+  assertEquals(report.sourceStops, [
+    { workspace: 'default', volume: 'pgdata', services: ['db'], startedAgain: true },
+  ]);
+});
+
+Deno.test('Volumes.Seed does not say a source started again when it did not', async () => {
+  const { log, report } = await seededSaying(1);
+
+  assertEquals(log.at(-1), 'start db-1 db-2');
+  assertEquals(report.sourceStops, [
+    { workspace: 'default', volume: 'pgdata', services: ['db'], startedAgain: false },
+  ]);
+});
+
+Deno.test('Volumes.Seed notes the snapshot it makes of the source for overlays', async () => {
+  const asked: string[] = [];
+
+  const fake = fakeDocker({
+    volumes: [source],
+    answer: (argv) => {
+      asked.push(argv.join(' '));
+
+      return argv[1] === 'inspect' && argv[0] === 'volume'
+        ? { stdout: `/var/lib/docker/volumes/${argv.at(-1)}/_data\n` }
+        : undefined;
+    },
+  });
+
+  const trace = { ...fake.trace, report: {} as Record<string, unknown> };
+  const overlay = { ...input, strategy: 'overlay' as const, checkout: '/projects/shop' };
+
+  await runWithTrace(trace, () => Seed.execute({ ...fake.tools, ...overlay }));
+
+  const created = asked.find((call) => call.includes('dev.ace.seed-role=base'));
+
+  assertStringIncludes(String(created), 'dev.ace.seed-checkout=/projects/shop');
+
+  assertEquals(trace.report.snapshotsCreated, [
+    { workspace: 'default', volume: 'pgdata', snapshot: `${source}_seedbase` },
+  ]);
 });
