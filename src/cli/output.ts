@@ -212,6 +212,8 @@ const messages: Record<string, string> = {
     'A Compose file is not a YAML mapping, or its services is not one. Check it with docker compose config.',
   compose_services_missing:
     'The Compose files declare no service ace up would start: there is none, or each has a profile. Add one, or write ace.yaml by hand and list the profile in compose.profiles.',
+  seed_volume_unknown:
+    '--seed names {error.volume}, which is not under volumes in the Compose files. Name one that is, or use all or none.',
   init_not_repository_root:
     "This folder is inside a Git repository but is not its top, and a workspace's worktree starts at the top. Run ace init at the top of the repository.",
   workspace_default_protected:
@@ -486,6 +488,7 @@ const exitCodes: Record<number, string[]> = {
     'resource_ownership_unknown',
     'resource_scope_invalid',
     'run_owner_invalid',
+    'seed_volume_unknown',
     'service_unknown',
     'skill_install_home_required',
     'skill_install_root_invalid',

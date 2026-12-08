@@ -2,6 +2,7 @@ import type { DefinitionChanged } from '@/workspaces/lib/definitionChange.ts';
 import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
 import type { Style } from '@/cli/style.ts';
 import {
+  createdWorkspace,
   list,
   names,
   services,
@@ -94,7 +95,7 @@ export function renderUp(view: View): string[] {
   ];
 
   if (data.created) {
-    lines.unshift(`Created workspace ${style.bold(String(data.workspaceName))}.`);
+    lines.unshift(`${createdWorkspace(String(data.workspaceName), data, style)}.`);
   }
 
   if (report.setup?.cloned.length) {

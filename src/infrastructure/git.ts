@@ -16,6 +16,8 @@ export type GitRepository = {
   workspacePath: string;
   branch: string;
   baseCommit: string;
+  // The branch of this name that was already there; null when it was made from the base ref.
+  existing: 'branch' | 'origin_branch' | null;
 };
 
 type GitDependencies = {
@@ -299,11 +301,15 @@ async function worktree(
   }
 
   let baseTarget = selectedBase;
+  let existing: GitRepository['existing'] = null;
 
+  // The full ref names: a tag of the same name would win over the short one.
   if (localExists) {
-    baseTarget = branch;
+    baseTarget = `refs/heads/${branch}`;
+    existing = 'branch';
   } else if (remoteExists) {
-    baseTarget = `origin/${branch}`;
+    baseTarget = `refs/remotes/origin/${branch}`;
+    existing = 'origin_branch';
   }
 
   const base = await refined(
@@ -366,6 +372,7 @@ async function worktree(
     workspacePath,
     branch,
     baseCommit: base,
+    existing,
   };
 }
 

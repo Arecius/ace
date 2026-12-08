@@ -135,13 +135,28 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
       'plan task takes one task, but got test, extra.',
       'ace plan task <task>',
     ],
-    [['init', 'shop'], 'Unexpected argument shop.', 'ace init'],
+    [['init', 'shop'], 'Unexpected argument shop.', 'ace init [--seed all|none|<volume>,...]'],
     [
       ['init', '-w', 'feature'],
       'init takes no -w: it writes ace.yaml in the current folder, before any workspace exists.',
-      'ace init',
+      'ace init [--seed all|none|<volume>,...]',
     ],
-    [['plan', 'init', 'shop'], 'Unexpected argument shop.', 'ace plan init'],
+    [
+      ['plan', 'init', 'shop'],
+      'Unexpected argument shop.',
+      'ace plan init [--seed all|none|<volume>,...]',
+    ],
+    [
+      ['init', '--seed', ','],
+      '--seed needs all, none or volume names separated by commas.',
+      'ace init [--seed all|none|<volume>,...]',
+    ],
+    [
+      ['init', '--seed='],
+      '--seed needs all, none or volume names separated by commas.',
+      'ace init [--seed all|none|<volume>,...]',
+    ],
+    [['doctor', '--seed', 'all'], '--seed only goes with init and plan init.', 'ace doctor'],
     [['plan', 'build'], 'Unknown plan build: use up, task, deploy, ops or init.', null],
     [['frobnicate'], 'Unknown command frobnicate.', null],
     [['frobnicate', 'now'], 'Unknown command frobnicate.', null],
@@ -174,6 +189,29 @@ Deno.test('the readable refusal prints the problem and the usage line', async ()
     [
       'arguments_invalid: The version or branch to deploy is missing.',
       '  Usage: ace deploy <environment> <version|branch> [-- args...]',
+      '',
+    ].join('\n'),
+  );
+});
+
+Deno.test('--seed= with nothing after it is a missing value, not an unknown option', async () => {
+  const cwd = join(testRoot, 'argument-problems');
+
+  await Deno.mkdir(cwd, { recursive: true });
+
+  const { code, stdout } = await runAce({
+    args: ['init', '--seed='],
+    cwd,
+    runner: createProcessRunner(),
+  });
+
+  assertEquals(code, 2);
+
+  assertEquals(
+    stdout,
+    [
+      'arguments_invalid: --seed needs all, none or volume names separated by commas.',
+      '  Usage: ace init [--seed all|none|<volume>,...]',
       '',
     ].join('\n'),
   );

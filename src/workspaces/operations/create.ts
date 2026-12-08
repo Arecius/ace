@@ -4,7 +4,7 @@ import type { NoticeSink } from '@/core/notice.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { unfinished } from '@/projects/worktreeWorkspaces.ts';
-import { Ensure } from '@/workspaces/operations/ensure.ts';
+import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 
 type CreateInput = {
   git: Git;
@@ -16,7 +16,11 @@ type CreateInput = {
   notice?: NoticeSink;
 };
 
-export type CreatedWorkspace = { name: string; workspaceRoot: string; created: boolean };
+export type CreatedWorkspace = {
+  name: string;
+  workspaceRoot: string;
+  created: boolean;
+} & Partial<WorkspaceStart>;
 
 // What the validation found: the workspace that already exists, or the project to create it in.
 type Found = { existing: ResolveOutput } | { project: ResolveOutput };
@@ -25,7 +29,8 @@ type Found = { existing: ResolveOutput } | { project: ResolveOutput };
  * Workspaces.Create: makes the named workspace of the project without starting it. An existing
  * workspace is left exactly as it is; one whose creation stopped half way is finished.
  *
- * @returns The name and the folder of the workspace, and whether this call created it.
+ * @returns The name and the folder of the workspace, whether this call created it, and what the
+ *   worktree it made of the project's own checkout starts from (`WorkspaceStart`).
  * @error `arguments_invalid`: branches were given for a workspace that already exists.
  * @error `workspace_default_protected`: `default` is the project's own checkout, never a named
  *   workspace.
@@ -72,9 +77,9 @@ async function process(input: CreateInput, found: Found): Promise<CreatedWorkspa
   }
 
   const context = found.project;
-  const ensured = await Ensure.execute({ git, context, name, branches, notice });
+  const { workspaceRoot, start } = await Ensure.execute({ git, context, name, branches, notice });
 
-  return { name, ...ensured, created: true };
+  return { name, workspaceRoot, ...start, created: true };
 }
 
 async function selectedIfExists(directory: string, name: string): Promise<ResolveOutput | null> {

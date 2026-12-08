@@ -1,5 +1,5 @@
 import type { ComposeEdit } from '@/projects/initDraft.ts';
-import type { InitPlan } from '@/projects/operations/planInit.ts';
+import type { InitPlan, InitVolume } from '@/projects/operations/planInit.ts';
 import type { Notice } from '@/core/notice.ts';
 import type { Style } from '@/cli/style.ts';
 import type { View } from '@/cli/human/shared.ts';
@@ -49,12 +49,29 @@ function noteLines(notes: Notice[], style: Style): string[] {
     : [];
 }
 
+function volumeLines(volumes: InitVolume[], style: Style): string[] {
+  if (!volumes.length) {
+    return [];
+  }
+
+  return [
+    '',
+    style.bold('Volumes:'),
+    ...volumes.map(({ name, scope, seeded }) => {
+      const chosen = seeded ? 'seeded from default' : 'not seeded';
+
+      return `  ${name}: ${chosen}${scope === 'external' ? ' (external)' : ''}`;
+    }),
+  ];
+}
+
 export function renderInit(view: View): string[] {
   const { data, style } = view;
-  const { manifestPath, projectId, edits, notes } = data as unknown as InitPlan;
+  const { manifestPath, projectId, edits, volumes, notes } = data as unknown as InitPlan;
 
   return [
     `Wrote ace.yaml for ${style.bold(projectId)}: ${manifestPath}`,
+    ...volumeLines(volumes, style),
     ...editLines(edits, style),
     ...noteLines(notes, style),
     '',

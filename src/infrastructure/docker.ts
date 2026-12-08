@@ -543,6 +543,37 @@ export async function engineCapacity(docker: Docker): Promise<EngineCapacity> {
   return parsed.success ? parsed.data : unreadable(outcome);
 }
 
+// Docker measures every volume on the machine for this: 17 s with 600 of them.
+const volumeSizeDeadlineMs = 30000;
+
+// What each volume takes on disk, as Docker words it (`1.2GB`), by volume name. Docker is asked
+// once, and a volume it cannot say in time, or at all, is not in the map.
+export async function volumeSizes(docker: Pick<Docker, 'command'>): Promise<Map<string, string>> {
+  const outcome = await tryCommand(
+    docker,
+    [
+      'system',
+      'df',
+      '--verbose',
+      '--format',
+      '{{range .Volumes}}{{.Name}}{{"\\t"}}{{.Size}}{{println}}{{end}}',
+    ],
+    Date.now() + volumeSizeDeadlineMs,
+  );
+
+  if (!outcome || !processSucceeded(outcome)) {
+    return new Map();
+  }
+
+  return new Map(
+    outcome.stdout
+      .split('\n')
+      .map((line) => line.trim().split('\t'))
+      .filter(([, size]) => size && size !== 'N/A')
+      .map(([name, size]) => [name, size]),
+  );
+}
+
 export type Readiness = { state: 'ready' | 'unverified' | 'exited'; exitCode: number | null };
 
 function classify(inspection: Inspection): {

@@ -2,7 +2,7 @@ import { recordChange } from '@/core/changes.ts';
 import { join, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git, GitRepository } from '@/infrastructure/git.ts';
 import { canonical, containedPath } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -49,6 +49,15 @@ export type EnsureInput = {
   notice?: NoticeSink;
 };
 
+// What a new worktree of the project's own checkout starts from.
+export type WorkspaceStart = {
+  branch: string;
+  startCommit: string;
+  startedFrom: 'checkout' | 'branch' | 'origin_branch';
+};
+
+type Ensured = { workspaceRoot: string; start?: WorkspaceStart };
+
 type Repository = { key: string; primaryPath: string; workspacePath: string };
 
 // The folder of the workspace, `worktreeRoot`, where each repository goes in it, and the project's
@@ -57,7 +66,7 @@ type Repository = { key: string; primaryPath: string; workspacePath: string };
 type Located = { workspaceRoot: string; worktreeRoot: string; repositories: Repository[] };
 
 // What the validation found: that, and the manifest the workspace is made from.
-type Loaded = Located & { manifest: Manifest };
+type Loaded = Located & { manifest: Manifest; ownCheckout?: boolean };
 
 // The input with the project's path from the top of its repository; see `checkoutOf`.
 type Placed = EnsureInput & { projectPath: string };
@@ -82,7 +91,8 @@ type Lacking = { composeFiles: string[]; environmentFiles: string[] };
  * already this workspace's, or what an interrupted creation of it left; every step skips what
  * already exists, so an interrupted run is finished by running it again.
  *
- * @returns The folder of the workspace.
+ * @returns The folder of the workspace and, when this call made the worktree of the project's own
+ *   checkout, the branch and commit it starts from (`start`).
  * @error `workspace_name_invalid`: the name is not one a workspace can have.
  * @error `repository_unknown`: a branch was given for a repository the project does not declare.
  * @error `workspace_git_required`: no repository is declared, `workspaces.mode` is not
@@ -145,10 +155,12 @@ async function validate(input: EnsureInput): Promise<Loaded> {
     return rejectWithWords('workspace_commit_required', composeFiles.join('\n'));
   }
 
-  return { ...located, manifest: withOwnCheckoutCopies(manifest, environmentFiles) };
+  const copied = withOwnCheckoutCopies(manifest, environmentFiles);
+
+  return { ...located, manifest: copied, ownCheckout: true };
 }
 
-async function process(input: EnsureInput, loaded: Loaded): Promise<{ workspaceRoot: string }> {
+async function process(input: EnsureInput, loaded: Loaded): Promise<Ensured> {
   return refusingSystemErrors(create(withManifest(input, loaded.manifest), loaded));
 }
 
@@ -284,15 +296,17 @@ async function refuseOtherCheckout({ context, name }: EnsureInput): Promise<void
 
 // Makes the folder: the worktrees and the files that go with them, the definition files and, last,
 // Ace's own folder.
-async function create(input: EnsureInput, loaded: Located): Promise<{ workspaceRoot: string }> {
+async function create(input: EnsureInput, loaded: Loaded): Promise<Ensured> {
   const { context } = input;
   const { manifest, projectRoot } = context;
   const { workspaceRoot, worktreeRoot, repositories } = loaded;
 
   await Deno.mkdir(worktreeRoot, { recursive: true });
 
+  let added: GitRepository | undefined;
+
   for (const repository of repositories) {
-    await addWorktree(input, repository);
+    added = await addWorktree(input, repository);
   }
 
   const copies = await workspaceCopies({
@@ -305,7 +319,11 @@ async function create(input: EnsureInput, loaded: Located): Promise<{ workspaceR
   await giveDefinitions(input, copies);
   await writeAceFolder(input, loaded);
 
-  return { workspaceRoot };
+  return { workspaceRoot, ...(loaded.ownCheckout && added ? { start: startOf(added) } : {}) };
+}
+
+function startOf({ branch, baseCommit, existing }: GitRepository): WorkspaceStart {
+  return { branch, startCommit: baseCommit, startedFrom: existing ?? 'checkout' };
 }
 
 // The files no worktree provides: links the definition files where it can, and says when it could
@@ -330,10 +348,14 @@ async function giveDefinitions(input: EnsureInput, copies: CopiedFile[]): Promis
 }
 
 // The worktree of a repository, unless it is there, and the environment files copied into it.
-async function addWorktree(input: EnsureInput, repository: Repository): Promise<void> {
+async function addWorktree(
+  input: EnsureInput,
+  repository: Repository,
+): Promise<GitRepository | undefined> {
   const { git, context, name, branches, notice = () => {} } = input;
   const { manifest } = context;
   const { key, primaryPath, workspacePath } = repository;
+  let added: GitRepository | undefined;
 
   if (!(await lstat(join(workspacePath, '.git')))) {
     const branch = branches[key] ?? `${manifest.workspaces.branchPrefix}${name}`;
@@ -343,7 +365,7 @@ async function addWorktree(input: EnsureInput, repository: Repository): Promise<
     // every worktree whose folder is gone.
     const recorded = await recordedWorktrees(primaryPath);
 
-    await git.worktree({ primaryPath, workspacePath, branch, baseRef });
+    added = await git.worktree({ primaryPath, workspacePath, branch, baseRef });
     notice({ id: 'workspace_branch_checked_out', branch, folder: workspacePath });
     recordChange('branchesCheckedOut', { branch, folder: workspacePath });
     await sayForgotten(primaryPath, recorded, notice);
@@ -355,6 +377,8 @@ async function addWorktree(input: EnsureInput, repository: Repository): Promise<
       join(workspacePath, file.destination),
     );
   }
+
+  return added;
 }
 
 async function sayForgotten(

@@ -53,6 +53,43 @@ export type ComposeContents = {
 
 type Source = { file: string; parsed: unknown };
 
+// The Docker volume a plain `docker compose` run in the folder made for each declared volume:
+// `<project>_<volume>`, or the volume's own `name`. Null where a name takes a variable, which is
+// not expanded here. `projectName` is COMPOSE_PROJECT_NAME, which wins over the file's `name`.
+export function plainVolumeNames(
+  sources: Source[],
+  { folderName, projectName }: { folderName: string; projectName?: string },
+): Map<string, string | null> {
+  const parsed = sources.map((source) => source.parsed).filter(isRecord);
+  const fileName = parsed.map(({ name }) => name).findLast((name) => typeof name === 'string');
+
+  const folder = folderName
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .replace(/^[_-]+/, '');
+
+  const project = literal(projectName || fileName || folder);
+  const names = new Map<string, string | null>();
+
+  for (const { volumes } of parsed) {
+    for (const [volume, value] of Object.entries(isRecord(volumes) ? volumes : {})) {
+      const own = isRecord(value) ? value.name : undefined;
+
+      if (typeof own === 'string') {
+        names.set(volume, literal(own));
+      } else if (!names.has(volume)) {
+        names.set(volume, project && `${project}_${volume}`);
+      }
+    }
+  }
+
+  return names;
+}
+
+function literal(name: unknown): string | null {
+  return typeof name === 'string' && name && !name.includes('$') ? name : null;
+}
+
 // A file's text as the reader takes it; `parsed` is null when the text is not YAML.
 export function composeSource(file: string, text: string): Source {
   try {

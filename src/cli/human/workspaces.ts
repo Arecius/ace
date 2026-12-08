@@ -1,6 +1,13 @@
 import type { PrunedStack, PruneOutput } from '@/workspaces/operations/prune.ts';
 import type { Style } from '@/cli/style.ts';
-import { type Data, list, paintState, table, type View } from '@/cli/human/shared.ts';
+import {
+  createdWorkspace,
+  type Data,
+  list,
+  paintState,
+  table,
+  type View,
+} from '@/cli/human/shared.ts';
 import { unknownSnapshotLine } from './snapshots.ts';
 
 export function renderWorkspaces(view: View): string[] {
@@ -22,7 +29,7 @@ export function renderCreated(view: View): string[] {
 
   return [
     data.created
-      ? `Created workspace ${name} at ${folder}`
+      ? `${createdWorkspace(String(data.name), data, style)} at ${folder}`
       : `Workspace ${name} already exists at ${folder}`,
   ];
 }

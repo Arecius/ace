@@ -59,6 +59,8 @@ type RunOptions = {
   holdsTerminal?: () => Promise<boolean>;
   // Whether Ace's input is a terminal: exec passes input that is not one (a pipe, a file) through.
   inputIsTerminal?: () => boolean;
+  // Whether Ace's output is a terminal: init asks nothing into a pipe.
+  outputIsTerminal?: () => boolean;
   // Set when standard error is a terminal: a line there says what Ace is doing once nothing has
   // been printed for `afterMs`, redrawn every `everyMs`.
   working?: { afterMs: number; everyMs: number };
@@ -72,11 +74,24 @@ function stdinIsTerminal(): boolean {
   }
 }
 
+function stdoutIsTerminal(): boolean {
+  try {
+    return Deno.stdout.isTerminal();
+  } catch {
+    return false;
+  }
+}
+
 // Grouped by what people reach for; each entry is [usage after `ace `, what it does].
 const helpSections: Array<[string, Array<[string, string]>]> = [
   [
     'Setup',
-    [['init', 'Write ace.yaml from the Compose file in this folder, and say what to change in it']],
+    [
+      [
+        'init [--seed all|none|<volume>,...]',
+        'Write ace.yaml from the Compose file in this folder, and say what to change in it',
+      ],
+    ],
   ],
   [
     'Stack',
@@ -173,7 +188,10 @@ const helpSections: Array<[string, Array<[string, string]>]> = [
         'Show what ace deploy would do, as of the last fetch',
       ],
       ['plan ops <environment> <task> [-- args...]', 'Show what ace ops would run'],
-      ['plan init', 'Show the ace.yaml ace init would write and the Compose edits, write nothing'],
+      [
+        'plan init [--seed all|none|<volume>,...]',
+        'Show the ace.yaml ace init would write and the Compose edits, write nothing',
+      ],
     ],
   ],
   [
@@ -487,6 +505,7 @@ function callOptions(session: Session, runner: ProcessRunner, trace: Trace): Cal
     notice: (notice: Notice) => showNotice(session, notice),
     holdsTerminal: options.holdsTerminal ?? foregroundOnTerminal,
     inputIsTerminal: options.inputIsTerminal ?? stdinIsTerminal,
+    outputIsTerminal: options.outputIsTerminal ?? stdoutIsTerminal,
   };
 }
 

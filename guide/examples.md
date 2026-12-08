@@ -22,12 +22,17 @@ volumes:
   pages:
 ```
 
-`ace init` drafts `ace.yaml` from it and prints the one line to change. It never edits the Compose
-file:
+`ace init` drafts `ace.yaml` from it, asks whether new workspaces get a copy of the volume and prints
+the one line to change. It never edits the Compose file:
 
 ```console
 $ ace init
+Give each new workspace a copy of volume pages (size unknown)?
+It is copied at the first ace up -w, with the source's service stopped meanwhile; a full copy asks first. [y/N] y
 Wrote ace.yaml for blog: /home/me/blog/ace.yaml
+
+Volumes:
+  pages: seeded from default
 
 Change compose.yaml before ace up (Ace never edits it):
 Ace refuses the stack until then, as a second copy cannot share a fixed host port or a container's name.
@@ -73,7 +78,7 @@ blog · default is up
 $ ace exec web sh -c 'echo "from the first copy" > /usr/share/nginx/html/index.html'
 $ ace up -w feature
 Seeding volume pages from workspace default (reflink)
-Created workspace feature.
+Created workspace feature on branch ace/feature, from 4f2a9c17d8b3 (the commit this checkout is on).
 blog · feature is up
   web  running (no health check)
 $ ace open --print

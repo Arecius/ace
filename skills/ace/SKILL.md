@@ -30,6 +30,9 @@ ace plan init   # the ace.yaml it would write, and the Compose lines it asks you
 ace init        # write it; it never edits the Compose file or overwrites an ace.yaml
 ```
 
+Without a terminal, no volume is copied into new workspaces unless you say so: `--seed all`,
+`--seed none` or `--seed <volume>,...`. Ask the user which; a copy of a large database is expensive.
+
 Make the edits it prints, commit them and `ace.yaml` (a named workspace is a worktree of the commit
 you are on), then `ace up`. Read [setup](references/setup.md) before writing or changing `ace.yaml`:
 it points to the Compose files and rejects unknown keys.

@@ -4,6 +4,7 @@ import { parse } from '@std/yaml';
 import {
   environmentCandidates,
   pickComposeFiles,
+  plainVolumeNames,
   readCompose,
   readPort,
 } from '@/projects/composeFile.ts';
@@ -153,7 +154,7 @@ defaults:
   endpoint: web
 resources:
   volumes:
-    pgdata: { scope: workspace, seed: default }
+    pgdata: { scope: workspace }
     shared: { scope: external }
 ports:
   web: { service: web, target: 80, variable: ACE_PORT_WEB, preferred: 8080 }
@@ -193,10 +194,78 @@ endpoints:
     },
   ]);
 
+  assertEquals(draft.volumes, [
+    { name: 'pgdata', scope: 'workspace', seeded: false },
+    { name: 'shared', scope: 'external', seeded: false },
+  ]);
+
   assertEquals(draft.notes, [
     { id: 'init_services_with_profiles', services: ['worker'] },
+    { id: 'init_volumes_not_seeded', volumes: ['pgdata'] },
     { id: 'init_commit_needed', files: ['compose.yaml'] },
   ]);
+});
+
+Deno.test(
+  'draftManifest seeds the volumes chosen, never an external one, and then says nothing',
+  () => {
+    const compose = `services:
+  db:
+    image: postgres:16-alpine
+volumes:
+  pgdata:
+  cache:
+  shared:
+    external: true
+`;
+
+    const seeded = (seed: DraftInput['seed']) => {
+      const draft = draftManifest(input({ 'compose.yaml': compose }, { seed }));
+
+      return {
+        volumes: (parse(draft.text) as { resources: { volumes: unknown } }).resources.volumes,
+        notes: draft.notes,
+      };
+    };
+
+    const notes = [{ id: 'init_commit_needed', files: ['compose.yaml'] }];
+    const copied = { scope: 'workspace', seed: 'default' };
+    const empty = { scope: 'workspace' };
+    const external = { scope: 'external' };
+
+    assertEquals(seeded('all'), {
+      volumes: { pgdata: copied, cache: copied, shared: external },
+      notes,
+    });
+
+    assertEquals(seeded([]), { volumes: { pgdata: empty, cache: empty, shared: external }, notes });
+
+    assertEquals(seeded(['cache']), {
+      volumes: { pgdata: empty, cache: copied, shared: external },
+      notes,
+    });
+  },
+);
+
+Deno.test("plainVolumeNames gives the volumes plain docker compose made, or says it can't", () => {
+  const source = (file: string, text: string) => ({ file, parsed: parse(text) });
+  const files = [source('compose.yaml', 'volumes:\n  pgdata:\n  media: { name: acme-media }\n')];
+
+  const names = (sources: typeof files, projectName?: string) =>
+    Object.fromEntries(plainVolumeNames(sources, { folderName: '_Acme.Shop', projectName }));
+
+  assertEquals(names(files), { pgdata: 'acmeshop_pgdata', media: 'acme-media' });
+  assertEquals(names(files, 'old'), { pgdata: 'old_pgdata', media: 'acme-media' });
+
+  const named = [...files, source('compose.override.yaml', 'name: acme\n')];
+
+  assertEquals(names(named), { pgdata: 'acme_pgdata', media: 'acme-media' });
+  assertEquals(names(named, 'old').pgdata, 'old_pgdata');
+
+  assertEquals(
+    names([source('compose.yaml', 'name: ${STACK}\nvolumes:\n  pgdata:\n  media: { name: $M }\n')]),
+    { pgdata: null, media: null },
+  );
 });
 
 Deno.test('draftManifest keeps a port already published through its variable on 127.0.0.1', () => {
