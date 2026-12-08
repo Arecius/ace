@@ -18,12 +18,14 @@ function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
 
 // The names of the volumes the person wants new workspaces to get a copy of.
 async function askSeeds(call: Call, volumes: InitVolume[]): Promise<OperationResult<SeedChoice>> {
-  const { runner, signal, question } = call;
+  const { runner, signal, question, ask } = call;
   const seedable = volumes.filter(({ scope }) => scope === 'workspace');
 
   if (!seedable.length) {
     return succeed([]);
   }
+
+  ask('Reading the volume sizes from Docker (up to 30 s)...\n');
 
   const sizes = await volumeSizes(createDocker({ runner, signal }));
   const chosen: string[] = [];

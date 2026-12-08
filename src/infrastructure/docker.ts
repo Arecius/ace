@@ -543,7 +543,8 @@ export async function engineCapacity(docker: Docker): Promise<EngineCapacity> {
   return parsed.success ? parsed.data : unreadable(outcome);
 }
 
-const volumeSizeDeadlineMs = 10000;
+// Docker measures every volume on the machine for this: 17 s with 600 of them.
+const volumeSizeDeadlineMs = 30000;
 
 // What each volume takes on disk, as Docker words it (`1.2GB`), by volume name. Docker is asked
 // once, and a volume it cannot say in time, or at all, is not in the map.

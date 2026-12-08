@@ -165,6 +165,8 @@ const sizeCall = [
   '{{range .Volumes}}{{.Name}}{{"\\t"}}{{.Size}}{{println}}{{end}}',
 ];
 
+const measuring = 'Reading the volume sizes from Docker (up to 30 s)...\n';
+
 const question = (volume: string, size: string) =>
   `Give each new workspace a copy of volume ${volume} (${size})?\n` +
   "It is copied at the first ace up -w, with the source's service stopped meanwhile; a full copy asks first. [y/N] ";
@@ -200,7 +202,11 @@ Deno.test('ace init on a terminal asks for each volume with its size and writes 
     });
 
     assertEquals(code, 0, stdout);
-    assertEquals(stderr, question('pgdata', '1.2GB') + question('cache', 'size unknown'));
+    assertEquals(
+      stderr,
+      measuring + question('pgdata', '1.2GB') + question('cache', 'size unknown'),
+    );
+
     assertEquals(docker, [sizeCall]);
     assertEquals(await volumesWritten(project), { pgdata: copied, cache: empty });
 
@@ -228,7 +234,11 @@ Deno.test('ace init asks all the same when Docker cannot say the sizes', () =>
     });
 
     assertEquals(code, 0);
-    assertEquals(stderr, question('pgdata', 'size unknown') + question('cache', 'size unknown'));
+    assertEquals(
+      stderr,
+      measuring + question('pgdata', 'size unknown') + question('cache', 'size unknown'),
+    );
+
     assertEquals(await volumesWritten(project), { pgdata: empty, cache: copied });
   }),
 );
