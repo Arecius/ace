@@ -1,0 +1,227 @@
+import { assertEquals, assertRejects } from '@std/assert';
+import { dirname, join } from '@std/path';
+import { Rejection } from '@/core/operation.ts';
+import type { Inspection } from '@/infrastructure/docker.ts';
+import { createGit } from '@/infrastructure/git.ts';
+import { createProcessRunner } from '@/infrastructure/process.ts';
+import { composeProjectName } from '@/projects/composeName.ts';
+import { usersAmong, worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
+import { fakeDocker, named, testRoot } from '@/workspaces/tests/fakes.ts';
+
+const stackLabel = 'com.docker.compose.project';
+
+// The names the projects of `/srv/acme-workspaces/fix` have: the last part hashes each one's folder.
+const apiStack = 'ace-api-fix-a051103b';
+const webStack = 'ace-web-fix-764416c6';
+const adminStack = 'ace-api-admin-fix-8517a7a2';
+const topStack = 'ace-acme-fix-8adf17bc';
+
+const api = { projectId: 'api', projectPath: 'api' };
+const web = { projectId: 'web', projectPath: 'web' };
+const admin = { projectId: 'api-admin', projectPath: 'api-admin' };
+
+const among = (input: Partial<Parameters<typeof usersAmong>[0]>) =>
+  usersAmong({
+    projects: [web, api],
+    stacks: new Set([apiStack, webStack]),
+    worktreeRoot: '/srv/acme-workspaces/fix',
+    workspace: 'fix',
+    projectPath: 'api',
+    ...input,
+  });
+
+Deno.test('usersAmong finds nobody else when only this project has objects', async () => {
+  assertEquals(await among({ stacks: new Set([apiStack]) }), []);
+});
+
+Deno.test('usersAmong leaves out this project, whose objects do not count', async () => {
+  assertEquals(await among({}), [{ ...web, composeProject: webStack }]);
+});
+
+Deno.test('usersAmong lists two other users by path', async () => {
+  assertEquals(
+    await among({
+      projects: [web, api, admin],
+      stacks: new Set([webStack, adminStack, apiStack]),
+      projectPath: 'tools',
+    }),
+    [
+      { ...api, composeProject: apiStack },
+      { ...admin, composeProject: adminStack },
+      { ...web, composeProject: webStack },
+    ],
+  );
+
+  assertEquals(
+    await among({ projects: [web, api, admin], stacks: new Set([webStack, adminStack]) }),
+    [
+      { ...admin, composeProject: adminStack },
+      { ...web, composeProject: webStack },
+    ],
+  );
+});
+
+Deno.test('usersAmong never takes the objects of api-admin for api, nor the reverse', async () => {
+  const input = { projects: [api, admin], projectPath: 'web' };
+
+  assertEquals(await among({ ...input, stacks: new Set([adminStack]) }), [
+    { ...admin, composeProject: adminStack },
+  ]);
+
+  assertEquals(await among({ ...input, stacks: new Set([apiStack]) }), [
+    { ...api, composeProject: apiStack },
+  ]);
+});
+
+Deno.test('usersAmong knows the project at the top, however its path is spelled', async () => {
+  const input = {
+    projects: [{ projectId: 'acme', projectPath: '.' }, web],
+    stacks: new Set([topStack, webStack]),
+  };
+
+  assertEquals(await among({ ...input, projectPath: '' }), [{ ...web, composeProject: webStack }]);
+
+  assertEquals(await among({ ...input, projectPath: 'web/' }), [
+    { projectId: 'acme', projectPath: '.', composeProject: topStack },
+  ]);
+});
+
+const manifest = (id: string) =>
+  [
+    'schemaVersion: 1',
+    `project: { id: ${id} }`,
+    'compose: { files: [compose.yaml] }',
+    'defaults: { services: [web] }',
+  ].join('\n');
+
+async function write(path: string, text: string): Promise<void> {
+  await Deno.mkdir(dirname(path), { recursive: true });
+  await Deno.writeTextFile(path, text);
+}
+
+async function git(cwd: string, ...args: string[]): Promise<void> {
+  const { success, stderr } = await new Deno.Command('git', { args, cwd }).output();
+
+  if (!success) {
+    throw new Error(new TextDecoder().decode(stderr));
+  }
+}
+
+// A repository `acme` with the projects `api` and `web`, and the worktree `fix` of it.
+async function withRepository(
+  run: (folders: { top: string; worktreeRoot: string }) => Promise<void>,
+): Promise<void> {
+  await Deno.mkdir(testRoot, { recursive: true });
+
+  const root = await Deno.realPath(await Deno.makeTempDir({ dir: testRoot, prefix: 'users-' }));
+  const top = join(root, 'acme');
+  const worktreeRoot = join(root, 'acme-workspaces', 'fix');
+
+  try {
+    await write(join(top, 'api', 'ace.yaml'), manifest('api'));
+    await write(join(top, 'web', 'ace.yaml'), manifest('web'));
+    await write(join(top, '.gitignore'), 'ignored/\n');
+    await git(top, 'init', '--quiet', '--initial-branch=main');
+    await git(top, 'config', 'user.email', 'fixture@example.test');
+    await git(top, 'config', 'user.name', 'Fixture');
+    await git(top, 'add', '.');
+    await git(top, 'commit', '--quiet', '-m', 'fixture');
+    await git(top, 'worktree', 'add', '--quiet', '-b', 'fix', worktreeRoot);
+
+    await run({ top, worktreeRoot });
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+const stackOf = (worktreeRoot: string, project: string, path = project) =>
+  composeProjectName({ project, workspace: 'fix', folder: join(worktreeRoot, path) });
+
+function reading(
+  folders: { top: string; worktreeRoot: string },
+  objects: Record<string, Inspection[]>,
+) {
+  const { inspection, calls } = fakeDocker({ listed: (kind) => objects[kind] ?? [] });
+  const runner = createProcessRunner();
+
+  return {
+    users: () =>
+      worktreeUsers({
+        ...folders,
+        workspace: 'fix',
+        projectPath: 'api',
+        git: createGit({ runner, signal: new AbortController().signal }),
+        inspection,
+      }),
+    calls,
+  };
+}
+
+const of = (stack: string) => named(`${stack}-object`, { [stackLabel]: stack });
+
+Deno.test('worktreeUsers asks Docker for containers, networks and volumes', () =>
+  withRepository(async (folders) => {
+    const webName = await stackOf(folders.worktreeRoot, 'web');
+
+    for (const kind of ['container', 'network', 'volume']) {
+      const { users, calls } = reading(folders, { [kind]: [of(webName)] });
+
+      assertEquals(await users(), [{ ...web, composeProject: webName }]);
+
+      assertEquals(calls, [
+        `list container ${stackLabel}`,
+        `list network ${stackLabel}`,
+        `list volume ${stackLabel}`,
+      ]);
+    }
+  }),
+);
+
+Deno.test('worktreeUsers reads the ace.yaml files of the worktree and of the main checkout', () =>
+  withRepository(async (folders) => {
+    const { top, worktreeRoot } = folders;
+
+    await write(join(top, 'main-only', 'ace.yaml'), manifest('main-only'));
+    await write(join(worktreeRoot, 'new', 'ace.yaml'), manifest('new'));
+    await write(join(top, 'ignored', 'ace.yaml'), manifest('ignored'));
+    await write(join(top, 'broken', 'ace.yaml'), 'project: [');
+    // The worktree's copy says the id, unless it cannot be read.
+    await write(join(worktreeRoot, 'web', 'ace.yaml'), manifest('site'));
+    await write(join(top, 'docs', 'ace.yaml'), manifest('docs'));
+    await write(join(worktreeRoot, 'docs', 'ace.yaml'), 'project: [');
+
+    const names = {
+      mainOnly: await stackOf(worktreeRoot, 'main-only'),
+      added: await stackOf(worktreeRoot, 'new'),
+      ignored: await stackOf(worktreeRoot, 'ignored'),
+      site: await stackOf(worktreeRoot, 'site', 'web'),
+      web: await stackOf(worktreeRoot, 'web'),
+      docs: await stackOf(worktreeRoot, 'docs'),
+    };
+
+    const { users } = reading(folders, { volume: Object.values(names).map(of) });
+
+    assertEquals(await users(), [
+      { projectId: 'docs', projectPath: 'docs', composeProject: names.docs },
+      { projectId: 'main-only', projectPath: 'main-only', composeProject: names.mainOnly },
+      { projectId: 'new', projectPath: 'new', composeProject: names.added },
+      { projectId: 'site', projectPath: 'web', composeProject: names.site },
+    ]);
+  }),
+);
+
+Deno.test('worktreeUsers refuses to call a checkout Git cannot list unused', () =>
+  withRepository(async ({ worktreeRoot }) => {
+    const top = join(dirname(worktreeRoot), 'plain');
+
+    await Deno.mkdir(top);
+
+    const { users } = reading({ top, worktreeRoot }, {});
+    const refusal = await assertRejects(users, Rejection);
+
+    assertEquals(
+      refusal.errors.map(({ id }) => id),
+      ['git_failed'],
+    );
+  }),
+);
