@@ -2,6 +2,10 @@
 
 **One command to run a project's Docker Compose stack, and a second copy of it on another branch.**
 
+A Docker Compose stack per Git worktree: run two branches of the same project at the same time, each
+with its own containers, ports and data, so parallel work (yours or several coding agents') never
+clashes on a port or a database.
+
 [Quickstart](#quickstart) · [Everyday commands](#everyday-commands) ·
 [Documentation](#documentation) · [Contributing](#contributing) · [License](#license)
 
