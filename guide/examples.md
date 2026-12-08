@@ -22,12 +22,17 @@ volumes:
   pages:
 ```
 
-`ace init` drafts `ace.yaml` from it and prints the one line to change. It never edits the Compose
-file:
+`ace init` drafts `ace.yaml` from it, asks whether new workspaces get a copy of the volume and prints
+the one line to change. It never edits the Compose file:
 
 ```console
 $ ace init
+Give each new workspace a copy of volume pages (size unknown)?
+It is copied at the first ace up -w, with the source's service stopped meanwhile; a full copy asks first. [y/N] y
 Wrote ace.yaml for blog: /home/me/blog/ace.yaml
+
+Volumes:
+  pages: seeded from default
 
 Change compose.yaml before ace up (Ace never edits it):
 Ace refuses the stack until then, as a second copy cannot share a fixed host port or a container's name.

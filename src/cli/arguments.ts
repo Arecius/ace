@@ -19,6 +19,7 @@ const ArgumentsSchema = z.object({
   map: z.array(z.string()).default([]),
   move: z.boolean().optional(),
   'seed-strategy': z.enum(['reflink', 'overlay', 'copy']).optional(),
+  seed: z.array(z.string()).default([]),
   tail: z
     .string()
     .regex(/^\d{1,9}$/)
@@ -79,6 +80,8 @@ export type Arguments = {
   move?: boolean;
   // How `ace up` copies a seeded volume, instead of the cheapest one that works.
   seedStrategy?: 'reflink' | 'overlay' | 'copy';
+  // `init`: the volumes to seed, from --seed; `none` is the empty list. Absent without the flag.
+  seed?: 'all' | string[];
   tail?: number;
   shards?: number;
   version?: boolean;
@@ -147,6 +150,7 @@ const valueOptions = [
   'from',
   'map',
   'seed-strategy',
+  'seed',
   'tail',
   'shards',
   'rmi',
@@ -225,7 +229,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   const parsed = parseArgs(args, {
     // `_` keeps operands such as a `1.20` tag as text.
     string: [...valueOptions, 'format'],
-    collect: ['services', 'branch', 'profile', 'set', 'map'],
+    collect: ['services', 'branch', 'profile', 'set', 'map', 'seed'],
     boolean: [
       'version',
       'detach',
@@ -283,6 +287,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     map,
     move,
     'seed-strategy': seedStrategy,
+    seed,
     tail,
     shards,
     format,
@@ -368,6 +373,12 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     volumeMap[source] = target;
   }
 
+  const seeds = [...new Set(seed.flatMap((value) => value.split(',')).filter(Boolean))];
+
+  if (seed.length && !seeds.length) {
+    return refuse('--seed needs all, none or volume names separated by commas.', _);
+  }
+
   return succeed({
     command: canonicalCommand(_),
     forwarded,
@@ -382,6 +393,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     volumeMap,
     move,
     seedStrategy,
+    seed: seed.length ? seedChoice(seeds) : undefined,
     tail: tail === undefined ? undefined : Number(tail),
     shards: shards === undefined ? undefined : Number(shards),
     version,
@@ -410,6 +422,20 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     'rewrite-host': rewriteHost,
     index: index === undefined ? undefined : Number(index),
   });
+}
+
+function seedChoice(seeds: string[]): 'all' | string[] {
+  const [first, ...others] = seeds;
+
+  if (others.length) {
+    return seeds;
+  }
+
+  if (first === 'all') {
+    return 'all';
+  }
+
+  return first === 'none' ? [] : seeds;
 }
 
 // What a command needs first, when it was given nothing after its name.
@@ -587,6 +613,10 @@ export function commandProblem(
 
   if (input.seedStrategy && !upping) {
     return '--seed-strategy only goes with up.';
+  }
+
+  if (input.seed && !initializing && !planningInit) {
+    return '--seed only goes with init and plan init.';
   }
 
   if (input.all && !pruning && !sharing) {

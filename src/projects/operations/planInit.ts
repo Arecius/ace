@@ -9,19 +9,33 @@ import {
   activeServices,
   composeFileNames,
   composeSource,
+  type ComposeVolume,
   environmentCandidates,
   pickComposeFiles,
+  plainVolumeNames,
   readCompose,
 } from '@/projects/composeFile.ts';
-import { type ComposeEdit, draftManifest } from '@/projects/initDraft.ts';
+import {
+  type ComposeEdit,
+  draftManifest,
+  type DraftVolume,
+  type SeedChoice,
+} from '@/projects/initDraft.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
-type PlanInitInput = {
+export type PlanInitInput = {
   git: Git;
   // Where the command was run: the folder ace.yaml goes in.
   directory: string;
+  // Absent when nobody chose: no volume is seeded, and a note says so.
+  seed?: SeedChoice;
+  // COMPOSE_PROJECT_NAME of the caller's environment, which names plain Compose's volumes.
+  composeProjectName?: string;
 };
+
+// A declared volume, and the Docker volume plain `docker compose` made for it, when that is known.
+export type InitVolume = DraftVolume & { composeVolume: string | null };
 
 export type InitPlan = {
   manifestPath: string;
@@ -29,6 +43,7 @@ export type InitPlan = {
   // The ace.yaml, as it would be written.
   manifest: string;
   edits: ComposeEdit[];
+  volumes: InitVolume[];
   notes: Notice[];
 };
 
@@ -44,13 +59,16 @@ const candidateNames = composeFileNames.flatMap((name) => {
  * file there, and the edits of that Compose file a second copy of the stack needs. It writes
  * nothing.
  *
- * @returns Where ace.yaml goes, its text, the project id, the Compose edits and the notes.
+ * @returns Where ace.yaml goes, its text, the project id, the Compose edits, the volumes with
+ *   whether each is seeded, and the notes.
  * @error `manifest_exists`: the folder already has an ace.yaml.
  * @error `compose_file_not_found`: the folder has no compose.yaml, compose.yml,
  *   docker-compose.yaml or docker-compose.yml.
  * @error `compose_file_invalid`: a Compose file is not a YAML mapping, or its `services` is not one.
  * @error `compose_services_missing`: the files declare no service `ace up` would start: none at all,
  *   or every one has a profile.
+ * @error `seed_volume_unknown`: `seed` names a volume the Compose files do not declare.
+ * @error `volume_seed_invalid`: `seed` names an external volume, which no workspace can copy.
  * @error `init_not_repository_root`: the folder is inside a Git repository but is not its top.
  * @error `permission_required`: a file of the folder cannot be read.
  * @error `setup_file_failed`: the system refused to read a file in any other way.
@@ -63,9 +81,9 @@ export const PlanInit = operation({
   process,
 });
 
-async function validate({ git, directory }: PlanInitInput): Promise<InitPlan> {
+async function validate(input: PlanInitInput): Promise<InitPlan> {
   try {
-    return await draft(git, await canonical(directory));
+    return await draft(input, await canonical(input.directory));
   } catch (error) {
     return reject(fileFailure(error));
   }
@@ -76,7 +94,8 @@ function process(_input: PlanInitInput, plan: Awaited<ReturnType<typeof validate
 }
 
 // Planning only looks, so every refusal is known here, in the order a person would fix them.
-async function draft(git: Git, root: string): Promise<InitPlan> {
+async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
+  const { git, seed } = input;
   const manifestPath = join(root, 'ace.yaml');
 
   if (await exists(manifestPath)) {
@@ -94,7 +113,8 @@ async function draft(git: Git, root: string): Promise<InitPlan> {
     await Promise.all(files.map(async (file) => [file, await Deno.readTextFile(join(root, file))])),
   );
 
-  const contents = readCompose(files.map((file) => composeSource(file, texts[file])));
+  const sources = files.map((file) => composeSource(file, texts[file]));
+  const contents = readCompose(sources);
 
   if (!contents) {
     return reject('compose_file_invalid');
@@ -104,13 +124,15 @@ async function draft(git: Git, root: string): Promise<InitPlan> {
     return reject('compose_services_missing');
   }
 
+  refuseUnseedable(contents.volumes, seed);
+
   const inRepository = await repositoryTop(git, root);
 
   const unignored = inRepository
     ? await git.unignoredFiles(root, await presentFiles(root, environmentCandidates(contents)))
     : [];
 
-  const { projectId, text, edits, notes } = draftManifest({
+  const { projectId, text, edits, volumes, notes } = draftManifest({
     folderName: basename(root),
     composeFiles: files,
     ignoredComposeFiles: ignored,
@@ -118,11 +140,58 @@ async function draft(git: Git, root: string): Promise<InitPlan> {
     contents,
     inRepository,
     unignored,
+    seed,
   });
 
   await noteSharedWorkspaces(root, text, (note) => notes.push(note));
 
-  return { manifestPath, projectId, manifest: text, edits, notes };
+  const composeVolumes = plainVolumeNames(sources, {
+    folderName: basename(root),
+    projectName: input.composeProjectName || (await environmentFileProjectName(root)),
+  });
+
+  return {
+    manifestPath,
+    projectId,
+    manifest: text,
+    edits,
+    volumes: volumes.map((volume) => ({
+      ...volume,
+      composeVolume: composeVolumes.get(volume.name) ?? null,
+    })),
+    notes,
+  };
+}
+
+function refuseUnseedable(volumes: ComposeVolume[], seed: SeedChoice = []): void {
+  for (const name of seed === 'all' ? [] : seed) {
+    const volume = volumes.find((declared) => declared.name === name);
+
+    if (!volume) {
+      reject({ id: 'seed_volume_unknown', volume: name });
+    }
+
+    if (volume?.external) {
+      reject({ id: 'volume_seed_invalid', volume: name });
+    }
+  }
+}
+
+// COMPOSE_PROJECT_NAME of the folder's `.env`. It only serves to look up volume sizes, so a file
+// that cannot be read leaves the name unsaid.
+async function environmentFileProjectName(root: string): Promise<string | undefined> {
+  try {
+    const text = await Deno.readTextFile(join(root, '.env'));
+    const line = text.match(/^\s*COMPOSE_PROJECT_NAME\s*=\s*["']?([^"'\s#]*)/m);
+
+    return line?.[1];
+  } catch (error) {
+    if (!isSystemError(error) && !(error instanceof Deno.errors.PermissionDenied)) {
+      throw error;
+    }
+
+    return undefined;
+  }
 }
 
 // Says when the workspaces folder the drafted ace.yaml gives this checkout already holds the

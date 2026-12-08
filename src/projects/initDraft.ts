@@ -14,6 +14,15 @@ import {
 
 export type { ComposeEdit };
 
+// Which volumes a new workspace gets a copy of: every one that can be, or those named.
+export type SeedChoice = 'all' | string[];
+
+export type DraftVolume = {
+  name: string;
+  scope: 'workspace' | 'external';
+  seeded: boolean;
+};
+
 // The ace.yaml `ace init` writes for a Compose project, and the Compose edits it asks for.
 
 export type DraftInput = {
@@ -28,6 +37,8 @@ export type DraftInput = {
   inRepository: boolean;
   // The environment files that are there and Git neither tracks nor ignores.
   unignored: string[];
+  // Absent when nobody chose: nothing is seeded, and a note says so.
+  seed?: SeedChoice;
 };
 
 export type InitDraft = {
@@ -35,6 +46,7 @@ export type InitDraft = {
   manifest: Record<string, unknown>;
   text: string;
   edits: ComposeEdit[];
+  volumes: DraftVolume[];
   // What a person should know about the draft, as notices: their words are the command line's.
   notes: Notice[];
 };
@@ -64,6 +76,7 @@ export function draftManifest(input: DraftInput): InitDraft {
   const endpoints = declareEndpoints(ports);
   const endpointKeys = Object.keys(endpoints);
   const edits = composeEdits(input.texts, services, ports);
+  const volumes = draftVolumes(contents, input.seed);
 
   const manifest: Record<string, unknown> = {
     schemaVersion: 1,
@@ -73,7 +86,7 @@ export function draftManifest(input: DraftInput): InitDraft {
       services: services.map(({ name }) => name),
       ...(endpointKeys.length === 1 ? { endpoint: endpointKeys[0] } : {}),
     },
-    ...volumesOf(contents),
+    ...volumesSection(volumes),
     ...(ports.length ? { ports: Object.fromEntries(ports.map(portEntry)) } : {}),
     ...(endpointKeys.length ? { endpoints } : {}),
   };
@@ -83,21 +96,30 @@ export function draftManifest(input: DraftInput): InitDraft {
     manifest,
     text: manifestText(manifest),
     edits,
+    volumes,
     notes: notesOf(input, services, endpointKeys),
   };
 }
 
-function volumesOf(contents: ComposeContents): Record<string, unknown> {
-  if (!contents.volumes.length) {
+function draftVolumes(contents: ComposeContents, seed: SeedChoice = []): DraftVolume[] {
+  return contents.volumes.map(({ name, external }) => ({
+    name,
+    scope: external ? 'external' : 'workspace',
+    seeded: !external && (seed === 'all' || seed.includes(name)),
+  }));
+}
+
+function volumesSection(volumes: DraftVolume[]): Record<string, unknown> {
+  if (!volumes.length) {
     return {};
   }
 
-  const volumes = contents.volumes.map(({ name, external }) => [
+  const entries = volumes.map(({ name, scope, seeded }) => [
     name,
-    external ? { scope: 'external' } : { scope: 'workspace', seed: 'default' },
+    { scope, ...(seeded ? { seed: 'default' } : {}) },
   ]);
 
-  return { resources: { volumes: Object.fromEntries(volumes) } };
+  return { resources: { volumes: Object.fromEntries(entries) } };
 }
 
 // One port per published host port of the started services. A service with one port names it;
@@ -236,6 +258,12 @@ function sayNotes(
 
   if (endpointKeys.length > 1) {
     notice({ id: 'init_endpoint_unchosen', endpoints: endpointKeys });
+  }
+
+  const seedable = contents.volumes.filter(({ external }) => !external);
+
+  if (input.seed === undefined && seedable.length) {
+    notice({ id: 'init_volumes_not_seeded', volumes: seedable.map(({ name }) => name) });
   }
 
   if (!inRepository) {

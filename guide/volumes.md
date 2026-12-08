@@ -13,6 +13,9 @@ resources:
     pgdata: { seed: default } # or a named workspace, such as production
 ```
 
+`ace init` writes `seed: default` only for the volumes you choose, when it asks or with `--seed`
+([Commands](commands.md#starting-from-a-compose-project)).
+
 - It acts only on a volume X does not have yet. `ace down -w X -v`, then `ace up -w X`, copies it
   again. A workspace never seeds from itself. If the source workspace does not exist or has no
   such volume, X starts with an empty one and Ace says so.
