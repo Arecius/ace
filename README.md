@@ -88,6 +88,9 @@ cd ace && ./install          # builds ace and puts it in ~/.local/bin
 ace init                     # writes ace.yaml and prints what to change in compose.yaml
 ```
 
+It asks whether each new copy gets the data of each volume. Answer `y` here. Without a terminal it
+copies nothing and says so; `ace init --seed all` chooses without asking.
+
 Make the change it prints, so that each copy can have a port of its own:
 
 ```diff
