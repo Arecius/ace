@@ -232,3 +232,37 @@ Deno.test('Diagnostics.Doctor lists a seed snapshot whose checkout is gone', () 
     ]);
   }),
 );
+
+Deno.test('Diagnostics.Doctor says what an old Git will not do, and when it cannot read one', () =>
+  withProject(async ({ root }) => {
+    const gitOf = async (printed: string) => {
+      const { deps, trace } = diagnosing();
+      const { runner } = fakeRunner(printed);
+
+      const found = await runWithTrace(trace, () =>
+        Doctor.execute({ ...deps, runner, directory: root }),
+      );
+
+      return found.tools.git;
+    };
+
+    assertEquals(await gitOf('git version 2.34.1\n'), {
+      available: true,
+      version: 'git version 2.34.1',
+      message: null,
+      finding: {
+        id: 'git_too_old',
+        installed: '2.34.1',
+        minimum: '2.36',
+        unavailable: ['workspaces', 'init', 'deploys'],
+      },
+    });
+
+    assertEquals(await gitOf('git version unknown\n'), {
+      available: true,
+      version: 'git version unknown',
+      message: null,
+      finding: { id: 'git_version_unreadable', minimum: '2.36' },
+    });
+  }),
+);

@@ -36,6 +36,10 @@ function setting({ exitCode = 0, signal = new AbortController().signal } = {}) {
     run: async ({ argv }: { argv: string[] }) => {
       commands.push(argv);
 
+      if (argv[0] === '--version') {
+        return { exitCode: 0, stdout: 'git version 2.36.0\n', stderr: '' };
+      }
+
       if (!exitCode) {
         await Deno.mkdir(argv[argv.length - 1]);
         await Deno.writeTextFile(join(argv[argv.length - 1], '.env.example'), 'CLONED=1\n');
@@ -95,7 +99,8 @@ Deno.test('Projects.Setup clones what is missing and copies the environment file
 
     // The inventory is in what it returns; nothing is written beside it.
     assertEquals(report, {});
-    assertEquals(commands, [['clone', '--', remote, join(root, 'api')]]);
+    // Git is asked for its version once, before the first use of it.
+    assertEquals(commands, [['--version'], ['clone', '--', remote, join(root, 'api')]]);
     assertEquals(await Deno.readTextFile(copied[0]), 'CLONED=1\n');
     assertEquals(await Deno.readTextFile(copied[1]), 'WEB=1\n');
     assertEquals((await Deno.stat(copied[1])).mode! % 0o1000, 0o600);

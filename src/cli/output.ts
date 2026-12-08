@@ -184,6 +184,10 @@ const messages: Record<string, string> = {
   task_repository_ambiguous: 'Set repository on this task; its service maps to several.',
   task_repository_invalid: 'The task repository is not declared in the manifest.',
   task_environment_path_invalid: 'A task environment file path escapes its repository.',
+  git_too_old:
+    'Git {error.installed} is older than {error.minimum}, the oldest Ace works with. Update Git: until then workspaces, ace init in a repository and deploys are refused.',
+  git_version_unreadable:
+    'Ace could not read the version of Git. It needs {error.minimum} or later.',
   git_failed:
     'A Git operation failed. Check that the remote is reachable and credentials are valid.',
   repository_path_invalid: 'The repository path does not exist in the workspace source.',
@@ -409,7 +413,7 @@ const exitCodes: Record<number, string[]> = {
   7: ['deploy_tag_failed', 'deploy_tag_push_failed'],
   // A defect in Ace.
   1: ['internal_error'],
-  // Docker or Compose refused or could not be run.
+  // Docker or Compose refused or could not be run, or Git is too old for Ace.
   4: [
     'compose_failed',
     'compose_feature_unsupported',
@@ -419,6 +423,7 @@ const exitCodes: Record<number, string[]> = {
     'docker_inspect_failed',
     'docker_output_invalid',
     'docker_remove_failed',
+    'git_too_old',
     'process_unavailable',
     'proxy_ca_invalid',
     'proxy_config_invalid',

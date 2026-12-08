@@ -75,6 +75,7 @@ type Lacking = { composeFiles: string[]; environmentFiles: string[] };
  * @error `repository_unknown`: a branch was given for a repository the project does not declare.
  * @error `workspace_git_required`: no repository is declared, `workspaces.mode` is not
  *   `directory` and the project is in no Git repository.
+ * @error `git_too_old` (`installed`, `minimum`): worktrees are to be made and Git is too old.
  * @error `workspace_commit_required`: the commit the project's own checkout would be made from
  *   lacks a Compose file; the details list them. Environment files it lacks are copied instead.
  * @error `repository_path_invalid`: a declared repository would land outside the workspace folder.
@@ -106,6 +107,11 @@ async function validate(input: EnsureInput): Promise<Loaded> {
 
   if (gitMissing) {
     return reject('workspace_git_required');
+  }
+
+  // The folder is made before the first worktree, so Git is asked about before that.
+  if (Object.keys(manifest.repositories).length) {
+    await input.git.requireSupported(input.context.projectRoot);
   }
 
   const located = await refusingSystemErrors(locate(asked));

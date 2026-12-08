@@ -1,5 +1,6 @@
 import { basename, join } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
+import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
@@ -153,19 +154,42 @@ async function checkTools(input: DoctorInput): Promise<DoctorOutput['tools']> {
   return {
     docker: await tool(docker.command(['version', '--format', '{{.Server.Version}}'])),
     compose: await tool(docker.command(['compose', 'version', '--short'])),
-    git: await tool(
-      runner.run({
-        executable: 'git',
-        argv: ['--version'],
-        cwd: directory,
-        env: {},
-        stdin: 'closed',
-        output: 'capture',
-        timeoutMs: 10000,
-        signal,
-      }),
+    git: withGitFinding(
+      await tool(
+        runner.run({
+          executable: 'git',
+          argv: ['--version'],
+          cwd: directory,
+          env: {},
+          stdin: 'closed',
+          output: 'capture',
+          timeoutMs: 10000,
+          signal,
+        }),
+      ),
     ),
   };
+}
+
+function withGitFinding(git: DoctorOutput['tools']['docker']): DoctorOutput['tools']['git'] {
+  if (!git.available) {
+    return git;
+  }
+
+  const installed = parseGitVersion(git.version!);
+  const minimum = minimumGitVersion;
+
+  if (installed === null) {
+    return { ...git, finding: { id: 'git_version_unreadable', minimum } };
+  }
+
+  if (!gitTooOld(installed)) {
+    return git;
+  }
+
+  const unavailable = ['workspaces', 'init', 'deploys'];
+
+  return { ...git, finding: { id: 'git_too_old', installed, minimum, unavailable } };
 }
 
 async function tool(work: ReturnType<Docker['command']>): Promise<DoctorOutput['tools']['docker']> {

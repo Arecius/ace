@@ -6,11 +6,16 @@ import type { Parallel } from '@/projects/schemas.ts';
 // `message` is the tool's own words, or the error when the tool could not be run at all.
 type Tool = { available: boolean; version: string | null; message: string | RejectionError | null };
 
+// What is wrong with the installed Git, and what is refused because of it.
+export type GitFinding =
+  | { id: 'git_too_old'; installed: string; minimum: string; unavailable: string[] }
+  | { id: 'git_version_unreadable'; minimum: string };
+
 export type DoctorOutput = {
   // The exit code of the last Compose that refused to render a workspace's stack; absent when
   // none refused.
   composeExitCode?: number | null;
-  tools: { docker: Tool; compose: Tool; git: Tool };
+  tools: { docker: Tool; compose: Tool; git: Tool & { finding?: GitFinding } };
   // `null` outside a project: only the tools are checked there.
   project: null | {
     id: string | null;
