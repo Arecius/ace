@@ -9,6 +9,7 @@ import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import { Release } from '@/volumes/operations/release.ts';
+import { checkoutStacks } from '@/projects/checkoutStacks.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
 import {
   disconnectProxyFromStack,
@@ -54,6 +55,8 @@ type Worktree = { key: string; primaryPath: string; path: string };
 // What the validation found and the removal needs.
 type Loaded = {
   projectId: string;
+  // The project as the main checkout has it, which says which snapshots are its own.
+  main: { manifest: ResolveOutput['manifest']; projectRoot: string };
   workspaceRoot: string;
   projectDirectory: string;
   composeProject: string;
@@ -168,6 +171,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
   return {
     projectId: manifest.project.id,
+    main: { manifest: project.manifest, projectRoot: primaryRoot },
     workspaceRoot,
     projectDirectory,
     composeProject,
@@ -201,7 +205,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     // The proxy is on the networks of a stack that routes and Docker will not remove those with it
     // on; no sync may join it again until they are gone.
     await withProxyLock(docker, async () => {
-      await disconnectProxyFromStack(docker, composeProject);
+      await disconnectProxyFromStack(docker, composeProject, name);
       await removeDockerObjects(docker, loaded);
     });
   } else {
@@ -209,7 +213,8 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   }
 
   // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-  const released = await Release.execute({ docker, projectId });
+  const own = (stacks: string[]) => checkoutStacks(loaded.main, stacks);
+  const released = await Release.execute({ docker, projectId, own });
 
   removed.volumes.push(...released.removed);
 
@@ -229,7 +234,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   });
 
   if (hadProxyRoutes) {
-    await trySyncProxy({ docker, inspection });
+    await trySyncProxy({ docker, inspection, workspace: name });
   }
 
   return removed;

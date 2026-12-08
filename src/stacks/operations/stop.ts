@@ -67,7 +67,7 @@ async function process(
   }
 
   if (docker && inspection && proxyRoutesOfContext(context).length > 0) {
-    await trySyncProxy({ docker, inspection });
+    await trySyncProxy({ docker, inspection, workspace: context.workspaceName });
   }
 
   return { services: services.length ? services : declared };

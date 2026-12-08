@@ -32,3 +32,22 @@
 | `ace proxy down [--volumes] [--json]` | Stop and remove `ace-proxy` without touching any stack's own network; `--volumes` also removes the `ace-proxy-data` local CA volume. |
 | `ace proxy trust [--print] [--json]` | Export Caddy's public root CA certificate (never private keys) and install it in the local system trust store (uses `sudo`); `--print` prints the certificate path and install command without modifying the system trust store. |
 | `ace skill install [--json]` | Write this skill into the Claude Code and Codex folders in the home directory (the copy built into Ace). |
+
+## Changes in `report`
+
+Each kind is a list in the envelope's `report`, there only when it happened, also with `--quiet`.
+With progress events on, each entry is also a `change` event (`context.kind` and its fields).
+
+| Field | Entries | What happened |
+| ----- | ------- | ------------- |
+| `sourceStops` | `workspace`, `volume`, `services`, `startedAgain` | Services of another workspace stopped to seed a volume |
+| `proxyChanges` | `action` (`started`, `reloaded`, `removed`, `connected`, `disconnected`), `network`, `workspace` | The shared proxy changed; `network` is null unless connected or disconnected |
+| `branchesCheckedOut` | `branch`, `folder` | A worktree made for a new workspace |
+| `worktreesForgotten` | `folder` | Git forgot a deleted worktree while a new one was added |
+| `linksRepaired` | `path` | A link into the main checkout pointed again after it moved |
+| `workspaceFiles` | `workspace`, `path` | A definition or env file given to a workspace that lacked it |
+| `snapshotsCreated` | `workspace` (the source), `volume`, `snapshot` | A seed snapshot made |
+| `snapshotsDeleted` | `snapshot`, `stack` | A seed snapshot deleted |
+| `buildCachePrunes` | `unusedForHours`, `finished` | Old BuildKit cache removed (machine-wide) |
+| `buildImagesRemoved` | `count`, `unusedForHours` | Old shared build images removed |
+

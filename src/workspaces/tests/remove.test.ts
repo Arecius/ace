@@ -112,13 +112,19 @@ Deno.test('Workspaces.Remove removes the Docker objects, then the folder', () =>
 Deno.test('Workspaces.Remove says which seed snapshots Docker refused to delete', () =>
   withProject(
     async ({ primary }) => {
-      const base = 'ace-shop-default-44444444_cache_seedbase';
+      const own = await composeProjectName({
+        project: 'shop',
+        workspace: 'default',
+        folder: primary,
+      });
+
+      const base = `${own}_cache_seedbase`;
 
       const { remove } = removing(primary, {
         answer: {
           answer: ([command, subcommand, name]) => {
             if (command === 'volume' && subcommand === 'ls') {
-              return { stdout: `${base}\tbase\t\tace-shop-default-44444444\t\n` };
+              return { stdout: `${base}\tbase\t\t${own}\t\n` };
             }
 
             return name === base ? { exitCode: 1, stderr: 'volume is in use' } : undefined;

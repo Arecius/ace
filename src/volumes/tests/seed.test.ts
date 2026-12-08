@@ -103,8 +103,10 @@ Deno.test('Volumes.Seed clones the source volume the workspace does not have yet
     'Volumes.PickSeedStrategy started',
     'Volumes.PickSeedStrategy completed',
     'Volumes.CopyPaused started',
+    'Ace change',
     'Volumes.Copy started',
     'Volumes.Copy completed',
+    'Ace change',
     'Volumes.CopyPaused completed',
     'Volumes.SeedVolume completed',
     'Volumes.Seed completed',
@@ -323,5 +325,24 @@ Deno.test('Volumes.Seed does not say a source started again when it did not', as
   assertEquals(log.at(-1), 'start db-1 db-2');
   assertEquals(report.sourceStops, [
     { workspace: 'default', volume: 'pgdata', services: ['db'], startedAgain: false },
+  ]);
+});
+
+Deno.test('Volumes.Seed notes the snapshot it makes of the source for overlays', async () => {
+  const fake = fakeDocker({
+    volumes: [source],
+    answer: (argv) =>
+      argv[1] === 'inspect' && argv[0] === 'volume'
+        ? { stdout: `/var/lib/docker/volumes/${argv.at(-1)}/_data\n` }
+        : undefined,
+  });
+
+  const trace = { ...fake.trace, report: {} as Record<string, unknown> };
+  const overlay = { ...input, strategy: 'overlay' as const };
+
+  await runWithTrace(trace, () => Seed.execute({ ...fake.tools, ...overlay }));
+
+  assertEquals(trace.report.snapshotsCreated, [
+    { workspace: 'default', volume: 'pgdata', snapshot: `${source}_seedbase` },
   ]);
 });

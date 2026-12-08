@@ -29,7 +29,8 @@ import {
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
 import { ProxyTrust } from '@/stacks/operations/proxyTrust.ts';
-import { symlink } from '../../../tests/helpers/derivedProject.ts';
+import { runWithTrace, type Trace } from '@/core/trace.ts';
+import { runAce, symlink } from '../../../tests/helpers/derivedProject.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
 
 const { signal } = new AbortController();
@@ -1104,3 +1105,132 @@ Deno.test('ProxyStatus, ProxyDown, and ProxyTrust report state and export CA saf
   const down = await ProxyDown.execute({ docker: env.docker, volumes: true, proxyDir });
   assertEquals(down, { stopped: true, removedVolume: true });
 });
+
+// Runs `work` and gives what it said and what it noted in the report.
+async function saying(work: () => Promise<unknown>) {
+  const said: unknown[] = [];
+
+  const trace: Trace = {
+    invocationId: 'invocation-1',
+    projectId: 'shop',
+    workspaceId: 'feature',
+    report: {},
+    emit: ({ event, context }) => {
+      if (event === 'notice') {
+        said.push(context);
+      }
+    },
+  };
+
+  await runWithTrace(trace, work);
+
+  return { said, report: trace.report };
+}
+
+const change = (action: string, network: string | null = null) => ({
+  action,
+  network,
+  workspace: 'feature',
+});
+
+Deno.test(
+  'ProxySync says each change it makes to the shared proxy, and no change is silent',
+  async () => {
+    const proxyDir = join(testRoot, 'proxy-sync-says');
+    await Deno.remove(proxyDir, { recursive: true }).catch(() => {});
+
+    const first = sampleRoute();
+    const second = routeFor('ace-shop-feature-22222222', 'feature', 'feature.shop.localhost');
+    const env = createFakeProxyEnv({ containers: [routedContainer('c1', [first])] });
+
+    const input = {
+      docker: env.docker,
+      inspection: env.inspection,
+      proxyDir,
+      workspace: 'feature',
+    };
+
+    const sync = () => saying(() => ProxySync.execute(input));
+
+    const started = await sync();
+
+    assertEquals(started.said, [
+      { id: 'proxy_started', workspace: 'feature' },
+      { id: 'proxy_network_connected', network: first.network },
+    ]);
+
+    assertEquals(started.report, {
+      proxyChanges: [change('started'), change('connected', first.network)],
+    });
+
+    assertEquals(await sync(), { said: [], report: {} });
+
+    env.state.containers = [routedContainer('c1', [first]), routedContainer('c2', [second])];
+
+    assertEquals((await sync()).report, {
+      proxyChanges: [change('connected', second.network), change('reloaded')],
+    });
+
+    const left = await saying(() =>
+      disconnectProxyFromStack(env.docker, second.composeProject, 'feature'),
+    );
+
+    assertEquals(left.said, [{ id: 'proxy_network_disconnected', network: second.network }]);
+
+    env.state.containers = [];
+
+    const removed = await sync();
+
+    assertEquals(removed.said.at(-1), { id: 'proxy_removed', workspace: 'feature' });
+    assertEquals(removed.report.proxyChanges instanceof Array, true);
+    assertEquals(await sync(), { said: [], report: {} });
+  },
+);
+
+Deno.test(
+  'a person reads the proxy lines, and --json --quiet still carries the changes',
+  async () => {
+    const runtime = join(testRoot, 'proxy-lines');
+    const previous = Deno.env.get('ACE_PROXY_DIR');
+    Deno.env.set('ACE_PROXY_DIR', runtime);
+
+    try {
+      const run = async (args: string[]) => {
+        await Deno.remove(runtime, { recursive: true }).catch(() => {});
+
+        const env = createFakeProxyEnv({ containers: [routedContainer('c1', [sampleRoute()])] });
+
+        return runAce({ args, cwd: testRoot, runner: env.runner });
+      };
+
+      const human = await run(['proxy', 'up']);
+
+      assert(human.stderr.includes('Started the shared proxy\n'), human.stderr);
+      assert(
+        human.stderr.includes(`Connected the shared proxy to network ${sampleRoute().network}`),
+        human.stderr,
+      );
+
+      const quiet = await run(['proxy', 'up', '--json', '--quiet']);
+
+      assertEquals(quiet.stderr, '');
+      assertEquals(
+        (JSON.parse(quiet.stdout) as { report: { proxyChanges: unknown[] } }).report.proxyChanges,
+        [
+          { action: 'started', network: null, workspace: null },
+          { action: 'connected', network: sampleRoute().network, workspace: null },
+        ],
+      );
+
+      const events = await run(['proxy', 'up', '--json']);
+
+      assert(events.stderr.includes('"event":"change"'), events.stderr);
+    } finally {
+      if (previous === undefined) {
+        Deno.env.delete('ACE_PROXY_DIR');
+      } else {
+        Deno.env.set('ACE_PROXY_DIR', previous);
+      }
+    }
+  },
+);

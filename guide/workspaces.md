@@ -46,6 +46,12 @@ $ ace up
 shop · default is already up (services: web, tools). Nothing was started and no setup or startup task ran; ace restart restarts it.
 ```
 
+If the definition changed since the containers were created (a Compose file added or edited), it
+adds `The definition of web has changed since its containers were created; ace up --build applies
+it.` `ace restart` restarts the same containers and applies nothing. It compares the hash Compose
+puts on each container, which does not cover `build`, `depends_on`, `profiles`, `replicas`,
+`pull_policy` or the top-level `volumes`, `networks`, `configs` and `secrets`.
+
 `-d`/`--detach` is accepted and changes nothing: `ace up` always runs detached.
 
 When only some of those services are running, or their containers exist but are stopped (after
@@ -227,6 +233,8 @@ elsewhere, a deleted named workspace):
 - with `-a` (`--all`, as in `docker system prune -a`), both also lose the images Compose built for
   them. A removed image costs a rebuild, not data. An image a container still uses stays, as Docker
   refuses to remove it.
+- with `--volumes`, this checkout's seed snapshots that nothing will use are listed and deleted too
+  (`snapshots` in the result, `report.pruneSnapshots` when it asks); see [volumes](volumes.md).
 
 A folder that still holds a workspace keeps its stack, whoever made it: a workspace of this
 checkout, of another clone, of the project before you renamed its folder, or with a marker this Ace

@@ -1,3 +1,4 @@
+import { recordChange } from '@/core/changes.ts';
 import { join, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
@@ -28,7 +29,7 @@ import {
   withOwnCheckoutCopies,
 } from '@/projects/ownCheckout.ts';
 import { readWorkspaceMarker, WorkspaceMarkerSchema, workspacesRoot } from '@/projects/marker.ts';
-import { checkoutsBehind } from '@/projects/worktreeLinks.ts';
+import { checkoutsBehind, recordedWorktrees } from '@/projects/worktreeLinks.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
 import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
 
@@ -284,8 +285,14 @@ async function addWorktree(input: EnsureInput, repository: Repository): Promise<
     const branch = branches[key] ?? `${manifest.workspaces.branchPrefix}${name}`;
     const baseRef = manifest.repositories[key].baseRef ?? '';
 
+    // Git refuses a path it still records a deleted worktree at, so making one has it forget
+    // every worktree whose folder is gone.
+    const recorded = await recordedWorktrees(primaryPath);
+
     await git.worktree({ primaryPath, workspacePath, branch, baseRef });
     notice({ id: 'workspace_branch_checked_out', branch, folder: workspacePath });
+    recordChange('branchesCheckedOut', { branch, folder: workspacePath });
+    await sayForgotten(primaryPath, recorded, notice);
   }
 
   for (const file of manifest.repositories[key].environmentFiles) {
@@ -293,6 +300,19 @@ async function addWorktree(input: EnsureInput, repository: Repository): Promise<
       join(file.workspaceSource === 'primary' ? primaryPath : workspacePath, file.source),
       join(workspacePath, file.destination),
     );
+  }
+}
+
+async function sayForgotten(
+  repository: string,
+  before: string[],
+  notice: NoticeSink,
+): Promise<void> {
+  const after = new Set(await recordedWorktrees(repository));
+
+  for (const folder of before.filter((recorded) => !after.has(recorded))) {
+    notice({ id: 'worktree_forgotten', folder });
+    recordChange('worktreesForgotten', { folder });
   }
 }
 

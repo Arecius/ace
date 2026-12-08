@@ -1,3 +1,4 @@
+import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -58,6 +59,10 @@ async function process(input: RepairInput, broken: Broken): Promise<{ repaired: 
   // It can be a command on one workspace that changed files and Git's links of it.
   if (repaired.length) {
     notice({ id: 'workspace_links_repaired', paths: repaired });
+  }
+
+  for (const path of repaired) {
+    recordChange('linksRepaired', { path });
   }
 
   return { repaired };

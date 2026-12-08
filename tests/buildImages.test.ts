@@ -4,6 +4,7 @@ import { Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { pruneBuildImages } from '@/stacks/buildImages.ts';
+import { runWithTrace, silentTrace } from '@/core/trace.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
@@ -317,4 +318,12 @@ Deno.test('a first build and a forced build are not said to change nothing', asy
   assertEquals(await rebuild('forced', ['["layer-1"]\t{}', '["layer-1"]\t{}'], true), [
     builtNotice,
   ]);
+});
+
+Deno.test('the report notes the builds that were removed', async () => {
+  const trace = { ...silentTrace(), report: {} as Record<string, unknown> };
+
+  await runWithTrace(trace, () => prune('noted', [superseded, current, twice], {}));
+
+  assertEquals(trace.report, { buildImagesRemoved: [{ count: 2, unusedForHours: 6 }] });
 });

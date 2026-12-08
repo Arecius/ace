@@ -194,7 +194,7 @@ function pruneParts({ containers, networks, volumes, images }: PrunedStack): str
 // What prune would remove, for the question: the leftovers, then, apart, the stacks Ace cannot
 // tell whose they are, each with what was measured, and the stacks left out for holding only
 // volumes.
-function pruneListing({ stacks, onlyVolumes = [] }: PruneOutput): string {
+function pruneListing({ stacks, onlyVolumes = [], snapshots = [] }: PruneOutput): string {
   const leftovers = stacks.filter(({ owner }) => owner === 'leftover');
   const unknown = stacks.filter(({ owner }) => owner === 'unknown');
   let text = '';
@@ -230,6 +230,10 @@ function pruneListing({ stacks, onlyVolumes = [] }: PruneOutput): string {
     text += `Only volumes, left alone: ${composeProject} (${volumes.join(', ')}); use --volumes.\n`;
   }
 
+  if (snapshots.length) {
+    text += `Ace will remove these seed snapshots, which no workspace will use: ${snapshots.join(', ')}\n`;
+  }
+
   return text;
 }
 
@@ -261,7 +265,7 @@ export async function pruneWorkspaces(
     Prune.execute({ ...request, apply: false, confirmed: false }),
   );
 
-  if (!listed.success || !listed.data.stacks.length) {
+  if (!listed.success || !(listed.data.stacks.length || listed.data.snapshots?.length)) {
     return listed;
   }
 

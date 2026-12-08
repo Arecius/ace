@@ -101,14 +101,19 @@ and `problems` of `ace volume import`, and in `ace doctor` the manifest `error`,
 `isolation` when it is not `"ok"`, a bad marker's `error`) are the same objects. Version 1 printed
 each error as one string, `"id"` or `"id:data"`.
 
+`report` also lists what a command changed besides what it names (the shared proxy, another
+workspace's services, a branch checked out, snapshots deleted), with `--quiet` too; the fields are
+in [commands](references/commands.md#changes-in-report).
+
 ## When a command fails
 
 1. Read the output: it names the identifier, the tool that refused (`git`, `docker`,
    `docker compose`) and the tool's own message. Fix what the message says.
 2. Run the command again. Every command is safe to re-run after an interruption and continues from
    what exists.
-3. `ace up` saying "already up" means nothing was changed: use `ace status`, `ace restart` or
-   `ace open`. `stack_start_conflict` means two `ace up` for the same workspace ran
+3. `ace up` saying "already up" means no container was changed: use `ace status`, `ace restart` or
+   `ace open`. When it also says a definition changed (`data.definitionChanged`: `services`,
+   `command`), only that command applies it; `ace restart` does not. `stack_start_conflict` means two `ace up` for the same workspace ran
    at the same moment and Docker refused a name: run it once more.
 4. `ace doctor` reports the tool versions, the manifest, the isolation checks of each workspace,
    stacks whose workspace folder is gone (with the command that removes their containers and

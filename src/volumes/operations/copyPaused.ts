@@ -1,6 +1,6 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import { currentTrace } from '@/core/trace.ts';
+import { type Changes, recordChange, updateChange } from '@/core/changes.ts';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { runHelper, sizeScript } from '@/volumes/helper.ts';
@@ -20,8 +20,6 @@ type CopyPausedInput = {
   volume?: string;
   services?: string[];
 };
-
-type SourceStop = { workspace: string; volume: string; services: string[]; startedAgain: boolean };
 
 /** Stops the source around a copy and restarts it.
  * @returns The stopped containers.
@@ -71,22 +69,20 @@ async function process(input: CopyPausedInput): Promise<string[]> {
 
 // The source is another workspace than the one being acted on, so stopping it is said before it
 // happens, and noted in the report, which a `--json` caller reads.
-function announceStop(input: CopyPausedInput): SourceStop {
+function announceStop(input: CopyPausedInput): Changes['sourceStops'] {
   const { notice = () => {}, workspace = '', volume = '', services = [] } = input;
-  const stop = { workspace, volume, services, startedAgain: false };
-  const { report } = currentTrace();
-
   notice({ id: 'volume_source_stopping', key: volume, from: workspace, services });
-  report.sourceStops = [...((report.sourceStops as SourceStop[] | undefined) ?? []), stop];
 
-  return stop;
+  return recordChange('sourceStops', { workspace, volume, services, startedAgain: false });
 }
 
-function announceStarted({ notice = () => {} }: CopyPausedInput, stop: SourceStop): void {
+function announceStarted(
+  { notice = () => {} }: CopyPausedInput,
+  stop: Changes['sourceStops'],
+): void {
   const { workspace: from, volume: key, services } = stop;
 
-  // The report holds this very object.
-  Object.assign(stop, { startedAgain: true });
+  updateChange('sourceStops', stop, { startedAgain: true });
   notice({ id: 'volume_source_started', key, from, services });
 }
 

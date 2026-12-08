@@ -15,6 +15,7 @@ import { ProxySync } from '@/stacks/operations/proxySync.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
+import { type DefinitionChanged, definitionChange } from '@/workspaces/lib/definitionChange.ts';
 import { derivedIfExists } from '@/workspaces/lib/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
@@ -80,7 +81,13 @@ export type Started = {
 };
 
 // As `docker compose up` on a running stack: nothing to do is not a refusal.
-export type AlreadyRunning = { alreadyRunning: true; workspace: string; services: string[] };
+export type AlreadyRunning = {
+  alreadyRunning: true;
+  workspace: string;
+  services: string[];
+  // The services whose containers were made from another definition, and what applies it.
+  definitionChanged?: DefinitionChanged;
+};
 
 // What an `up` did on the way, in the order it happened. It comes beside what the `up` returns,
 // and as the first fields of its refusal.
@@ -107,7 +114,8 @@ export const branchProblem = '--branch only goes with up -w <name> when it creat
  * stack and runs the startup tasks in order.
  *
  * @returns What was started, with the volumes seeded and whether the workspace was created; or
- *   `alreadyRunning` with the workspace and its services when there was nothing to do. Either
+ *   `alreadyRunning` with the workspace and its services when there was nothing to do, and
+ *   `definitionChanged` when containers were made from another definition. Either
  *   one with the notes of what was done on the way (`UpNotes`); with startup tasks the notes are
  *   in the report instead, with those of each task.
  * @error `arguments_invalid`: a branch was given for a workspace that already exists; the field
@@ -179,9 +187,7 @@ async function process(
   const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created, restored });
 
   if (isRunning(prepared)) {
-    await healProxy(input, context);
-
-    return prepared;
+    return alreadyUp(input, context, prepared);
   }
 
   const seeded = await withNotes(prepared, SeedWorkspaceVolumes.execute({ ...input, context }));
@@ -202,9 +208,7 @@ async function process(
   );
 
   if ('alreadyRunning' in started) {
-    await healProxy(input, context);
-
-    return { ...prepared, ...started };
+    return alreadyUp(input, context, { ...prepared, ...started });
   }
 
   const notes: UpNotes = {
@@ -241,13 +245,26 @@ async function process(
   return up;
 }
 
+// The answer of an `up` with nothing to start, which says when the definition changed since.
+async function alreadyUp(
+  input: UpInput,
+  context: DerivedContext,
+  answer: AlreadyRunning & UpNotes,
+): Promise<AlreadyRunning & UpNotes> {
+  await healProxy(input, context);
+
+  return { ...answer, ...(await definitionChange({ ...input, context })) };
+}
+
 // A stack that is already up still has its routes in the proxy: a proxy that was stopped or
 // restarted since is brought back by the `up` that has nothing else to do.
 async function healProxy(input: UpInput, context: DerivedContext): Promise<void> {
   const { docker, inspection } = input;
 
   if (proxyRoutesOfContext(context).length > 0) {
-    await ProxySync.execute({ docker, inspection, composeProject: context.composeProject });
+    const { composeProject, workspaceName: workspace } = context;
+
+    await ProxySync.execute({ docker, inspection, composeProject, workspace });
   }
 }
 

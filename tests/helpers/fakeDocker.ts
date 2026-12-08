@@ -111,6 +111,9 @@ export type FakeStackOptions = {
   publishedPort?: string;
   // Objects that exist with the given labels, by `<kind>:<name>`.
   objects?: Record<string, Record<string, string>>;
+  // What `compose config --hash` says of a service now; a container `compose up` makes keeps it in
+  // its label. Without it the fake knows no hashes.
+  configHash?: (service: string) => string;
   // Services the Compose model gives a build from a remote context, which no copy can share: its
   // build result is `unshared`, and `compose build` runs. Their image is named for the project, and exists.
   remoteBuilds?: string[];
@@ -420,6 +423,14 @@ export function fakeStack(options: FakeStackOptions = {}) {
       return outcome({ stdout: '2.29.0\n' });
     }
 
+    if (verb === 'config' && rest.includes('--hash') && options.configHash) {
+      const asked = rest[rest.indexOf('--hash') + 1].split(',');
+
+      return outcome({
+        stdout: asked.map((name) => `${name} ${options.configHash?.(name)}\n`).join(''),
+      });
+    }
+
     if (verb === 'config') {
       return outcome({ stdout: JSON.stringify(model(argv, env)) });
     }
@@ -436,6 +447,9 @@ export function fakeStack(options: FakeStackOptions = {}) {
           hostPorts: service === 'web' ? { '80/tcp': env.ACE_PORT_WEB } : {},
           health: options.health?.[service],
           exitCode: exit,
+          ...(options.configHash
+            ? { labels: { 'com.docker.compose.config-hash': options.configHash(service) } }
+            : {}),
         });
       }
     }
@@ -498,6 +512,24 @@ export function fakeStack(options: FakeStackOptions = {}) {
 
     if ((argv[0] === 'volume' || argv[0] === 'network') && argv[1] === 'ls') {
       const [key, value] = argv[argv.indexOf('--filter') + 1].replace('label=', '').split('=');
+
+      // The listing of seed volumes asks for their labels too.
+      if (key === 'dev.ace.seed-role') {
+        return outcome({
+          stdout: Object.entries(objects)
+            .filter(([id, labels]) => id.startsWith('volume:') && key in labels)
+            .map(([id, labels]) =>
+              [
+                id.slice('volume:'.length),
+                labels[key],
+                labels['dev.ace.seed-base'] ?? '',
+                labels['dev.ace.seed-stack'] ?? '',
+                labels['com.docker.compose.project'] ?? '',
+              ].join('\t'),
+            )
+            .join('\n'),
+        });
+      }
 
       return outcome({
         stdout: Object.entries(objects)

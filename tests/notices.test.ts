@@ -255,7 +255,7 @@ async function emittedIdentifiers(): Promise<Set<string>> {
 
         const calls = path.endsWith('slotNotices.ts')
           ? text.matchAll(/\bid:\s*'([a-z]+(?:_[a-z]+)+)'/g)
-          : text.matchAll(/\bnotice\(\s*\{\s*id:\s*'([a-z]+(?:_[a-z]+)+)'/g);
+          : text.matchAll(/\b(?:notice|announce)\(\s*\{\s*id:\s*'([a-z]+(?:_[a-z]+)+)'/g);
 
         for (const call of calls) {
           found.add(call[1]);

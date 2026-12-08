@@ -20,6 +20,7 @@ import { removeSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
+import { checkoutStacks } from '@/projects/checkoutStacks.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 
@@ -92,7 +93,7 @@ async function takeDown(input: DownInput): Promise<DownOutput> {
     return await removeStack(input, invocation);
   } finally {
     if (inspection && hasProxyRoutes(context)) {
-      await trySyncProxy({ docker, inspection });
+      await trySyncProxy({ docker, inspection, workspace: context.workspaceName });
     }
   }
 }
@@ -121,6 +122,7 @@ async function removeStack(input: DownInput, invocation: ComposeInvocation): Pro
     ? await Release.execute({
         docker,
         projectId: context.manifest.project.id,
+        own: (stacks) => checkoutStacks(context, stacks),
         composeProject: context.composeProject,
       })
     : { removed: [], notRemoved: [] };
@@ -158,7 +160,7 @@ async function composeDown(input: DownInput, invocation: ComposeInvocation) {
   }
 
   return withProxyLock(docker, async () => {
-    await disconnectProxyFromStack(docker, context.composeProject);
+    await disconnectProxyFromStack(docker, context.composeProject, context.workspaceName);
 
     return runComposeDown(input, invocation);
   });

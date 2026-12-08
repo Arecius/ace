@@ -33,7 +33,9 @@ resources:
     service for minutes, so Ace asks first; `-f` answers yes.
 - `--seed-strategy reflink|overlay|copy` forces one, and fails if it cannot work here.
 - `ace down -v`, `ace workspace remove --delete-data` and `ace workspace prune --volumes` also
-  delete a workspace's upper volumes, and a snapshot no workspace uses any more.
+  delete a workspace's upper volumes, and a snapshot of this checkout that no workspace uses any
+  more. `prune` lists those snapshots before it asks. A snapshot Ace cannot tie to this checkout
+  (another clone's, or one made from a folder that was since moved or renamed) stays.
 
 ## Bringing data from a stack that ran before Ace
 

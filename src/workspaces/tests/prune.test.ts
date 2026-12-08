@@ -143,9 +143,13 @@ Deno.test('Workspaces.Prune removes each stack: containers, networks, volumes, t
       ],
     );
 
-    assertEquals(calls.slice(0, 16), [
+    // The seed snapshots no workspace will use are looked for before anything is removed.
+    assertEquals(calls[4].startsWith('volume ls --filter label='), true);
+
+    assertEquals(calls, [
       ...listings,
       `list image ${stackLabel}`,
+      calls[4],
       'rm --force gone-web-1',
       'network rm gone_default',
       'volume rm gone_db',
@@ -157,12 +161,7 @@ Deno.test('Workspaces.Prune removes each stack: containers, networks, volumes, t
       'network rm idle_default',
       'volume rm idle_db',
       'image rm idle-web:latest',
-      calls[15],
     ]);
-
-    // With the volumes go the seed snapshots no workspace uses any more.
-    assertEquals(calls.length, 16);
-    assertEquals(calls[15].startsWith('volume ls --filter label='), true);
   }),
 );
 
@@ -338,12 +337,18 @@ Deno.test('Workspaces.Prune removes nothing from a listing without a yes', () =>
 
 Deno.test('Workspaces.Prune says which seed snapshots Docker refused to remove', () =>
   withProject(async ({ root, primary, feature }) => {
-    const base = 'ace-shop-default-44444444_db_seedbase';
+    const own = await composeProjectName({
+      project: 'shop',
+      workspace: 'default',
+      folder: primary,
+    });
+
+    const base = `${own}_db_seedbase`;
 
     const refusing = pruning(primary, await holdings(feature, root), {
       answer: ([command, subcommand, name]) => {
         if (command === 'volume' && subcommand === 'ls') {
-          return { stdout: `${base}\tbase\t\tace-shop-default-44444444\t\n` };
+          return { stdout: `${base}\tbase\t\t${own}\t\n` };
         }
 
         return name === base ? { exitCode: 1, stderr: 'volume is in use' } : undefined;
@@ -361,7 +366,10 @@ Deno.test('Workspaces.Prune with volumes releases nothing when there is nothing 
     const clean = pruning(primary, { container: [], network: [], volume: [] });
 
     assertEquals(await clean.prune({ volumes: true, apply: true }), { stacks: [] });
-    assertEquals(clean.calls, listings);
+    assertEquals(
+      clean.calls.filter((call) => !call.startsWith('volume ls')),
+      listings,
+    );
   }),
 );
 
@@ -419,5 +427,99 @@ Deno.test('Workspaces.Prune keeps the volumes of a stack of unknown owner unless
       ),
       [],
     );
+  }),
+);
+
+Deno.test('Workspaces.Prune lists the seed snapshots of this checkout that nothing will use', () =>
+  withProject(async ({ root, primary, feature }) => {
+    const own = await composeProjectName({
+      project: 'shop',
+      workspace: 'default',
+      folder: primary,
+    });
+
+    const theirs = 'ace-shop-default-44444444';
+
+    const rows = [
+      `${own}_db_seedbase\tbase\t\t${own}\t`,
+      // Used by the upper of a stack that goes, so nothing will use it.
+      `${own}_log_seedbase\tbase\t\t${own}\t`,
+      `gone_db\tupper\t${own}_log_seedbase\t\t${gone}`,
+      // Used by a workspace that stays.
+      `${own}_kept_seedbase\tbase\t\t${own}\t`,
+      `kept_upper\tupper\t${own}_kept_seedbase\t\tace-shop-feature-99999999`,
+      `${theirs}_db_seedbase\tbase\t\t${theirs}\t`,
+    ];
+
+    const removed = new Set<string>();
+
+    const answer = {
+      answer: ([command, subcommand, name]: string[]) => {
+        if (command === 'volume' && subcommand === 'rm') {
+          removed.add(name);
+        }
+
+        const held = rows.filter((row) => !removed.has(row.split('\t')[0]));
+
+        return command === 'volume' && subcommand === 'ls'
+          ? { stdout: held.join('\n') }
+          : undefined;
+      },
+    };
+
+    const objects = await holdings(feature, root);
+    const snapshots = [`${own}_db_seedbase`, `${own}_log_seedbase`];
+    const listing = pruning(primary, objects, answer);
+    const listed = await listing.prune({ volumes: true });
+
+    assertEquals((listed as { snapshots?: string[] }).snapshots, snapshots);
+
+    const unasked = await assertRejects(
+      () => listing.prune({ volumes: true, apply: true, confirmed: false }),
+      Rejection,
+    );
+
+    assertEquals(unasked.fields.pruneSnapshots, snapshots);
+
+    const applying = pruning(primary, objects, answer);
+    const done = await applying.prune({ volumes: true, apply: true, listed });
+
+    assertEquals((done as { snapshots?: string[] }).snapshots, snapshots);
+
+    assertEquals(
+      applying.calls.filter((call) => call.startsWith('volume rm') && call.includes('seedbase')),
+      snapshots.map((name) => `volume rm ${name}`),
+    );
+
+    // Without --volumes no snapshot is looked at.
+    assertEquals(((await listing.prune()) as { snapshots?: string[] }).snapshots, undefined);
+  }),
+);
+
+Deno.test('Workspaces.Prune asks about snapshots even when no stack is left over', () =>
+  withProject(async ({ primary }) => {
+    const own = await composeProjectName({
+      project: 'shop',
+      workspace: 'default',
+      folder: primary,
+    });
+
+    const { prune } = pruning(
+      primary,
+      { container: [], network: [], volume: [] },
+      {
+        answer: ([command, subcommand]) =>
+          command === 'volume' && subcommand === 'ls'
+            ? { stdout: `${own}_db_seedbase\tbase\t\t${own}\t` }
+            : undefined,
+      },
+    );
+
+    const unasked = await assertRejects(
+      () => prune({ volumes: true, apply: true, confirmed: false }),
+      Rejection,
+    );
+
+    assertEquals(unasked.errors, [{ id: 'confirmation_required' }]);
   }),
 );

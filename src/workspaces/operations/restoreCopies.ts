@@ -1,3 +1,4 @@
+import { recordChange } from '@/core/changes.ts';
 import { join, resolve } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -77,6 +78,16 @@ async function process(
     } else if (await copyIfMissing(source, destination)) {
       restored.push(destination);
     }
+  }
+
+  const given = [...defined, ...restored];
+
+  if (given.length) {
+    notice({ id: 'workspace_files_added', workspace: context.workspaceName, files: given });
+  }
+
+  for (const path of given) {
+    recordChange('workspaceFiles', { workspace: context.workspaceName, path });
   }
 
   if (refused) {

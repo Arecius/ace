@@ -5,6 +5,7 @@ import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { Release } from '@/volumes/operations/release.ts';
 
 const project = 'ace-cru-feature-2222bbbb';
+const all = (stacks: string[]) => Promise.resolve(new Set(stacks));
 
 function releasing({ listFails = false, undeletable = [] as string[] } = {}) {
   const calls: string[][] = [];
@@ -57,7 +58,7 @@ Deno.test(
 
     assertEquals(
       await runWithTrace(trace, () =>
-        Release.execute({ docker, projectId: 'cru', composeProject: project }),
+        Release.execute({ docker, projectId: 'cru', own: all, composeProject: project }),
       ),
       {
         removed: [`${project}_pgdata_seedupper`, 'ace-cru-default-1111aaaa_redis_seedbase'],
@@ -73,7 +74,7 @@ Deno.test(
       ],
     );
 
-    assertEquals(events, ['started', 'completed']);
+    assertEquals(events, ['started', 'notice', 'change', 'completed']);
   },
 );
 
@@ -85,7 +86,7 @@ Deno.test(
     const rejection = await assertRejects(
       () =>
         runWithTrace(trace, () =>
-          Release.execute({ docker, projectId: 'cru', composeProject: project }),
+          Release.execute({ docker, projectId: 'cru', own: all, composeProject: project }),
         ),
       Rejection,
     );
@@ -104,7 +105,7 @@ Deno.test('Volumes.Release names the volumes Docker refused to remove', async ()
 
   assertEquals(
     await runWithTrace(trace, () =>
-      Release.execute({ docker, projectId: 'cru', composeProject: project }),
+      Release.execute({ docker, projectId: 'cru', own: all, composeProject: project }),
     ),
     {
       removed: ['ace-cru-default-1111aaaa_redis_seedbase'],
@@ -113,5 +114,33 @@ Deno.test('Volumes.Release names the volumes Docker refused to remove', async ()
   );
 
   assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 2);
-  assertEquals(events, ['started', 'completed']);
+  assertEquals(events, ['started', 'notice', 'change', 'completed']);
 });
+
+Deno.test(
+  'Volumes.Release deletes only the snapshots of this checkout, and notes each one',
+  async () => {
+    const { docker, trace, calls } = releasing();
+    const mine = 'ace-cru-default-1111aaaa';
+
+    const run = (own: string[]) =>
+      runWithTrace(trace, () =>
+        Release.execute({
+          docker,
+          projectId: 'cru',
+          own: () => Promise.resolve(new Set(own)),
+          composeProject: project,
+        }),
+      );
+
+    assertEquals((await run([])).removed, [`${project}_pgdata_seedupper`]);
+    assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 1);
+    assertEquals(trace.report, {});
+
+    await run([mine]);
+
+    assertEquals(trace.report, {
+      snapshotsDeleted: [{ snapshot: `${mine}_redis_seedbase`, stack: mine }],
+    });
+  },
+);

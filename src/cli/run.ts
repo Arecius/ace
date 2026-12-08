@@ -426,6 +426,10 @@ function showTraceEvent(
     terminal.working.step(String(event.operation));
   }
 
+  if (event.event === 'notice') {
+    showNotice(session, event.context as Notice);
+  }
+
   // A step Compose reports while a stack command runs, shortened as in a task's output.
   if (event.event === 'compose_step' && !input.json) {
     const { line } = event.context as { line: string };

@@ -149,6 +149,10 @@ function holdersOf(notice: Notice): SlotHolder[] {
 // A notice whose line depends on its numbers: the entry is the function that writes it.
 type Line = string | ((notice: Notice) => string);
 
+// The workspace a command works on, where there is one.
+const forWorkspace = (notice: Notice) =>
+  notice.workspace === null ? '' : ` for workspace ${notice.workspace}`;
+
 // What a person reads for each identifier. `{notice.<parameter>}` is filled from the notice's
 // parameter of that name; a line under `<id>:<reason>` goes with that `reason` of the notice.
 export const notices: Record<string, Line> = {
@@ -166,6 +170,18 @@ export const notices: Record<string, Line> = {
   volume_source_started: (notice) =>
     `Started ${(notice.services as string[]).join(', ')} of workspace ${notice.from} again`,
 
+  proxy_started: (notice) => `Started the shared proxy${forWorkspace(notice)}`,
+  proxy_reloaded: (notice) => `Reloaded the routes of the shared proxy${forWorkspace(notice)}`,
+  proxy_removed: (notice) =>
+    `Removed the shared proxy${forWorkspace(notice)}, as no running stack routes through it`,
+  proxy_network_connected: 'Connected the shared proxy to network {notice.network}',
+  proxy_network_disconnected: 'Disconnected the shared proxy from network {notice.network}',
+
+  snapshot_deleted: 'Deleted seed snapshot {notice.snapshot}, which no workspace uses any more',
+  worktree_forgotten:
+    'Git no longer records the worktree deleted from {notice.folder}: it forgets deleted worktrees before it adds one',
+  workspace_files_added: (notice) =>
+    `Added to workspace ${notice.workspace}: ${(notice.files as string[]).join(', ')}`,
   workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
   workspace_links_repaired: (notice) =>
     `Repaired the links a move of the project broke: ${(notice.paths as string[]).join(', ')}`,

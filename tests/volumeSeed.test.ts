@@ -284,6 +284,9 @@ function verbs(calls: string[][]): string[] {
   );
 }
 
+// Every stack is this checkout's here.
+const allOwn = (stacks: string[]) => Promise.resolve(new Set(stacks));
+
 Deno.test('a reflink seed pauses the running source service only for the clone', async () => {
   const fake = fakeDocker({ volumes: defaultStack, holders: runningDb, reflink: true });
   const notices: Notice[] = [];
@@ -634,7 +637,12 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   fake.volumes.delete(`${workspace}_pgdata`);
 
   const released = await resultOf(() =>
-    Release.execute({ docker: fake.docker, projectId: 'cru', composeProject: workspace }),
+    Release.execute({
+      docker: fake.docker,
+      projectId: 'cru',
+      own: allOwn,
+      composeProject: workspace,
+    }),
   );
 
   assertEquals(released.success && released.data, { removed: [upper], notRemoved: [] });
@@ -644,7 +652,9 @@ Deno.test('without reflinks an overlay over one snapshot seeds every workspace',
   fake.volumes.delete(`${other}_pgdata`);
   fake.volumes.delete(`${other}_pgdata_seedupper`);
 
-  const last = await resultOf(() => Release.execute({ docker: fake.docker, projectId: 'cru' }));
+  const last = await resultOf(() =>
+    Release.execute({ docker: fake.docker, projectId: 'cru', own: allOwn }),
+  );
 
   assertEquals(last.success && last.data, { removed: [base], notRemoved: [] });
   assertEquals(fake.volumes.get(`${source}_pgdata`)?.files, 'restored-dump');
@@ -683,7 +693,9 @@ Deno.test('seed cleanup keeps to its own project', async () => {
     },
   });
 
-  const released = await resultOf(() => Release.execute({ docker: fake.docker, projectId: 'cru' }));
+  const released = await resultOf(() =>
+    Release.execute({ docker: fake.docker, projectId: 'cru', own: allOwn }),
+  );
 
   assertEquals(released.success && released.data, {
     removed: ['ace-cru-default-1111aaaa_pgdata_seedbase'],

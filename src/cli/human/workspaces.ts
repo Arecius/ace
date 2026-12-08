@@ -76,9 +76,10 @@ function prunedLines(stack: PrunedStack, style: Style): string[] {
 
 export function renderPruned(view: View): string[] {
   const { data, style } = view;
-  const { stacks, skipped = [], onlyVolumes = [] } = data as unknown as PruneOutput;
+  const { stacks, skipped = [], onlyVolumes = [], snapshots = [] } = data as unknown as PruneOutput;
+  const found = stacks.length || snapshots.length;
 
-  if (!stacks.length && !skipped.length && !onlyVolumes.length) {
+  if (!found && !skipped.length && !onlyVolumes.length) {
     return ['Nothing to prune.'];
   }
 
@@ -90,8 +91,9 @@ export function renderPruned(view: View): string[] {
   const notRemoved = (data.volumesNotRemoved as string[] | undefined) ?? [];
 
   return [
-    ...(stacks.length ? [] : ['Nothing to prune.']),
+    ...(found ? [] : ['Nothing to prune.']),
     ...stacks.flatMap((stack) => prunedLines(stack, style)),
+    ...(snapshots.length ? [`Removed seed snapshots: ${list(snapshots)}`] : []),
     ...onlyVolumes.map(
       ({ composeProject, volumes }) =>
         `${style.pending('Only volumes, kept:')} ${composeProject} (${list(volumes)}); use --volumes to remove them.`,

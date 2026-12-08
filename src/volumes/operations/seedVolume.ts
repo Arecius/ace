@@ -1,3 +1,4 @@
+import { recordChange } from '@/core/changes.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -136,6 +137,8 @@ async function process(
         source,
         image,
       });
+
+      recordChange('snapshotsCreated', { workspace: from, volume: key, snapshot: base });
     } else {
       notice({ id: 'volume_snapshot_reused', key, from });
     }

@@ -15,7 +15,8 @@ ace workspace remove <name> [--delete-data] [--discard-source] [--yes]   # also:
 ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folder is gone, and
                                             # container-less ones of unknown owner (listed apart,
                                             # maybe another clone's); lists, asks; -a also removes
-                                            # their built images
+                                            # their built images; --volumes also lists and
+                                            # deletes this checkout's unused seed snapshots
 ```
 
 - With no `repositories`, a project at the top of a Git repository is one repository named

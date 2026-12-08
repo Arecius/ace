@@ -2,6 +2,9 @@
 
 ## Stack domains and shared proxy
 
+Ace says each time it starts, reloads or removes the shared proxy, or connects it to or disconnects
+it from a network (`report.proxyChanges` in `--json`).
+
 Browsers scope cookies by hostname, not port, so stacks on `127.0.0.1:<port>` share cookies.
 Adding `domain:` to an endpoint in `ace.yaml` gives each workspace a 2-label `.localhost` domain
 (`*.localhost` resolves to loopback natively in modern browsers, `curl` and macOS / `systemd-resolved` without editing `/etc/hosts`, but inside Docker containers it resolves to the container's own loopback, so keep Compose service names for container-to-container traffic; non-HTTP TCP ports

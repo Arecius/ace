@@ -337,3 +337,49 @@ Deno.test('the two stacks of one workspace name share no Docker name and no port
 
   assert(Number(new URL(theirs).port) !== taken, `${mine} ${theirs}`);
 });
+
+// A snapshot of a checkout's default workspace, as a seed leaves it.
+async function snapshotOf(checkout: string, workspace = 'default') {
+  const stack = await stackName(checkout, workspace);
+
+  return {
+    name: `${stack}_records_seedbase`,
+    object: { 'dev.ace.seed-role': 'base', 'dev.ace.seed-stack': stack },
+  };
+}
+
+for (const [setup, folders] of [
+  ['own', ownFolder],
+  ['shared', twoClones],
+] as const) {
+  Deno.test(
+    `with a ${setup} workspaces folder prune --volumes deletes only its own snapshot`,
+    async () => {
+      const { a, b } = await folders(`snapshots-${setup}`);
+      const mine = await snapshotOf(b);
+      const theirs = [await snapshotOf(a), await snapshotOf(a, 'feature')];
+
+      // `a` is down and not in `b`'s sight when it has a folder of its own.
+      const stack = fakeStack({
+        objects: Object.fromEntries(
+          [mine, ...theirs].map(({ name, object }) => [`volume:${name}`, object]),
+        ),
+      });
+
+      const asked = await run(stack, b, ['workspace', 'prune', '--volumes']);
+
+      const { report } = JSON.parse(asked.stdout) as { report: { pruneSnapshots?: string[] } };
+
+      assertEquals(report.pruneSnapshots, [mine.name]);
+
+      const pruned = await run(stack, b, ['workspace', 'prune', '--volumes', '-f']);
+      const data = envelope(pruned.stdout).result.data as unknown as { snapshots: string[] };
+
+      assertEquals(data.snapshots, [mine.name]);
+      assertEquals(
+        Object.keys(stack.objects).sort(),
+        theirs.map(({ name }) => `volume:${name}`).sort(),
+      );
+    },
+  );
+}
