@@ -1,16 +1,18 @@
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
 import { sayShareRemoved } from '@/stacks/operations/shareStop.ts';
-import { join, resolve } from '@std/path';
-import { operation, reject, rejectTool } from '@/core/operation.ts';
-import { foreignContents } from '@/workspaces/contents.ts';
+import { join, relative, resolve } from '@std/path';
+import { announce, recordChange } from '@/core/changes.ts';
+import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
+import { isSystemError } from '@/core/systemError.ts';
+import { foreignContents, sameBytes } from '@/workspaces/contents.ts';
 import { rejectWithWords } from '@/workspaces/refusal.ts';
 import type { CopiedFile } from '@/projects/definitionFiles.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import { contains, containedPath } from '@/infrastructure/paths.ts';
+import { canonical, contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
-import { checkoutAnchor } from '@/projects/ownCheckout.ts';
+import { checkoutAnchor, usesOwnCheckout } from '@/projects/ownCheckout.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
@@ -22,9 +24,14 @@ import {
 import type { ResolvedWorkspace, ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
-import { workspaceCopies } from '@/workspaces/lib/environmentCopies.ts';
+import {
+  environmentFilesRead,
+  notInCommit,
+  workspaceCopies,
+} from '@/workspaces/lib/environmentCopies.ts';
 import { exists } from '@/workspaces/lib/exists.ts';
 import { unsavedWork } from '@/workspaces/lib/unsavedWork.ts';
+import { holdsOtherProjects, worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
 import { RemoveWorktrees } from '@/workspaces/operations/removeWorktrees.ts';
 
 type RemoveInput = {
@@ -55,8 +62,22 @@ export type RemoveOutput = {
 
 type Worktree = { key: string; primaryPath: string; path: string };
 
+// The other projects of the repository that keep the shared worktree: by their paths, `known` false
+// when Ace could not tell whether they use it, `failure` the refusal that kept it from asking.
+type Kept = { usedBy: string[]; known: boolean; failure: string | null };
+
+// What of the source the removal deletes: the worktrees and the folder, or, while other projects
+// keep the worktree, only this project's own files in it.
+type Source = {
+  worktrees: Worktree[];
+  copies: CopiedFile[];
+  branchesLeft: RemoveOutput['branchesLeft'];
+  kept: Kept | null;
+  ownFiles: string[];
+};
+
 // What the validation found and the removal needs.
-type Loaded = {
+type Loaded = Source & {
   projectId: string;
   // The project as the main checkout has it, which says which snapshots are its own.
   main: { manifest: ResolveOutput['manifest']; projectRoot: string };
@@ -64,9 +85,6 @@ type Loaded = {
   worktreeRoot: string;
   projectDirectory: string;
   composeProject: string;
-  worktrees: Worktree[];
-  copies: CopiedFile[];
-  branchesLeft: RemoveOutput['branchesLeft'];
   containers: Inspection[];
   networks: Inspection[];
   volumes: Inspection[];
@@ -80,7 +98,9 @@ const composeProjectLabel = 'com.docker.compose.project';
 
 /**
  * Workspaces.Remove: removes a named workspace: its Docker objects, its Git worktrees and its
- * folder, in that order. Everything that can refuse is checked before anything is removed, and
+ * folder, in that order. A worktree another project of the repository still has a stack or data in
+ * (or may have, when Ace cannot tell) stays: only this project's Docker objects, its `.ace` folder
+ * and its environment-file copies go. Everything that can refuse is checked before anything is removed, and
  * every step skips what is already gone, so an interrupted removal is finished by running it
  * again. A refusal of the project selection, of Git or of Docker passes through.
  *
@@ -91,7 +111,8 @@ const composeProjectLabel = 'com.docker.compose.project';
  * @error `workspace_root_invalid`: the workspace's folder is the project's, or holds it.
  * @error `data_deletion_not_authorized`: a volume holds data and `deleteData` was not given.
  * @error `workspace_dirty`: a worktree holds unsaved work, or the folder holds what Ace did not
- *   put there, and `discardSource` was not given; the details list what was found.
+ *   put there, and `discardSource` was not given; the details list what was found. A worktree that
+ *   stays is not checked, but an edited environment-file copy of this project is.
  * @error `docker_remove_failed`: Docker refused to remove a container, a network or a volume.
  * @error `permission_denied`: the folder could not be emptied; the fields `cleanupComplete` and
  *   `cleanupRemaining` say what is left. A worktree Git could not remove carries the same fields.
@@ -105,8 +126,8 @@ export const Remove = operation({
 
 // Everything that can refuse before the first removal, and what the removal needs.
 async function validate(input: RemoveInput): Promise<Loaded> {
-  const { inspection, git } = input;
-  const { directory, name, confirmed, deleteData, discardSource } = input;
+  const { inspection } = input;
+  const { directory, name, confirmed, deleteData } = input;
 
   if (name === 'default') {
     return reject('workspace_default_protected');
@@ -124,7 +145,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   }
 
   const selected = await Select.execute({ directory, workspace: name });
-  const { manifest, workspaceRoot, worktreeRoot, composeProject } = selected;
+  const { manifest, worktreeRoot, composeProject } = selected;
   const primaryRoot = project.projectRoot;
   const label = `${composeProjectLabel}=${composeProject}`;
 
@@ -139,33 +160,12 @@ async function validate(input: RemoveInput): Promise<Loaded> {
     return reject('data_deletion_not_authorized');
   }
 
-  const { worktrees, unsaved } = await checkedWorktrees(git, selected, primaryRoot);
+  const kept = await keptBy(input, selected, primaryRoot);
 
-  const copies = await workspaceCopies({
-    manifest,
-    projectRoot: primaryRoot,
-    workspaceRoot,
-    worktrees: worktrees.map(({ path }) => path),
-  });
+  const source = kept
+    ? await ownSource(input, selected, project, kept)
+    : await wholeSource(input, selected, primaryRoot);
 
-  // Anything else in the folder is not Ace's to delete.
-  const projectDirectory = resolve(primaryRoot, manifest.compose.projectDirectory);
-
-  unsaved.push(
-    ...(await foreignContents({
-      workspaceRoot: worktreeRoot,
-      projectDirectory,
-      worktrees: worktrees.map(({ path }) => path),
-      copies,
-      identical: true,
-    })),
-  );
-
-  if (unsaved.length && !discardSource) {
-    return rejectWithWords('workspace_dirty', unsaved.join('\n'));
-  }
-
-  const branchesLeft = await leftBranches(git, worktrees);
   const containers = await inspection.listByLabel('container', label);
   const networks = await inspection.listByLabel('network', label);
 
@@ -177,11 +177,9 @@ async function validate(input: RemoveInput): Promise<Loaded> {
     projectId: manifest.project.id,
     main: { manifest: project.manifest, projectRoot: primaryRoot },
     worktreeRoot,
-    projectDirectory,
+    projectDirectory: resolve(primaryRoot, manifest.compose.projectDirectory),
     composeProject,
-    worktrees,
-    copies,
-    branchesLeft,
+    ...source,
     containers,
     networks,
     volumes,
@@ -192,7 +190,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput> {
   const { docker, inspection, runner, git, name, discardSource } = input;
   const { projectId, worktreeRoot, projectDirectory, composeProject } = loaded;
-  const { worktrees, copies } = loaded;
+  const { worktrees, copies, kept, ownFiles } = loaded;
   const { containers, networks, volumes, branchesLeft, hadProxyRoutes } = loaded;
 
   const removed: RemoveOutput = {
@@ -226,22 +224,199 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     removed.volumesNotRemoved = released.notRemoved;
   }
 
-  await RemoveWorktrees.execute({
-    runner,
-    git,
-    workspaceRoot: worktreeRoot,
-    projectDirectory,
-    composeProject,
-    worktrees,
-    copies,
-    discardSource,
-  });
+  if (kept) {
+    await removeOwnFiles(ownFiles);
+    sayKept(name, worktreeRoot, projectId, kept);
+  } else {
+    await RemoveWorktrees.execute({
+      runner,
+      git,
+      workspaceRoot: worktreeRoot,
+      projectDirectory,
+      composeProject,
+      worktrees,
+      copies,
+      discardSource,
+    });
+  }
 
   if (hadProxyRoutes) {
     await trySyncProxy({ docker, inspection, workspace: name });
   }
 
   return removed;
+}
+
+// Who else keeps the worktree of a project's own checkout. A project below the top of its repository
+// always asks; one at the top asks only when the worktree holds another ace.yaml, which one Git
+// listing tells. A project with declared repositories or a folder workspace shares nothing.
+async function keptBy(
+  input: RemoveInput,
+  selected: ResolvedWorkspace,
+  primaryRoot: string,
+): Promise<Kept | null> {
+  const { git, inspection } = input;
+  const { manifest, worktreeRoot, projectPath, workspaceName } = selected;
+
+  if (!usesOwnCheckout(manifest)) {
+    return null;
+  }
+
+  try {
+    if (!projectPath && !(await holdsOtherProjects(git, worktreeRoot))) {
+      return null;
+    }
+
+    const users = await worktreeUsers({
+      top: checkoutAnchor(manifest, primaryRoot, projectPath),
+      worktreeRoot,
+      workspace: workspaceName,
+      projectPath,
+      git,
+      inspection,
+    });
+
+    if (!users.length) {
+      return null;
+    }
+
+    return {
+      usedBy: users.map((user) => user.projectPath),
+      known: users.every(({ projectId }) => projectId !== undefined),
+      failure: null,
+    };
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return { usedBy: [], known: false, failure: error.errors[0]?.id ?? null };
+  }
+}
+
+// The whole workspace goes: every worktree, checked for unsaved work, and anything in the folder
+// Ace did not put there.
+async function wholeSource(
+  input: RemoveInput,
+  selected: ResolvedWorkspace,
+  primaryRoot: string,
+): Promise<Source> {
+  const { git, discardSource } = input;
+  const { manifest, workspaceRoot, worktreeRoot } = selected;
+  const { worktrees, unsaved } = await checkedWorktrees(git, selected, primaryRoot);
+
+  const copies = await workspaceCopies({
+    manifest,
+    projectRoot: primaryRoot,
+    workspaceRoot,
+    worktrees: worktrees.map(({ path }) => path),
+  });
+
+  // Anything else in the folder is not Ace's to delete.
+  unsaved.push(
+    ...(await foreignContents({
+      workspaceRoot: worktreeRoot,
+      projectDirectory: resolve(primaryRoot, manifest.compose.projectDirectory),
+      worktrees: worktrees.map(({ path }) => path),
+      copies,
+      identical: true,
+    })),
+  );
+
+  if (unsaved.length && !discardSource) {
+    return rejectWithWords('workspace_dirty', unsaved.join('\n'));
+  }
+
+  const branchesLeft = await leftBranches(git, worktrees);
+
+  return { worktrees, copies, branchesLeft, kept: null, ownFiles: [] };
+}
+
+// The worktree stays, so no source is deleted: only this project's `.ace` folder and the
+// environment files the workspace was given as copies from the main checkout, those Git does not
+// hold. A copy that was edited is the user's work and goes only with `discardSource`.
+async function ownSource(
+  input: RemoveInput,
+  selected: ResolvedWorkspace,
+  main: { manifest: ResolveOutput['manifest']; projectRoot: string },
+  kept: Kept,
+): Promise<Source> {
+  const { git, discardSource } = input;
+  const { workspaceRoot, worktreeRoot, projectPath } = selected;
+  const { manifest, projectRoot } = main;
+  const directory = await canonical(resolve(projectRoot, manifest.compose.projectDirectory));
+  const folder = join(worktreeRoot, projectPath);
+  const read = await environmentFilesRead({ manifest, projectRoot, directory });
+  const present: string[] = [];
+
+  for (const file of read) {
+    if (await exists(join(folder, file))) {
+      present.push(file);
+    }
+  }
+
+  const copied = await notInCommit({ git, directory: folder, commit: 'HEAD', files: present });
+  const edited: string[] = [];
+
+  for (const file of copied) {
+    if (!(await sameBytes(join(directory, file), join(folder, file)))) {
+      edited.push(relative(worktreeRoot, join(folder, file)));
+    }
+  }
+
+  if (edited.length && !discardSource) {
+    return rejectWithWords('workspace_dirty', edited.join('\n'));
+  }
+
+  return {
+    worktrees: [],
+    copies: [],
+    branchesLeft: [],
+    kept,
+    ownFiles: [join(workspaceRoot, '.ace'), ...copied.map((file) => join(folder, file))],
+  };
+}
+
+// A file already gone is skipped, so an interrupted removal finishes when run again.
+async function removeOwnFiles(paths: string[]): Promise<void> {
+  const remaining: string[] = [];
+
+  for (const path of paths) {
+    try {
+      await Deno.remove(path, { recursive: true });
+    } catch (error) {
+      if (!isSystemError(error)) {
+        throw error;
+      }
+
+      if (!(error instanceof Deno.errors.NotFound)) {
+        remaining.push(path);
+      }
+    }
+  }
+
+  if (remaining.length) {
+    rejectWithWords('permission_denied', remaining.join('\n'), {
+      cleanupComplete: false,
+      cleanupRemaining: remaining,
+    });
+  }
+}
+
+function sayKept(workspace: string, folder: string, project: string, kept: Kept): void {
+  const { usedBy, known, failure } = kept;
+
+  announce({
+    id: 'workspace_worktree_kept',
+    workspace,
+    folder,
+    projects: usedBy,
+    project,
+    known,
+    failure,
+  });
+
+  recordChange('worktreeKept', { folder, usedBy });
 }
 
 // A volume ace.yaml declares with `persistent: false` is disposable; any other holds data.

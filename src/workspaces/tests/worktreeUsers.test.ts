@@ -202,11 +202,72 @@ Deno.test('worktreeUsers reads the ace.yaml files of the worktree and of the mai
     const { users } = reading(folders, { volume: Object.values(names).map(of) });
 
     assertEquals(await users(), [
+      { projectPath: 'broken' },
       { projectId: 'docs', projectPath: 'docs', composeProject: names.docs },
       { projectId: 'main-only', projectPath: 'main-only', composeProject: names.mainOnly },
       { projectId: 'new', projectPath: 'new', composeProject: names.added },
       { projectId: 'site', projectPath: 'web', composeProject: names.site },
     ]);
+  }),
+);
+
+Deno.test('usersAmong gives a project whose ace.yaml cannot be read with no id', async () => {
+  const unreadable = { projectId: null, projectPath: 'web' };
+
+  assertEquals(await among({ projects: [unreadable, api], stacks: new Set() }), [
+    { projectPath: 'web' },
+  ]);
+
+  // The project's own unreadable copy never counts.
+  assertEquals(
+    await among({ projects: [{ projectId: null, projectPath: 'api' }], stacks: new Set() }),
+    [],
+  );
+});
+
+Deno.test('usersAmong looks for every id a path has, the first one found first', async () => {
+  const site = { projectId: 'site', projectPath: 'web' };
+
+  const siteStack = await composeProjectName({
+    project: 'site',
+    workspace: 'fix',
+    folder: '/srv/acme-workspaces/fix/web',
+  });
+
+  assertEquals(await among({ projects: [site, web], stacks: new Set([webStack]) }), [
+    { ...web, composeProject: webStack },
+  ]);
+
+  assertEquals(await among({ projects: [site, web], stacks: new Set([webStack, siteStack]) }), [
+    { ...site, composeProject: siteStack },
+  ]);
+
+  // A readable id with no stack beside an unreadable copy: Ace cannot tell.
+  assertEquals(
+    await among({ projects: [web, { projectId: null, projectPath: 'web' }], stacks: new Set() }),
+    [{ projectPath: 'web' }],
+  );
+});
+
+Deno.test('worktreeUsers gives an ace.yaml it cannot read with no id', () =>
+  withRepository(async (folders) => {
+    await Deno.chmod(join(folders.worktreeRoot, 'web', 'ace.yaml'), 0o000);
+    await Deno.chmod(join(folders.top, 'web', 'ace.yaml'), 0o000);
+
+    const { users } = reading(folders, {});
+
+    assertEquals(await users(), [{ projectPath: 'web' }]);
+  }),
+);
+
+Deno.test('worktreeUsers finds the stack of the id the main checkout names', () =>
+  withRepository(async (folders) => {
+    await write(join(folders.worktreeRoot, 'web', 'ace.yaml'), manifest('site'));
+
+    const webName = await stackOf(folders.worktreeRoot, 'web');
+    const { users } = reading(folders, { container: [of(webName)] });
+
+    assertEquals(await users(), [{ ...web, composeProject: webName }]);
   }),
 );
 

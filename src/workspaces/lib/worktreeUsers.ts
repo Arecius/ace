@@ -1,23 +1,28 @@
 // The projects of one repository share a workspace's worktree, so its folder is only free to delete
 // when none of the others has anything of that workspace left in Docker.
 import { basename, dirname, join, resolve } from '@std/path';
+import { parse } from '@std/yaml';
 import { reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
-import type { Manifest } from '@/projects/schemas.ts';
-import { manifestIn } from '@/projects/worktreeWorkspaces.ts';
+import { isSystemError } from '@/core/systemError.ts';
+import { ManifestSchema } from '@/projects/schemas.ts';
 
 const stackLabel = 'com.docker.compose.project';
 
 export type RepositoryProject = {
-  projectId: string;
+  // Null for an ace.yaml that is there but cannot be read.
+  projectId: string | null;
   // The folder of its ace.yaml below the top of the repository; `.` at the top.
   projectPath: string;
 };
 
-export type WorktreeUser = RepositoryProject & { composeProject: string };
+// A project whose ace.yaml cannot be read has no id: Ace cannot tell whether it uses the worktree.
+export type WorktreeUser =
+  | { projectId: string; projectPath: string; composeProject: string }
+  | { projectId?: undefined; projectPath: string };
 
 type Workspace = {
   worktreeRoot: string;
@@ -28,57 +33,101 @@ type Workspace = {
 
 type WorktreeUsersInput = Workspace & {
   top: string;
-  git: Pick<Git, 'buildFiles'>;
+  git: Pick<Git, 'filesNamed'>;
   inspection: Pick<DockerInspection, 'listByLabel'>;
 };
 
 /**
  * The other projects of the repository with containers, networks or volumes of this workspace in
- * this worktree, sorted by path. A project whose ace.yaml cannot be read in the worktree nor in the
- * main checkout is not one of them.
+ * this worktree, sorted by path, and those whose ace.yaml is there but cannot be read, with no id.
+ * When the worktree's ace.yaml and the main checkout's name different ids, both are looked for.
  * @error `git_failed`: the files of the worktree or of the main checkout could not be listed.
  * @error The identifiers of the Docker listing, when Docker cannot be asked.
  */
 export async function worktreeUsers(input: WorktreeUsersInput): Promise<WorktreeUser[]> {
   const { top, workspace, projectPath, git, inspection } = input;
   const worktreeRoot = await canonical(input.worktreeRoot);
-  const projects = await repositoryProjects(git, [worktreeRoot, top]);
+  const projects = await repositoryProjects(git, worktreeRoot, top);
   const stacks = await dockerStacks(inspection);
 
   return usersAmong({ projects, stacks, worktreeRoot, workspace, projectPath });
 }
 
-// `worktreeRoot` must be a real path, as the Compose name hashes the folder it is given.
+// Whether the checkout holds an ace.yaml other than the one at its top: one Git listing.
+export async function holdsOtherProjects(
+  git: Pick<Git, 'filesNamed'>,
+  checkout: string,
+): Promise<boolean> {
+  return (await projectPaths(git, checkout)).some((path) => path !== '.');
+}
+
+// The projects one checkout has an ace.yaml for: one Git listing.
+export function checkoutProjects(
+  git: Pick<Git, 'filesNamed'>,
+  checkout: string,
+): Promise<RepositoryProject[]> {
+  return repositoryProjects(git, checkout, checkout);
+}
+
+// `worktreeRoot` must be a real path, as the Compose name hashes the folder it is given. A path
+// with several ids is one user, under the first id whose stack Docker has.
 export async function usersAmong(
   input: Workspace & { projects: RepositoryProject[]; stacks: Set<string> },
 ): Promise<WorktreeUser[]> {
   const { projects, stacks, worktreeRoot, workspace, projectPath } = input;
   const own = resolve(worktreeRoot, projectPath);
   const users: WorktreeUser[] = [];
+  const byPath = new Map<string, RepositoryProject[]>();
 
-  const others = projects.filter((project) => resolve(worktreeRoot, project.projectPath) !== own);
+  for (const project of projects) {
+    const folder = resolve(worktreeRoot, project.projectPath);
 
-  for (const project of others) {
-    const composeProject = await composeProjectName({
-      project: project.projectId,
-      workspace,
-      folder: resolve(worktreeRoot, project.projectPath),
-    });
+    if (folder !== own) {
+      byPath.set(folder, [...(byPath.get(folder) ?? []), project]);
+    }
+  }
 
-    if (stacks.has(composeProject)) {
-      users.push({ ...project, composeProject });
+  for (const [folder, copies] of byPath) {
+    const user = await userAt(folder, copies, workspace, stacks);
+
+    if (user) {
+      users.push(user);
     }
   }
 
   return users.sort((one, other) => one.projectPath.localeCompare(other.projectPath));
 }
 
-// Every project any of the checkouts of one repository has an ace.yaml for; the first checkout
-// with a readable copy says its id.
-export async function repositoryProjects(
-  git: Pick<Git, 'buildFiles'>,
-  checkouts: string[],
+async function userAt(
+  folder: string,
+  copies: RepositoryProject[],
+  workspace: string,
+  stacks: Set<string>,
+): Promise<WorktreeUser | null> {
+  const named = copies.flatMap(({ projectId, projectPath }) =>
+    projectId === null ? [] : [{ projectId, projectPath }],
+  );
+
+  for (const { projectId, projectPath } of named) {
+    const composeProject = await composeProjectName({ project: projectId, workspace, folder });
+
+    if (stacks.has(composeProject)) {
+      return { projectId, projectPath, composeProject };
+    }
+  }
+
+  const unreadable = copies.find(({ projectId }) => projectId === null);
+
+  return unreadable ? { projectPath: unreadable.projectPath } : null;
+}
+
+// Every project either checkout has an ace.yaml for, with the id of each copy: the worktree's first.
+async function repositoryProjects(
+  git: Pick<Git, 'filesNamed'>,
+  worktreeRoot: string,
+  top: string,
 ): Promise<RepositoryProject[]> {
+  const checkouts = [...new Set([worktreeRoot, top])];
   const paths = new Set<string>();
 
   for (const checkout of checkouts) {
@@ -90,38 +139,59 @@ export async function repositoryProjects(
   const projects: RepositoryProject[] = [];
 
   for (const projectPath of paths) {
-    const manifest = await firstManifest(checkouts.map((checkout) => join(checkout, projectPath)));
+    const ids = new Set<string | null | undefined>();
 
-    if (manifest) {
-      projects.push({ projectId: manifest.project.id, projectPath });
+    for (const checkout of checkouts) {
+      ids.add(await projectIdIn(join(checkout, projectPath)));
+    }
+
+    for (const projectId of ids) {
+      if (projectId !== undefined) {
+        projects.push({ projectId, projectPath });
+      }
     }
   }
 
   return projects;
 }
 
-async function firstManifest(folders: string[]): Promise<Manifest | null> {
-  for (const folder of folders) {
-    const manifest = await manifestIn(folder);
-
-    if (manifest) {
-      return manifest;
-    }
-  }
-
-  return null;
-}
-
 // The folders of a checkout with an ace.yaml Git tracks or would add. A listing that fails must not
 // read as no projects.
-async function projectPaths(git: Pick<Git, 'buildFiles'>, checkout: string): Promise<string[]> {
-  const files = (await git.buildFiles(checkout)) ?? reject('git_failed');
-  // A tracked entry is `<mode> <object> <stage>\t<path>`.
-  const tracked = files.tracked.map((entry) => entry.slice(entry.indexOf('\t') + 1));
+async function projectPaths(git: Pick<Git, 'filesNamed'>, checkout: string): Promise<string[]> {
+  const files = (await git.filesNamed(checkout, 'ace.yaml')) ?? reject('git_failed');
 
-  return [...tracked, ...files.changed]
-    .filter((path) => basename(path) === 'ace.yaml')
-    .map((path) => dirname(path));
+  return files.filter((path) => basename(path) === 'ace.yaml').map((path) => dirname(path));
+}
+
+// The id the folder's ace.yaml names; undefined when there is none, null when it cannot be read.
+async function projectIdIn(folder: string): Promise<string | null | undefined> {
+  let text: string;
+
+  try {
+    text = await Deno.readTextFile(join(folder, 'ace.yaml'));
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound || error instanceof Deno.errors.NotADirectory) {
+      return undefined;
+    }
+
+    if (isSystemError(error)) {
+      return null;
+    }
+
+    throw error;
+  }
+
+  try {
+    const parsed = ManifestSchema.safeParse(parse(text));
+
+    return parsed.success ? parsed.data.project.id : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return null;
+    }
+
+    throw error;
+  }
 }
 
 // The Compose project names Docker has containers, networks or volumes under.

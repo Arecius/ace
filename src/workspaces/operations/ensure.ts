@@ -38,7 +38,7 @@ import {
 import { checkoutsBehind, recordedWorktrees } from '@/projects/worktreeLinks.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
 import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
-import { repositoryProjects } from '@/workspaces/lib/worktreeUsers.ts';
+import { checkoutProjects } from '@/workspaces/lib/worktreeUsers.ts';
 
 export type EnsureInput = {
   git: Git;
@@ -219,13 +219,13 @@ async function otherProjects(input: Placed): Promise<string[]> {
   const { git, context, projectPath } = input;
   const { manifest, projectRoot } = context;
   const top = checkoutAnchor(manifest, projectRoot, projectPath);
-  const projects = await repositoryProjects(git, [top]);
+  const projects = await checkoutProjects(git, top);
   const own = resolve(top, projectPath);
   const others = projects.filter((project) => resolve(top, project.projectPath) !== own);
   const twin = others.find(({ projectId }) => projectId === manifest.project.id);
 
   if (twin) {
-    reject({ id: 'project_id_shared', project: twin.projectId, folder: twin.projectPath });
+    reject({ id: 'project_id_shared', project: manifest.project.id, folder: twin.projectPath });
   }
 
   return others.map((project) => project.projectPath);
