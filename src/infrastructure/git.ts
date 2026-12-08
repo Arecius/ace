@@ -121,6 +121,7 @@ export function createGit(deps: GitDependencies) {
       branchOnOrigin(deps, ...args),
     commitOf: (...args: Tail<Parameters<typeof commitOf>>) => commitOf(deps, ...args),
     buildFiles: (...args: Tail<Parameters<typeof buildFiles>>) => buildFiles(deps, ...args),
+    filesNamed: (...args: Tail<Parameters<typeof filesNamed>>) => filesNamed(deps, ...args),
     onOrigin: (...args: Tail<Parameters<typeof onOrigin>>) => onOrigin(deps, ...args),
     localTagsHolding: (...args: Tail<Parameters<typeof localTagsHolding>>) =>
       localTagsHolding(deps, ...args),
@@ -837,6 +838,28 @@ async function buildFiles(
     tracked: splitEntries(tracked.stdout),
     changed: [...new Set(splitEntries(changed.stdout))],
   };
+}
+
+// The files of a checkout with this name, at any depth, that Git tracks or would add, as paths from
+// the checkout. One listing; null when the folder is not in a Git repository.
+async function filesNamed(
+  deps: GitDependencies,
+  path: string,
+  name: string,
+): Promise<string[] | null> {
+  const listed = await runGit(deps, path, [
+    '-C',
+    path,
+    'ls-files',
+    '-z',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    '--',
+    `:(glob)**/${name}`,
+  ]);
+
+  return processSucceeded(listed) ? [...new Set(splitEntries(listed.stdout))] : null;
 }
 
 // Whether `origin` has this branch as of the last fetch. The symbolic origin/HEAD only points at
