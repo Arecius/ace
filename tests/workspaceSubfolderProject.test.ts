@@ -249,3 +249,60 @@ Deno.test(
     assertEquals(again.code, 0, again.stdout);
   },
 );
+
+Deno.test(
+  'the worktree gets the environment files Git does not hold, in the project folder',
+  async () => {
+    const { base } = await createProject('subfolder-env');
+    await Deno.remove(join(base, 'shop'), { recursive: true });
+
+    const top = join(base, 'acme');
+    const project = join(top, 'services', 'api');
+
+    await Deno.mkdir(project, { recursive: true });
+    await Deno.writeTextFile(join(project, 'ace.yaml'), manifestText());
+    await Deno.writeTextFile(join(project, 'compose.yaml'), composeText);
+    await Deno.writeTextFile(join(project, '.gitignore'), '.env\n');
+    await Deno.writeTextFile(join(project, '.env'), 'FILE=.env\n');
+    await git(top, 'init', '-q', '-b', 'main');
+    await git(top, 'add', '.');
+    await git(top, 'commit', '-q', '-m', 'init');
+
+    const folder = join(base, 'acme-workspaces', 'fix', 'services', 'api');
+    const created = await ace(project, 'workspace', 'create', 'fix');
+
+    assertEquals(created.code, 0, created.stdout);
+    assertEquals(await Deno.readTextFile(join(folder, '.env')), 'FILE=.env\n');
+
+    // A copy deleted later is given again.
+    await Deno.remove(join(folder, '.env'));
+
+    const up = await ace(project, 'up', '-w', 'fix');
+
+    assertEquals(up.code, 0, up.stdout);
+    assertEquals(await Deno.readTextFile(join(folder, '.env')), 'FILE=.env\n');
+  },
+);
+
+Deno.test('doctor and prune see the workspace at its project folder', async () => {
+  const { project, folder } = await monorepo('doctor');
+
+  assertEquals((await ace(project, 'workspace', 'create', 'fix')).code, 0);
+
+  const doctor = await ace(project, 'doctor');
+
+  const data = answer(doctor.stdout).data as {
+    project: { workspaces: { name: string; path: string; isolation: unknown }[] };
+  };
+
+  assertEquals(doctor.code, 0, doctor.stdout);
+  assertEquals(data.project.workspaces, [
+    { name: 'default', path: project, isolation: 'ok' },
+    { name: 'fix', path: folder, isolation: 'ok' },
+  ]);
+
+  const pruned = await ace(project, 'workspace', 'prune', '--yes');
+
+  assertEquals(pruned.code, 0, pruned.stdout);
+  assertEquals(await exists(join(folder, '.ace')), true);
+});
