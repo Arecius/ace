@@ -225,3 +225,123 @@ Deno.test('--name= with nothing after it is a missing value, not an unknown opti
     assertEquals(stdout, `arguments_invalid: ${problem}\n  Usage: ${usage}\n`, args.join(' '));
   }
 });
+
+Deno.test('an option given without its value is refused with its own message', async () => {
+  const cwd = join(testRoot, 'argument-problems');
+
+  await Deno.mkdir(cwd, { recursive: true });
+
+  const up =
+    'ace up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]';
+
+  const volumeImport =
+    'ace volume import --from <project> [--map old=new] [--move] [--dry-run] [-f]';
+
+  const share =
+    'ace share [endpoint ...] [--all] [--provider cloudflare|ngrok] [--hostname <host>] [--auth] [--rewrite-host] [--yes] [--stop]';
+
+  const workspace = '--workspace needs a name.';
+
+  const options: [string[], string, string, string][] = [
+    [['status'], '--workspace', workspace, 'ace status'],
+    [['status'], '-w', workspace, 'ace status'],
+    [['up'], '--root', '--root needs a folder.', up],
+    [['up'], '--services', '--services needs service names separated by commas.', up],
+    [['up'], '--branch', '--branch needs repo:branch.', up],
+    [['up'], '--profile', '--profile needs a profile name.', up],
+    [['up'], '--variant', '--variant needs a variant name from ace.yaml.', up],
+    [['up'], '--set', '--set needs NAME=value with a capitalized name.', up],
+    [['up'], '--seed-strategy', '--seed-strategy needs reflink, overlay or copy.', up],
+    [
+      ['volume', 'import'],
+      '--from',
+      '--from needs the Compose project name of the old stack.',
+      volumeImport,
+    ],
+    [['volume', 'import'], '--map', '--map needs old=new volume keys.', volumeImport],
+    [
+      ['init'],
+      '--seed',
+      '--seed needs all, none or volume names separated by commas.',
+      'ace init [--seed all|none|<volume>,...]',
+    ],
+    [
+      ['logs'],
+      '--tail',
+      '--tail needs a whole number of lines.',
+      'ace logs [service] [--tail <count>] [--follow]',
+    ],
+    [
+      ['run', 'test'],
+      '--shards',
+      '--shards needs a count from 1 to 64.',
+      'ace run [task] [-- args...]',
+    ],
+    [
+      ['down'],
+      '--rmi',
+      '--rmi requires local (all is not supported).',
+      'ace down [--volumes] [--force] [--rmi local]',
+    ],
+    [['share'], '--provider', '--provider needs cloudflare or ngrok.', share],
+    [
+      ['share'],
+      '--hostname',
+      '--hostname needs a hostname of your provider account, such as demo.example.com.',
+      share,
+    ],
+    [
+      ['debug', 'web'],
+      '--index',
+      '--index needs the number of a container of the service, counted from 1.',
+      'ace debug [service] [--index <n>]',
+    ],
+    [['status'], '--format', '--format only takes json.', 'ace status'],
+  ];
+
+  for (const [command, option, problem, usage] of options) {
+    const forms = [
+      [...command, option],
+      [...command, option, '--quiet'],
+      [...command, `${option}=`],
+      [...command, option, ''],
+    ];
+
+    for (const args of forms) {
+      const { code, stdout } = await runAce({ args, cwd, runner: createProcessRunner() });
+      const line = JSON.stringify(args);
+
+      assertEquals(code, 2, line);
+      assertEquals(stdout, `arguments_invalid: ${problem}\n  Usage: ${usage}\n`, line);
+    }
+  }
+});
+
+Deno.test('a value given elsewhere on the line does not excuse a bare option', async () => {
+  const up =
+    'ace up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]';
+
+  const cases: [string[], string, string][] = [
+    [['up', '--services'], '--services needs service names separated by commas.', up],
+    [
+      ['up', '--services', '--services', 'web'],
+      '--services needs service names separated by commas.',
+      up,
+    ],
+    [['up', '--profile', 'debug', '--profile'], '--profile needs a profile name.', up],
+    [
+      ['logs', '--tail', '--tail', '5'],
+      '--tail needs a whole number of lines.',
+      'ace logs [service] [--tail <count>] [--follow]',
+    ],
+    [['status', '-w', '--workspace', 'red'], '--workspace needs a name.', 'ace status'],
+  ];
+
+  for (const [args, problem, usage] of cases) {
+    assertEquals(
+      await refusal(args),
+      { errors: [{ id: 'arguments_invalid' }], problem, usage },
+      args.join(' '),
+    );
+  }
+});
