@@ -798,3 +798,131 @@ Deno.test('workspace remove of a workspace that does not exist asks nothing', as
   assertEquals(stderr.includes('Remove workspace nope? [y/N]: '), false);
   assertEquals(asked, []);
 });
+
+// A committed project that declares no repository: its workspaces are worktrees of the checkout.
+async function committedProject(name: string) {
+  const { base, project } = await createProject(name);
+
+  await Deno.writeTextFile(join(project, 'ace.yaml'), manifestText());
+  await git(project, 'init', '-q', '-b', 'main');
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'init');
+
+  const runner = withRealGit(fakeStack().runner);
+  const ace = (...args: string[]) => runAce({ args, cwd: project, runner });
+  const folder = (workspace: string) => join(base, 'shop-workspaces', workspace);
+  const head = () => git(project, 'rev-parse', 'HEAD');
+
+  return { project, ace, folder, head };
+}
+
+const dataOf = (stdout: string) => envelope(stdout).result.data as Record<string, unknown>;
+
+Deno.test('creating a workspace says the new branch and the commit it was made from', async () => {
+  const { ace, folder, head } = await committedProject('ws-start-new');
+  const commit = await head();
+  const from = `from ${commit.slice(0, 12)} (the commit this checkout is on)`;
+  const start = (branch: string) => ({ branch, startCommit: commit, startedFrom: 'checkout' });
+
+  const created = await ace('workspace', 'create', 'fix', '--json');
+
+  assertEquals(created.code, 0, created.stdout);
+  assertEquals(dataOf(created.stdout), {
+    name: 'fix',
+    workspaceRoot: folder('fix'),
+    ...start('ace/fix'),
+    created: true,
+  });
+
+  const read = await ace('workspace', 'create', 'other');
+
+  assertEquals(
+    read.stdout,
+    `Created workspace other on branch ace/other, ${from} at ${folder('other')}\n`,
+  );
+
+  const again = await ace('workspace', 'create', 'other');
+
+  assertEquals(again.stdout, `Workspace other already exists at ${folder('other')}\n`);
+
+  const up = await ace('up', '-w', 'third');
+
+  assertEquals(up.code, 0, up.stdout);
+  assertEquals(up.stdout.split('\n')[0], `Created workspace third on branch ace/third, ${from}.`);
+
+  const json = await ace('up', '-w', 'fourth', '--json');
+  const { created: made, branch, startCommit, startedFrom } = dataOf(json.stdout);
+
+  assertEquals(
+    { created: made, branch, startCommit, startedFrom },
+    { created: true, ...start('ace/fourth') },
+  );
+});
+
+Deno.test('a workspace of an existing branch says whether it was here or on origin', async () => {
+  const { project, ace, folder, head } = await committedProject('ws-start-existing');
+  const first = await head();
+
+  await git(project, 'branch', 'ace/fix');
+  await git(project, 'remote', 'add', 'origin', project);
+  await git(project, 'update-ref', 'refs/remotes/origin/ace/far', first);
+  await git(project, 'commit', '-q', '--allow-empty', '-m', 'later');
+  // A tag with the branch's name does not stand for the branch.
+  await git(project, 'tag', 'ace/fix');
+
+  const here = await ace('workspace', 'create', 'fix', '--json');
+
+  assertEquals(here.code, 0, here.stdout);
+  assertEquals(dataOf(here.stdout), {
+    name: 'fix',
+    workspaceRoot: folder('fix'),
+    branch: 'ace/fix',
+    startCommit: first,
+    startedFrom: 'branch',
+    created: true,
+  });
+
+  assertEquals(await git(folder('fix'), 'rev-parse', 'HEAD'), first);
+
+  const far = await ace('up', '-w', 'far');
+
+  assertEquals(far.code, 0, far.stdout);
+  assertEquals(
+    far.stdout.split('\n')[0],
+    `Created workspace far on branch ace/far, from ${first.slice(0, 12)} (branch origin/ace/far).`,
+  );
+
+  await git(project, 'branch', 'ace/near', first);
+
+  const near = await ace('workspace', 'create', 'near');
+
+  assertEquals(
+    near.stdout,
+    `Created workspace near on branch ace/near, from ${first.slice(0, 12)} ` +
+      `(branch ace/near here) at ${folder('near')}\n`,
+  );
+});
+
+Deno.test('a workspace of declared repositories names no branch', async () => {
+  const { base, project } = await createRepositoryProject('ws-start-declared');
+  const runner = withRealGit(fakeStack().runner);
+  const ace = (...args: string[]) => runAce({ args, cwd: project, runner });
+  const folder = join(base, 'shop-workspaces', 'one');
+
+  const created = await ace('workspace', 'create', 'one');
+
+  assertEquals(created.stdout, `Created workspace one at ${folder}\n`);
+
+  const json = await ace('workspace', 'create', 'two', '--json');
+
+  assertEquals(dataOf(json.stdout), {
+    name: 'two',
+    workspaceRoot: join(base, 'shop-workspaces', 'two'),
+    created: true,
+  });
+
+  const up = await ace('up', '-w', 'three');
+
+  assertEquals(up.code, 0, up.stdout);
+  assertEquals(up.stdout.split('\n')[0], 'Created workspace three.');
+});

@@ -22,7 +22,7 @@ import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
 import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress.ts';
 import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
-import { Ensure } from '@/workspaces/operations/ensure.ts';
+import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
 import { unfinished } from '@/projects/worktreeWorkspaces.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
@@ -65,7 +65,7 @@ export type UpInput = {
 };
 
 // The workspace a call works on, and whether that call created it.
-export type Reached = { context: DerivedContext; created: boolean };
+export type Reached = { context: DerivedContext; created: boolean; start?: WorkspaceStart };
 
 export type Started = {
   created: boolean;
@@ -78,7 +78,7 @@ export type Started = {
   seeded: SeededVolume[];
   // Resolved endpoints when at least one endpoint declares a domain.
   endpoints?: ResolvedEndpointInfo[];
-};
+} & Partial<WorkspaceStart>;
 
 // As `docker compose up` on a running stack: nothing to do is not a refusal.
 export type AlreadyRunning = {
@@ -113,7 +113,8 @@ export const branchProblem = '--branch only goes with up -w <name> when it creat
  * exist yet, sets the project up, seeds its volumes from the workspaces ace.yaml names, starts the
  * stack and runs the startup tasks in order.
  *
- * @returns What was started, with the volumes seeded and whether the workspace was created; or
+ * @returns What was started, with the volumes seeded, whether the workspace was created and what
+ *   a worktree it made of the project's own checkout starts from (`WorkspaceStart`); or
  *   `alreadyRunning` with the workspace and its services when there was nothing to do, and
  *   `definitionChanged` when containers were made from another definition. Either
  *   one with the notes of what was done on the way (`UpNotes`); with startup tasks the notes are
@@ -181,7 +182,7 @@ async function process(
   const { compose, docker, inspection, notice = ignored, signal } = input;
   const { services, build } = input;
   const reached = await reach(input, selected);
-  const { created, resumed } = reached;
+  const { created, resumed, start } = reached;
   const { context, restored } = await repaired(input, reached);
 
   const prepared = resumed ? {} : await PrepareUp.execute({ ...input, context, created, restored });
@@ -224,6 +225,7 @@ async function process(
 
   const up: Started = {
     created,
+    ...start,
     workspaceName: context.workspaceName,
     projectId: context.manifest.project.id,
     services: started.services,
@@ -306,15 +308,22 @@ async function repaired(
 async function reach(input: UpInput, selected: Selected): Promise<Reached & { resumed: boolean }> {
   if ('context' in selected) {
     const { context, resumed } = selected;
+    const { created = false, start } = input.resume ?? {};
 
-    return { context, created: input.resume?.created === true, resumed };
+    return { context, created, start, resumed };
   }
 
   const { git, inspection, probe, located = ignored } = input;
   const { directory, workspace, variant, branches, notice } = input;
   const name = workspace as string;
 
-  await Ensure.execute({ git, context: selected.project, name, branches, notice });
+  const { start } = await Ensure.execute({
+    git,
+    context: selected.project,
+    name,
+    branches,
+    notice,
+  });
 
   const reached = {
     context: await Derive.execute({
@@ -326,6 +335,7 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
       changeVariant: true,
     }),
     created: true,
+    start,
   };
 
   located(reached);

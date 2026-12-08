@@ -11,8 +11,10 @@ import {
   createProject,
   envelope,
   fixtureProjectName,
+  git,
   manifestText,
   runAce,
+  withRealGit,
 } from './helpers/derivedProject.ts';
 
 const question =
@@ -148,6 +150,32 @@ Deno.test('ace up asks before a seed stops a running source, and a yes goes on',
   // The workspace this command created is still reported as created after the question.
   assertEquals(stdout.includes('Created workspace feature'), true, stdout);
   assertEquals((await Deno.stat(join(base, 'shop-workspaces', 'feature'))).isDirectory, true);
+});
+
+Deno.test('a worktree created before the seed question still says where it starts', async () => {
+  const { project, runner } = await seeding('up-seed-start', 'y\n');
+
+  await git(project, 'init', '-q', '-b', 'main');
+  await git(project, 'add', '.');
+  await git(project, 'commit', '-q', '-m', 'init');
+
+  const commit = await git(project, 'rev-parse', 'HEAD');
+
+  const { code, stdout, stderr } = await runAce({
+    args: ['up', '-w', 'feature', '--seed-strategy', 'copy'],
+    cwd: project,
+    runner: withRealGit(runner),
+    inputIsTerminal: true,
+  });
+
+  assertEquals(code, 0, stderr);
+  assertEquals(stderr.split(question).length, 2);
+
+  assertEquals(
+    stdout.split('\n')[0],
+    `Created workspace feature on branch ace/feature, from ${commit.slice(0, 12)} ` +
+      '(the commit this checkout is on).',
+  );
 });
 
 Deno.test('ace up starts nothing when the seed question is answered no', async () => {

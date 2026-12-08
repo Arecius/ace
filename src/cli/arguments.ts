@@ -131,6 +131,8 @@ const valueProblems: Record<string, string> = {
   index: '--index needs the number of a container of the service, counted from 1.',
 };
 
+const seedProblem = '--seed needs all, none or volume names separated by commas.';
+
 function refuse(problem: string, command: unknown): ArgumentsRefusal {
   const words = Array.isArray(command) ? command.map(String) : [];
 
@@ -262,6 +264,11 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   const result = ArgumentsSchema.safeParse(parsed);
   const [unknownOption = null] = unknownOptions;
 
+  // The parser knows --seed, so it is only unknown as `--seed=` with nothing after it.
+  if (unknownOption === '--seed') {
+    return refuse(seedProblem, parsed._);
+  }
+
   if (unknownOption !== null) {
     return refuse(`Unknown option ${unknownOption}.`, parsed._);
   }
@@ -376,7 +383,7 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   const seeds = [...new Set(seed.flatMap((value) => value.split(',')).filter(Boolean))];
 
   if (seed.length && !seeds.length) {
-    return refuse('--seed needs all, none or volume names separated by commas.', _);
+    return refuse(seedProblem, _);
   }
 
   return succeed({
