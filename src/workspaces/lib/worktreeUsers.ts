@@ -96,11 +96,11 @@ async function userAt(
   workspace: string,
   stacks: Set<string>,
 ): Promise<WorktreeUser | null> {
-  for (const { projectId, projectPath } of copies) {
-    if (projectId === null) {
-      continue;
-    }
+  const named = copies.flatMap(({ projectId, projectPath }) =>
+    projectId === null ? [] : [{ projectId, projectPath }],
+  );
 
+  for (const { projectId, projectPath } of named) {
     const composeProject = await composeProjectName({ project: projectId, workspace, folder });
 
     if (stacks.has(composeProject)) {

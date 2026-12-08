@@ -281,7 +281,7 @@ async function keptBy(
     }
 
     return {
-      usedBy: users.map(({ projectPath }) => projectPath),
+      usedBy: users.map((user) => user.projectPath),
       known: users.every(({ projectId }) => projectId !== undefined),
       failure: null,
     };
@@ -385,15 +385,13 @@ async function removeOwnFiles(paths: string[]): Promise<void> {
     try {
       await Deno.remove(path, { recursive: true });
     } catch (error) {
-      if (error instanceof Deno.errors.NotFound) {
-        continue;
-      }
-
       if (!isSystemError(error)) {
         throw error;
       }
 
-      remaining.push(path);
+      if (!(error instanceof Deno.errors.NotFound)) {
+        remaining.push(path);
+      }
     }
   }
 
@@ -408,7 +406,16 @@ async function removeOwnFiles(paths: string[]): Promise<void> {
 function sayKept(workspace: string, folder: string, project: string, kept: Kept): void {
   const { usedBy, known, failure } = kept;
 
-  announce({ id: 'workspace_worktree_kept', workspace, folder, projects: usedBy, project, known, failure });
+  announce({
+    id: 'workspace_worktree_kept',
+    workspace,
+    folder,
+    projects: usedBy,
+    project,
+    known,
+    failure,
+  });
+
   recordChange('worktreeKept', { folder, usedBy });
 }
 
