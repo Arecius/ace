@@ -54,7 +54,8 @@ need more than one copy of the same project running at once.
 - **Named project tasks.** `ace run test` runs in the right container of the right workspace.
 - **No flags to find your project.** Ace looks for `ace.yaml` from the current folder upward.
 - **Removal that refuses to delete your work.** Unsaved changes and data volumes stop it.
-- **For scripts and agents.** Every command takes `--json`, and Ace ships a skill for coding agents.
+- **For scripts and agents.** Every command takes `--json`, and Ace ships a skill for coding agents:
+  `ace skill install`, or `npx skills add Arecius/ace` before Ace itself is installed.
 
 ## Quickstart
 
@@ -77,7 +78,7 @@ volumes:
 Git 2.36 or later, and [Deno](https://deno.com) to build it. More in [Install](guide/install.md).
 
 ```sh
-git clone <this repository> ace
+git clone https://github.com/Arecius/ace.git
 cd ace && ./install          # builds ace and puts it in ~/.local/bin
 ```
 

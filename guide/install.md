@@ -34,7 +34,7 @@ comes before Ace's own message and is not an Ace error.
 ## Build and install
 
 ```sh
-git clone <this repository> ace
+git clone https://github.com/Arecius/ace.git
 cd ace
 ./install                     # builds ace and puts it in ~/.local/bin (pass --prefix <dir> to choose another)
 export PATH="$HOME/.local/bin:$PATH"   # only if that folder is not on your PATH yet; add it to your shell profile too
