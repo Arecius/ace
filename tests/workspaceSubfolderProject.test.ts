@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
@@ -306,3 +306,274 @@ Deno.test('doctor and prune see the workspace at its project folder', async () =
   assertEquals(pruned.code, 0, pruned.stdout);
   assertEquals(await exists(join(folder, '.ace')), true);
 });
+
+type Report = Record<string, unknown>;
+
+const reportOf = (stdout: string) => (JSON.parse(stdout) as { report: Report }).report;
+
+const quietAce = (cwd: string, ...args: string[]) =>
+  runAce({ args: [...args, '--json', '--quiet'], cwd, runner: withRealGit(fakeStack().runner) });
+
+const loudAce = (cwd: string, ...args: string[]) =>
+  runAce({ args, cwd, runner: withRealGit(fakeStack().runner) });
+
+const withId = (id: string, extra: string[] = []) =>
+  manifestText(extra).replace('project: { id: shop }', `project: { id: ${id} }`);
+
+// A repository `acme` with two projects, `api` and `web`, committed on `main`. `ids` gives their
+// project ids; `uncommitted` leaves those ace.yaml files out of the commit.
+async function twoProjects(
+  name: string,
+  options: { ids?: [string, string]; extra?: string[]; uncommitted?: string[] } = {},
+) {
+  const { ids = ['api', 'web'], extra = [], uncommitted = [] } = options;
+  const { base } = await createProject(`shared-${name}`);
+  const top = join(base, 'acme');
+  const api = join(top, 'api');
+  const web = join(top, 'web');
+
+  await Deno.remove(join(base, 'shop'), { recursive: true });
+
+  for (const [project, id] of [
+    [api, ids[0]],
+    [web, ids[1]],
+  ]) {
+    await Deno.mkdir(project, { recursive: true });
+    await Deno.writeTextFile(join(project, 'ace.yaml'), withId(id, extra));
+    await Deno.writeTextFile(join(project, 'compose.yaml'), composeText);
+  }
+
+  await git(top, 'init', '-q', '-b', 'main');
+  await git(top, 'add', '.');
+
+  for (const folder of uncommitted) {
+    await git(top, 'rm', '-q', '--cached', join(folder, 'ace.yaml'));
+  }
+
+  await git(top, 'commit', '-q', '-m', 'init');
+
+  const worktree = join(base, 'acme-workspaces', 'fix');
+
+  return { base, top, api, web, worktree };
+}
+
+const worktreeList = async (top: string) =>
+  (await git(top, 'worktree', 'list', '--porcelain'))
+    .split('\n')
+    .filter((line) => line.startsWith('worktree '));
+
+const listed = async (cwd: string) =>
+  (
+    answer((await ace(cwd, 'workspace', 'list')).stdout).data as unknown as {
+      name: string;
+      path: string;
+      stack: string;
+    }[]
+  ).map(({ name, path, stack }) => [name, path, stack]);
+
+Deno.test('a second project of the repository takes the worktree the first one made', async () => {
+  const { top, api, web, worktree } = await twoProjects('up');
+
+  const first = await quietAce(api, 'up', '-w', 'fix');
+
+  assertEquals(first.code, 0, first.stdout);
+  assertEquals(reportOf(first.stdout).branchesCheckedOut, [
+    { branch: 'ace/fix', folder: worktree },
+  ]);
+
+  assertEquals(reportOf(first.stdout).worktreeShared, undefined);
+
+  // Not the second clone `workspaces_folder_shared` is about.
+  const second = await quietAce(web, 'up', '-w', 'fix');
+
+  assertEquals(second.code, 0, second.stdout);
+  assertEquals(reportOf(second.stdout).worktreeShared, [{ folder: worktree, branch: 'ace/fix' }]);
+  assertEquals(reportOf(second.stdout).branchesCheckedOut, undefined);
+  assertEquals(await exists(join(worktree, 'web', '.ace', '.gitignore')), true);
+  assertEquals(await exists(join(worktree, 'api', '.ace', '.gitignore')), true);
+  assertEquals(await exists(join(worktree, '.ace')), false);
+  assertEquals(await git(worktree, 'branch', '--show-current'), 'ace/fix');
+  assertEquals(await git(worktree, 'status', '--porcelain'), '');
+  assertEquals(await worktreeList(top), [`worktree ${top}`, `worktree ${worktree}`]);
+
+  const again = await quietAce(web, 'up', '-w', 'fix');
+
+  assertEquals(again.code, 0, again.stdout);
+  assertEquals(reportOf(again.stdout).worktreeShared, undefined);
+
+  const listedFromWeb = await ace(web, 'workspace', 'list');
+
+  assertEquals(
+    (answer(listedFromWeb.stdout).data as unknown as { name: string; path: string }[]).map(
+      ({ name, path }) => [name, path],
+    ),
+    [
+      ['default', web],
+      ['fix', join(worktree, 'web')],
+    ],
+  );
+});
+
+Deno.test('taking the worktree of another project says so', async () => {
+  const { api, web, worktree } = await twoProjects('notice');
+
+  assertEquals((await ace(api, 'workspace', 'create', 'fix')).code, 0);
+
+  const created = await loudAce(web, 'workspace', 'create', 'fix');
+
+  assertEquals(created.code, 0, created.stderr);
+  assertStringIncludes(
+    created.stderr,
+    `Workspace fix uses the worktree at ${worktree}, already there for this repository on branch ace/fix.`,
+  );
+});
+
+Deno.test('the first project to make the worktree chooses its branch', async () => {
+  const { top, api, web, worktree } = await twoProjects('branch', {
+    extra: ['workspaces: { branchPrefix: team/ }'],
+  });
+
+  await git(top, 'branch', 'other');
+  assertEquals((await ace(api, 'workspace', 'create', 'fix')).code, 0);
+
+  const asked = await quietAce(web, 'workspace', 'create', 'fix', '--branch', 'project:other');
+
+  assertEquals(asked.code, 0, asked.stdout);
+  assertEquals(reportOf(asked.stdout).worktreeShared, [{ folder: worktree, branch: 'team/fix' }]);
+  assertEquals(await git(worktree, 'branch', '--show-current'), 'team/fix');
+  assertEquals(await exists(join(worktree, 'web', '.ace', '.gitignore')), true);
+});
+
+Deno.test(
+  'a worktree on a branch without the project folder is refused, and not listed',
+  async () => {
+    const { base, top, api, web } = await twoProjects('no-folder');
+
+    await git(top, 'switch', '-q', '-c', 'bare');
+    await git(top, 'rm', '-q', '-r', 'web');
+    await git(top, 'commit', '-q', '-m', 'no web');
+    await git(top, 'switch', '-q', 'main');
+
+    const made = await ace(api, 'workspace', 'create', 'fix', '--branch', 'project:bare');
+
+    assertEquals(made.code, 0, made.stdout);
+    assertEquals(await listed(web), [['default', web, 'none']]);
+
+    const before = await listTree(base);
+    const refused = await ace(web, 'workspace', 'create', 'fix');
+
+    assertEquals(refused.code, 3, refused.stdout);
+    assertEquals(answer(refused.stdout).errors, [
+      { id: 'workspace_project_folder_missing', branch: 'bare', folder: 'web' },
+    ]);
+
+    assertEquals(await listTree(base), before);
+  },
+);
+
+Deno.test('the list shows the worktree another project made, with no stack', async () => {
+  const { api, web, worktree } = await twoProjects('list');
+
+  assertEquals((await ace(api, 'workspace', 'create', 'fix')).code, 0);
+
+  assertEquals(await listed(web), [
+    ['default', web, 'none'],
+    ['fix', join(worktree, 'web'), 'none'],
+  ]);
+});
+
+Deno.test('two projects of one repository with the same id are refused a workspace', async () => {
+  const { base, api, web } = await twoProjects('same-id', { ids: ['shop', 'shop'] });
+
+  const before = await listTree(base);
+
+  for (const [project, other] of [
+    [api, 'web'],
+    [web, 'api'],
+  ]) {
+    const refused = await ace(project, 'up', '-w', 'fix');
+
+    assertEquals(refused.code, 3, refused.stdout);
+    assertEquals(answer(refused.stdout).errors, [
+      { id: 'project_id_shared', project: 'shop', folder: other },
+    ]);
+  }
+
+  assertEquals(await listTree(base), before);
+});
+
+Deno.test('a project at the top shares its id check with one below it', async () => {
+  const { top, web } = await twoProjects('same-id-top', { ids: ['api', 'shop'] });
+
+  await Deno.writeTextFile(join(top, 'ace.yaml'), manifestText());
+  await Deno.writeTextFile(join(top, 'compose.yaml'), composeText);
+  await git(top, 'add', '.');
+  await git(top, 'commit', '-q', '-m', 'top project');
+
+  const refused = await ace(top, 'workspace', 'create', 'fix');
+
+  assertEquals(refused.code, 3, refused.stdout);
+  assertEquals(answer(refused.stdout).errors, [
+    { id: 'project_id_shared', project: 'shop', folder: 'web' },
+  ]);
+
+  const fromWeb = await ace(web, 'workspace', 'create', 'fix');
+
+  assertEquals(answer(fromWeb.stdout).errors, [
+    { id: 'project_id_shared', project: 'shop', folder: '.' },
+  ]);
+});
+
+Deno.test(
+  'a project with no committed ace.yaml reads the main one in a shared worktree',
+  async () => {
+    const { api, web, worktree } = await twoProjects('uncommitted', { uncommitted: ['api'] });
+
+    assertEquals((await ace(web, 'workspace', 'create', 'fix')).code, 0);
+    assertEquals(await exists(join(worktree, 'api', 'ace.yaml')), false);
+
+    const folder = join(worktree, 'api');
+    const resolved = await Resolve.execute({ directory: folder });
+
+    assertEquals(resolved.workspaceName, 'fix');
+    assertEquals(resolved.projectRoot, api);
+    assertEquals(resolved.projectPath, 'api');
+    assertEquals(resolved.workspaceRoot, folder);
+    assertEquals(resolved.worktreeRoot, worktree);
+    assertEquals(resolved.manifest.project.id, 'api');
+    assertEquals(
+      resolved.composeProject,
+      await composeProjectName({
+        project: 'api',
+        workspace: 'fix',
+        folder,
+      }),
+    );
+  },
+);
+
+Deno.test(
+  'a second clone of a repository with two projects is still refused the name',
+  async () => {
+    const { base, top, api, web } = await twoProjects('clones');
+
+    assertEquals((await ace(api, 'workspace', 'create', 'fix')).code, 0);
+    assertEquals((await ace(web, 'workspace', 'create', 'fix')).code, 0);
+    await git(base, 'clone', '-q', top, 'acme-two');
+
+    const second = join(base, 'acme-two');
+    await git(second, 'config', 'ace.workspacesRoot', '../acme-workspaces');
+
+    const refused = await ace(join(second, 'web'), 'workspace', 'create', 'fix');
+
+    assertEquals(refused.code, 3, refused.stdout);
+    assertEquals(answer(refused.stdout).errors, [
+      {
+        id: 'workspaces_folder_shared',
+        checkout: web,
+        folder: join(base, 'acme-workspaces'),
+        suggested: '../acme-two-workspaces',
+      },
+    ]);
+  },
+);

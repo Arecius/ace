@@ -69,18 +69,21 @@ export async function worktreeWorkspaceAt(folder: string): Promise<WorktreeWorks
     }
   }
 
-  if (!own) {
-    return null;
+  const below = await belowTopWorkspaceAt(folder, own);
+
+  if (below || !own) {
+    return below;
   }
 
-  return (await belowTopWorkspaceAt(folder, own)) ?? declaredWorkspaceAt(folder, own);
+  return declaredWorkspaceAt(folder, own);
 }
 
 // A project below the top of its repository has its folder at the same place below the top of the
-// worktree, which is the folder of its workspaces folder, as below each checkout behind it.
+// worktree, which is the folder of its workspaces folder, as below each checkout behind it. Like the
+// worktree of a project at the top, one with no ace.yaml reads the main checkout's.
 async function belowTopWorkspaceAt(
   folder: string,
-  own: Manifest,
+  own: Manifest | null,
 ): Promise<WorktreeWorkspace | null> {
   const place = await repositoryPlace(folder);
 

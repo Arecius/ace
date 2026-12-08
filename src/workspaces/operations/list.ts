@@ -1,5 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import { onSystemError } from '@/core/systemError.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
@@ -25,7 +26,8 @@ type Loaded = {
 
 /**
  * Workspaces.List: `default` plus the named workspaces found next to the project, each with what
- * Docker holds. It raises no identifier of its own: a refusal of the project selection, of the
+ * Docker holds. A worktree another project of the repository made is one of them when it holds this
+ * project's folder. It raises no identifier of its own: a refusal of the project selection, of the
  * workspace listing or of a stack's name passes through.
  *
  * @returns One entry per workspace, `default` first.
@@ -43,12 +45,17 @@ async function validate(input: ListInput): Promise<Loaded> {
   const root = await workspacesRoot(manifest, projectRoot);
   const { projectPath } = await checkoutOf(manifest, projectRoot);
 
-  const folders = [
-    { name: 'default', path: projectRoot },
-    ...(await Promise.all(
-      named.map(async (name) => ({ name, path: await workspaceFolder(root, name, projectPath) })),
-    )),
-  ];
+  const folders = [{ name: 'default', path: projectRoot }];
+
+  // A worktree another project of the repository made, on a branch without this project's folder,
+  // holds no workspace of this one.
+  for (const name of named) {
+    const path = await workspaceFolder(root, name, projectPath);
+
+    if (await exists(path)) {
+      folders.push({ name, path });
+    }
+  }
 
   return { manifest, folders };
 }
@@ -71,6 +78,10 @@ async function process(input: ListInput, loaded: Loaded): Promise<WorkspaceEntry
   }
 
   return entries;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return (await Deno.lstat(path).catch(onSystemError(null))) !== null;
 }
 
 // What Docker holds for a stack, from its containers; unknown when Docker could not be asked.
