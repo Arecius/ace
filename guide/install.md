@@ -4,12 +4,12 @@
 
 ## What you need
 
-| You need                                                                     | Why                                                                                                         |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| You need                                                                     | Why                                                                                                                                         |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Deno** (any version), only to build                                        | The installer compiles Ace with it when there is no `dist/ace` yet. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
-| **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                           |
-| **Git** 2.36 or later                                                        | For named workspaces (worktrees), cloning declared `repositories`, and `ace deploy`.                        |
-| macOS, or Linux with `/bin/bash`                                             | Native Windows is not supported.                                                                            |
+| **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                                                           |
+| **Git** 2.36 or later                                                        | For named workspaces (worktrees), cloning declared `repositories`, and `ace deploy`.                                                        |
+| macOS, or Linux with `/bin/bash`                                             | Native Windows is not supported.                                                                                                            |
 
 ### Commands that work without Docker
 
@@ -34,7 +34,7 @@ comes before Ace's own message and is not an Ace error.
 ## Build and install
 
 ```sh
-git clone <this repository> ace
+git clone https://github.com/Arecius/ace.git
 cd ace
 ./install                     # builds ace and puts it in ~/.local/bin (pass --prefix <dir> to choose another)
 export PATH="$HOME/.local/bin:$PATH"   # only if that folder is not on your PATH yet; add it to your shell profile too
