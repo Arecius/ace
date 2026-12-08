@@ -75,7 +75,9 @@ ace run test -w feature   # any command takes -w
 `ace up -w feature` creates, next to your project:
 
 - a folder, `../<project id>-workspaces/feature` (or `<workspaces.root>/feature`; a clone can
-  [say its own](#two-clones-of-one-project));
+  [say its own](#two-clones-of-one-project)); for a project
+  [below the top of its repository](#a-project-below-the-top-of-its-repository), a folder next to
+  the repository;
 - for each declared repository, a Git worktree in that folder on the branch `ace/feature`
   (`<branchPrefix>feature`). An existing branch of that name is used as it is; a new one starts at
   `baseRef`. `--branch repo:name` picks another branch for one repository;
@@ -94,6 +96,27 @@ repository, it counts as one repository named `project` whose `path` is `.`, in 
 holds what is committed, so commit the Compose files first, or the workspace is refused with
 `workspace_commit_required`; uncommitted changes stay in the main checkout. An uncommitted
 `ace.yaml` is not refused: the workspace reads the main checkout's.
+
+#### A project below the top of its repository
+
+A project whose `ace.yaml` is in a folder of a repository, with no `repositories` declared, gets a
+worktree of the whole repository:
+
+```text
+acme/                         the repository
+  services/api/ace.yaml       the project
+acme-workspaces/feature/      ace up -w feature: a worktree of all of acme
+  services/api/               the workspace's project folder, where its stack runs from
+```
+
+The workspaces folder is `../<repository folder>-workspaces` next to the repository, and
+`git config ace.workspacesRoot` starts at the repository's top; `workspaces.root` in `ace.yaml`
+still starts at the folder of `ace.yaml`. The `.ace/` folder goes in the project folder. Commands
+run from `services/api` in the workspace, or below it, use that workspace; from the top of the
+worktree they find no project. The branch the worktree is made from must hold the project's folder,
+or the workspace is refused with `workspace_project_folder_missing` before anything is created.
+`ace workspace remove` removes the whole worktree, and refuses while anything in it holds unsaved
+work. A bind mount of any folder of the repository is accepted.
 
 The exception is what Compose reads and Git does not hold: `.env`, the `env_file` entries of the
 services (those without a profile, with a profile in `compose.profiles` or named in
@@ -117,12 +140,13 @@ copies, which do not follow, and `ace` says so. Links are relative: they hold wh
 its workspaces move together, and after the project folder is renamed a command with `-w` points them
 at it again and says which.
 
-Two kinds of project get a **folder workspace** instead: no checkout, only links to `ace.yaml` and
-the Compose files, and copies of the environment files named above (all that are there, as no commit
-holds them). One asks for it with `workspaces.mode: directory` (a stack that runs only images). The
-other has its `ace.yaml` below the top of a repository and declares no `repositories`. A project in
-no Git repository that does not ask for it is refused with `workspace_git_required`: run `git init`
-and commit, or set the mode. Nothing is created by either refusal.
+A project that asks for it with `workspaces.mode: directory` (a stack that runs only images) gets a
+**folder workspace** instead: no checkout, only links to `ace.yaml` and the Compose files, and
+copies of the environment files named above (all that are there, as no commit holds them). A
+folder workspace made before for a project below the top of its repository keeps working from
+inside it. A project in no Git repository that does not ask for it is refused with
+`workspace_git_required`: run `git init` and commit, or set the mode. Nothing is created by either
+refusal.
 
 Then it starts the stack. The stack has its own Compose project, its own containers, network and
 volumes, and its own host ports: the preferred port when it is free, otherwise the next free one.
@@ -169,7 +193,8 @@ configuration, which no commit carries:
 git config ace.workspacesRoot ../shop-second-workspaces
 ```
 
-A relative path starts at the folder of `ace.yaml`, and the value comes before `workspaces.root`.
+A relative path starts at the folder of `ace.yaml` (at the top of the repository for a project
+below it), and the value comes before `workspaces.root`.
 Remove any workspace the clone has in the old folder first, or it no longer finds it. A copy of the
 project in no Git repository sets `workspaces.root` in its own `ace.yaml` instead. Stacks are named
 after the workspace folder's path, so the two clones' containers, networks and volumes never share a

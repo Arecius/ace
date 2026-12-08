@@ -31,13 +31,19 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   Outside Git a named workspace is refused
   (`workspace_git_required`): `git init`, or `workspaces: { mode: directory }` for an image-only
   stack, which gets a folder with links to `ace.yaml` and the Compose files and copies of those
-  environment files. An `ace.yaml` below a repository's top, with no `repositories`, also gets that
-  folder. Those links are the project's files: editing one from the workspace edits the project's.
+  environment files. Those links are the project's files: editing one from the workspace edits the
+  project's.
   `up` and `down` link a Compose file `ace.yaml` names that the workspace lacks.
+- An `ace.yaml` below a repository's top, with no `repositories`, gets a worktree of the whole
+  repository in `../<repository folder>-workspaces/<name>`, and runs from the project's folder in
+  it (`.ace/` there too). Commands from that folder or below use the workspace; from the worktree's
+  top they find no project. A branch without the project's folder is refused
+  (`workspace_project_folder_missing`); `workspace remove` removes the whole worktree.
 - Two clones of a project each count only their own repository's workspaces. When they share a
   workspaces folder, `init` and `doctor` say so and `up -w` of the other's name is refused
   (`workspaces_folder_shared`): `git config ace.workspacesRoot <folder>` gives a clone its own
-  (relative to `ace.yaml`; remove its workspaces from the old folder first). Changing Git config is
+  (relative to `ace.yaml`, or to the repository's top for a project below it; remove its
+  workspaces from the old folder first). Changing Git config is
   the user's call.
 - `-w default` is the main checkout; `default` is never created or removed as a named workspace
   (`workspace_default_protected`). Inside a workspace folder, commands use that workspace without

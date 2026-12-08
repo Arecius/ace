@@ -6,8 +6,11 @@ Ace keeps no state between runs. Each command looks at `ace.yaml`, the folders, 
 The two runtime exceptions are the slot folder and the proxy runtime folder below, which hold only
 what running Ace processes and stacks need now. Everything Ace writes:
 
-- **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`.
-- **A `.ace/` folder inside each workspace**: in named workspaces, a `.gitignore` containing `*`,
+- **Named workspace folders**, under `../<project id>-workspaces/<name>` or `workspaces.root`
+  (for a project below the top of its repository, `../<repository folder>-workspaces/<name>` next
+  to the repository).
+- **A `.ace/` folder inside each workspace** (in its project folder, for a project below the top of
+  its repository): in named workspaces, a `.gitignore` containing `*`,
   so Git never sees it (in a folder workspace also `workspace.json`: the project, the workspace name
   and the main checkout's path), and, when a service mounts a worktree, `git-mounts.json` (an extra Compose file with the
   read-only Git mounts, rewritten by every command). In any workspace (including `default`) whose

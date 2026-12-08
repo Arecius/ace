@@ -61,6 +61,8 @@ Use a declared task for tests, migrations and consoles when there is one. A task
 
 ```sh
 ace up -w feature             # ../<project id>-workspaces/feature, a worktree on branch ace/feature
+                              # (below a repository's top: ../<repository>-workspaces/feature,
+                              # a worktree of the whole repository)
 ace run test -w feature
 ace open -w feature --print   # its own URL
 ace workspace list
