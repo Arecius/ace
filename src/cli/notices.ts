@@ -272,6 +272,8 @@ export const notices: Record<string, Line> = {
 
     return `Git does not ignore ${files.join(' and ')}: add ${files.length > 1 ? 'them' : 'it'} to .gitignore. A new workspace gets its own copy, and a copy Git does not ignore blocks ace workspace remove.`;
   },
+  init_project_below_top:
+    'This project is in {notice.projectPath} of the repository at {notice.top}. Its workspaces will be worktrees of the whole repository in {notice.folder}.',
   init_workspaces_folder_shared:
     'Another checkout of this project ({notice.checkout}) uses the workspaces folder {notice.folder}. Give this checkout its own with git config ace.workspacesRoot {notice.suggested}, or, where it is in no Git repository, with workspaces.root in its ace.yaml.',
   definition_files_copied: (notice) =>

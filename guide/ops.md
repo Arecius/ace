@@ -37,12 +37,12 @@ deploy:
         readOnly: true
 ```
 
-| Field            | Default | Meaning                                                                                                                  |
-| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `script`, `argv` | none    | Exactly one. A `script` is a relative path with no `..` segment; `argv` runs as written.                                  |
-| `summary`        | none    | One line, on an `argv` task only (`ops_summary_invalid` on a `script`, whose summary comes from its header).             |
-| `readOnly`       | `false` | A read-only task never asks for confirmation.                                                                            |
-| `timeoutSeconds` | `600`   | At most `86400`. A task following output ends at this deadline too, so give it a long one.                               |
+| Field            | Default | Meaning                                                                                                      |
+| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `script`, `argv` | none    | Exactly one. A `script` is a relative path with no `..` segment; `argv` runs as written.                     |
+| `summary`        | none    | One line, on an `argv` task only (`ops_summary_invalid` on a `script`, whose summary comes from its header). |
+| `readOnly`       | `false` | A read-only task never asks for confirmation.                                                                |
+| `timeoutSeconds` | `600`   | At most `86400`. A task following output ends at this deadline too, so give it a long one.                   |
 
 A task uses its environment's `environmentFiles`; there is no list per task. An `ops` block does not
 change what `ace deploy` requires of the environment, so it still needs its `script` or `argv`.
@@ -82,13 +82,13 @@ A task that is not `readOnly` asks `Run backup on homelab? [y/N]` on a terminal.
 
 Refusals come before the question, so nobody confirms a task that cannot start, in this order:
 
-| Refused when                                                                 | Identifier                                                                                                                                                              |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The environment or the task is not declared.                                 | `ops_environment_unknown`, `ops_task_unknown`                                                                                                                           |
-| The script is missing, no regular file, or you cannot read and run it.       | `ops_script_missing`, `ops_script_not_executable`                                                                                                                       |
-| An environment file or a variable cannot be used, by the rules of a deploy.  | `ops_environment_file_missing`, `ops_environment_file_unreadable`, `ops_environment_file_malformed`, `ops_environment_refused`, `ops_environment_value_refused`          |
-| A task on a terminal has no usable temporary folder.                         | `ops_temp_folder_unusable`                                                                                                                                              |
-| The task is not read-only and nobody can confirm it.                         | `ops_confirmation_required`                                                                                                                                             |
+| Refused when                                                                | Identifier                                                                                                                                                      |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The environment or the task is not declared.                                | `ops_environment_unknown`, `ops_task_unknown`                                                                                                                   |
+| The script is missing, no regular file, or you cannot read and run it.      | `ops_script_missing`, `ops_script_not_executable`                                                                                                               |
+| An environment file or a variable cannot be used, by the rules of a deploy. | `ops_environment_file_missing`, `ops_environment_file_unreadable`, `ops_environment_file_malformed`, `ops_environment_refused`, `ops_environment_value_refused` |
+| A task on a terminal has no usable temporary folder.                        | `ops_temp_folder_unusable`                                                                                                                                      |
+| The task is not read-only and nobody can confirm it.                        | `ops_confirmation_required`                                                                                                                                     |
 
 ## Exit codes
 

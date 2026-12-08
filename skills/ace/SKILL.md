@@ -23,7 +23,7 @@ directory. Inside a named workspace's folder it uses that workspace without `-w`
 
 ## Setting a project up
 
-A project that has a Compose file starts at the top of its repository:
+A project that has a Compose file starts in the folder of that file:
 
 ```sh
 ace plan init   # the ace.yaml it would write, and the Compose lines it asks you to change

@@ -21,7 +21,7 @@
 | `ace volume import --from <project> [--map old=new] [--move] [--dry-run] [-f] [-w <workspace>] [--json]` | Copy the volumes of a Compose project that ran before Ace (stopped) into the workspace's empty volumes, checking each copy; `--move` deletes each old volume after its copy checks out. |
 | `ace exec [-w <workspace>] [--json] <service> command [args...]` | A command in a running service; everything after the service is the command (`--` optional). |
 | `ace plan up [service ...] [--json]`, `ace plan task <task> [--json]` | Preview without doing: what `ace up` would clone, copy and start, with ports; what a task would run. |
-| `ace init [--seed all\|none\|<volume>,...] [--json]`, `ace plan init` (same flags) | Write `ace.yaml` in the current folder from its Compose file, or only show it. `--seed` picks the volumes new workspaces get a copy of; without it and without a terminal, none. See [setup.md](setup.md). |
+| `ace init [--seed all\|none\|<volume>,...] [--json]`, `ace plan init` (same flags) | Write `ace.yaml` in the current folder from its Compose file, or only show it. `--seed` picks the volumes new workspaces get a copy of; without it and without a terminal, none. Below the top of a repository it says where the workspaces go (`init_project_below_top`). See [setup.md](setup.md). |
 | `ace deploy <environment> <version\|branch> [--raw] [--json] [-- args...]`, `ace plan deploy <environment> <version\|branch> [--json]`, `ace deploys [environment] [--json]` | Run the project's deploy script for a published commit; preview it, as of the last fetch; list the history from origin, newest first, then an environment's status script. See [deploy-and-ops.md](deploy-and-ops.md). |
 | `ace ops [environment] [--json]`, `ace ops <environment> <task> [--yes] [--json] [-- args...]`, `ace plan ops <environment> <task> [--yes] [--json] [-- args...]` | List the tasks of the deploy environments; run one of the project's own scripts from the checkout as it is now; show what would run. See [deploy-and-ops.md](deploy-and-ops.md). |
 | `ace help deploy <environment> [--json]`, `ace help ops <environment> <task> [--json]` | Print the help in a script's header. Runs nothing. `ace help` alone is `ace --help`. |
@@ -37,33 +37,32 @@
 
 `data` of `ace status --json`. `endpoints` and `shares` are left out when empty.
 
-| Field | Entries |
-| ----- | ------- |
-| `variant` | `name`, `set` |
-| `services` | `service`, `containerId`, `state` (`absent`, `created`, `running`, `healthy`, `unhealthy`, `exited`, `unknown`), `exitCode` |
+| Field       | Entries                                                                                                                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `variant`   | `name`, `set`                                                                                                                                                                                                                                                            |
+| `services`  | `service`, `containerId`, `state` (`absent`, `created`, `running`, `healthy`, `unhealthy`, `exited`, `unknown`), `exitCode`                                                                                                                                              |
 | `endpoints` | Only those whose service runs: `key`, `service`, `url` (as `ace open <key> --print`), `domain` (the `.localhost` domain while the shared proxy routes it, else null), `proxy`, `host`, `hostPort`, `target`, `portKey`, `scheme`, `path`, `hasDomain`, `wildcard`, `tls` |
-| `shares` | `endpoint`, `service`, `provider`, `url` (null while the tunnel is not up), `localUrl`, `running`, `auth` |
+| `shares`    | `endpoint`, `service`, `provider`, `url` (null while the tunnel is not up), `localUrl`, `running`, `auth`                                                                                                                                                                |
 
 ## Changes in `report`
 
 Each kind is a list in the envelope's `report`, there only when it happened, also with `--quiet`.
 With progress events on, each entry is also a `change` event (`context.kind` and its fields).
 
-| Field | Entries | What happened |
-| ----- | ------- | ------------- |
-| `sourceStops` | `workspace`, `volume`, `services`, `startedAgain` | Services of another workspace stopped to seed a volume |
-| `proxyChanges` | `action` (`started`, `replaced`, `reloaded`, `removed`, `connected`, `disconnected`), `network`, `workspace` | The shared proxy changed; `network` is null unless connected or disconnected |
-| `branchesCheckedOut` | `branch`, `folder` | A worktree made for a new workspace |
-| `worktreesForgotten` | `folder` | Git forgot a deleted worktree while a new one was added |
-| `linksRepaired` | `path` | A link into the main checkout pointed again after it moved |
-| `workspaceFiles` | `workspace`, `path` | A definition or env file given to a workspace that lacked it |
-| `snapshotsCreated` | `workspace` (the source), `volume`, `snapshot` | A seed snapshot made |
-| `snapshotsDeleted` | `snapshot`, `stack` | A seed snapshot deleted |
-| `buildCachePrunes` | `unusedForHours`, `finished` | Old BuildKit cache removed (machine-wide) |
-| `buildImagesRemoved` | `count`, `unusedForHours` | Old shared build images removed |
-| `proxyFailures` | `error`, `stderr`, `workspace` | A step on the shared proxy failed during `stop`, `start`, `down` or `workspace remove`; the command still succeeds (exit 0) |
-| `sharesRemoved` | `endpoint`, `service`, `provider` | A share tunnel `stop`, `down` or `workspace remove` removed |
-| `tagPushes` | `tag`, `commit`, `pushed` | A deploy's tag sent to origin |
-| `shareFailures` | `endpoint`, `provider`, `stderr` | A share tunnel `stop` or `down` could not remove (null endpoint: they could not be listed); the command still succeeds |
-| `localTags` | `tag`, `commit` | A deploy's tag kept in the checkout only |
-
+| Field                | Entries                                                                                                      | What happened                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `sourceStops`        | `workspace`, `volume`, `services`, `startedAgain`                                                            | Services of another workspace stopped to seed a volume                                                                      |
+| `proxyChanges`       | `action` (`started`, `replaced`, `reloaded`, `removed`, `connected`, `disconnected`), `network`, `workspace` | The shared proxy changed; `network` is null unless connected or disconnected                                                |
+| `branchesCheckedOut` | `branch`, `folder`                                                                                           | A worktree made for a new workspace                                                                                         |
+| `worktreesForgotten` | `folder`                                                                                                     | Git forgot a deleted worktree while a new one was added                                                                     |
+| `linksRepaired`      | `path`                                                                                                       | A link into the main checkout pointed again after it moved                                                                  |
+| `workspaceFiles`     | `workspace`, `path`                                                                                          | A definition or env file given to a workspace that lacked it                                                                |
+| `snapshotsCreated`   | `workspace` (the source), `volume`, `snapshot`                                                               | A seed snapshot made                                                                                                        |
+| `snapshotsDeleted`   | `snapshot`, `stack`                                                                                          | A seed snapshot deleted                                                                                                     |
+| `buildCachePrunes`   | `unusedForHours`, `finished`                                                                                 | Old BuildKit cache removed (machine-wide)                                                                                   |
+| `buildImagesRemoved` | `count`, `unusedForHours`                                                                                    | Old shared build images removed                                                                                             |
+| `proxyFailures`      | `error`, `stderr`, `workspace`                                                                               | A step on the shared proxy failed during `stop`, `start`, `down` or `workspace remove`; the command still succeeds (exit 0) |
+| `sharesRemoved`      | `endpoint`, `service`, `provider`                                                                            | A share tunnel `stop`, `down` or `workspace remove` removed                                                                 |
+| `tagPushes`          | `tag`, `commit`, `pushed`                                                                                    | A deploy's tag sent to origin                                                                                               |
+| `shareFailures`      | `endpoint`, `provider`, `stderr`                                                                             | A share tunnel `stop` or `down` could not remove (null endpoint: they could not be listed); the command still succeeds      |
+| `localTags`          | `tag`, `commit`                                                                                              | A deploy's tag kept in the checkout only                                                                                    |

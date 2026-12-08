@@ -214,8 +214,6 @@ const messages: Record<string, string> = {
     'The Compose files declare no service ace up would start: there is none, or each has a profile. Add one, or write ace.yaml by hand and list the profile in compose.profiles.',
   seed_volume_unknown:
     '--seed names {error.volume}, which is not under volumes in the Compose files. Name one that is, or use all or none.',
-  init_not_repository_root:
-    "This folder is inside a Git repository but is not its top, and a workspace's worktree starts at the top. Run ace init at the top of the repository.",
   workspace_default_protected:
     "default is the project's own checkout: it cannot be created or removed as a named workspace.",
   compose_command_failed: 'docker compose ended with an error; its own output is above.',

@@ -194,25 +194,34 @@ Deno.test('the readable refusal prints the problem and the usage line', async ()
   );
 });
 
-Deno.test('--seed= with nothing after it is a missing value, not an unknown option', async () => {
+Deno.test('--name= with nothing after it is a missing value, not an unknown option', async () => {
   const cwd = join(testRoot, 'argument-problems');
 
   await Deno.mkdir(cwd, { recursive: true });
 
-  const { code, stdout } = await runAce({
-    args: ['init', '--seed='],
-    cwd,
-    runner: createProcessRunner(),
-  });
+  const up =
+    'ace up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]';
 
-  assertEquals(code, 2);
-
-  assertEquals(
-    stdout,
+  const cases: [string[], string, string][] = [
     [
-      'arguments_invalid: --seed needs all, none or volume names separated by commas.',
-      '  Usage: ace init [--seed all|none|<volume>,...]',
-      '',
-    ].join('\n'),
-  );
+      ['init', '--seed='],
+      '--seed needs all, none or volume names separated by commas.',
+      'ace init [--seed all|none|<volume>,...]',
+    ],
+    [
+      ['logs', '--tail='],
+      '--tail needs a whole number of lines.',
+      'ace logs [service] [--tail <count>] [--follow]',
+    ],
+    [['up', '--root='], '--root needs a folder.', up],
+    [['up', '--branch='], '--branch needs repo:branch.', up],
+    [['up', '--project='], 'Unknown option --project.', up],
+  ];
+
+  for (const [args, problem, usage] of cases) {
+    const { code, stdout } = await runAce({ args, cwd, runner: createProcessRunner() });
+
+    assertEquals(code, 2, args.join(' '));
+    assertEquals(stdout, `arguments_invalid: ${problem}\n  Usage: ${usage}\n`, args.join(' '));
+  }
 });

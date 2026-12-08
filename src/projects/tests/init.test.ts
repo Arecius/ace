@@ -1,5 +1,6 @@
-import { assertEquals } from '@std/assert';
-import { join } from '@std/path';
+import { assertEquals, assertRejects } from '@std/assert';
+import { dirname, join } from '@std/path';
+import type { Notice } from '@/core/notice.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import { Init } from '@/projects/operations/init.ts';
@@ -19,6 +20,8 @@ const compose = `services:
 volumes:
   data:
 `;
+
+const identity = ['-c', 'user.name=acme', '-c', 'user.email=acme@example.com'];
 
 async function gitIn(cwd: string, ...args: string[]): Promise<void> {
   const { success, stderr } = await new Deno.Command('git', {
@@ -149,7 +152,7 @@ Deno.test('Projects.Init.Plan refuses what it cannot make an ace.yaml for', () =
   withFolder(async (root) => {
     await Deno.mkdir(root);
 
-    const refusal = (directory = root) => resultOf(() => PlanInit.execute({ git, directory }));
+    const refusal = () => resultOf(() => PlanInit.execute({ git, directory: root }));
 
     assertEquals(await refusal(), { success: false, errors: [{ id: 'compose_file_not_found' }] });
 
@@ -176,15 +179,6 @@ Deno.test('Projects.Init.Plan refuses what it cannot make an ace.yaml for', () =
     });
 
     await Deno.writeTextFile(join(root, 'compose.yaml'), compose);
-    await Deno.mkdir(join(root, 'api'));
-    await Deno.writeTextFile(join(root, 'api', 'compose.yaml'), compose);
-    await gitIn(root, 'init', '--quiet');
-
-    assertEquals(await refusal(join(root, 'api')), {
-      success: false,
-      errors: [{ id: 'init_not_repository_root' }],
-    });
-
     await Deno.writeTextFile(join(root, 'ace.yaml'), 'schemaVersion: 1\n');
     assertEquals(await refusal(), { success: false, errors: [{ id: 'manifest_exists' }] });
   }),
@@ -200,6 +194,99 @@ Deno.test('Projects.Init says nothing of an env file Git ignores or already hold
     assertEquals(planned.success && planned.data.notes, [
       { id: 'init_volumes_not_seeded', volumes: ['data'] },
       { id: 'init_commit_needed', files: ['compose.yaml'] },
+    ]);
+  }),
+);
+
+// A repository `acme` with the project in `services/api`, its `.env` untracked.
+async function belowTop(base: string) {
+  const top = join(base, 'acme');
+  const project = join(top, 'services', 'api');
+
+  await Deno.mkdir(join(project, 'config'), { recursive: true });
+  await Deno.writeTextFile(join(project, 'compose.yaml'), compose);
+  await Deno.writeTextFile(join(project, '.env'), 'SECRET=1\n');
+  await Deno.writeTextFile(join(project, 'config', 'web.env'), 'MODE=dev\n');
+  await gitIn(top, 'init', '--quiet', '--initial-branch=trunk');
+  await gitIn(top, 'add', 'services/api/config/web.env');
+
+  const note = {
+    id: 'init_project_below_top',
+    projectPath: join('services', 'api'),
+    top,
+    folder: join(base, 'acme-workspaces'),
+  };
+
+  return { top, project, note };
+}
+
+Deno.test('Projects.Init below the top of a repository says where its workspaces go', () =>
+  withFolder(async (root) => {
+    const { top, project, note } = await belowTop(dirname(root));
+
+    const notes: Notice[] = [
+      { id: 'init_volumes_not_seeded', volumes: ['data'] },
+      { id: 'init_environment_file_unignored', files: ['.env'] },
+      { id: 'init_commit_needed', files: ['compose.yaml'] },
+      note,
+    ];
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: project }));
+
+    assertEquals(planned.success && planned.data.notes, notes);
+    assertEquals(planned.success && planned.data.projectId, 'api');
+    await assertRejects(() => Deno.stat(join(project, 'ace.yaml')), Deno.errors.NotFound);
+
+    const written = await resultOf(() => Init.execute({ git, directory: project }));
+
+    assertEquals(written.success && written.data.notes, notes);
+    assertEquals(
+      await Deno.readTextFile(join(project, 'ace.yaml')),
+      planned.success && planned.data.manifest,
+    );
+
+    await assertRejects(() => Deno.stat(join(top, 'ace.yaml')), Deno.errors.NotFound);
+  }),
+);
+
+Deno.test('Projects.Init.Plan below the top reads the ignore file of the repository top', () =>
+  withFolder(async (root) => {
+    const { top, project, note } = await belowTop(dirname(root));
+
+    await Deno.writeTextFile(join(top, '.gitignore'), '.env\n');
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: project }));
+
+    assertEquals(planned.success && planned.data.notes, [
+      { id: 'init_volumes_not_seeded', volumes: ['data'] },
+      { id: 'init_commit_needed', files: ['compose.yaml'] },
+      note,
+    ]);
+  }),
+);
+
+Deno.test('Projects.Init.Plan below the top suggests a folder of its own from the top', () =>
+  withFolder(async (root) => {
+    const base = dirname(root);
+    const { top, project, note } = await belowTop(base);
+    const other = join(base, 'acme-old');
+
+    // Another clone given this checkout's workspaces folder, with a workspace in it.
+    await gitIn(top, 'add', '.');
+    await gitIn(top, ...identity, 'commit', '--quiet', '-m', 'init');
+    await gitIn(base, 'clone', '--quiet', top, other);
+    await gitIn(other, 'worktree', 'add', '--quiet', '-b', 'fix', join(note.folder, 'fix'));
+
+    const planned = await resultOf(() => PlanInit.execute({ git, directory: project }));
+
+    assertEquals(planned.success && planned.data.notes.slice(-2), [
+      note,
+      {
+        id: 'init_workspaces_folder_shared',
+        checkout: join(other, 'services', 'api'),
+        folder: note.folder,
+        suggested: '../acme-own-workspaces',
+      },
     ]);
   }),
 );
