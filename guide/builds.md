@@ -28,6 +28,7 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
 - **In `--json`:** each build is reported as `{ service, outcome, seconds }`. `ace up` puts the
   stack's builds under `builds` in the report and the builds of a startup task's run under
   `taskBuilds`; `ace run` gives `taskBuilds` in its data.
+
 ## Removing images
 
 - `ace images prune --dry-run` lists every image with its decision, reason and size without
@@ -45,6 +46,7 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
   service image tags, leaving shared build tags and other copies' tags intact. Docker removes the
   image only if no tag or container still uses it. Bare `--rmi` and `--rmi all` are refused:
   the explicit `local` spelling makes cleanup intentional and keeps pulled/shared image names safe.
+
 ## Automatic maintenance
 
 - BuildKit cache maintenance runs alongside an actual build. `ACE_BUILD_CACHE_HOURS` is a machine
@@ -64,6 +66,7 @@ code most of the time. Ace builds each one once and lets the other copies reuse 
   (`build-images-ace-build-<project>.stamp` in the slot folder), within 30 seconds, and a run that
   could not finish keeps what it removed and the next build goes on. Images of copies whose folder is gone still
   need `ace images prune`.
+
 ## Notices about builds
 
 - Ace says when a project builds more than it needs to. After a build that leaves a service's

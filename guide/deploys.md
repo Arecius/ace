@@ -21,13 +21,13 @@ Environment names are lower-case slugs. An environment takes **exactly one** of 
 as a task does. A script is relative with no `..` segment, must exist at the deployed commit and
 must be committed executable.
 
-| Key                | Default | Meaning                                                                                                                                                 |
-| ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repository`       | none    | The repository to deploy, when the project declares several. Without it: the Git checkout holding `ace.yaml`.                                           |
+| Key                | Default | Meaning                                                                                                                                                                                  |
+| ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repository`       | none    | The repository to deploy, when the project declares several. Without it: the Git checkout holding `ace.yaml`.                                                                            |
 | `status`           | none    | A script `ace deploys <environment>` runs after the history, to show what is deployed now. Relative, with no `..` segment. See [the history](#the-deploy-history-and-the-status-script). |
-| `environmentFiles` | `[]`    | Files read from your checkout, in order, into the script's environment. They are gitignored, so they are not in the worktree. A missing one is refused. |
-| `timeoutSeconds`   | `3600`  | Longest run, up to 86400.                                                                                                                               |
-| `tags`             | `push`  | Where the deploy tag goes: `push` to origin, `local` in your checkout only, `off` for no tag. See [the deploy tag](#the-deploy-tag).                    |
+| `environmentFiles` | `[]`    | Files read from your checkout, in order, into the script's environment. They are gitignored, so they are not in the worktree. A missing one is refused.                                  |
+| `timeoutSeconds`   | `3600`  | Longest run, up to 86400.                                                                                                                                                                |
+| `tags`             | `push`  | Where the deploy tag goes: `push` to origin, `local` in your checkout only, `off` for no tag. See [the deploy tag](#the-deploy-tag).                                                     |
 
 ```sh
 ace plan deploy homelab v1.2   # what would happen; nothing runs
@@ -41,20 +41,20 @@ ace deploys homelab            # that environment, then its status script
 
 Ace checks, in this order, and stops at the first failure:
 
-| Check                                                                              | Refused with                 |
-| ---------------------------------------------------------------------------------- | ---------------------------- |
-| The environment is declared.                                                       | `deploy_environment_unknown` |
-| A declared `repository` path is a Git root of its own, not a folder inside one.    | `deploy_repository_missing`  |
-| The working tree is clean: untracked files count, ignored ones do not.             | `deploy_tree_dirty`          |
-| `git fetch --prune origin` and `git ls-remote --tags origin` work.                  | `deploy_fetch_failed`        |
-| The ref names a commit.                                                            | `deploy_ref_unresolved`      |
-| A tag the ref names is at the same commit on `origin`, if `origin` has it.         | `deploy_tag_differs`         |
-| A branch or a tag of `origin` reaches the commit, so it is published.              | `deploy_commit_unpublished`  |
-| A branch name means `origin/<branch>`; a local branch that differs from it fails.  | `deploy_branch_differs`      |
-| The folder the deploy runs from exists at the commit.                              | `deploy_folder_missing`      |
-| The script exists at the commit and is executable.                                 | `deploy_script_missing`, `deploy_script_not_executable` |
+| Check                                                                                                                                              | Refused with                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The environment is declared.                                                                                                                       | `deploy_environment_unknown`                                                                                                                                                   |
+| A declared `repository` path is a Git root of its own, not a folder inside one.                                                                    | `deploy_repository_missing`                                                                                                                                                    |
+| The working tree is clean: untracked files count, ignored ones do not.                                                                             | `deploy_tree_dirty`                                                                                                                                                            |
+| `git fetch --prune origin` and `git ls-remote --tags origin` work.                                                                                 | `deploy_fetch_failed`                                                                                                                                                          |
+| The ref names a commit.                                                                                                                            | `deploy_ref_unresolved`                                                                                                                                                        |
+| A tag the ref names is at the same commit on `origin`, if `origin` has it.                                                                         | `deploy_tag_differs`                                                                                                                                                           |
+| A branch or a tag of `origin` reaches the commit, so it is published.                                                                              | `deploy_commit_unpublished`                                                                                                                                                    |
+| A branch name means `origin/<branch>`; a local branch that differs from it fails.                                                                  | `deploy_branch_differs`                                                                                                                                                        |
+| The folder the deploy runs from exists at the commit.                                                                                              | `deploy_folder_missing`                                                                                                                                                        |
+| The script exists at the commit and is executable.                                                                                                 | `deploy_script_missing`, `deploy_script_not_executable`                                                                                                                        |
 | The environment files exist, can be read and parse, no variable starts with `LD_` or `DYLD_`, in any case, with a value, and no value holds a NUL. | `deploy_environment_file_missing`, `deploy_environment_file_unreadable`, `deploy_environment_file_malformed`, `deploy_environment_refused`, `deploy_environment_value_refused` |
-| A temporary folder can be made and, for a script, can run programs.                | `deploy_temp_unavailable`, `deploy_temp_not_executable` |
+| A temporary folder can be made and, for a script, can run programs.                                                                                | `deploy_temp_unavailable`, `deploy_temp_not_executable`                                                                                                                        |
 
 A name that is both a tag and a branch is refused with `deploy_ref_ambiguous`: write
 `refs/tags/<name>` or `origin/<name>`.
@@ -88,13 +88,13 @@ mount that forbids running programs, where a script cannot start.
 Submodules are not populated in the worktree; a script that needs them runs
 `git submodule update --init` itself. Standard input is closed. The script gets the host environment, then the environment files, then:
 
-| Variable             | Value                                                                |
-| -------------------- | -------------------------------------------------------------------- |
-| `ACE_DEPLOY_ENV`     | The environment name.                                                |
-| `ACE_DEPLOY_REF`     | The ref as you typed it.                                             |
-| `ACE_DEPLOY_COMMIT`  | The full commit sha.                                                 |
-| `ACE_DEPLOY_VERSION` | `git describe --tags --always --exclude 'deploy/*'` at the commit.   |
-| `ACE_PROJECT_ROOT`   | The project's own checkout.                                          |
+| Variable             | Value                                                              |
+| -------------------- | ------------------------------------------------------------------ |
+| `ACE_DEPLOY_ENV`     | The environment name.                                              |
+| `ACE_DEPLOY_REF`     | The ref as you typed it.                                           |
+| `ACE_DEPLOY_COMMIT`  | The full commit sha.                                               |
+| `ACE_DEPLOY_VERSION` | `git describe --tags --always --exclude 'deploy/*'` at the commit. |
+| `ACE_PROJECT_ROOT`   | The project's own checkout.                                        |
 
 Keep hosts, users and paths in those files. Their values never appear in plan output, `--json`, trace
 events or warnings; only file and variable names do.
