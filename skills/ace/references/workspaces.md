@@ -38,7 +38,11 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   repository in `../<repository folder>-workspaces/<name>`, and runs from the project's folder in
   it (`.ace/` there too). Commands from that folder or below use the workspace; from the worktree's
   top they find no project. A branch without the project's folder is refused
-  (`workspace_project_folder_missing`); `workspace remove` removes the whole worktree.
+  (`workspace_project_folder_missing`); `workspace remove` removes the whole worktree, unless another
+  project of the repository still has containers, networks or volumes of that workspace (or Ace
+  cannot tell): then the worktree stays, only this project's Docker objects, `.ace/` folder and
+  environment file copies go, and the notice `workspace_worktree_kept` and `report.worktreeKept`
+  (`folder`, `usedBy`) say so. Unsaved work in the shared worktree does not refuse that removal.
 - Two clones of a project each count only their own repository's workspaces. When they share a
   workspaces folder, `init` and `doctor` say so and `up -w` of the other's name is refused
   (`workspaces_folder_shared`): `git config ace.workspacesRoot <folder>` gives a clone its own

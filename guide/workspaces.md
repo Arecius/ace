@@ -116,7 +116,9 @@ run from `services/api` in the workspace, or below it, use that workspace; from 
 worktree they find no project. The branch the worktree is made from must hold the project's folder,
 or the workspace is refused with `workspace_project_folder_missing` before anything is created.
 `ace workspace remove` removes the whole worktree, and refuses while anything in it holds unsaved
-work. A bind mount of any folder of the repository is accepted.
+work, unless another project of the repository still uses it (see
+[A worktree two projects share](#a-worktree-two-projects-share)). A bind mount of any folder of the
+repository is accepted.
 
 The exception is what Compose reads and Git does not hold: `.env`, the `env_file` entries of the
 services (those without a profile, with a profile in `compose.profiles` or named in
@@ -233,6 +235,36 @@ The refusals for data volumes (`data_deletion_not_authorized`, exit 2) and for u
 The Git branch is left in place, and the output lists the branches left (`branchesLeft`). Delete a
 branch yourself with `git branch -D ace/feature` when you no longer want it. Running the command
 again after an interruption finishes the job.
+
+### A worktree two projects share
+
+Projects of one repository share a workspace's worktree: `acme/api` and `acme/web` both run in
+`acme-workspaces/fix`, each with its own stack. `ace workspace remove fix` run in `api` always
+removes `api`'s containers, networks and volumes for `fix`, its `.ace/` folder and its environment
+file copies. The worktree goes only when no other project of the repository still uses it: has
+containers, networks or volumes of `fix` in Docker. A project that never ran `ace up -w fix` there,
+or ran `ace down` and has no volumes, does not count; its folder is source, checked with the rest
+of the worktree.
+
+When another project still uses it, the worktree stays and Ace says so:
+
+```console
+$ ace workspace remove fix --yes
+The worktree at /code/acme-workspaces/fix stays: web still have a stack or data in workspace fix. Only api's containers, networks and volumes were removed.
+```
+
+Nothing is recorded: Ace finds the other `ace.yaml` files of the repository with Git and asks Docker
+for their stacks. When it cannot tell (an `ace.yaml` it cannot read, Git or Docker failing), the
+worktree stays too, and the line says Ace could not tell. Unsaved work in the worktree does not stop
+the removal then, as no source is deleted; an environment file copy of `api` you edited does, unless
+you pass `--discard-source`. `--delete-data` and `--discard-source` act only on `api`'s own volumes
+and files. `--json` adds `worktreeKept` to the report, with the `folder` and the paths of the
+projects that keep it (`usedBy`). The last project to remove `fix` removes the worktree, as for a
+single project.
+
+A project at the top of its repository pays one Git listing for this, and only asks Docker when the
+worktree holds another `ace.yaml`. After the worktree is deleted by hand, `ace workspace prune` in
+each project lists only that project's stack.
 
 ### Stacks whose folder is gone
 
