@@ -1,5 +1,6 @@
 import { reject, Rejection, rejectTool } from '@/core/operation.ts';
 import { dirname, isAbsolute, normalize } from '@std/path';
+import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
 import {
   hostEnvironment,
   type ProcessOutcome,
@@ -80,6 +81,8 @@ export type Git = ReturnType<typeof createGit>;
 
 export function createGit(deps: GitDependencies) {
   return {
+    // For an operation that changes something before it first uses a repository.
+    requireSupported: (path: string) => requireSupportedGit(deps, path),
     worktree: (...args: Tail<Parameters<typeof worktree>>) => worktree(deps, ...args),
     clone: (...args: Tail<Parameters<typeof clone>>) => clone(deps, ...args),
     worktrees: (...args: Tail<Parameters<typeof worktrees>>) => worktrees(deps, ...args),
@@ -133,7 +136,37 @@ type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : nev
 
 const pendingPrefix = 'refs/ace/pending/';
 
+// The installed version as read, once for each runner; null when it could not be read.
+const installedVersions = new WeakMap<ProcessRunner, string | null>();
+
+// Refuses a Git older than Ace works with. One whose version cannot be read is let through.
+async function requireSupportedGit(deps: GitDependencies, cwd: string): Promise<void> {
+  if (!installedVersions.has(deps.runner)) {
+    const asked = await launchGit(deps, cwd, ['--version']);
+    const read = processSucceeded(asked) ? parseGitVersion(asked.stdout) : null;
+
+    installedVersions.set(deps.runner, read);
+  }
+
+  const installed = installedVersions.get(deps.runner);
+
+  if (installed && gitTooOld(installed)) {
+    reject({ id: 'git_too_old', installed, minimum: minimumGitVersion });
+  }
+}
+
+// Every use of a repository goes through here or `checkoutTop`, so this is where Git is checked.
 async function runGit(
+  deps: GitDependencies,
+  cwd: string,
+  ...rest: [argv: string[], timeoutMs?: number, group?: boolean, env?: Record<string, string>]
+): Promise<ProcessOutcome> {
+  await requireSupportedGit(deps, cwd);
+
+  return launchGit(deps, cwd, ...rest);
+}
+
+async function launchGit(
   deps: GitDependencies,
   cwd: string,
   argv: string[],
@@ -518,9 +551,16 @@ async function unpublishedCommits(deps: GitDependencies, path: string): Promise<
 
 // The top of the checkout holding a folder; null when the folder is in no Git repository.
 async function checkoutTop(deps: GitDependencies, path: string): Promise<string | null> {
-  const listed = await runGit(deps, path, ['-C', path, 'rev-parse', '--show-toplevel']);
+  // Asking whether there is a repository needs no particular Git; using the one found does.
+  const listed = await launchGit(deps, path, ['-C', path, 'rev-parse', '--show-toplevel']);
 
-  return processSucceeded(listed) ? listed.stdout.trim() : null;
+  if (!processSucceeded(listed)) {
+    return null;
+  }
+
+  await requireSupportedGit(deps, path);
+
+  return listed.stdout.trim();
 }
 
 // Those of the files, relative to the checkout, that Git neither tracks nor ignores.

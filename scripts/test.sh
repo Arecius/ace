@@ -30,6 +30,18 @@ _parallel="--parallel"
 [ "${ACE_TEST_SERIAL:-}" != 1 ] || _parallel=""
 
 cd "$_here"
+
+# The suite works on real repositories, so an older Git than Ace's own minimum fails many of them.
+_old="$("$_deno" eval '
+  import { gitTooOld, minimumGitVersion, parseGitVersion } from "./src/core/gitVersion.ts";
+  const { stdout } = await new Deno.Command("git", { args: ["--version"] }).output();
+  const found = parseGitVersion(new TextDecoder().decode(stdout));
+  if (found && gitTooOld(found)) {
+    console.log(`Git ${found} is older than ${minimumGitVersion}`);
+  }
+')"
+[ -z "$_old" ] || { echo "test: $_old, which Ace and this suite need." >&2; exit 1; }
+
 # shellcheck disable=SC2086
 exec "$_deno" test \
   $_parallel \

@@ -1,4 +1,5 @@
 import type { UnknownSnapshot } from '@/volumes/operations/release.ts';
+import type { GitFinding } from '@/diagnostics/lib/doctorOutput.ts';
 import type { RejectionError } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
@@ -37,7 +38,12 @@ type DoctorProject = {
 
 type DoctorTools = Record<
   string,
-  { available: boolean; version: string | null; message: string | RejectionError | null }
+  {
+    available: boolean;
+    version: string | null;
+    message: string | RejectionError | null;
+    finding?: GitFinding;
+  }
 >;
 
 type Doctor = { tools: DoctorTools; project: null | DoctorProject };
@@ -166,10 +172,31 @@ function projectLines(project: DoctorProject, style: Style): string[] {
   ];
 }
 
+function gitLines(finding: GitFinding | undefined, style: Style): string[] {
+  if (!finding) {
+    return [];
+  }
+
+  if (finding.id === 'git_version_unreadable') {
+    return [
+      style.pending(`Ace could not read the version of Git. It needs ${finding.minimum} or later.`),
+    ];
+  }
+
+  const { installed, minimum } = finding;
+
+  return [
+    style.bad(
+      `Git ${installed} is older than ${minimum}, the oldest Ace works with. Update Git: until then workspaces, ace init in a repository and deploys are refused.`,
+    ),
+  ];
+}
+
 export function renderDoctor(view: View): string[] {
   const { data, style } = view;
   const { tools, project } = data as unknown as Doctor;
-  const lines = [style.bold('Tools'), ...toolRows(tools, style)];
+  const rows = toolRows(tools, style);
+  const lines = [style.bold('Tools'), ...rows, ...gitLines(tools.git?.finding, style)];
 
   if (!project) {
     return [...lines, style.dim('Not inside a project.')];
