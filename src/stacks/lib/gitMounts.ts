@@ -1,4 +1,5 @@
 import { dirname, join, resolve } from '@std/path';
+import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
@@ -59,10 +60,13 @@ async function gitDirectoriesByService(
   request: GitMountsRequest,
 ): Promise<Record<string, string[]>> {
   const { manifest, projectRoot, model, alternatesOnly } = request;
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
+  // Below the top of its repository the project's checkout is the whole worktree above it.
+  const anchor = projectPath ? checkoutAnchor(manifest, projectRoot, projectPath) : projectRoot;
   const checkouts: Checkout[] = [];
 
   for (const repository of Object.values(manifest.repositories)) {
-    const root = await canonical(resolve(projectRoot, repository.path));
+    const root = await canonical(resolve(anchor, repository.path));
     const gitDirectory = await sharedGitDirectory(root);
 
     const alternates = await alternateObjectDirectories(

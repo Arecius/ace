@@ -5,7 +5,13 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
-import { ownCheckoutAt, withOwnCheckout } from '@/projects/ownCheckout.ts';
+import {
+  checkoutOf,
+  upFrom,
+  usesOwnCheckout,
+  withOwnCheckout,
+  worktreeTop,
+} from '@/projects/ownCheckout.ts';
 import { workspaceDefinitionDirectory } from '@/projects/definitionFiles.ts';
 import { linksOut } from '@/projects/definitionLinks.ts';
 import { readWorkspaceMarker } from '@/projects/marker.ts';
@@ -13,8 +19,10 @@ import { lostWorkspaceAt, manifestIn, worktreeWorkspaceAt } from '@/projects/wor
 
 type ResolveInput = {
   directory: string;
-  // When `directory` is the folder of a named workspace already found: its main checkout.
+  // When `directory` is the folder of a named workspace already found: its main checkout, and the
+  // workspace's name.
   primaryRoot?: string;
+  workspace?: string;
 };
 
 export type ResolveOutput = {
@@ -22,13 +30,26 @@ export type ResolveOutput = {
   manifest: Manifest;
   projectRoot: string;
   workspaceName: string;
+  // The project's folder in the workspace.
   workspaceRoot: string;
   composeProject: string;
+};
+
+// What `Projects.Resolve` gives: that, and where the project is in its repository and workspace.
+export type ResolvedWorkspace = ResolveOutput & {
+  // The folder of the project's ace.yaml from the top of its repository; `''` at the top, and for a
+  // project that is not its own checkout.
+  projectPath: string;
+  // The workspace's folder: the top of its worktree, which holds `workspaceRoot`; the same folder
+  // when `projectPath` is `''`.
+  worktreeRoot: string;
 };
 
 type Located = {
   workspaceName: string;
   workspaceRoot: string;
+  // Where a named workspace's `.git` is, which makes it a worktree.
+  worktreeRoot: string;
   projectRoot: string;
   // The project a named workspace is of, to be the one its definition names; null when unknown.
   project: string | null;
@@ -67,7 +88,7 @@ async function validate(input: ResolveInput) {
     const directory = await canonical(input.directory);
 
     const located = input.primaryRoot
-      ? await named(directory, input.primaryRoot)
+      ? await named(directory, input.primaryRoot, input.workspace)
       : await locate(directory);
 
     if (!located) {
@@ -79,13 +100,22 @@ async function validate(input: ResolveInput) {
     const project =
       workspaceName === 'default'
         ? await asDefault(await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') }))
-        : await asWorktree(await loadWorkspaceProject({ workspaceRoot, projectRoot }));
+        : await asWorktree(
+            await loadWorkspaceProject({ workspaceRoot, projectRoot }),
+            located.worktreeRoot,
+          );
 
     if (located.project && located.project !== project.manifest.project.id) {
       return reject('workspace_project_mismatch');
     }
 
-    return { project, projectRoot, workspaceName, workspaceRoot };
+    const projectPath = usesOwnCheckout(project.manifest)
+      ? (await checkoutOf(project.manifest, projectRoot)).projectPath
+      : '';
+
+    const worktreeRoot = upFrom(workspaceRoot, projectPath);
+
+    return { project, projectRoot, projectPath, workspaceName, workspaceRoot, worktreeRoot };
   } catch (error) {
     if (error instanceof Deno.errors.PermissionDenied) {
       return reject('permission_required');
@@ -102,8 +132,10 @@ async function validate(input: ResolveInput) {
 async function process(
   _input: ResolveInput,
   resolved: Awaited<ReturnType<typeof validate>>,
-): Promise<ResolveOutput> {
-  const { project, projectRoot, workspaceName, workspaceRoot } = resolved;
+): Promise<ResolvedWorkspace> {
+  const { project, projectRoot, projectPath, workspaceName, workspaceRoot, worktreeRoot } =
+    resolved;
+
   const { manifest } = project;
 
   const composeProject = await composeProjectName({
@@ -112,17 +144,30 @@ async function process(
     folder: workspaceRoot,
   });
 
-  return { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject };
+  return {
+    project,
+    manifest,
+    projectRoot,
+    projectPath,
+    workspaceName,
+    workspaceRoot,
+    worktreeRoot,
+    composeProject,
+  };
 }
 
-// The workspace in a folder of a checkout's workspaces folder.
-async function named(folder: string, primaryRoot: string): Promise<Located> {
+// The workspace in a folder of a checkout's workspaces folder: the project's folder in it, below
+// the top of its worktree for a project below the top of its repository.
+async function named(folder: string, primaryRoot: string, workspace?: string): Promise<Located> {
   const projectRoot = await canonical(primaryRoot);
   const manifest = await manifestIn(projectRoot);
+  const workspaceName = workspace ?? basename(folder);
+  const { projectPath } = manifest ? await checkoutOf(manifest, projectRoot) : { projectPath: '' };
 
   return {
-    workspaceName: basename(folder),
+    workspaceName,
     workspaceRoot: folder,
+    worktreeRoot: await worktreeTop(folder, projectPath, workspaceName),
     projectRoot,
     project: manifest?.project.id ?? null,
   };
@@ -149,6 +194,7 @@ async function locate(directory: string): Promise<Located | null> {
       return {
         workspaceName: 'default',
         workspaceRoot: folder,
+        worktreeRoot: folder,
         projectRoot: folder,
         project: null,
       };
@@ -173,6 +219,7 @@ async function markedAt(folder: string): Promise<Located | null> {
     ? {
         workspaceName: marker.workspace,
         workspaceRoot: folder,
+        worktreeRoot: folder,
         projectRoot: marker.primaryRoot,
         project: marker.project,
       }
@@ -223,13 +270,13 @@ async function loadWorkspaceProject(input: {
 
 // The main checkout of a project that declares no repository is its own repository.
 async function asDefault(project: Project): Promise<Project> {
-  return { ...project, manifest: await ownCheckoutAt(project.manifest, project.root) };
+  return { ...project, manifest: (await checkoutOf(project.manifest, project.root)).manifest };
 }
 
 // A named workspace that is a worktree is the checkout of a project that declares no repository.
-// Its `.git` is then a file; a folder workspace has none.
-async function asWorktree(project: Project): Promise<Project> {
-  const git = join(project.root, '.git');
+// Its `.git`, at the top of the worktree, is then a file; a folder workspace has none.
+async function asWorktree(project: Project, worktreeRoot: string): Promise<Project> {
+  const git = join(worktreeRoot, '.git');
   const worktree = (await exists(git)) && (await Deno.stat(git)).isFile;
 
   return worktree ? { ...project, manifest: withOwnCheckout(project.manifest) } : project;

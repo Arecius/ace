@@ -202,6 +202,8 @@ const messages: Record<string, string> = {
     'A named workspace is a Git worktree and this project is in no Git repository. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
   workspace_commit_required:
     'A named workspace is a Git worktree and holds only what is committed. Commit the Compose files listed below first, or set workspaces.mode: directory in ace.yaml.',
+  workspace_project_folder_missing:
+    "Branch {error.branch} has no {error.folder}, where this project's ace.yaml is. Commit the project to that branch, or pick another branch with --branch.",
   manifest_exists:
     'This folder already has an ace.yaml, and ace init never overwrites it. Edit it, or remove it and run ace init again.',
   compose_file_not_found:

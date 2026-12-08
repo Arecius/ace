@@ -10,6 +10,7 @@ import type { Git } from '@/infrastructure/git.ts';
 import { contains, containedPath } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
+import { checkoutAnchor } from '@/projects/ownCheckout.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
@@ -18,7 +19,7 @@ import {
   trySyncProxy,
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolvedWorkspace, ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
 import { workspaceCopies } from '@/workspaces/lib/environmentCopies.ts';
@@ -59,7 +60,8 @@ type Loaded = {
   projectId: string;
   // The project as the main checkout has it, which says which snapshots are its own.
   main: { manifest: ResolveOutput['manifest']; projectRoot: string };
-  workspaceRoot: string;
+  // The workspace's folder: all of the worktree, for a project below the top of its repository.
+  worktreeRoot: string;
   projectDirectory: string;
   composeProject: string;
   worktrees: Worktree[];
@@ -122,12 +124,12 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   }
 
   const selected = await Select.execute({ directory, workspace: name });
-  const { manifest, workspaceRoot, composeProject } = selected;
+  const { manifest, workspaceRoot, worktreeRoot, composeProject } = selected;
   const primaryRoot = project.projectRoot;
   const label = `${composeProjectLabel}=${composeProject}`;
 
   // The folder must be a workspace folder next to the project, never the project itself.
-  if (workspaceRoot === primaryRoot || contains(workspaceRoot, primaryRoot)) {
+  if (worktreeRoot === primaryRoot || contains(worktreeRoot, primaryRoot)) {
     return reject('workspace_root_invalid');
   }
 
@@ -151,7 +153,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
   unsaved.push(
     ...(await foreignContents({
-      workspaceRoot,
+      workspaceRoot: worktreeRoot,
       projectDirectory,
       worktrees: worktrees.map(({ path }) => path),
       copies,
@@ -174,7 +176,7 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   return {
     projectId: manifest.project.id,
     main: { manifest: project.manifest, projectRoot: primaryRoot },
-    workspaceRoot,
+    worktreeRoot,
     projectDirectory,
     composeProject,
     worktrees,
@@ -189,13 +191,13 @@ async function validate(input: RemoveInput): Promise<Loaded> {
 
 async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput> {
   const { docker, inspection, runner, git, name, discardSource } = input;
-  const { projectId, workspaceRoot, projectDirectory, composeProject } = loaded;
+  const { projectId, worktreeRoot, projectDirectory, composeProject } = loaded;
   const { worktrees, copies } = loaded;
   const { containers, networks, volumes, branchesLeft, hadProxyRoutes } = loaded;
 
   const removed: RemoveOutput = {
     name,
-    folder: workspaceRoot,
+    folder: worktreeRoot,
     containers: containers.map(identity),
     networks: networks.map(identity),
     volumes: volumes.map(identity),
@@ -227,7 +229,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   await RemoveWorktrees.execute({
     runner,
     git,
-    workspaceRoot,
+    workspaceRoot: worktreeRoot,
     projectDirectory,
     composeProject,
     worktrees,
@@ -259,24 +261,21 @@ function holdsData(manifest: ResolveOutput['manifest'], volumes: Inspection[]): 
 // branch or remote does.
 async function checkedWorktrees(
   git: Git,
-  selected: Pick<ResolveOutput, 'manifest' | 'workspaceRoot'>,
+  selected: Pick<ResolvedWorkspace, 'manifest' | 'worktreeRoot' | 'projectPath'>,
   primaryRoot: string,
 ): Promise<Checked> {
-  const { manifest, workspaceRoot } = selected;
+  const { manifest, worktreeRoot, projectPath } = selected;
+  const anchor = checkoutAnchor(manifest, primaryRoot, projectPath);
   const worktrees: Worktree[] = [];
   const unsaved: string[] = [];
 
   for (const [key, repository] of Object.entries(manifest.repositories)) {
-    const path = await containedPath(workspaceRoot, repository.path);
+    const path = await containedPath(worktreeRoot, repository.path);
 
     if (path && (await exists(join(path, '.git')))) {
-      worktrees.push({
-        key,
-        primaryPath: resolve(primaryRoot, manifest.compose.projectDirectory, repository.path),
-        path,
-      });
+      worktrees.push({ key, primaryPath: resolve(anchor, repository.path), path });
 
-      unsaved.push(...(await unsavedWork({ git, path, workspaceRoot, repository })));
+      unsaved.push(...(await unsavedWork({ git, path, workspaceRoot: worktreeRoot, repository })));
     }
   }
 

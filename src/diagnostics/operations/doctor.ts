@@ -1,12 +1,17 @@
-import { basename, join } from '@std/path';
+import { basename } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
-import { workspacesRoot } from '@/projects/marker.ts';
-import { listHeldFolders, listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
+import { gitConfigBase, workspacesRoot } from '@/projects/marker.ts';
+import {
+  listHeldFolders,
+  listNamedWorkspaces,
+  workspaceFolder,
+} from '@/projects/namedWorkspaces.ts';
+import { checkoutOf } from '@/projects/ownCheckout.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
@@ -69,10 +74,16 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   const named = listed instanceof Rejection ? [] : listed;
   const root = await workspacesRoot(manifest, projectRoot);
   const others = await otherCheckouts({ manifest, projectRoot });
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
+
+  const folderOf = async (name: string) => ({
+    name,
+    path: await workspaceFolder(root, name, projectPath),
+  });
 
   const folders = [
     { name: 'default', path: projectRoot },
-    ...named.map((name) => ({ name, path: join(root, name) })),
+    ...(await Promise.all(named.map(folderOf))),
   ];
 
   const { workspaces, refused } = await isolationOfEach(input, projectRoot, folders);
@@ -105,7 +116,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
     inspection,
     [
       { name: 'default', path: projectRoot },
-      ...[...owners.heldFolders].map((name) => ({ name, path: join(root, name) })),
+      ...(await Promise.all([...owners.heldFolders].map(folderOf))),
     ],
     owners,
   );
@@ -138,7 +149,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
         sharedWorkspaces: {
           folder: others.root,
           checkouts: others.checkouts,
-          suggested: ownWorkspacesRoot(projectRoot, others.root),
+          suggested: ownWorkspacesRoot(await gitConfigBase(manifest, projectRoot), others.root),
         },
       }),
       ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),

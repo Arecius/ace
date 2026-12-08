@@ -7,7 +7,8 @@ import { onSystemError } from '@/core/systemError.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
-import { ownCheckoutAt } from '@/projects/ownCheckout.ts';
+import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
+import { workspaceFolder } from '@/projects/namedWorkspaces.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { checkoutsBehind, recordedWorktrees } from '@/projects/worktreeLinks.ts';
 import { manifestIn, worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
@@ -31,7 +32,7 @@ export type OtherCheckouts = {
 type Place = { manifest: Manifest; projectRoot: string };
 
 export async function otherCheckouts(place: Place): Promise<OtherCheckouts> {
-  const manifest = await ownCheckoutAt(place.manifest, place.projectRoot);
+  const { manifest, projectPath } = await checkoutOf(place.manifest, place.projectRoot);
   const own = { manifest, projectRoot: await canonical(place.projectRoot) };
   const root = await canonical(await workspacesRoot(manifest, own.projectRoot));
   const workspaces = new Map<string, string>();
@@ -59,7 +60,11 @@ export async function otherCheckouts(place: Place): Promise<OtherCheckouts> {
     shared: checkouts.length > 0,
     checkouts,
     workspaces,
-    stacks: await stacksOf(manifest.project.id, root, workspaces, checkouts),
+    stacks: await stacksOf(
+      { project: manifest.project.id, projectPath, root },
+      workspaces,
+      checkouts,
+    ),
     recorded: new Set(await recordedNames(own, root)),
   };
 }
@@ -92,15 +97,15 @@ async function ownerOfFolder(own: Place, folder: string): Promise<string | null>
     return null;
   }
 
-  const directory = resolve(projectRoot, manifest.compose.projectDirectory);
+  const anchor = await anchorOf(own);
 
   for (const { path } of Object.values(manifest.repositories)) {
-    const behind = await otherRepository(resolve(directory, path), join(folder, path));
+    const behind = await otherRepository(resolve(anchor, path), join(folder, path));
 
     if (behind) {
       // From their repository up to where their ace.yaml is, as ours is from ours.
       const up = path.split('/').filter((part) => part && part !== '.');
-      const theirs = join(resolve(behind, ...up.map(() => '..')), relative(directory, projectRoot));
+      const theirs = join(resolve(behind, ...up.map(() => '..')), relative(anchor, projectRoot));
       const id = (await manifestIn(theirs))?.project.id;
 
       if (id === undefined || id === project) {
@@ -127,9 +132,10 @@ async function otherRepository(ours: string, worktree: string): Promise<string |
 // The names in the workspaces folder a checkout's repositories record a worktree under.
 async function recordedNames({ manifest, projectRoot }: Place, root: string): Promise<string[]> {
   const names: string[] = [];
+  const anchor = await anchorOf({ manifest, projectRoot });
 
   for (const { path } of Object.values(manifest.repositories)) {
-    const repository = resolve(projectRoot, manifest.compose.projectDirectory, path);
+    const repository = resolve(anchor, path);
 
     for (const folder of await recordedWorktrees(repository)) {
       if (folder !== root && contains(root, folder)) {
@@ -141,15 +147,28 @@ async function recordedNames({ manifest, projectRoot }: Place, root: string): Pr
   return names;
 }
 
+// What a checkout's paths are taken from; see `checkoutAnchor`.
+async function anchorOf(place: Place): Promise<string> {
+  const { manifest, projectPath } = await checkoutOf(place.manifest, place.projectRoot);
+
+  return checkoutAnchor(manifest, place.projectRoot, projectPath);
+}
+
 async function stacksOf(
-  project: string,
-  root: string,
+  place: { project: string; projectPath: string; root: string },
   workspaces: Map<string, string>,
   checkouts: string[],
 ): Promise<Set<string>> {
+  const { project, projectPath, root } = place;
+
   const folders = [
     ...checkouts.map((checkout) => ['default', checkout]),
-    ...[...workspaces.keys()].map((name) => [name, join(root, name)]),
+    ...(await Promise.all(
+      [...workspaces.keys()].map(async (name) => [
+        name,
+        await workspaceFolder(root, name, projectPath),
+      ]),
+    )),
   ];
 
   const stacks = new Set<string>();

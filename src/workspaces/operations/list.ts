@@ -1,10 +1,10 @@
-import { join } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
-import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
+import { listNamedWorkspaces, workspaceFolder } from '@/projects/namedWorkspaces.ts';
+import { checkoutOf } from '@/projects/ownCheckout.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 
@@ -41,10 +41,13 @@ async function validate(input: ListInput): Promise<Loaded> {
   const { manifest, projectRoot } = await Select.execute({ directory });
   const named = await listNamedWorkspaces({ manifest, projectRoot });
   const root = await workspacesRoot(manifest, projectRoot);
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
 
   const folders = [
     { name: 'default', path: projectRoot },
-    ...named.map((name) => ({ name, path: join(root, name) })),
+    ...(await Promise.all(
+      named.map(async (name) => ({ name, path: await workspaceFolder(root, name, projectPath) })),
+    )),
   ];
 
   return { manifest, folders };
