@@ -251,10 +251,12 @@ Deno.test('exec takes -w and runs in the stack of that workspace', async () => {
 // Identifiers the code returns: every literal handed to fail(), failWithDetails(), toolFailure(),
 // reject(), rejectWith() or rejectTool(), or pushed onto an error list, in src/ (its tests apart).
 // What `id:` also names in src/ that is no error: a diagnostic in the report of `ace down`, and
-// what `ace doctor` says of a marker that names another workspace, and the identifiers of notices.
+// what `ace doctor` says of a marker that names another workspace and of the folder workspaces a
+// project left behind, and the identifiers of notices.
 const notErrors = new Set([
   'volume_missing',
   'workspace_marker_mismatch',
+  'workspaces_old_folder',
   ...Object.keys(notices).map((key) => key.split(':')[0]),
 ]);
 

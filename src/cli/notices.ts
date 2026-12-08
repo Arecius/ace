@@ -54,6 +54,11 @@ export function shardHeader(
   return `${task}  ${plural(count, 'shard')} (${shardReason(count, choice, memoryBytes)})`;
 }
 
+// What `ace doctor` says of its finding `workspaces_old_folder`.
+export function oldWorkspacesLine(folder: string, workspaces: string[]): string {
+  return `Folder workspaces from before this project used worktrees are in ${folder}: ${workspaces.join(', ')}. Ace no longer lists them from here. Run ace from inside one to use it, or to remove it: ace down there, then delete its folder.`;
+}
+
 // The name of a run, and how many of its shards hold slots.
 function holderLabel(key: string, shards: number): string {
   const name = key.split('\0')[0];

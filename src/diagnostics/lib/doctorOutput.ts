@@ -53,6 +53,9 @@ export type DoctorOutput = {
     // Present when the workspaces folder also holds the workspaces of other checkouts of the
     // project. `suggested` is a value of `git config ace.workspacesRoot` for one of its own.
     sharedWorkspaces?: { folder: string; checkouts: string[]; suggested: string };
+    // Folder workspaces left in the folder a project below the top of its repository used before it
+    // had worktrees; absent when none.
+    oldWorkspaces?: { id: 'workspaces_old_folder'; folder: string; workspaces: string[] };
     // Why the named workspaces could not be listed; absent when they could. Orphans are not
     // looked for then: every workspace would look like one.
     workspacesRefusal?: RejectionError;
