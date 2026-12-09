@@ -67,7 +67,7 @@ function checkedSource(source: string, path: string): string {
   // file or a shell executable alone. Changes to those commands need another guard review.
   const staticCommands: Record<string, string[]> = {
     'stacks/operations/openBrowser.ts': ['executable: opener.executable,'],
-    'deploys/lib/opsChecks.ts': [
+    'deploys/operations/ops/inspect.ts': [
       `new Deno.Command('/bin/sh', {\n    args: ['-c', 'test -r "$0" && test -x "$0"', path],`,
     ],
     'cli/question.ts': [`executable: '/bin/sh',\n        argv: ['-c', readLine],`],

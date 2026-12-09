@@ -4,7 +4,7 @@ import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
+import { helpWarnings } from '@/deploys/queries/helpWarnings.ts';
 import { gitConfigBase, workspacesRoot } from '@/projects/marker.ts';
 import {
   listHeldFolders,

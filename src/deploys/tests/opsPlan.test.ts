@@ -58,7 +58,13 @@ Deno.test('Ops.Plan gives what a run would start and whether it would ask', () =
       },
     );
 
-    assertEquals(events, ['Ops.Plan started', 'Ops.Plan completed']);
+    assertEquals(events, [
+      'Ops.Plan started',
+      'Ops.Inspect started',
+      'Ops.Inspect completed',
+      'Ops.Plan completed',
+    ]);
+
     assertEquals(trace.report, {});
 
     const asks = await runWithTrace(trace, () =>
@@ -101,7 +107,12 @@ Deno.test('Ops.Plan rejects an environment or a task ace.yaml does not name', ()
 
     assertEquals(environment.errors, [{ id: 'ops_environment_unknown' }]);
     assertEquals(environment.fields, {});
-    assertEquals(events, ['Ops.Plan started', 'Ops.Plan rejected']);
+    assertEquals(events, [
+      'Ops.Plan started',
+      'Ops.Inspect started',
+      'Ops.Inspect rejected',
+      'Ops.Plan rejected',
+    ]);
 
     const task = await assertRejects(
       () =>
