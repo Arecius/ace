@@ -3,9 +3,11 @@
 import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { claimName, claimPauseMs } from '@/tasks/lib/nameClaim.ts';
-import { pause, removeOwnedContainers, removing } from '@/tasks/lib/ownedContainers.ts';
+import { claimPauseMs } from '@/tasks/lib/nameClaim.ts';
+import { pause, removing } from '@/tasks/lib/removal.ts';
 import { cleanupDeadline, type RunState } from '@/tasks/lib/runState.ts';
+import { ClaimName } from '@/tasks/operations/claimName.ts';
+import { RemoveOwnedContainers } from '@/tasks/operations/removeOwnedContainers.ts';
 
 // Answers whether the step's container and its name were proven gone within the label's clean-up
 // deadline, and stops the watch. `interrupted` is read each time: the process runner sets it.
@@ -34,8 +36,15 @@ export async function proveGone(
   let complete = false;
 
   try {
-    const deadline = cleanupDeadline(state, operationLabel);
-    complete = await removeOwnedContainers(state, context.composeProject, operationLabel);
+    const deadline = cleanupDeadline(state.cleanup, operationLabel);
+
+    complete = await RemoveOwnedContainers.execute({
+      docker: state.cleanupDocker,
+      composeProject: context.composeProject,
+      operationLabel,
+      deadline,
+      notes: state.notes,
+    });
 
     if (interrupted() && !watch.id) {
       // Killing a client can leave a submitted create in flight. Keep the confirmed live
@@ -74,11 +83,14 @@ export async function proveGone(
       !/(?:^|\n)\s*Container\s+/.test(result.stderr);
 
     if (!watch.id && !interrupted() && !pullFailedBeforeCreate) {
-      complete &&= await claimName(state, {
+      complete &&= await ClaimName.execute({
+        docker: state.cleanupDocker,
         composeProject: context.composeProject,
         operationLabel,
         name,
         image,
+        deadline,
+        notes: state.notes,
       });
     }
 
@@ -146,7 +158,7 @@ export async function proveGone(
     // A Docker exception is no proof that the container or its name holder is gone.
   } finally {
     const observed = await watch.stop(
-      Math.max(Date.now() + 1000, state.cleanupDeadlines.get(operationLabel) ?? 0),
+      Math.max(Date.now() + 1000, state.cleanup.deadlines.get(operationLabel) ?? 0),
     );
 
     complete &&= observed;

@@ -1,17 +1,77 @@
-// The images and services a task needs before its first step: builds, and `up --wait` unless
-// read-only probes prove the required services already run as the model says.
 import { z } from 'zod';
-import { rejectTool } from '@/core/operation.ts';
-import { tryCommand } from '@/infrastructure/docker.ts';
-import { tryCompose } from '@/stacks/compose.ts';
+import { operation, rejectTool } from '@/core/operation.ts';
+import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
+import { type Compose, tryCompose } from '@/stacks/compose.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { Build, type BuildResult } from '@/stacks/operations/build.ts';
-import type { Invocation, RunState } from '@/tasks/lib/runState.ts';
+import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
+import type { Invocation, RunNotes } from '@/tasks/lib/runState.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 
-async function runCompose(state: RunState, invocation: Invocation, argv: string[]): Promise<void> {
-  const result = await state.compose.command({ invocation, argv });
+type StartPrerequisitesInput = {
+  compose: Compose;
+  // Looks at the running containers and images.
+  docker: Docker;
+  // Reuses images built by other copies of the project; without it every image is built.
+  builds?: BuildDependencies;
+  context: DerivedContext;
+  invocation: Invocation;
+  planned: TaskPlan;
+  waits: boolean;
+  // Where the images built go as soon as they are (`taskBuilds`), so a refusal of `up` after them
+  // still reports them.
+  notes: RunNotes;
+};
+
+/**
+ * Tasks.StartPrerequisites: the images and services a task needs before its first step: the
+ * builds, then only the runtime closure of the declared prerequisites with `up --wait`, unless
+ * read-only probes prove the required services already run as the model says.
+ *
+ * @returns Each image the run needed, reused from an identical build or built now; empty without
+ *   shared builds.
+ * @error `compose_failed`: Compose refused a build or the start of the services; its exit code
+ *   goes in the field `childExitCode`.
+ * @error Those of `Stacks.Build` pass through.
+ */
+export const StartPrerequisites = operation({
+  name: 'Tasks.StartPrerequisites',
+  process,
+});
+
+async function process(input: StartPrerequisitesInput): Promise<BuildResult[]> {
+  const { compose, builds, context, invocation, planned, waits, notes } = input;
+  const steps = [...planned.tasks, planned.shardSetup, planned.shardTeardown];
+
+  const prerequisites = [...new Set(steps.flatMap((task) => (task ? task.prerequisites : [])))];
+  let results: BuildResult[] = [];
+
+  if (planned.builds.length && builds) {
+    results = await Build.execute({
+      ...builds,
+      context,
+      model: invocation.model,
+      services: planned.builds,
+      build: (services) => runCompose(compose, invocation, ['build', ...services]),
+      wait: waits,
+    });
+
+    notes.taskBuilds = results;
+  } else if (planned.builds.length) {
+    await runCompose(compose, invocation, ['build', ...planned.builds]);
+  }
+
+  if (!prerequisites.length || (await prerequisitesCurrent(input, prerequisites))) {
+    return results;
+  }
+
+  await runCompose(compose, invocation, ['up', '-d', '--wait', ...prerequisites]);
+
+  return results;
+}
+
+async function runCompose(compose: Compose, invocation: Invocation, argv: string[]): Promise<void> {
+  const result = await compose.command({ invocation, argv });
 
   if (!processSucceeded(result)) {
     rejectTool('docker compose', 'compose_failed', result, {
@@ -22,11 +82,11 @@ async function runCompose(state: RunState, invocation: Invocation, argv: string[
 
 // A failed or unreadable probe is never evidence that Compose can be skipped.
 async function prerequisitesCurrent(
-  state: RunState,
-  invocation: Invocation,
+  { compose, docker, invocation, context }: StartPrerequisitesInput,
   services: string[],
-  composeProject: string,
 ): Promise<boolean> {
+  const { composeProject } = context;
+
   try {
     const images = [
       ...new Set(services.map((service) => invocation.model.services[service]?.image)),
@@ -39,12 +99,12 @@ async function prerequisitesCurrent(
     // These read-only probes are independent. Wait for every result, including a thrown
     // probe, before falling back to `up --wait` so no probe outlives this check.
     const probes = await Promise.allSettled([
-      tryCompose(state.compose, {
+      tryCompose(compose, {
         invocation,
         argv: ['config', '--hash', services.join(',')],
         captureBytes: DockerReadCaptureBytes,
       }),
-      tryCommand(state.cleanupDocker, [
+      tryCommand(docker, [
         'ps',
         '--all',
         '--quiet',
@@ -53,13 +113,7 @@ async function prerequisitesCurrent(
         '--filter',
         'label=com.docker.compose.oneoff=False',
       ]),
-      tryCommand(state.cleanupDocker, [
-        'image',
-        'inspect',
-        '--format',
-        '{{json .Id}}',
-        ...(images as string[]),
-      ]),
+      tryCommand(docker, ['image', 'inspect', '--format', '{{json .Id}}', ...(images as string[])]),
     ]);
 
     const [hashProbe, listProbe, imageProbe] = probes;
@@ -112,7 +166,7 @@ async function prerequisitesCurrent(
       '"status":{{json .State.Status}},"healthcheck":{{json .Config.Healthcheck}},' +
       '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}}}';
 
-    const inspected = await tryCommand(state.cleanupDocker, [
+    const inspected = await tryCommand(docker, [
       'container',
       'inspect',
       '--format',
@@ -178,47 +232,4 @@ async function prerequisitesCurrent(
   } catch {
     return false;
   }
-}
-
-// Builds owners and starts only the runtime closure of declared prerequisites.
-export async function startPrerequisites(
-  state: RunState,
-  {
-    context,
-    invocation,
-    planned,
-    waits,
-  }: { context: DerivedContext; invocation: Invocation; planned: TaskPlan; waits: boolean },
-): Promise<BuildResult[]> {
-  const { notes } = state;
-  const steps = [...planned.tasks, planned.shardSetup, planned.shardTeardown];
-
-  const prerequisites = [...new Set(steps.flatMap((task) => (task ? task.prerequisites : [])))];
-  let results: BuildResult[] = [];
-
-  if (planned.builds.length && state.builds) {
-    results = await Build.execute({
-      ...state.builds,
-      context,
-      model: invocation.model,
-      services: planned.builds,
-      build: (services) => runCompose(state, invocation, ['build', ...services]),
-      wait: waits,
-    });
-
-    notes.taskBuilds = results;
-  } else if (planned.builds.length) {
-    await runCompose(state, invocation, ['build', ...planned.builds]);
-  }
-
-  if (
-    !prerequisites.length ||
-    (await prerequisitesCurrent(state, invocation, prerequisites, context.composeProject))
-  ) {
-    return results;
-  }
-
-  await runCompose(state, invocation, ['up', '-d', '--wait', ...prerequisites]);
-
-  return results;
 }

@@ -55,7 +55,7 @@ export async function runContainer(
     ...task.argv,
   ];
 
-  state.cleanupDeadlines.delete(operationLabel);
+  state.cleanup.deadlines.delete(operationLabel);
   const watch = state.cleanupDocker.watchCreates(context.composeProject, operationLabel, name);
   const interruptedWithoutCreate = new Set<boolean>();
   const onInterrupt = markInterrupt.bind(null, watch, interruptedWithoutCreate);
@@ -63,7 +63,7 @@ export async function runContainer(
 
   try {
     // Do not submit a create until the daemon acknowledges its live events stream.
-    const startupDeadline = Date.now() + state.cleanupTimeoutMs;
+    const startupDeadline = Date.now() + state.cleanup.timeoutMs;
     let startupTimer: number | undefined;
     let subscribed = false;
 
@@ -79,7 +79,7 @@ export async function runContainer(
     }
 
     if (!subscribed) {
-      state.cleanupDeadlines.set(operationLabel, startupDeadline);
+      state.cleanup.deadlines.set(operationLabel, startupDeadline);
       notes.cleanupComplete = false;
       notes.cleanupPending = [...((notes.cleanupPending as string[] | undefined) ?? []), name];
 
@@ -165,7 +165,7 @@ export async function runContainer(
       }
     }
   } finally {
-    await watch.stop(state.cleanupDeadlines.get(operationLabel));
+    await watch.stop(state.cleanup.deadlines.get(operationLabel));
   }
 }
 
@@ -184,7 +184,7 @@ async function waitBeforeInterrupt(
   watch: ReturnType<RunState['cleanupDocker']['watchCreates']>,
   exited: Promise<unknown>,
 ): Promise<void> {
-  const deadline = cleanupDeadline(state, operationLabel);
+  const deadline = cleanupDeadline(state.cleanup, operationLabel);
   // Leave time for SIGTERM/SIGKILL and ID-verified cleanup within the same bound.
   let timer: number | undefined;
 

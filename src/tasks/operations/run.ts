@@ -4,10 +4,10 @@ import { type Docker, type DockerInspection } from '@/infrastructure/docker.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
 import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
-import { sweep } from '@/tasks/lib/ownedContainers.ts';
+import { SweepContainers } from '@/tasks/operations/sweepContainers.ts';
 import { notStarted, runShards } from '@/tasks/lib/shardRun.ts';
 import { runTask } from '@/tasks/lib/step.ts';
-import { startPrerequisites } from '@/tasks/lib/prerequisites.ts';
+import { StartPrerequisites } from '@/tasks/operations/startPrerequisites.ts';
 import { holdSlots } from '@/tasks/lib/slotHold.ts';
 import { withRunAdmission } from '@/runs/lib/admission.ts';
 import { Open } from '@/runs/operations/open.ts';
@@ -176,7 +176,17 @@ async function process(
         }),
       );
 
-      const started = await startPrerequisites(state, { context, invocation, planned, waits });
+      const started = await StartPrerequisites.execute({
+        compose: state.compose,
+        docker: state.cleanupDocker,
+        builds: state.builds,
+        context,
+        invocation,
+        planned,
+        waits,
+        notes: state.notes,
+      });
+
       const built = started.length ? { taskBuilds: started } : {};
       const target = planned.tasks.find(({ id }) => id === task);
 
@@ -246,7 +256,13 @@ async function process(
           // Every step of a plain run carries the run's own label, so one look finds them all.
           const swept =
             entry.mode === 'run'
-              ? await sweep(state, context.composeProject, [state.operationId])
+              ? await SweepContainers.execute({
+                  docker: state.cleanupDocker,
+                  composeProject: context.composeProject,
+                  labels: [state.operationId],
+                  cleanup: state.cleanup,
+                  notes: state.notes,
+                })
               : new Set<string>();
 
           const result =

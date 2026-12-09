@@ -4,12 +4,12 @@ import { reject, Rejection } from '@/core/operation.ts';
 import { engineCapacity } from '@/infrastructure/docker.ts';
 import { hostCapacity, readHeld } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { sweep } from '@/tasks/lib/ownedContainers.ts';
 import { hostOf, type Invocation, type PlannedTask, type RunState } from '@/tasks/lib/runState.ts';
 import { runShard, type ShardPlan } from '@/tasks/lib/shard.ts';
 import { shardNotice } from '@/tasks/lib/slotNotices.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 import { chooseShards, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
+import { SweepContainers } from '@/tasks/operations/sweepContainers.ts';
 
 // A task with a parallel block runs as `count` shards at once, each in a one-off
 // container with its own limits, between its shard setup and teardown. Every shard runs to its
@@ -122,11 +122,13 @@ export async function runShards(
   const ended = results.filter(({ result }) => result === 'cancelled' || result === 'timed_out');
 
   const incomplete = ended.length
-    ? await sweep(
-        state,
-        context.composeProject,
-        ended.flatMap(({ shard }) => labelsOf(state.operationId, shard)),
-      )
+    ? await SweepContainers.execute({
+        docker: state.cleanupDocker,
+        composeProject: context.composeProject,
+        labels: ended.flatMap(({ shard }) => labelsOf(state.operationId, shard)),
+        cleanup: state.cleanup,
+        notes,
+      })
     : new Set<string>();
 
   for (const { shard, errors } of ended) {

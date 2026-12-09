@@ -40,10 +40,14 @@ export type StepOptions = {
   until?: AbortSignal;
 };
 
+// The clean-up deadline of each label, set the first time a label is looked at, and the bound a
+// new one gets. Several runs of one command share the deadlines.
+export type CleanupClock = { deadlines: Map<string, number>; timeoutMs: number };
+
 export type RunState = {
   compose: Compose;
   cleanupDocker: Docker;
-  cleanupTimeoutMs: number;
+  cleanup: CleanupClock;
   builds?: BuildDependencies;
   // Kept as it was given: the host is resolved where it is used.
   shardHost?: ShardHost;
@@ -59,7 +63,6 @@ export type RunState = {
   task: string;
   // The promise, not its value: closing the run awaits the same one, rejected or not.
   owner: Promise<RunOwner> | undefined;
-  cleanupDeadlines: Map<string, number>;
   // Step containers started so far, which tells apart the names of a run's steps.
   names: { next: number };
   // Runs started so far with these counters, which tells apart their labels.
@@ -68,7 +71,9 @@ export type RunState = {
 
 // What several runs of one command share, created once by the caller and given to each run: the
 // numbering of the step containers and of the runs, and the clean-up deadlines by label.
-export type RunCounters = Pick<RunState, 'names' | 'runs' | 'cleanupDeadlines'>;
+export type RunCounters = Pick<RunState, 'names' | 'runs'> & {
+  cleanupDeadlines: Map<string, number>;
+};
 
 export function newRunCounters(): RunCounters {
   return {
@@ -102,7 +107,7 @@ export function newRunState(input: RunStateInput, counters: RunCounters, task: s
     shardHost,
   } = input;
 
-  const { runs } = counters;
+  const { names, runs, cleanupDeadlines } = counters;
   runs.next += 1;
 
   const live: Steps = { compose, inspection };
@@ -114,7 +119,7 @@ export function newRunState(input: RunStateInput, counters: RunCounters, task: s
   return {
     compose,
     cleanupDocker,
-    cleanupTimeoutMs,
+    cleanup: { deadlines: cleanupDeadlines, timeoutMs: cleanupTimeoutMs },
     builds,
     shardHost,
     operationId: `${currentTrace().invocationId}-${runs.next}`,
@@ -123,13 +128,14 @@ export function newRunState(input: RunStateInput, counters: RunCounters, task: s
     owner: undefined,
     live,
     lasting,
-    ...counters,
+    names,
+    runs,
   };
 }
 
-export function cleanupDeadline(state: RunState, label: string): number {
-  const deadline = state.cleanupDeadlines.get(label) ?? Date.now() + state.cleanupTimeoutMs;
-  state.cleanupDeadlines.set(label, deadline);
+export function cleanupDeadline(clock: CleanupClock, label: string): number {
+  const deadline = clock.deadlines.get(label) ?? Date.now() + clock.timeoutMs;
+  clock.deadlines.set(label, deadline);
 
   return deadline;
 }
