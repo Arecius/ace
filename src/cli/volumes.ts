@@ -5,7 +5,7 @@ import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Import } from '@/volumes/operations/import.ts';
-import type { VolumePlan } from '@/volumes/operations/plan.ts';
+import type { ImportPlan, VolumePlan } from '@/volumes/operations/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 import type { Question } from './question.ts';
@@ -68,37 +68,36 @@ export async function importVolumes(command: VolumeCommand): Promise<OperationRe
     move: input.move === true,
   };
 
-  const planned = await attempt(trace, () => Import.execute({ ...request, apply: false }));
+  if (input['dry-run']) {
+    return attempt(trace, () => Import.execute({ ...request, apply: false }));
+  }
 
-  if (!planned.success || input['dry-run']) {
-    return planned;
+  const refused = await attempt(trace, () =>
+    Import.execute({ ...request, apply: true, confirmed: input.force === true }),
+  );
+
+  if (refused.success || refused.errors[0].id !== 'volume_move_confirmation_required') {
+    return refused;
   }
 
   // --move deletes the old volumes: asked first, as `workspace prune` does. A script without -f
   // gets `volume_move_confirmation_required` and the plan in the report.
-  if (input.move && !planned.data.problems.length) {
-    const confirmed = await askedToContinue(
-      input,
-      question,
-      `Ace will copy, check, then delete each old volume:\n${moveListing(planned.data.volumes)}`,
-    );
+  const { volumes: planned } = trace.report as { volumes: ImportPlan };
 
-    if (!confirmed.success) {
-      return confirmed;
-    }
+  const answer = await question(
+    `Ace will copy, check, then delete each old volume:\n${moveListing(planned.volumes)}` +
+      'Are you sure you want to continue? [y/N]: ',
+  );
 
-    if (confirmed.data === false) {
-      return fail('volume_move_declined');
-    }
-
-    if (confirmed.data === null) {
-      const { report } = trace;
-
-      report.volumes = planned.data;
-
-      return fail('volume_move_confirmation_required');
-    }
+  if (!answer.success) {
+    return answer;
   }
 
-  return attempt(trace, () => Import.execute({ ...request, apply: true }));
+  if (answer.data === null) {
+    return refused;
+  }
+
+  return answer.data
+    ? attempt(trace, () => Import.execute({ ...request, apply: true, confirmed: true }))
+    : fail('volume_move_declined');
 }
