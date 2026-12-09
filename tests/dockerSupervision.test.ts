@@ -66,7 +66,7 @@ function checkedSource(source: string, path: string): string {
   // Static host commands have fixed arguments; accept their exact construction, never a whole
   // file or a shell executable alone. Changes to those commands need another guard review.
   const staticCommands: Record<string, string[]> = {
-    'cli/stacks.ts': ['executable: opener.executable,'],
+    'stacks/operations/openBrowser.ts': ['executable: opener.executable,'],
     'deploys/lib/opsChecks.ts': [
       `new Deno.Command('/bin/sh', {\n    args: ['-c', 'test -r "$0" && test -x "$0"', path],`,
     ],
