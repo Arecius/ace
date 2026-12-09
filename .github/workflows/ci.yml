@@ -1,11 +1,13 @@
 name: CI
 
-# CI does not run on every push. It runs when asked (Run workflow), on a release tag, and on a pull
-# request that carries the label `ci`.
+# While the repository is private, CI runs only when asked (Run workflow) and on a release tag:
+# there every minute is paid for, and a macOS one many times over. Once it is public, where the
+# standard runners cost nothing, it also runs on every pull request and every push to main, on
+# Linux and macOS. No path is left out: the tests read the README and the skill.
 on:
   pull_request:
-    types: [labeled, synchronize, opened, reopened]
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -24,7 +26,7 @@ concurrency:
 
 jobs:
   lint:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -45,12 +47,12 @@ jobs:
       - run: npm run format:check
 
   test:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || !github.event.repository.private
     strategy:
       fail-fast: false
       matrix:
-        # macOS is off by default: it runs on a release tag, or when asked for in Run workflow.
-        os: ${{ fromJSON((github.event_name == 'push' || inputs.macos) && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
+        # Both systems, except in a Run workflow that did not ask for macOS.
+        os: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.macos) && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -75,7 +77,7 @@ jobs:
 
   # One result for branch protection to require.
   ok:
-    if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci'))
+    if: always() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || !github.event.repository.private)
     needs: [lint, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
