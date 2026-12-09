@@ -14,7 +14,7 @@ type StatusInput = {
 };
 
 // A warning names a file or a variable, never a value.
-type DeployStatus = { exitCode: number | null; warning?: string };
+export type DeployStatus = { exitCode: number | null; warning?: string };
 
 /**
  * Deploys.Status: runs the environment's status script from the primary checkout as it is now,
