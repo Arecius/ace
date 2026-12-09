@@ -1,13 +1,9 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { Down } from '@/stacks/operations/down.ts';
 import { composeProject, contextOf, fakeCompose, fakeDocker, modelOf, tracing } from './fakes.ts';
-
-// The run admission keeps its lock in the slot folder.
-Deno.env.set('ACE_SLOTS_DIR', join(Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests', 'slots'));
 
 const context = contextOf({ resources: { volumes: { cache: { persistent: false } } } });
 

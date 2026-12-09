@@ -16,9 +16,7 @@ import {
 import { sizeScript } from '@/volumes/helper.ts';
 import { writeVariant } from '@/stacks/variants.ts';
 import { type Reached, Up } from '@/workspaces/operations/up.ts';
-import { fakeRunner, testRoot, withProject } from '@/workspaces/tests/fakes.ts';
-
-Deno.env.set('ACE_SLOTS_DIR', join(testRoot, 'slots'));
+import { fakeRunner, withProject } from '@/workspaces/tests/fakes.ts';
 
 // Startup tasks that run inside the running `web` service, so no step container is created.
 const startup = [

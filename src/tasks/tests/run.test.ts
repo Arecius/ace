@@ -1,5 +1,4 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import {
@@ -13,8 +12,6 @@ import {
 } from '@/stacks/tests/fakes.ts';
 import { newRunCounters } from '@/tasks/lib/runState.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
-
-Deno.env.set('ACE_SLOTS_DIR', join(Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests', 'slots'));
 
 // Every task here runs inside the running `web` service, so no step container is created.
 const tasks = {
