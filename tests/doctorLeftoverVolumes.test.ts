@@ -8,7 +8,6 @@ import { resultOf } from './helpers/result.ts';
 type Doctor = {
   project: {
     orphans: { composeProject: string; volumes: string[] }[];
-    leftoverVolumes: unknown[];
     ownerUnknown: {
       composeProject: string;
       volumes: string[];
@@ -56,7 +55,7 @@ Deno.test(
     const { project: report } = await doctor(project, objects);
 
     assertEquals(report.orphans, []);
-    assertEquals(report.leftoverVolumes, []);
+    assertEquals('leftoverVolumes' in report, false);
     assertEquals(report.ownerUnknown, [
       {
         composeProject: 'ace-shop-gone-12345678',
@@ -111,7 +110,6 @@ Deno.test('the volumes of a workspace that exists are never leftovers', async ()
     ...volume(featureName),
   });
 
-  assertEquals(report.leftoverVolumes, []);
   assertEquals(report.orphans, []);
 });
 
@@ -133,8 +131,6 @@ Deno.test('the volumes of an orphan that still has containers stay in its entry 
     report.orphans.map((orphan) => [orphan.composeProject, orphan.volumes]),
     [['ace-shop-gone-12345678', ['ace-shop-gone-12345678_records']]],
   );
-
-  assertEquals(report.leftoverVolumes, []);
 });
 
 Deno.test('the live stack of shop-admin is never a leftover of shop', async () => {
@@ -169,7 +165,6 @@ Deno.test('the live stack of shop-admin is never a leftover of shop', async () =
     ] as never,
   );
 
-  assertEquals(report.leftoverVolumes, []);
   assertEquals(report.orphans, []);
 });
 
@@ -183,7 +178,6 @@ Deno.test('a volume of another project with a different name shape is ignored', 
     ...volume('ace-shop-gone-12345678-extra'),
   });
 
-  assertEquals(report.leftoverVolumes, []);
   assertEquals(report.ownerUnknown, []);
 });
 

@@ -629,7 +629,6 @@ Deno.test('doctor reports tools, workspace isolation, orphan stacks and bad mark
           deleteDataCommand: 'docker volume rm ace-shop-gone-12345678_records',
         },
       ],
-      leftoverVolumes: [],
       ownerUnknown: [],
       invalidMarkers: [
         {

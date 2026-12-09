@@ -146,7 +146,6 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       manifest: { valid: true, error: null },
       workspaces,
       orphans,
-      leftoverVolumes: [],
       ownerUnknown,
       invalidMarkers,
       ...(unknownSnapshots.length ? { unknownSnapshots } : {}),

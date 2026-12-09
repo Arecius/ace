@@ -69,7 +69,6 @@ Deno.test('Diagnostics.Doctor reports a manifest it cannot read instead of faili
             manifest: { valid: false, error: { id: 'manifest_invalid' } },
             workspaces: [],
             orphans: [],
-            leftoverVolumes: [],
             ownerUnknown: [],
             invalidMarkers: [],
             helpWarnings: [],
@@ -138,7 +137,7 @@ Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data'
       ],
     );
 
-    assertEquals(project?.leftoverVolumes, []);
+    assertEquals(project && 'leftoverVolumes' in project, false);
     assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
 
     // A stack that can be prepared is isolated.

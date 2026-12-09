@@ -12,7 +12,6 @@ export function unusableProject(error: RejectionError): DoctorOutput['project'] 
     manifest: { valid: false, error },
     workspaces: [],
     orphans: [],
-    leftoverVolumes: [],
     ownerUnknown: [],
     invalidMarkers: [],
     helpWarnings: [],
