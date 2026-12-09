@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { Down } from '@/stacks/operations/down.ts';
+import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
 import { composeProject, contextOf, fakeCompose, fakeDocker, modelOf, tracing } from './fakes.ts';
 
 const context = contextOf({ resources: { volumes: { cache: { persistent: false } } } });
@@ -284,3 +284,12 @@ Deno.test(
     assertEquals(remove.details?.stderr, 'image is in use');
   },
 );
+
+Deno.test('each missing volume of a down is one volume_missing diagnostic, in order', () => {
+  assertEquals(missingVolumeDiagnostics(['shop_db', 'shop_cache']), [
+    { id: 'volume_missing', volume: 'shop_db' },
+    { id: 'volume_missing', volume: 'shop_cache' },
+  ]);
+
+  assertEquals(missingVolumeDiagnostics([]), []);
+});

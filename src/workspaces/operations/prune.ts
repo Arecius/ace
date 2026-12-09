@@ -165,6 +165,14 @@ async function validate(input: PruneInput): Promise<Planned> {
   return { project, stacks, skipped, onlyVolumes, ...kept };
 }
 
+// Whether a listing has anything to remove: a stack or a seed snapshot.
+export function prunesAnything({
+  stacks,
+  snapshots = [],
+}: Pick<PruneOutput, 'stacks' | 'snapshots'>): boolean {
+  return stacks.length > 0 || snapshots.length > 0;
+}
+
 function refuseUnconfirmed(
   confirmed: boolean,
   {
@@ -173,7 +181,7 @@ function refuseUnconfirmed(
     unknownSnapshots,
   }: Pick<Planned, 'stacks' | 'snapshots' | 'unknownSnapshots'>,
 ): void {
-  if ((stacks.length || snapshots.length) && !confirmed) {
+  if (prunesAnything({ stacks, snapshots }) && !confirmed) {
     rejectWith('confirmation_required', {
       prune: stacks,
       ...(snapshots.length ? { pruneSnapshots: snapshots } : {}),

@@ -225,6 +225,29 @@ export const terminalGroups = [
   'fi',
 ].join('\n');
 
+// Whether stdin is the terminal and Ace is its foreground job. Not when Ace was started in the
+// background, or under `setsid`: a shell taking the terminal then would stop, or find none.
+export async function foregroundOnTerminal(
+  inputIsTerminal: () => boolean = () => Deno.stdin.isTerminal(),
+): Promise<boolean> {
+  if (!inputIsTerminal()) {
+    return false;
+  }
+
+  const { success, stdout } = await new Deno.Command('/bin/sh', {
+    args: ['-c', terminalGroups],
+    clearEnv: true,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'null',
+  }).output();
+
+  const [group, foreground] = new TextDecoder().decode(stdout).trim().split(/\s+/);
+
+  return success && group === foreground;
+}
+
 // Starts a program as the terminal's foreground job, the way an interactive shell does, because
 // only a shell can hand the terminal over here: Deno has no tcsetpgrp, and a program in a session of
 // its own has no terminal to open. The job has a group of its own, and Ctrl-C goes to it and not to

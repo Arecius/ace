@@ -8,9 +8,13 @@ import { Create } from '@/workspaces/operations/create.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
-import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
-import { brokenDefinitionLinks } from '@/projects/definitionLinks.ts';
-import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import { brokenLinks, hasBrokenLinks } from '@/workspaces/queries/brokenLinks.ts';
+import {
+  Prune,
+  type PruneOutput,
+  type PrunedStack,
+  prunesAnything,
+} from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { unknownSnapshotLine } from './human/snapshots.ts';
@@ -65,10 +69,8 @@ export async function repairWorkspaceLinks(
     return succeed(null);
   }
 
-  const links = await worktreeLinks(selected.data);
-  const definitions = await brokenDefinitionLinks(selected.data);
-
-  if (!definitions.length && !links.some(({ broken }) => broken)) {
+  // Nothing broken is nothing to repair, and no operation in the log of every command.
+  if (!hasBrokenLinks(await brokenLinks(selected.data))) {
     return succeed(null);
   }
 
@@ -138,47 +140,50 @@ export async function removeWorkspace(
     return refuseArguments(trace, problem);
   }
 
-  let confirmed = input.yes === true || input.force === true;
-
-  // `default` is never removed, whatever the answer: there is nothing to ask.
-  if (name !== 'default' && !confirmed) {
-    // A workspace that does not exist is said before the question, not after the yes.
-    const found = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
-
-    if (!found.success) {
-      return found;
-    }
-
-    const answer = await question(`Remove workspace ${name}? [y/N]: `);
-
-    if (!answer.success) {
-      return answer;
-    }
-
-    // A terminal that said no is not "no terminal": nothing is removed, and the answer says so.
-    if (answer.data === false) {
-      return fail('confirmation_declined');
-    }
-
-    confirmed = answer.data === true;
-  }
-
   const docker = createDocker({ runner, signal });
 
-  return attempt(trace, () =>
-    Remove.execute({
-      docker,
-      inspection: createDockerInspection({ docker, signal }),
-      runner,
-      git: createGit({ runner, signal }),
-      directory: cwd,
-      name,
-      confirmed,
-      // `-v`/`--volumes` is Docker's name for it.
-      deleteData: input['delete-data'] === true || input.volumes === true,
-      discardSource: input['discard-source'] === true,
-    }),
-  );
+  const remove = (confirmed: boolean) =>
+    attempt(trace, () =>
+      Remove.execute({
+        docker,
+        inspection: createDockerInspection({ docker, signal }),
+        runner,
+        git: createGit({ runner, signal }),
+        directory: cwd,
+        name,
+        confirmed,
+        // `-v`/`--volumes` is Docker's name for it.
+        deleteData: input['delete-data'] === true || input.volumes === true,
+        discardSource: input['discard-source'] === true,
+      }),
+    );
+
+  const refused = await remove(input.yes === true || input.force === true);
+
+  if (refused.success || refused.errors[0].id !== 'confirmation_required') {
+    return refused;
+  }
+
+  // A workspace that does not exist is said before the question, not after the yes.
+  const found = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
+
+  if (!found.success) {
+    return found;
+  }
+
+  const answer = await question(`Remove workspace ${name}? [y/N]: `);
+
+  if (!answer.success) {
+    return answer;
+  }
+
+  // With no terminal, or with --json, the refusal stands. A terminal that said no is not "no
+  // terminal": nothing is removed, and the answer says so.
+  if (answer.data === null) {
+    return refused;
+  }
+
+  return answer.data ? remove(true) : fail('confirmation_declined');
 }
 
 function pruneParts({ containers, networks, volumes, images }: PrunedStack): string {
@@ -271,7 +276,7 @@ export async function pruneWorkspaces(
     Prune.execute({ ...request, apply: false, confirmed: false }),
   );
 
-  if (!listed.success || !(listed.data.stacks.length || listed.data.snapshots?.length)) {
+  if (!listed.success || !prunesAnything(listed.data)) {
     return listed;
   }
 

@@ -2,6 +2,7 @@ import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { failureOf } from '@/cli/attempt.ts';
 import {
   createProcessRunner,
+  foregroundOnTerminal,
   type ProcessOutcome,
   type ProcessRequest,
   type ProcessRunner,
@@ -30,7 +31,6 @@ import { volumeCommand } from './commands/volumes.ts';
 import { workspaceCommand } from './commands/workspaces.ts';
 import { repairWorkspaceLinks } from './workspaces.ts';
 import { renderDeployHistory } from './human.ts';
-import { foregroundOnTerminal } from './ops.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
 import { createPresenter, formatProgress } from './present.ts';
 import { stackOperations } from './stacks.ts';

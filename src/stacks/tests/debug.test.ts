@@ -2,6 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
+import { attachesTerminal, reachesDebugPort } from '@/stacks/lib/debuggers.ts';
 import { DebugAttach } from '@/stacks/operations/debugAttach.ts';
 import { DebugFetch } from '@/stacks/operations/debugFetch.ts';
 import { container, contextOf, fakeCompose, fakeInspection, modelOf } from './fakes.ts';
@@ -253,4 +254,31 @@ Deno.test('Debug.Attach refuses before Compose attaches to anything', async () =
     errors: [{ id: 'debug_terminal_missing', service: 'web' }],
     commands: [],
   });
+});
+
+Deno.test(
+  'ace debug attaches only to a named service with a terminal, with somebody at a terminal',
+  () => {
+    const context = contextOf(manifest);
+
+    assertEquals(
+      [
+        attachesTerminal(context, 'web', true),
+        attachesTerminal(context, 'web', false),
+        attachesTerminal(context, 'api', true),
+        attachesTerminal(context, 'missing', true),
+        attachesTerminal(context, null, true),
+      ],
+      [true, false, false, false, false],
+    );
+  },
+);
+
+Deno.test('a debug port is reached while something listens on it, and not after', async () => {
+  const listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
+  const { port } = listener.addr as Deno.NetAddr;
+
+  assertEquals(await reachesDebugPort(port), true);
+  listener.close();
+  assertEquals(await reachesDebugPort(port), false);
 });

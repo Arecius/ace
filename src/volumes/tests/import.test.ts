@@ -67,7 +67,7 @@ Deno.test(
 
     assertEquals(
       await runWithTrace(fake.trace, () =>
-        Import.execute({ ...fake.tools, ...input, move: true, apply: true }),
+        Import.execute({ ...fake.tools, ...input, move: true, apply: true, confirmed: true }),
       ),
       {
         ...planned,
@@ -138,6 +138,41 @@ Deno.test(
   },
 );
 
+Deno.test('Volumes.Import refuses to move volumes nobody said yes to, with the plan', async () => {
+  const fake = fakeDocker({ volumes: ['shop_pgdata'] });
+
+  const rejection = await assertRejects(
+    () =>
+      runWithTrace(fake.trace, () =>
+        Import.execute({ ...fake.tools, ...input, move: true, apply: true }),
+      ),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, [{ id: 'volume_move_confirmation_required' }]);
+  assertEquals(rejection.fields, { volumes: planned });
+  assertEquals(verbs(fake.calls).includes('volume create'), false);
+  assertEquals(fake.existing.has('shop_pgdata'), true);
+  assertEquals(fake.events.at(-1), 'Volumes.Import rejected');
+});
+
+Deno.test('Volumes.Import refuses the problems of a move before asking for its yes', async () => {
+  const fake = fakeDocker({
+    volumes: ['shop_pgdata'],
+    answer: (argv) => (argv[0] === 'ps' ? { stdout: 'db-1\n' } : undefined),
+  });
+
+  const rejection = await assertRejects(
+    () =>
+      runWithTrace(fake.trace, () =>
+        Import.execute({ ...fake.tools, ...input, move: true, apply: true }),
+      ),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, [{ id: 'volume_in_use' }]);
+});
+
 Deno.test('Volumes.Import passes on a refused copy with what it had done', async () => {
   const fake = fakeDocker({
     volumes: ['shop_pgdata'],
@@ -148,7 +183,7 @@ Deno.test('Volumes.Import passes on a refused copy with what it had done', async
   const rejection = await assertRejects(
     () =>
       runWithTrace(fake.trace, () =>
-        Import.execute({ ...fake.tools, ...input, move: true, apply: true }),
+        Import.execute({ ...fake.tools, ...input, move: true, apply: true, confirmed: true }),
       ),
     Rejection,
   );

@@ -2,11 +2,9 @@ import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import type { CopiedFile } from '@/projects/definitionFiles.ts';
-import { brokenDefinitionLinks } from '@/projects/definitionLinks.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { type WorktreeLink, worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
 import { linkIfMissing } from '@/workspaces/lib/folderFiles.ts';
+import { type BrokenLinks, brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
 
 type RepairInput = {
   git: Git;
@@ -14,8 +12,6 @@ type RepairInput = {
   context: Pick<ResolveOutput, 'manifest' | 'projectRoot' | 'workspaceRoot'>;
   notice?: NoticeSink;
 };
-
-type Broken = { worktrees: WorktreeLink[]; definitions: CopiedFile[] };
 
 /**
  * Workspaces.RepairLinks: mends what a move or a rename of the main checkout broke in a workspace:
@@ -31,14 +27,11 @@ export const RepairLinks = operation({
   process,
 });
 
-async function validate({ context }: RepairInput): Promise<Broken> {
-  return {
-    worktrees: (await worktreeLinks(context)).filter(({ broken }) => broken),
-    definitions: await brokenDefinitionLinks(context),
-  };
+function validate({ context }: RepairInput): Promise<BrokenLinks> {
+  return brokenLinks(context);
 }
 
-async function process(input: RepairInput, broken: Broken): Promise<{ repaired: string[] }> {
+async function process(input: RepairInput, broken: BrokenLinks): Promise<{ repaired: string[] }> {
   const { git, notice = () => {} } = input;
   const { worktrees, definitions } = broken;
 

@@ -113,6 +113,35 @@ export function shareCredentials(text: string): { user: string; password: string
   return separator > 0 && password ? { user, password } : null;
 }
 
+// The credentials of a share: none unless asked; then those given as user:password for every
+// share on this machine, else the default user with a password nobody chose. Text that is no
+// user:password stays as the user, with no password, for the operation to refuse.
+export function shareAuth(
+  asked: boolean,
+  given: string | undefined,
+  password: () => string = newSharePassword,
+): { user: string; password: string } | undefined {
+  if (!asked) {
+    return undefined;
+  }
+
+  if (given) {
+    return shareCredentials(given) ?? { user: given, password: '' };
+  }
+
+  return { user: defaultShareUser, password: password() };
+}
+
+const passwordAlphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const passwordLength = 20;
+
+// A password nobody chose: letters and digits that are not mistaken for one another.
+export function newSharePassword(): string {
+  const picks = crypto.getRandomValues(new Uint32Array(passwordLength));
+
+  return Array.from(picks, (pick) => passwordAlphabet[pick % passwordAlphabet.length]).join('');
+}
+
 // What Caddy is told: ask every request for the password, then hand it to the service as it came.
 export function shareAuthCaddyfile(spec: ShareSpec, passwordHash: string): string {
   const selfSigned = spec.target.startsWith('https://');

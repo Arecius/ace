@@ -6,7 +6,12 @@ import type { Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import {
+  Prune,
+  type PruneOutput,
+  type PrunedStack,
+  prunesAnything,
+} from '@/workspaces/operations/prune.ts';
 import { fakeDocker, named, withProject } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -567,3 +572,25 @@ Deno.test('Workspaces.Prune lists a snapshot whose checkout is gone, and leaves 
     ]);
   }),
 );
+
+Deno.test('a prune listing removes something when it has a stack or a seed snapshot', () => {
+  const stack: PrunedStack = {
+    composeProject: 'ace-shop-gone-12345678',
+    owner: 'leftover',
+    folder: '/work/shop-workspaces/gone',
+    containers: ['c1'],
+    networks: [],
+    volumes: [],
+    images: [],
+  };
+
+  assertEquals(
+    [
+      prunesAnything({ stacks: [] }),
+      prunesAnything({ stacks: [], snapshots: [] }),
+      prunesAnything({ stacks: [stack] }),
+      prunesAnything({ stacks: [], snapshots: ['ace-seed-shop-pgdata'] }),
+    ],
+    [false, false, true, true],
+  );
+});

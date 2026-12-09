@@ -236,6 +236,7 @@ Deno.test('volume import --move deletes each source right after its copy checks 
       ...request,
       move: true,
       apply: true,
+      confirmed: true,
     }),
   );
 
@@ -304,6 +305,7 @@ Deno.test('volume import refuses before copying anything', async () => {
           ...request,
           move: true,
           apply: true,
+          confirmed: true,
         }),
       )
     ).success,
@@ -350,6 +352,7 @@ Deno.test('an import that stopped halfway is finished by running it again', asyn
       ...request,
       move: true,
       apply: true,
+      confirmed: true,
     }),
   );
 
@@ -370,6 +373,7 @@ Deno.test('volume import --move says which sources it could not delete', async (
       ...request,
       move: true,
       apply: true,
+      confirmed: true,
     }),
   );
 
@@ -408,6 +412,7 @@ Deno.test('an empty workspace volume is replaced; a copy that differs is deleted
         ...request,
         move: true,
         apply: true,
+        confirmed: true,
       }),
     ),
     fail('volume_copy_mismatch'),
