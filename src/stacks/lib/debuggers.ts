@@ -1,9 +1,27 @@
 import { reject } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
+import { acceptsConnection } from '@/infrastructure/tcpPorts.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { describeVariant, noVariant } from '@/stacks/variants.ts';
 
 export const debugHost = '127.0.0.1';
+
+const reachTimeoutMs = 1000;
+
+// Whether something accepts a connection on a debug port of this machine, within a second.
+export function reachesDebugPort(port: number): Promise<boolean> {
+  return acceptsConnection(debugHost, port, reachTimeoutMs);
+}
+
+// Whether `ace debug` attaches to the terminal of the service's container: only for a named service
+// whose container has one, and only with somebody at a terminal; otherwise it says how to debug.
+export function attachesTerminal(
+  context: Pick<DerivedContext, 'manifest'>,
+  service: string | null,
+  atTerminal: boolean,
+): boolean {
+  return service !== null && context.manifest.debug[service]?.terminal === true && atTerminal;
+}
 
 // How one service is debugged in this workspace, and whether it can be now.
 export type Debugger = {
