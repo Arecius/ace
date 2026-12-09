@@ -4,7 +4,8 @@ import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
 type ListVolumesByLabelInput = {
   inspection: Pick<DockerInspection, 'listByLabel'>;
   label: string;
-  value: string;
+  // Without a value, every volume that carries the label.
+  value?: string;
 };
 
 /** Finds and inspects volumes whose label has the given value.
@@ -18,6 +19,6 @@ export const ListVolumesByLabel = operation({
   context: ({ label, value }: ListVolumesByLabelInput) => ({ label, value }),
 
   process({ inspection, label, value }): Promise<Inspection[]> {
-    return inspection.listByLabel('volume', `${label}=${value}`);
+    return inspection.listByLabel('volume', value === undefined ? label : `${label}=${value}`);
   },
 });
