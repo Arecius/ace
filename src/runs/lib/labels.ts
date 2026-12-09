@@ -10,15 +10,7 @@ export function generateOperationLabels(operationId: string): Record<string, str
   return { [`${LABEL_PREFIX}.operation`]: operationId };
 }
 
-// The containers of the project that a run (a task, a pull, a teardown) made.
-export function operationContainersArgv(project: string): string[] {
-  return [
-    'ps',
-    '--all',
-    '--quiet',
-    '--filter',
-    `label=com.docker.compose.project=${project}`,
-    '--filter',
-    'label=dev.ace.operation',
-  ];
+// The labels of the project's containers that a run (a task, a pull, a teardown) made.
+export function operationContainerLabels(project: string): string[] {
+  return [`com.docker.compose.project=${project}`, 'dev.ace.operation'];
 }

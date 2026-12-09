@@ -37,7 +37,13 @@ Deno.test('Tasks.Exec runs the command in the running service, with its environm
   );
 
   assertEquals(plain.commands, [['exec', '-T', '-e', 'RAILS_ENV=test', 'web', 'ls', '-la']]);
-  assertEquals(plain.events, ['Tasks.Exec started', 'Tasks.Exec completed']);
+  assertEquals(plain.events, [
+    'Tasks.Exec started',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
+    'Tasks.Exec completed',
+  ]);
+
   assertEquals(plain.trace.report, {});
 
   const interactive = executing();
@@ -63,7 +69,12 @@ Deno.test(
 
     assertEquals(exited.errors, [{ id: 'target_not_running' }]);
     assertEquals(stopped.commands, []);
-    assertEquals(stopped.events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
+    assertEquals(stopped.events, [
+      'Tasks.Exec started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Tasks.Exec rejected',
+    ]);
 
     const other = executing({ containers: [container('db')] });
 
@@ -88,7 +99,12 @@ Deno.test('Tasks.Exec rejects a command that exits with an error, with its exit 
   assertEquals(rejection.errors, [{ id: 'task_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 3 });
   assertEquals(rejection.details, { stderr: '', exitCode: 3, truncated: false });
-  assertEquals(events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
+  assertEquals(events, [
+    'Tasks.Exec started',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
+    'Tasks.Exec rejected',
+  ]);
 });
 
 Deno.test(

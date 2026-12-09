@@ -10,10 +10,14 @@ import {
   unknownStacks,
 } from '@/diagnostics/lib/stacks.ts';
 import type { DockerInspection } from '@/docker/lib/client.ts';
+import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
+import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
+
+const listings = { volume: ListVolumesByLabel, network: ListNetworksByLabel };
 
 // Stacks of this project's name shape with no container and no folder that holds a workspace:
 // nothing on their volumes and networks says whose they are.
@@ -26,7 +30,9 @@ export async function unownedStacks(
   let objects: Objects = new Map();
 
   for (const kind of ['volume', 'network'] as const) {
-    const listed = await refusalOr(inspection.listByLabel(kind, 'com.docker.compose.project'));
+    const listed = await refusalOr(
+      listings[kind].execute({ inspection, label: 'com.docker.compose.project' }),
+    );
 
     objects = collectUnknown(
       objects,

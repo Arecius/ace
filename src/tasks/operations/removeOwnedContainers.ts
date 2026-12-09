@@ -1,7 +1,8 @@
 import { operation } from '@/core/operation.ts';
-import { type Docker, tryCommand, tryInspect } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
-import { removing } from '@/tasks/lib/removal.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import type { RunNotes } from '@/tasks/runState.ts';
 
 type RemoveOwnedContainersInput = {
@@ -31,24 +32,24 @@ export const RemoveOwnedContainers = operation({
 
 async function process(input: RemoveOwnedContainersInput): Promise<boolean> {
   const { docker, composeProject, operationLabel, deadline, notes } = input;
-  const filter = `label=dev.ace.operation=${operationLabel}`;
-  const listed = await tryCommand(docker, ['ps', '--all', '--quiet', '--filter', filter], deadline);
 
-  if (!listed || !processSucceeded(listed)) {
+  const ids = await ListContainerIdsByLabel.execute({
+    docker,
+    labels: [`dev.ace.operation=${operationLabel}`],
+    deadline,
+    bestEffort: true,
+  });
+
+  if (!ids) {
     return false;
   }
-
-  const ids = listed.stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
 
   // Shards that end at once add to the same list.
   const removed = (notes.removedContainers as string[] | undefined) ?? [];
   notes.removedContainers = removed;
 
   for (const id of ids) {
-    const looked = await tryInspect(docker, 'container', id, deadline);
+    const looked = await InspectContainer.execute({ docker, id, deadline, bestEffort: true });
 
     if (!looked) {
       return false;
@@ -67,20 +68,19 @@ async function process(input: RemoveOwnedContainersInput): Promise<boolean> {
         return false;
       }
 
-      const removal = await tryCommand(docker, ['rm', '--force', containerId], deadline);
-
-      if (!removal) {
-        return false;
-      }
-
-      const done = processSucceeded(removal);
+      const [removal] = await RemoveContainers.execute({
+        docker,
+        ids: [containerId],
+        deadline,
+        bestEffort: true,
+      });
 
       // One Docker is already removing is left to it; a step's claim waits for its name.
-      if (!done && !removing.test(removal.stderr)) {
+      if (removal === 'refused') {
         return false;
       }
 
-      if (done) {
+      if (removal === 'removed') {
         removed.push(id);
       }
     }

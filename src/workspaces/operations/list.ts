@@ -1,5 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { canonical, exists } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
@@ -101,10 +102,11 @@ async function containersOf(
   composeProject: string,
 ): Promise<Inspection[] | null> {
   try {
-    return await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
-    );
+    return await ListContainersByLabel.execute({
+      inspection,
+      label: 'com.docker.compose.project',
+      value: composeProject,
+    });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;

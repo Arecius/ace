@@ -4,6 +4,9 @@ import { basename, dirname, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/lib/client.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
+import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
@@ -12,6 +15,12 @@ import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
 const stackLabel = 'com.docker.compose.project';
+
+const listings = {
+  container: ListContainersByLabel,
+  network: ListNetworksByLabel,
+  volume: ListVolumesByLabel,
+};
 
 export type RepositoryProject = {
   // Null for an ace.yaml that is there but cannot be read.
@@ -243,7 +252,7 @@ async function dockerStacks(
   const stacks = new Set<string>();
 
   for (const kind of ['container', 'network', 'volume'] as const) {
-    for (const object of await inspection.listByLabel(kind, stackLabel)) {
+    for (const object of await listings[kind].execute({ inspection, label: stackLabel })) {
       const labels = kind === 'container' ? object.Config?.Labels : object.Labels;
       const stack = labels?.[stackLabel];
 

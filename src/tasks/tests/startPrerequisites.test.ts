@@ -80,6 +80,10 @@ Deno.test(
 
     assertEquals(events, [
       'Tasks.StartPrerequisites started',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.FetchImageIds started',
+      'Docker.ListContainerIdsByLabel completed',
+      'Docker.FetchImageIds completed',
       'Tasks.StartPrerequisites completed',
     ]);
   },
@@ -98,6 +102,22 @@ Deno.test('Tasks.StartPrerequisites rejects with compose_failed when Compose ref
     assertEquals(error.errors, [{ id: 'compose_failed' }]);
     assertEquals(error.fields, { childExitCode: 3 });
     assertEquals(commands.length, failing === 'build' ? 1 : 3);
-    assertEquals(events, ['Tasks.StartPrerequisites started', 'Tasks.StartPrerequisites rejected']);
+
+    // The probes run only once the builds are done.
+    const probes =
+      failing === 'build'
+        ? []
+        : [
+            'Docker.ListContainerIdsByLabel started',
+            'Docker.FetchImageIds started',
+            'Docker.ListContainerIdsByLabel completed',
+            'Docker.FetchImageIds completed',
+          ];
+
+    assertEquals(events, [
+      'Tasks.StartPrerequisites started',
+      ...probes,
+      'Tasks.StartPrerequisites rejected',
+    ]);
   }
 });

@@ -80,6 +80,8 @@ Deno.test(
     assertEquals(events, [
       'Tasks.RunStep started',
       'Tasks.Exec started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
       'Tasks.Exec completed',
       'Tasks.RunStep completed',
     ]);
@@ -195,8 +197,16 @@ Deno.test(
     assertEquals(events, [
       'Tasks.RunContainer started',
       'Tasks.RemoveOwnedContainers started',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.ListContainerIdsByLabel completed',
       'Tasks.RemoveOwnedContainers completed',
       'Tasks.ClaimName started',
+      'Docker.CreateContainer started',
+      'Docker.CreateContainer completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
+      'Docker.RemoveContainers started',
+      'Docker.RemoveContainers completed',
       'Tasks.ClaimName completed',
       'Tasks.RunContainer completed',
     ]);
