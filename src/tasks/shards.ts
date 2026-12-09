@@ -1,5 +1,4 @@
 import type { RejectionError } from '@/core/operation.ts';
-import type { Parallel } from '@/projects/schemas.ts';
 import type { SlotAmount } from '@/slots/pool.ts';
 
 // How the shard count of a run was chosen: the --shards flag, arguments after `--` (one shard runs
@@ -40,44 +39,3 @@ export type ShardRun = {
   // Why no shard started: a dependsOn task failed first.
   notStarted?: { reason: 'dependency_failed'; task: string };
 };
-
-// Cpus are compared in thousandths, as the slot pool counts them, so half cpus add up exactly.
-const cpuUnits = (cpus: number) => Math.round(cpus * 1000);
-
-export function chooseShards({
-  parallel,
-  flag,
-  forwarded,
-  capacity,
-  held,
-}: {
-  parallel: Parallel;
-  flag?: number;
-  forwarded: string[];
-  capacity: SlotAmount;
-  held: SlotAmount;
-}): { count: number; choice: ShardChoice } {
-  if (flag !== undefined) {
-    return { count: flag, choice: { by: 'flag' } };
-  }
-
-  if (forwarded.length) {
-    return { count: 1, choice: { by: 'arguments' } };
-  }
-
-  if (parallel.shards !== 'auto') {
-    return { count: parallel.shards, choice: { by: 'fixed' } };
-  }
-
-  const fits = [
-    Math.floor((cpuUnits(capacity.cpus) - cpuUnits(held.cpus)) / cpuUnits(parallel.cpus)),
-    ...(parallel.memoryBytes === null
-      ? []
-      : [Math.floor((capacity.memoryBytes - held.memoryBytes) / parallel.memoryBytes)]),
-  ];
-
-  return {
-    count: Math.max(1, Math.min(parallel.max, ...fits)),
-    choice: { by: 'auto', capacity, held },
-  };
-}

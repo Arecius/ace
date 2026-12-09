@@ -90,10 +90,16 @@ Deno.test('Tasks.Run runs the tasks a task depends on, then the task', async () 
     'Runs.RemoveStandins completed',
     'Runs.Recover started',
     'Runs.Recover completed',
+    'Tasks.StartPrerequisites started',
+    'Tasks.StartPrerequisites completed',
+    'Tasks.RunStep started',
     'Tasks.Exec started',
     'Tasks.Exec completed',
+    'Tasks.RunStep completed',
+    'Tasks.RunStep started',
     'Tasks.Exec started',
     'Tasks.Exec completed',
+    'Tasks.RunStep completed',
     'Tasks.Run completed',
   ]);
 
@@ -188,8 +194,12 @@ Deno.test('Tasks.Run stops at the first task that fails and says what did not ru
     'Runs.RemoveStandins completed',
     'Runs.Recover started',
     'Runs.Recover completed',
+    'Tasks.StartPrerequisites started',
+    'Tasks.StartPrerequisites completed',
+    'Tasks.RunStep started',
     'Tasks.Exec started',
     'Tasks.Exec rejected',
+    'Tasks.RunStep rejected',
     'Tasks.Run rejected',
   ]);
 
