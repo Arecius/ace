@@ -799,6 +799,34 @@ Deno.test('workspace remove of a workspace that does not exist asks nothing', as
   assertEquals(asked, []);
 });
 
+Deno.test('workspace remove default asks nothing on a terminal and is refused', async () => {
+  const { project } = await withWorkspace();
+  const asked: string[] = [];
+
+  const runner: ProcessRunner = {
+    run: (request: ProcessRequest) => {
+      if (request.executable === '/bin/sh' && request.argv.at(-1)?.includes('read -r answer')) {
+        asked.push('read');
+
+        return Promise.resolve(outcome({ stdout: 'y\n' }));
+      }
+
+      return fakeStack().runner.run(request);
+    },
+  };
+
+  const { code, stdout } = await runAce({
+    args: ['workspace', 'remove', 'default'],
+    cwd: project,
+    runner,
+    inputIsTerminal: true,
+  });
+
+  assertEquals(code, 3);
+  assertEquals(stdout.includes('workspace_default_protected: '), true, stdout);
+  assertEquals(asked, []);
+});
+
 // A committed project that declares no repository: its workspaces are worktrees of the checkout.
 async function committedProject(name: string) {
   const { base, project } = await createProject(name);

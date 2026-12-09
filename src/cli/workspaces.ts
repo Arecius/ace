@@ -138,47 +138,50 @@ export async function removeWorkspace(
     return refuseArguments(trace, problem);
   }
 
-  let confirmed = input.yes === true || input.force === true;
-
-  // `default` is never removed, whatever the answer: there is nothing to ask.
-  if (name !== 'default' && !confirmed) {
-    // A workspace that does not exist is said before the question, not after the yes.
-    const found = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
-
-    if (!found.success) {
-      return found;
-    }
-
-    const answer = await question(`Remove workspace ${name}? [y/N]: `);
-
-    if (!answer.success) {
-      return answer;
-    }
-
-    // A terminal that said no is not "no terminal": nothing is removed, and the answer says so.
-    if (answer.data === false) {
-      return fail('confirmation_declined');
-    }
-
-    confirmed = answer.data === true;
-  }
-
   const docker = createDocker({ runner, signal });
 
-  return attempt(trace, () =>
-    Remove.execute({
-      docker,
-      inspection: createDockerInspection({ docker, signal }),
-      runner,
-      git: createGit({ runner, signal }),
-      directory: cwd,
-      name,
-      confirmed,
-      // `-v`/`--volumes` is Docker's name for it.
-      deleteData: input['delete-data'] === true || input.volumes === true,
-      discardSource: input['discard-source'] === true,
-    }),
-  );
+  const remove = (confirmed: boolean) =>
+    attempt(trace, () =>
+      Remove.execute({
+        docker,
+        inspection: createDockerInspection({ docker, signal }),
+        runner,
+        git: createGit({ runner, signal }),
+        directory: cwd,
+        name,
+        confirmed,
+        // `-v`/`--volumes` is Docker's name for it.
+        deleteData: input['delete-data'] === true || input.volumes === true,
+        discardSource: input['discard-source'] === true,
+      }),
+    );
+
+  const refused = await remove(input.yes === true || input.force === true);
+
+  if (refused.success || refused.errors[0].id !== 'confirmation_required') {
+    return refused;
+  }
+
+  // A workspace that does not exist is said before the question, not after the yes.
+  const found = await attempt(trace, () => Select.execute({ directory: cwd, workspace: name }));
+
+  if (!found.success) {
+    return found;
+  }
+
+  const answer = await question(`Remove workspace ${name}? [y/N]: `);
+
+  if (!answer.success) {
+    return answer;
+  }
+
+  // With no terminal, or with --json, the refusal stands. A terminal that said no is not "no
+  // terminal": nothing is removed, and the answer says so.
+  if (answer.data === null) {
+    return refused;
+  }
+
+  return answer.data ? remove(true) : fail('confirmation_declined');
 }
 
 function pruneParts({ containers, networks, volumes, images }: PrunedStack): string {
