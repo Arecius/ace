@@ -1,4 +1,4 @@
-import type { DefinitionChanged } from '@/workspaces/lib/definitionChange.ts';
+import type { DefinitionChanged } from '@/workspaces/queries/definitionChange.ts';
 import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
 import type { Style } from '@/cli/style.ts';
 import {

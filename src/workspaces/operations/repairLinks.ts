@@ -1,10 +1,11 @@
 import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
+import { linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { linkIfMissing } from '@/workspaces/lib/folderFiles.ts';
-import { type BrokenLinks, brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
+import type { BrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
+import { brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
 
 type RepairInput = {
   git: Git;

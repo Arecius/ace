@@ -3,41 +3,33 @@ import { join, relative, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
 import type { Git, GitRepository } from '@/infrastructure/git.ts';
-import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
+import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
+import { canonical, containedPath, contains, lstat } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { foreignContents } from '@/workspaces/queries/contents.ts';
-import {
-  copyIfMissing,
-  linkIfMissing,
-  lstat,
-  markerFolderSafe,
-} from '@/workspaces/lib/folderFiles.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
-import type { CopiedFile } from '@/projects/definitionFiles.ts';
+import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import {
-  environmentFilesRead,
-  insideCheckout,
-  notInCommit,
-  workspaceCopies,
-} from '@/workspaces/lib/environmentCopies.ts';
+import { insideCheckout } from '@/workspaces/lib/environmentCopies.ts';
+import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
+import { notInCommit } from '@/workspaces/queries/notInCommit.ts';
+import { workspaceCopies } from '@/workspaces/queries/workspaceCopies.ts';
 import {
   checkoutAnchor,
-  checkoutOf,
   ownCheckoutKey,
   usesOwnCheckout,
   withOwnCheckoutCopies,
-} from '@/projects/ownCheckout.ts';
-import {
-  gitConfigBase,
-  readWorkspaceMarker,
-  WorkspaceMarkerSchema,
-  workspacesRoot,
-} from '@/projects/marker.ts';
+} from '@/projects/lib/ownCheckout.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
+import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
+import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
-import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
+import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
+import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { checkoutProjects } from '@/workspaces/queries/worktreeUsers.ts';
 
 export type EnsureInput = {
@@ -674,4 +666,22 @@ async function registeredWorktrees(git: Git, primaryPath: string): Promise<strin
 
     return [];
   }
+}
+
+// Refuses to write the marker through a link: a checked-out `.ace` could point anywhere.
+async function markerFolderSafe(workspaceRoot: string): Promise<boolean> {
+  const folder = join(workspaceRoot, '.ace');
+  const found = await lstat(folder);
+
+  if (found && !found.isDirectory) {
+    return false;
+  }
+
+  for (const file of ['.gitignore', 'workspace.json']) {
+    if ((await lstat(join(folder, file)))?.isSymlink) {
+      return false;
+    }
+  }
+
+  return true;
 }

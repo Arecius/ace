@@ -2,23 +2,21 @@ import { recordChange } from '@/core/changes.ts';
 import { join, resolve } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import { canonical, containedPath } from '@/infrastructure/paths.ts';
+import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
+import { canonical, containedPath, isFile, lstat } from '@/infrastructure/paths.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import type { CopiedFile } from '@/projects/definitionFiles.ts';
+import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import {
   Resolve,
   type ResolvedWorkspace,
   type ResolveOutput,
 } from '@/projects/operations/resolve.ts';
-import { checkoutAnchor, usesOwnCheckout, worktreeTop } from '@/projects/ownCheckout.ts';
+import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
+import { worktreeTop } from '@/projects/queries/worktreeTop.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import {
-  environmentFilesRead,
-  isFile,
-  notInCommit,
-  workspaceCopies,
-} from '@/workspaces/lib/environmentCopies.ts';
-import { copyIfMissing, linkIfMissing, lstat } from '@/workspaces/lib/folderFiles.ts';
+import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
+import { notInCommit } from '@/workspaces/queries/notInCommit.ts';
+import { workspaceCopies } from '@/workspaces/queries/workspaceCopies.ts';
 
 type RestoreInput = {
   git: Git;

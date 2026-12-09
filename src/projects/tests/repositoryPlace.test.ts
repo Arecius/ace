@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { repositoryPlace } from '@/projects/ownCheckout.ts';
+import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
 
 async function inFolder(run: (root: string) => Promise<void>): Promise<void> {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: 'place-' }));

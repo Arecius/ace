@@ -15,7 +15,7 @@ import { ProxySync } from '@/stacks/operations/proxySync.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
-import { type DefinitionChanged, definitionChange } from '@/workspaces/lib/definitionChange.ts';
+import { type DefinitionChanged, definitionChange } from '@/workspaces/queries/definitionChange.ts';
 import { derivedIfExists } from '@/workspaces/queries/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
@@ -24,7 +24,7 @@ import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
-import { unfinished } from '@/projects/worktreeWorkspaces.ts';
+import { unfinished } from '@/workspaces/queries/unfinished.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
 
 export type UpInput = {

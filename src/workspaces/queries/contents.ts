@@ -1,7 +1,8 @@
 import { join, relative } from '@std/path';
-import { contains } from '@/infrastructure/paths.ts';
-import type { CopiedFile } from '@/projects/definitionFiles.ts';
-import { aceLink } from '@/projects/definitionLinks.ts';
+import { sameBytes } from '@/infrastructure/fileCopies.ts';
+import { contains, leadsNowhere, leadsTo } from '@/infrastructure/paths.ts';
+import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
+import { type Folders, mirrors } from '@/workspaces/lib/definitionLinks.ts';
 
 type ForeignContentsInput = {
   workspaceRoot: string;
@@ -106,17 +107,20 @@ async function onlyAceLinks(input: ForeignContentsInput, folder: string): Promis
   return found;
 }
 
-// Whether two files hold the same bytes; false when either is missing.
-export async function sameBytes(left: string, right: string): Promise<boolean> {
-  try {
-    const [a, b] = await Promise.all([Deno.readFile(left), Deno.readFile(right)]);
-
-    return a.length === b.length && a.every((byte, index) => byte === b[index]);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return false;
-    }
-
-    throw error;
+// Whether the link at `path` is one Ace may delete without losing anything: it leads to the
+// project's file at the same place, whether or not that is still there, or it is where the link to
+// `source` goes and leads to it or nowhere.
+async function aceLink(path: string, folders: Folders, source?: string): Promise<boolean> {
+  if (mirrors(path, await Deno.readLink(path), folders)) {
+    return true;
   }
+
+  if (source === undefined) {
+    return false;
+  }
+
+  const nowhere = await leadsNowhere(path);
+  const toSource = await leadsTo(path, source);
+
+  return nowhere || toSource;
 }

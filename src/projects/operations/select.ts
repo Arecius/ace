@@ -1,7 +1,8 @@
 import { operation, reject } from '@/core/operation.ts';
-import { workspacesRoot } from '@/projects/marker.ts';
-import { listNamedWorkspaces, workspaceFolder } from '@/projects/namedWorkspaces.ts';
-import { checkoutOf } from '@/projects/ownCheckout.ts';
+import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
+import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { Resolve, type ResolvedWorkspace } from '@/projects/operations/resolve.ts';
 
 export type SelectInput = {

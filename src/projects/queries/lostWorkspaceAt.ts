@@ -1,0 +1,57 @@
+import { basename, dirname, join, resolve } from '@std/path';
+import { exists } from '@/infrastructure/paths.ts';
+import { isLinkedWorktree } from '@/infrastructure/worktreeLinks.ts';
+import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
+import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { manifestIn } from '@/projects/queries/manifestIn.ts';
+import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
+import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+
+// Whether the folder, in which no workspace was found, is a workspace all the same: a linked
+// worktree named as a workspace, in a folder named as the project's workspaces folder or holding
+// what Ace's creation of one wrote last. Its link is broken or does not lead to the checkout; only
+// that checkout can tell what it is, and where its workspaces folder is. The folder of the workspace
+// is the folder of ace.yaml in a worktree of the project's own checkout, the Compose project
+// directory for declared repositories.
+export async function lostWorkspaceAt(folder: string): Promise<boolean> {
+  const manifest = await manifestIn(folder);
+
+  if (!manifest) {
+    return false;
+  }
+
+  const directory = Object.keys(manifest.repositories).length
+    ? resolve(folder, manifest.compose.projectDirectory)
+    : folder;
+
+  const tree = await worktreeHolding(directory);
+
+  if (!WorkspaceMarkerSchema.shape.workspace.safeParse(basename(tree)).success) {
+    return false;
+  }
+
+  const root = await workspacesRoot(manifest, folder);
+
+  if (
+    basename(dirname(tree)) !== basename(root) &&
+    !(await exists(join(directory, '.ace', '.gitignore')))
+  ) {
+    return false;
+  }
+
+  for (const { path } of Object.values(repositoriesOf(manifest))) {
+    if (await isLinkedWorktree(join(tree, path))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// The folder of the workspace a project's folder is in: the top of the linked worktree it lies
+// below, else the folder itself.
+async function worktreeHolding(directory: string): Promise<string> {
+  const place = await repositoryPlace(directory);
+
+  return place?.projectPath && (await isLinkedWorktree(place.top)) ? place.top : directory;
+}

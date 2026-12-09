@@ -1,11 +1,11 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import type { Git } from '@/infrastructure/git.ts';
+import { reachableStrictly } from '@/infrastructure/paths.ts';
 import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { definitionCopies } from '@/projects/definitionFiles.ts';
+import { definitionCopies } from '@/workspaces/lib/definitionCopies.ts';
 import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
 import { foreignContents } from '@/workspaces/queries/contents.ts';
-import { exists } from '@/workspaces/lib/exists.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 
 type Worktree = { key: string; primaryPath: string; path: string };
@@ -45,7 +45,7 @@ async function process(input: RemoveWorktreesInput): Promise<void> {
   // What is left is Ace's own (the `.ace` folder, copied definition files); the folder goes
   // only when nothing else is in it, or when the user discarded it.
   const left =
-    discardSource || !(await exists(workspaceRoot))
+    discardSource || !(await reachableStrictly(workspaceRoot))
       ? []
       : await foreignContents({
           workspaceRoot,

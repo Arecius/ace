@@ -4,7 +4,7 @@ import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import { canonical } from '@/infrastructure/paths.ts';
+import { canonical, existsStrictly } from '@/infrastructure/paths.ts';
 import {
   activeServices,
   composeFileNames,
@@ -21,9 +21,10 @@ import {
   type DraftVolume,
   type SeedChoice,
 } from '@/projects/lib/initDraft.ts';
-import { gitConfigBase } from '@/projects/marker.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
-import { repositoryPlace } from '@/projects/ownCheckout.ts';
+import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
+import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
+import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
 export type PlanInitInput = {
@@ -99,7 +100,7 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
   const { git, seed } = input;
   const manifestPath = join(root, 'ace.yaml');
 
-  if (await exists(manifestPath)) {
+  if (await existsStrictly(manifestPath)) {
     return reject('manifest_exists');
   }
 
@@ -241,20 +242,6 @@ async function presentFiles(root: string, files: string[]): Promise<string[]> {
 async function plainFile(path: string): Promise<boolean> {
   try {
     return (await Deno.stat(path)).isFile;
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return false;
-    }
-
-    throw error;
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await Deno.lstat(path);
-
-    return true;
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) {
       return false;

@@ -1,17 +1,20 @@
 // Two checkouts of one project (two clones, two copies of its folder) can be given the same
 // workspaces folder. What is read here, from Git's links and the folder workspaces' markers, keeps
 // each of them to its own workspaces.
-import { basename, join, relative, resolve, SEPARATOR } from '@std/path';
+import { join, relative, resolve, SEPARATOR } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
-import { canonical, contains } from '@/infrastructure/paths.ts';
+import { canonical, contains, exists } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
-import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
-import { workspaceFolder } from '@/projects/namedWorkspaces.ts';
+import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
+import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
-import { manifestIn, worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
+import { manifestIn } from '@/projects/queries/manifestIn.ts';
+import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 
 export type OtherCheckouts = {
   // The workspaces folder of this checkout.
@@ -67,15 +70,6 @@ export async function otherCheckouts(place: Place): Promise<OtherCheckouts> {
     ),
     recorded: new Set(await recordedNames(own, root)),
   };
-}
-
-// What `git config ace.workspacesRoot` can be set to for a checkout to have a folder of its own,
-// named after the folder it is in.
-export function ownWorkspacesRoot(projectRoot: string, shared: string): string {
-  const name = basename(projectRoot);
-  const suggested = `../${name}-workspaces`;
-
-  return resolve(projectRoot, suggested) === shared ? `../${name}-own-workspaces` : suggested;
 }
 
 // The other checkout of this project a folder of the workspaces folder belongs to; null when it is
@@ -209,8 +203,4 @@ async function folderNames(root: string): Promise<string[]> {
   } catch (error) {
     return onSystemError<string[]>([])(error);
   }
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await Deno.lstat(path).catch(onSystemError(null))) !== null;
 }
