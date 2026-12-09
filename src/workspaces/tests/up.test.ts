@@ -14,7 +14,7 @@ import {
   tracing,
 } from '@/stacks/tests/fakes.ts';
 import { sizeScript } from '@/volumes/lib/scripts.ts';
-import { writeVariant } from '@/stacks/operations/derive.ts';
+import { variantFile } from '@/stacks/lib/variants.ts';
 import { type Reached, Up } from '@/workspaces/operations/up.ts';
 import { fakeRunner, withProject } from '@/workspaces/tests/fakes.ts';
 
@@ -122,11 +122,16 @@ function upping(
   };
 }
 
+// Saves the variant as Stacks.Prepare does for a stack it brings up.
 function savingVariant(compose: Compose): Compose {
   return {
     ...compose,
     prepare: async ({ context }) => {
-      await writeVariant(context);
+      const { workspaceRoot, composeProject, variant } = context;
+      const saved = { stack: composeProject, variant: variant.name, set: variant.set };
+
+      await Deno.mkdir(join(workspaceRoot, '.ace'), { recursive: true });
+      await Deno.writeTextFile(variantFile(workspaceRoot), `${JSON.stringify(saved, null, 2)}\n`);
 
       return compose.prepare({ context });
     },

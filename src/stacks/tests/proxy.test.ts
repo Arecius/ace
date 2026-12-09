@@ -18,7 +18,7 @@ import {
   renderCaddyfile,
 } from '@/stacks/lib/proxyConfig.ts';
 import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
-import { writeProxyMounts } from '@/stacks/lib/proxyMounts.ts';
+import { proxyMountsOverride } from '@/stacks/lib/proxyMounts.ts';
 import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
 import { ProxyStatus } from '@/stacks/operations/proxyStatus.ts';
@@ -495,7 +495,7 @@ function routeLabelOf(written: { services: Record<string, { labels: Record<strin
 }
 
 Deno.test(
-  'writeProxyMounts puts the alias on the service own open network, never a shared one',
+  'proxyMountsOverride puts the alias on the service own open network, never a shared one',
   async () => {
     const context = await mountsContext('proxy-mounts');
 
@@ -509,10 +509,7 @@ Deno.test(
       },
     } as ComposeModel;
 
-    const file = await writeProxyMounts({ context, model });
-    assertEquals(file, join(context.workspaceRoot, '.ace', 'proxy-routes.json'));
-
-    const written = JSON.parse(await Deno.readTextFile(file!));
+    const written = proxyMountsOverride({ context, model })!;
     const alias = edgeAlias(context.composeProject, 'web');
 
     assertEquals(Object.keys(written), ['services']);
@@ -535,18 +532,15 @@ Deno.test(
       },
     ]);
 
-    // Removing routes cleans up the override file.
-    const removed = await writeProxyMounts({ context: { ...context, endpoints: [] }, model });
-    assertEquals(removed, null);
-    assertEquals(await Deno.stat(file!).catch(() => null), null);
+    // Without routes there is no override.
+    assertEquals(proxyMountsOverride({ context: { ...context, endpoints: [] }, model }), null);
   },
 );
 
-Deno.test('writeProxyMounts falls back to default when the model names no network', async () => {
+Deno.test('proxyMountsOverride falls back to default when the model names no network', async () => {
   const context = await mountsContext('proxy-mounts-default');
   const model = { services: { web: {} }, volumes: {}, networks: {} } as ComposeModel;
-  const file = await writeProxyMounts({ context, model });
-  const written = JSON.parse(await Deno.readTextFile(file!));
+  const written = proxyMountsOverride({ context, model })!;
 
   assertEquals(written.services.web.networks, {
     default: { aliases: [edgeAlias(context.composeProject, 'web')] },
