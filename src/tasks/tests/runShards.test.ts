@@ -126,6 +126,7 @@ Deno.test(
     const first = runs.find((argv) => argv.includes('ACE_SHARD=1')) ?? [];
     const second = runs.find((argv) => argv.includes('ACE_SHARD=2')) ?? [];
     const names = new RegExp(`^${composeProject}-web-run-1-([12])-([12])$`);
+
     const counterOf = (argv: string[], shard: string) =>
       argv.map((word) => names.exec(word)).find((match) => match?.[1] === shard)?.[2];
 
