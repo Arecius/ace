@@ -23,6 +23,11 @@ function daemon(head: string, events: string[] = []) {
       request.onOutput?.(encoder.encode(head), 'stdout');
       events.forEach((sent) => request.onOutput?.(encoder.encode(sent), 'stdout'));
 
+      // A refused subscription is cancelled while its answer is still being read.
+      if (request.signal?.aborted) {
+        return Promise.resolve(outcome({ cancelled: true }));
+      }
+
       return new Promise((resolve) => {
         request.signal?.addEventListener('abort', () => resolve(outcome({ cancelled: true })));
       });
