@@ -4,30 +4,38 @@
 // macOS allows socket paths of 104 bytes with the closing zero byte, Linux 108.
 const maxSocketPathBytes = 103;
 
-// On macOS a live holder whose accept queue is momentarily full refuses like a dead one, so a refusal
-// counts as stale only once it persists after a few short pauses.
-export async function isListening(path: string): Promise<boolean> {
-  for (const wait of [0, 5, 20, 50]) {
+// On macOS a live listener whose accept queue is momentarily full refuses like a dead one, so a
+// refusal is tried again after a few short pauses and passed on only once it persists. Any other
+// failure is passed on at once.
+export async function connectSocket(path: string): Promise<Deno.UnixConn> {
+  const waits = [0, 5, 20, 50];
+
+  for (const [attempt, wait] of waits.entries()) {
     await pause(wait);
 
     try {
-      const connection = await Deno.connect({ transport: 'unix', path });
-      connection.close();
-
-      return true;
+      return await Deno.connect({ transport: 'unix', path });
     } catch (error) {
-      if (error instanceof Deno.errors.NotFound) {
-        return false;
-      }
-
-      // Anything but a refusal or a missing file may be a live holder, so it counts as held.
-      if (!(error instanceof Deno.errors.ConnectionRefused)) {
-        return true;
+      if (!(error instanceof Deno.errors.ConnectionRefused) || attempt === waits.length - 1) {
+        throw error;
       }
     }
   }
 
-  return false;
+  throw new Deno.errors.ConnectionRefused(path);
+}
+
+export async function isListening(path: string): Promise<boolean> {
+  try {
+    (await connectSocket(path)).close();
+
+    return true;
+  } catch (error) {
+    // Anything but a refusal or a missing file may be a live holder, so it counts as held.
+    return !(
+      error instanceof Deno.errors.NotFound || error instanceof Deno.errors.ConnectionRefused
+    );
+  }
 }
 
 // Holds a lock file for the moment `work` takes; the system drops it when the process ends.
@@ -59,7 +67,12 @@ export function answerConnections(
   line: string,
   afterClose: () => Promise<void>,
 ): () => Promise<void> {
-  const state = { listener, afterClose, released: false, answer: new TextEncoder().encode(line) };
+  const state: ListenerState = {
+    listener,
+    afterClose,
+    released: new AbortController(),
+    answer: new TextEncoder().encode(line),
+  };
 
   listener.unref();
   answerLoop(state);
@@ -70,7 +83,7 @@ export function answerConnections(
 type ListenerState = {
   listener: Deno.Listener;
   afterClose: () => Promise<void>;
-  released: boolean;
+  released: AbortController;
   answer: Uint8Array;
 };
 
@@ -88,27 +101,79 @@ async function tell(state: ListenerState, connection: Deno.Conn): Promise<void> 
   }
 }
 
-async function answerLoop(state: ListenerState): Promise<void> {
-  while (!state.released) {
-    try {
-      tell(state, await state.listener.accept());
-    } catch (error) {
-      if (state.released || error instanceof Deno.errors.BadResource) {
-        return;
-      }
-    }
-  }
+function answerLoop(state: ListenerState): Promise<void> {
+  return acceptEach({
+    listener: state.listener,
+    closing: state.released.signal,
+    handle: (connection) => tell(state, connection),
+  });
 }
 
 async function releaseListener(state: ListenerState): Promise<void> {
-  if (state.released) {
+  if (state.released.signal.aborted) {
     return;
   }
 
-  // eslint-disable-next-line no-param-reassign -- shared with the accept loop
-  state.released = true;
+  state.released.abort();
   state.listener.close();
   await state.afterClose();
+}
+
+// The failures of one connection, not of the listener: the peer left before its accept finished.
+// On macOS that is EINVAL, for every peer that closed before it was accepted, as a liveness probe
+// does. A flood of them is as long as the flood, so they are never counted or waited on.
+const peerLeftCodes = new Set(['EINVAL', 'ECONNABORTED', 'ECONNRESET']);
+
+function peerLeft(error: unknown): boolean {
+  return (
+    error instanceof Deno.errors.ConnectionAborted ||
+    error instanceof Deno.errors.ConnectionReset ||
+    peerLeftCodes.has(String((error as { code?: unknown } | null)?.code))
+  );
+}
+
+type AcceptLoop<Connection> = {
+  listener: { accept(): Promise<Connection> };
+  // Aborted by whoever closes the listener: the failed accept that follows ends the loop quietly.
+  closing: AbortSignal;
+  handle: (connection: Connection) => void;
+  // With it, this many failures of the listener in a row stop the loop and are told once; without
+  // it, the loop goes on at its slowest pace.
+  limit?: { failures: number; reached: (failures: number) => void };
+};
+
+// Hands every accepted connection to `handle` until the listener is closed. A failed accept never
+// ends the loop by itself: only the owner closing the listener, or the optional limit, does. A
+// failure of the listener itself (out of file descriptors) makes the next accept wait longer each
+// time, up to a second, so it never spins.
+export async function acceptEach<Connection>(loop: AcceptLoop<Connection>): Promise<void> {
+  const { listener, closing, handle, limit } = loop;
+  let failures = 0;
+
+  while (!closing.aborted) {
+    try {
+      const connection = await listener.accept();
+
+      failures = 0;
+      handle(connection);
+    } catch (error) {
+      if (closing.aborted || error instanceof Deno.errors.BadResource) {
+        return;
+      }
+
+      if (!peerLeft(error)) {
+        failures += 1;
+
+        if (limit && failures >= limit.failures) {
+          limit.reached(failures);
+
+          return;
+        }
+
+        await pause(Math.min(2 ** failures, 1000), closing);
+      }
+    }
+  }
 }
 
 export function pause(ms: number, signal?: AbortSignal): Promise<void> {

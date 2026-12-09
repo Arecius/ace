@@ -2,7 +2,8 @@ import { basename, dirname, join, resolve } from '@std/path';
 import { reject, rejectTool, rejectWith } from '@/core/operation.ts';
 import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { fitsSocketPath } from '@/infrastructure/localSockets.ts';
+import type { NoticeSink } from '@/core/notice.ts';
+import { acceptEach, connectSocket, fitsSocketPath } from '@/infrastructure/localSockets.ts';
 import { slotPoolDir, socketPathTooLong } from '@/slots/pool.ts';
 import { outputLines } from '@/stacks/lib/outputLines.ts';
 
@@ -33,7 +34,13 @@ export async function withRunAdmission<T>(project: string, work: () => Promise<T
   }
 }
 
-type RunRegistration = { project: string; task: string; cancel: () => void };
+type RunRegistration = {
+  project: string;
+  task: string;
+  cancel: () => void;
+  // Where the run says its owner stopped answering; the run itself goes on.
+  notice?: NoticeSink;
+};
 type LiveRun = { path: string; task: string };
 
 type RunOwner = {
@@ -46,6 +53,7 @@ type OpenOwner = {
   path: string;
   recordPath: string;
   listener: Deno.UnixListener;
+  closing: AbortController;
   accepting: Promise<void>;
   connections: Set<Promise<void>>;
 };
@@ -82,8 +90,14 @@ export async function openRunOwner(registration?: RunRegistration): Promise<RunO
   }
 
   const connections = new Set<Promise<void>>();
-  const accepting = acceptConnections(listener, connections, registration);
-  const owner: OpenOwner = { path, recordPath, listener, accepting, connections };
+  const closing = new AbortController();
+
+  const accepting = acceptConnections(
+    { listener, closing: closing.signal, connections },
+    registration,
+  );
+
+  const owner: OpenOwner = { path, recordPath, listener, closing, accepting, connections };
 
   return { path, close: (preserve) => closeRunOwner(owner, preserve) };
 }
@@ -112,23 +126,32 @@ async function writeRunRecord(
   }
 }
 
-async function acceptConnections(
-  listener: Deno.UnixListener,
-  connections: Set<Promise<void>>,
+// Failures of the listener in a row after which the owner stops accepting and says so once; the
+// run goes on.
+const acceptFailureLimit = 10;
+
+function acceptConnections(
+  socket: { listener: Deno.UnixListener; closing: AbortSignal; connections: Set<Promise<void>> },
   registration?: RunRegistration,
 ): Promise<void> {
-  try {
-    for await (const connection of listener) {
+  const { listener, closing, connections } = socket;
+  const notice = registration?.notice ?? (() => {});
+
+  return acceptEach({
+    listener,
+    closing,
+    handle: (connection) => {
       const handling = handleConnection(connection, registration);
 
       connections.add(handling);
       handling.finally(() => connections.delete(handling));
-    }
-  } catch (error) {
-    if (!(error instanceof Deno.errors.BadResource)) {
-      throw error;
-    }
-  }
+    },
+    limit: {
+      failures: acceptFailureLimit,
+      reached: (failures) =>
+        notice({ id: 'run_owner_not_accepting', task: registration?.task ?? null, failures }),
+    },
+  });
 }
 
 // A byte of 1 asks the run to cancel; a bare connection is a liveness probe.
@@ -158,8 +181,9 @@ async function handleConnection(
 }
 
 async function closeRunOwner(owner: OpenOwner, preserve: boolean): Promise<void> {
-  const { path, recordPath, listener, accepting, connections } = owner;
+  const { path, recordPath, listener, closing, accepting, connections } = owner;
 
+  closing.abort();
   listener.close();
   await accepting;
   await Promise.all(connections);
@@ -187,8 +211,7 @@ async function deadOwner(path: string): Promise<boolean> {
       return false;
     }
 
-    const connection = await Deno.connect({ transport: 'unix', path });
-    connection.close();
+    (await connectSocket(path)).close();
 
     return false;
   } catch (error) {
@@ -342,14 +365,26 @@ export async function cancelTaskRuns(runs: LiveRun[], timeoutMs = 30000): Promis
   }
 }
 
+const cancelAnswerMs = 2000;
+
 async function askToCancel(path: string): Promise<void> {
   try {
-    const connection = await Deno.connect({ transport: 'unix', path });
+    const connection = await connectSocket(path);
+    const timer = setTimeout(() => connection.close(), cancelAnswerMs);
 
     try {
       await connection.write(new Uint8Array([1]));
+      // Closing before the owner closes would lose the byte on macOS: its accept fails once the
+      // peer is gone. The owner closes as soon as it has read it.
+      await connection.read(new Uint8Array(1));
     } finally {
-      connection.close();
+      clearTimeout(timer);
+
+      try {
+        connection.close();
+      } catch {
+        /* Already closed by the answer deadline. */
+      }
     }
   } catch {
     // It may have ended since discovery; the bounded wait below verifies that.
