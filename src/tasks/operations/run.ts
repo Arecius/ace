@@ -2,7 +2,7 @@ import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { type Docker, type DockerInspection } from '@/infrastructure/docker.ts';
 import { removeStandins } from '@/stacks/standins.ts';
-import { planTask } from '@/tasks/plan.ts';
+import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
 import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
 import { sweep } from '@/tasks/lib/ownedContainers.ts';
@@ -11,7 +11,7 @@ import { runTask } from '@/tasks/lib/step.ts';
 import { startPrerequisites } from '@/tasks/lib/prerequisites.ts';
 import { holdSlots } from '@/tasks/lib/slotHold.ts';
 import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/runOwner.ts';
-import { requiresTerminal } from '@/tasks/validation.ts';
+import { requiresTerminal } from '@/tasks/lib/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
 import {

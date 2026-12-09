@@ -4,7 +4,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { fakeDocker, named, withProject } from '@/workspaces/tests/fakes.ts';

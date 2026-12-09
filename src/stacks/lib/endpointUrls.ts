@@ -3,9 +3,9 @@ import {
   normalizeEndpointDomain,
   resolveEndpointHost,
   resolveEndpointScheme,
-} from '@/projects/domain.ts';
+} from '@/projects/lib/domain.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { endpointHostVariableName, endpointVariableName } from '@/projects/validation.ts';
+import { endpointHostVariableName, endpointVariableName } from '@/projects/lib/validation.ts';
 
 export type ResolvedEndpointInfo = {
   key: string;

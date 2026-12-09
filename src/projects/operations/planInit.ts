@@ -14,15 +14,15 @@ import {
   pickComposeFiles,
   plainVolumeNames,
   readCompose,
-} from '@/projects/composeFile.ts';
+} from '@/projects/lib/composeFile.ts';
 import {
   type ComposeEdit,
   draftManifest,
   type DraftVolume,
   type SeedChoice,
-} from '@/projects/initDraft.ts';
+} from '@/projects/lib/initDraft.ts';
 import { gitConfigBase } from '@/projects/marker.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
+import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
 import { repositoryPlace } from '@/projects/ownCheckout.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 

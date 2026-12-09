@@ -4,7 +4,7 @@ import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { scriptCommand } from '@/tasks/plan.ts';
+import { scriptCommand } from '@/tasks/lib/plan.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 export type Definition = Manifest['deploy'][string];

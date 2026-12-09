@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { fakeDocker, markerOf, named, testRoot, withProject } from '@/workspaces/tests/fakes.ts';

@@ -1,13 +1,13 @@
 import { operation, reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
-import { endpointVariableName } from '@/projects/validation.ts';
-import { resolveVariables } from '@/projects/variables.ts';
+import { endpointVariableName } from '@/projects/lib/validation.ts';
+import { resolveVariables } from '@/projects/lib/variables.ts';
 import {
   endpointHostVariables,
   resolveEndpoints,
   type ResolvedEndpointInfo,
-} from '@/stacks/endpointUrls.ts';
+} from '@/stacks/lib/endpointUrls.ts';
 import {
   describeVariant,
   noVariant,

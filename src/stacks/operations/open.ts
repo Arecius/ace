@@ -1,5 +1,5 @@
 import { operation, reject } from '@/core/operation.ts';
-import { endpointVariableName } from '@/projects/validation.ts';
+import { endpointVariableName } from '@/projects/lib/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type ResolvedEndpoint = { endpoint: string; url: string };

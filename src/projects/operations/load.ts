@@ -4,7 +4,7 @@ import { operation, reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import { ManifestSchema, type Manifest, type Project } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import { leadsNowhere, leadsTo } from '@/projects/definitionLinks.ts';
 
 export type LoadInput = {

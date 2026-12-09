@@ -12,7 +12,7 @@ import {
   withOwnCheckout,
 } from '@/projects/ownCheckout.ts';
 import { type Manifest, ManifestSchema } from '@/projects/schemas.ts';
-import { checkoutsBehind, isLinkedWorktree, ownWorktree } from '@/projects/worktreeLinks.ts';
+import { checkoutsBehind, isLinkedWorktree, ownWorktree } from '@/infrastructure/worktreeLinks.ts';
 
 type Place = { manifest: Manifest; projectRoot: string; workspaceRoot: string };
 

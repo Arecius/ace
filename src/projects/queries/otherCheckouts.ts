@@ -5,12 +5,12 @@ import { basename, join, relative, resolve, SEPARATOR } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical, contains } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
 import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
 import { workspaceFolder } from '@/projects/namedWorkspaces.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { checkoutsBehind, recordedWorktrees } from '@/projects/worktreeLinks.ts';
+import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
 import { manifestIn, worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
 
 export type OtherCheckouts = {

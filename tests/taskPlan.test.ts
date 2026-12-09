@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { planTask } from '@/tasks/plan.ts';
+import { planTask } from '@/tasks/lib/plan.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { resultOf } from './helpers/result.ts';
 

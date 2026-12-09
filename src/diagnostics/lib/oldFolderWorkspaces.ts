@@ -1,5 +1,5 @@
 import { join, resolve } from '@std/path';
-import type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
+import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { isMarkedWorkspace } from '@/projects/namedWorkspaces.ts';

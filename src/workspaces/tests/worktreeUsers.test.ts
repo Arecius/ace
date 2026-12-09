@@ -4,8 +4,8 @@ import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
-import { usersAmong, worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { usersAmong, worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { fakeDocker, named, testRoot } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';

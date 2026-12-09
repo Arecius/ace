@@ -3,8 +3,8 @@ import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { baseLabel, checkoutLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
-import type { Ownership, Snapshot } from '@/projects/snapshotOwners.ts';
-import { hasComposeNameShape } from '@/projects/composeName.ts';
+import type { Ownership, Snapshot } from '@/volumes/queries/snapshotOwners.ts';
+import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 
 // Whose these snapshots are (`snapshotOwners`).
 export type OwnSnapshots = (snapshots: Snapshot[]) => Promise<Ownership>;

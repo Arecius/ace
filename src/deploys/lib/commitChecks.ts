@@ -7,7 +7,7 @@ import {
   refusalWith,
   resolveRef,
 } from '@/deploys/lib/checks.ts';
-import { isDeployTag } from '@/deploys/tags.ts';
+import { isDeployTag } from '@/deploys/lib/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 
 // `note` is what a passing check could not settle.

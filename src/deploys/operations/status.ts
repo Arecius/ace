@@ -2,7 +2,7 @@ import { resolve } from '@std/path';
 import { operation, reject, Rejection, type RejectionError } from '@/core/operation.ts';
 import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/lib/checks.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
-import { scriptCommand } from '@/tasks/plan.ts';
+import { scriptCommand } from '@/tasks/lib/plan.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type StatusInput = {

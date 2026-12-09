@@ -1,15 +1,15 @@
 import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName, hasComposeNameShape } from '@/projects/composeName.ts';
+import { composeProjectName, hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
 import { listHeldFolders, workspaceFolder } from '@/projects/namedWorkspaces.ts';
 import { checkoutOf } from '@/projects/ownCheckout.ts';
-import type { OtherCheckouts } from '@/projects/otherCheckouts.ts';
+import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import type { Select } from '@/projects/operations/select.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
 import type { OnlyVolumes, PrunedStack } from '@/workspaces/operations/prune.ts';
-import { newestCreation, stackOwner, type StackOwner } from '@/workspaces/stackOwner.ts';
+import { newestCreation, stackOwner, type StackOwner } from '@/workspaces/lib/stackOwner.ts';
 
 const stackLabel = 'com.docker.compose.project';
 const directoryLabel = 'com.docker.compose.project.working_dir';

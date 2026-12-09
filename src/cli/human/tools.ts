@@ -1,5 +1,5 @@
 import type { UnknownSnapshot } from '@/volumes/operations/release.ts';
-import type { GitFinding } from '@/diagnostics/lib/doctorOutput.ts';
+import type { GitFinding } from '@/diagnostics/doctorOutput.ts';
 import type { RejectionError } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';

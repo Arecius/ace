@@ -5,7 +5,7 @@ import { createDocker, createDockerInspection, type Inspection } from '@/infrast
 import type { ComposeModel } from '@/infrastructure/composeModel.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import {
   decodeContainerRoutes,
   edgeAlias,
@@ -19,7 +19,7 @@ import {
 } from '@/stacks/lib/proxyConfig.ts';
 import { ensureSecureProxyDir } from '@/stacks/lib/proxyDir.ts';
 import { writeProxyMounts } from '@/stacks/lib/proxyMounts.ts';
-import { resolveEndpoints } from '@/stacks/endpointUrls.ts';
+import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
 import { ProxyStatus } from '@/stacks/operations/proxyStatus.ts';
 import {

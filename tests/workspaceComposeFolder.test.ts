@@ -3,7 +3,7 @@ import { dirname, join } from '@std/path';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
 import { Resolve } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';

@@ -3,7 +3,7 @@ import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import { probeFreeOnAllInterfaces, ResolvePorts } from '@/stacks/operations/resolvePorts.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 import { bindsEverywhere } from './helpers/ports.ts';

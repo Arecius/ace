@@ -5,11 +5,11 @@ import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { Prune } from '@/workspaces/operations/prune.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
-import { worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
+import { worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { fakeDocker, named, testRoot } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';

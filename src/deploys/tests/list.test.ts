@@ -3,7 +3,7 @@ import { fail, failWithDetails, Rejection, succeed } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { List } from '@/deploys/operations/list.ts';
 import { fakeGit, withProject } from '@/deploys/tests/fakes.ts';
-import { type DeployResult, pushTagCommand } from '@/deploys/tags.ts';
+import { type DeployResult, pushTagCommand } from '@/deploys/lib/tags.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
 
 const deploy = {

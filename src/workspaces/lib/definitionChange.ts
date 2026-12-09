@@ -3,10 +3,10 @@ import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import { type Compose, tryCompose } from '@/stacks/compose.ts';
-import { changedServices, parseHashes } from '@/stacks/lib/configHashes.ts';
+import { changedServices, parseHashes } from '@/workspaces/lib/configHashes.ts';
 import { selectRoots } from '@/stacks/lib/upPlanning.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { plan } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/lib/plan.ts';
 import { listOwned } from '@/stacks/runningStack.ts';
 
 export type DefinitionChanged = { services: string[]; command: string };

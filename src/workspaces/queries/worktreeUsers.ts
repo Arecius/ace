@@ -6,7 +6,7 @@ import { reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';

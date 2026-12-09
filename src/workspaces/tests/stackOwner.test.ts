@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { newestCreation, stackOwner } from '@/workspaces/stackOwner.ts';
+import { newestCreation, stackOwner } from '@/workspaces/lib/stackOwner.ts';
 
 const root = '/work/shop-workspaces';
 const held = new Set(['feature']);

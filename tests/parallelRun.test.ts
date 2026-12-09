@@ -16,7 +16,7 @@ import {
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import { shardHeader } from '@/cli/notices.ts';
 import { chooseShards, type ShardRun } from '@/tasks/shards.ts';
 import { acquireSlots, readHeld } from '@/slots/pool.ts';

@@ -3,7 +3,7 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { checkNameConflicts, type ExistingResource } from '@/stacks/ownership.ts';
-import { type Plan, plan } from '@/stacks/plan.ts';
+import { type Plan, plan } from '@/stacks/lib/plan.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import { AwaitReady, type ServiceReadiness } from '@/stacks/operations/awaitReady.ts';
 import { Launch } from '@/stacks/operations/launch.ts';

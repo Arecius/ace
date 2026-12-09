@@ -3,7 +3,7 @@
 // finding a project runs no process. `include` directives are not followed.
 import { dirname, join } from '@std/path';
 import { onSystemError } from '@/core/systemError.ts';
-import { commonDirectory } from '@/projects/worktreeLinks.ts';
+import { commonDirectory } from '@/infrastructure/worktreeLinks.ts';
 
 const escapes: Record<string, string> = { n: '\n', t: '\t', b: '\b' };
 

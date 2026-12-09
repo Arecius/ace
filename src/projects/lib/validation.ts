@@ -1,7 +1,7 @@
 import { printable } from '@/core/text.ts';
 import { cyclePath } from '@/core/graph.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 import { endpointDomainValid, normalizeEndpointDomain, resolveEndpointHost } from './domain.ts';
-import type { Manifest } from './schemas.ts';
 import { placeholdersKnown } from './variables.ts';
 
 const reservedEnvironmentName = /^ACE_/;

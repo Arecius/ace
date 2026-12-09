@@ -16,7 +16,7 @@ import {
 } from '@/tasks/lib/runState.ts';
 import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import { runTask } from '@/tasks/lib/step.ts';
-import type { TaskPlan } from '@/tasks/plan.ts';
+import type { TaskPlan } from '@/tasks/lib/plan.ts';
 import { writeShardLimits } from '@/tasks/shardLimits.ts';
 import type { chooseShards, ShardResult } from '@/tasks/shards.ts';
 

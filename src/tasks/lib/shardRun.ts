@@ -8,7 +8,7 @@ import { sweep } from '@/tasks/lib/ownedContainers.ts';
 import { hostOf, type Invocation, type PlannedTask, type RunState } from '@/tasks/lib/runState.ts';
 import { runShard, type ShardPlan } from '@/tasks/lib/shard.ts';
 import { shardNotice } from '@/tasks/lib/slotNotices.ts';
-import type { TaskPlan } from '@/tasks/plan.ts';
+import type { TaskPlan } from '@/tasks/lib/plan.ts';
 import { chooseShards, type ShardResult, type ShardRun } from '@/tasks/shards.ts';
 
 // A task with a parallel block runs as `count` shards at once, each in a one-off

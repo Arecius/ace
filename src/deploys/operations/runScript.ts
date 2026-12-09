@@ -5,7 +5,7 @@ import { currentTrace } from '@/core/trace.ts';
 import { shellStart } from '@/deploys/lib/checks.ts';
 import type { Inspection } from '@/deploys/lib/commitChecks.ts';
 import { RecordTag } from '@/deploys/operations/recordTag.ts';
-import { type DeployResult, deployTagName } from '@/deploys/tags.ts';
+import { type DeployResult, deployTagName } from '@/deploys/lib/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import {
   type ProcessOutcome,

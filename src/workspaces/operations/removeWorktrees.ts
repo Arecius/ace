@@ -4,9 +4,9 @@ import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { definitionCopies } from '@/projects/definitionFiles.ts';
 import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
-import { foreignContents } from '@/workspaces/contents.ts';
+import { foreignContents } from '@/workspaces/queries/contents.ts';
 import { exists } from '@/workspaces/lib/exists.ts';
-import { rejectWithWords } from '@/workspaces/refusal.ts';
+import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 
 type Worktree = { key: string; primaryPath: string; path: string };
 

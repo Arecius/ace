@@ -6,14 +6,14 @@ import type { Git, GitRepository } from '@/infrastructure/git.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { foreignContents } from '@/workspaces/contents.ts';
+import { foreignContents } from '@/workspaces/queries/contents.ts';
 import {
   copyIfMissing,
   linkIfMissing,
   lstat,
   markerFolderSafe,
 } from '@/workspaces/lib/folderFiles.ts';
-import { rejectWithWords } from '@/workspaces/refusal.ts';
+import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 import type { CopiedFile } from '@/projects/definitionFiles.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import {
@@ -35,10 +35,10 @@ import {
   WorkspaceMarkerSchema,
   workspacesRoot,
 } from '@/projects/marker.ts';
-import { checkoutsBehind, recordedWorktrees } from '@/projects/worktreeLinks.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
+import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
+import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
 import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
-import { checkoutProjects } from '@/workspaces/lib/worktreeUsers.ts';
+import { checkoutProjects } from '@/workspaces/queries/worktreeUsers.ts';
 
 export type EnsureInput = {
   git: Git;

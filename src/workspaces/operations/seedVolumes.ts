@@ -6,7 +6,7 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Seed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
-import { derivedIfExists } from '@/workspaces/lib/derivedIfExists.ts';
+import { derivedIfExists } from '@/workspaces/queries/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 
 type SeedWorkspaceVolumesInput = {

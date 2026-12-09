@@ -7,10 +7,10 @@ import {
   plainVolumeNames,
   readCompose,
   readPort,
-} from '@/projects/composeFile.ts';
-import { draftManifest, type DraftInput, projectIdOf } from '@/projects/initDraft.ts';
+} from '@/projects/lib/composeFile.ts';
+import { draftManifest, type DraftInput, projectIdOf } from '@/projects/lib/initDraft.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 
 const shopCompose = `services:
   web:

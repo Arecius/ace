@@ -1,7 +1,7 @@
 import { resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { checkoutOf, originRejection, sourceFolder } from '@/deploys/lib/checks.ts';
-import { type DeployResult, parseDeployTag, pushTagCommand } from '@/deploys/tags.ts';
+import { type DeployResult, parseDeployTag, pushTagCommand } from '@/deploys/lib/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 

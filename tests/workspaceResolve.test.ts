@@ -2,7 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import { Resolve } from '@/projects/operations/resolve.ts';
 import { testRoot } from './helpers/testRoot.ts';

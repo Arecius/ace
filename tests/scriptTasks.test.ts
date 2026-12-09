@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import { Load } from '@/projects/operations/load.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';

@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
-import { endpointUrlVariables } from '@/stacks/endpointUrls.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
+import { endpointUrlVariables } from '@/stacks/lib/endpointUrls.ts';
 import { resultOf } from './helpers/result.ts';
 
 const manifest = ManifestSchema.parse({

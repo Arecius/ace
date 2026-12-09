@@ -2,7 +2,7 @@ import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
 import { listNamedWorkspaces, workspaceFolder } from '@/projects/namedWorkspaces.ts';
 import { checkoutOf } from '@/projects/ownCheckout.ts';

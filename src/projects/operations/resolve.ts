@@ -4,7 +4,7 @@ import { isSystemError } from '@/core/systemError.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import {
   checkoutOf,
   upFrom,

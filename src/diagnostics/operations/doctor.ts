@@ -12,12 +12,12 @@ import {
   workspaceFolder,
 } from '@/projects/namedWorkspaces.ts';
 import { checkoutOf } from '@/projects/ownCheckout.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
+import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
+import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
 import { unusedSnapshots } from '@/volumes/operations/release.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
 import { invalidMarkersIn } from '@/diagnostics/lib/invalidMarkers.ts';
@@ -31,7 +31,7 @@ import {
   type Owners,
 } from '@/diagnostics/lib/stacks.ts';
 
-import type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
+import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 
 export type DoctorInput = {
   docker: Docker;
@@ -43,7 +43,7 @@ export type DoctorInput = {
   directory: string;
 };
 
-export type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
+export type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
 

@@ -4,7 +4,7 @@ import { Rejection } from '@/core/operation.ts';
 import type { ComposeModel } from '@/infrastructure/composeModel.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { resolveEndpoints } from '@/stacks/endpointUrls.ts';
+import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import {
   decodeShares,
   hostnameUnder,

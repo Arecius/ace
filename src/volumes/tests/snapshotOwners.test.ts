@@ -2,9 +2,9 @@ import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { parse } from '@std/yaml';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
+import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
 
 const text = [

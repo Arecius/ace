@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { fail, failWithDetails, Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { pushTagCommand } from '@/deploys/tags.ts';
+import { pushTagCommand } from '@/deploys/lib/tags.ts';
 import { type Prepared, RunScript } from '@/deploys/operations/runScript.ts';
 import { commit, fakeGit, fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
 import type { ProcessOutcome } from '@/infrastructure/process.ts';

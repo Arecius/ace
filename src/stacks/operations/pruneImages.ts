@@ -4,7 +4,7 @@ import { processSucceeded } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { outputLines } from '@/stacks/lib/outputLines.ts';
 import { buildCacheRepository } from '@/stacks/lib/buildNames.ts';
-import { hasComposeNameShape } from '@/projects/composeName.ts';
+import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 
 export type PruneImagesInput = {

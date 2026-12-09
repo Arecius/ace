@@ -1,6 +1,6 @@
 import { relative, SEPARATOR } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
-import { composeNamePrefix, hasComposeNameShape, slug } from '@/projects/composeName.ts';
+import { composeNamePrefix, hasComposeNameShape, slug } from '@/projects/lib/composeName.ts';
 import { proxyProject } from '@/stacks/lib/proxyConfig.ts';
 
 // `leftover`: this checkout's own, left by a workspace that is gone. `foreign`: not this

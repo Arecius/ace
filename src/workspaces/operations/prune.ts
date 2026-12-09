@@ -1,14 +1,14 @@
 import { operation, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
-import { otherCheckouts } from '@/projects/otherCheckouts.ts';
+import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import {
   type OwnSnapshots,
   Release,
   type UnknownSnapshot,
   unusedSnapshots,
 } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
+import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
 import { ownStacks, unusedStacks } from '@/workspaces/lib/unusedStacks.ts';

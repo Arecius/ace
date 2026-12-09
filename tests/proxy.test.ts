@@ -9,7 +9,7 @@ import {
   proxyProject,
   proxyRouteLabel,
 } from '@/stacks/lib/proxyConfig.ts';
-import { stackOwner } from '@/workspaces/stackOwner.ts';
+import { stackOwner } from '@/workspaces/lib/stackOwner.ts';
 import { composeProjectOf, composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import {
   createProject,

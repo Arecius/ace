@@ -4,8 +4,8 @@ import { join, relative, resolve } from '@std/path';
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import { foreignContents, sameBytes } from '@/workspaces/contents.ts';
-import { rejectWithWords } from '@/workspaces/refusal.ts';
+import { foreignContents, sameBytes } from '@/workspaces/queries/contents.ts';
+import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 import type { CopiedFile } from '@/projects/definitionFiles.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
@@ -14,7 +14,7 @@ import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.t
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/ownCheckout.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
+import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
 import {
   disconnectProxyFromStack,
@@ -31,7 +31,7 @@ import {
 } from '@/workspaces/lib/environmentCopies.ts';
 import { exists } from '@/workspaces/lib/exists.ts';
 import { unsavedWork } from '@/workspaces/lib/unsavedWork.ts';
-import { holdsOtherProjects, worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
+import { holdsOtherProjects, worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { RemoveWorktrees } from '@/workspaces/operations/removeWorktrees.ts';
 
 type RemoveInput = {

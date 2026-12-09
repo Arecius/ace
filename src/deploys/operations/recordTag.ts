@@ -1,7 +1,7 @@
 import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, Rejection } from '@/core/operation.ts';
-import { pushTagCommand } from '@/deploys/tags.ts';
+import { pushTagCommand } from '@/deploys/lib/tags.ts';
 import { type Git, tagTimeoutMs } from '@/infrastructure/git.ts';
 
 type RecordTagInput = {

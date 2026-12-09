@@ -4,7 +4,7 @@ import type { Notice } from '@/core/notice.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { RecordTag } from '@/deploys/operations/recordTag.ts';
 import { commit, fakeGit } from '@/deploys/tests/fakes.ts';
-import { pushTagCommand } from '@/deploys/tags.ts';
+import { pushTagCommand } from '@/deploys/lib/tags.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 
 const tag = 'deploy/pushed/20261031T050817Z-succeeded';

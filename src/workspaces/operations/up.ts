@@ -7,7 +7,7 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';
 import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
@@ -16,7 +16,7 @@ import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts'
 import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/variants.ts';
 import { type DefinitionChanged, definitionChange } from '@/workspaces/lib/definitionChange.ts';
-import { derivedIfExists } from '@/workspaces/lib/derivedIfExists.ts';
+import { derivedIfExists } from '@/workspaces/queries/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
 import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress.ts';

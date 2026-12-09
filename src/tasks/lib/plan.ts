@@ -1,6 +1,6 @@
 import { reject } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
-import { plan } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/lib/plan.ts';
 import { closure } from '@/core/graph.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 

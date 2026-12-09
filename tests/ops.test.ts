@@ -2,7 +2,7 @@ import { assert, assertEquals, assertFalse, assertStringIncludes } from '@std/as
 import { dirname, fromFileUrl, join } from '@std/path';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import {
   createProject,
   envelope,

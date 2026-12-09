@@ -8,7 +8,7 @@ import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/proce
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Build, type BuildResult } from '@/stacks/operations/build.ts';
 import type { Invocation, RunState } from '@/tasks/lib/runState.ts';
-import type { TaskPlan } from '@/tasks/plan.ts';
+import type { TaskPlan } from '@/tasks/lib/plan.ts';
 
 async function runCompose(state: RunState, invocation: Invocation, argv: string[]): Promise<void> {
   const result = await state.compose.command({ invocation, argv });

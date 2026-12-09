@@ -2,7 +2,7 @@ import { basename, isAbsolute, join, resolve } from '@std/path';
 import { z } from 'zod';
 import { reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import { localSetting } from '@/projects/gitConfig.ts';
+import { localSetting } from '@/infrastructure/gitConfig.ts';
 import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 

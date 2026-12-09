@@ -5,7 +5,7 @@ import type { Notice } from '@/core/notice.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { Deploy } from '@/deploys/operations/deploy.ts';
 import { commit, fakeGit, fakeRunner, testRoot, withProject } from '@/deploys/tests/fakes.ts';
-import { pushTagCommand } from '@/deploys/tags.ts';
+import { pushTagCommand } from '@/deploys/lib/tags.ts';
 import type { ProcessOutcome } from '@/infrastructure/process.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
 

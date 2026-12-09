@@ -7,7 +7,7 @@ import {
   environmentCandidates,
   hasServices,
   readCompose,
-} from '@/projects/composeFile.ts';
+} from '@/projects/lib/composeFile.ts';
 import { type CopiedFile, definitionCopies } from '@/projects/definitionFiles.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 

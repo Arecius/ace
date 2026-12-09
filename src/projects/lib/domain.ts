@@ -1,4 +1,4 @@
-import type { Manifest } from './schemas.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 
 // `{name}` inside an endpoint domain's host pattern.
 const placeholderPattern = /\{([^{}]*)\}/g;

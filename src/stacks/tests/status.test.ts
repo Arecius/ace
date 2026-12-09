@@ -2,8 +2,8 @@ import { assertEquals } from '@std/assert';
 import { runWithTrace } from '@/core/trace.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
-import { endpointVariableName } from '@/projects/validation.ts';
-import { resolveEndpoints } from '@/stacks/endpointUrls.ts';
+import { endpointVariableName } from '@/projects/lib/validation.ts';
+import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import { Open } from '@/stacks/operations/open.ts';
 import { composeProject, container, contextOf, fakeInspection, tracing } from './fakes.ts';
 

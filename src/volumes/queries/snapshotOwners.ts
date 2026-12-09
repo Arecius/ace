@@ -1,7 +1,7 @@
 // Whose a seed snapshot is. Ace labels each one with the folder of the checkout that made it; one
 // made without the label is told from its stack name (`checkoutStacks`).
 import { canonical } from '@/infrastructure/paths.ts';
-import { checkoutStacks } from '@/projects/checkoutStacks.ts';
+import { checkoutStacks } from '@/volumes/queries/checkoutStacks.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { manifestIn } from '@/projects/worktreeWorkspaces.ts';
 

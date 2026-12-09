@@ -1,7 +1,7 @@
 import { join } from '@std/path';
 import type { RejectionError } from '@/core/operation.ts';
 import { Rejection } from '@/core/operation.ts';
-import type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
+import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { readWorkspaceMarker } from '@/projects/marker.ts';

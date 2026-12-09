@@ -9,7 +9,7 @@ import { slotPoolDir } from '@/slots/pool.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { openRunOwner } from '@/stacks/runOwner.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
-import type { TaskPlan } from '@/tasks/plan.ts';
+import type { TaskPlan } from '@/tasks/lib/plan.ts';
 
 // Where the shards of a run take their slots and write their limits, and where Ace says what it
 // does while they run (the count, a wait for slots).

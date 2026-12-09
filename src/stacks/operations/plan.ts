@@ -1,6 +1,6 @@
 import { operation, reject } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { plan } from '@/stacks/plan.ts';
+import { plan } from '@/stacks/lib/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type PlanInput = {

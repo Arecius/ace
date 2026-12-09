@@ -1,4 +1,4 @@
-import type { Manifest } from './schemas.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 
 // `{name}` in a project variable's value; anything else is kept as written.
 const placeholderPattern = /\{([^{}]*)\}/g;

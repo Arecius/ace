@@ -6,7 +6,7 @@ import { resolveRef } from '@/deploys/lib/checks.ts';
 import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import {
   createProcessRunner,
   type ProcessRequest,

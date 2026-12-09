@@ -3,9 +3,9 @@
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeNamePrefix, composeProjectName, slug } from '@/projects/composeName.ts';
+import { composeNamePrefix, composeProjectName, slug } from '@/projects/lib/composeName.ts';
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
-import { otherCheckouts } from '@/projects/otherCheckouts.ts';
+import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // Of these stack names, those of the checkout's default workspace and of folders of its workspaces

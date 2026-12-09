@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
 import { proxyContainer } from '@/stacks/lib/proxyConfig.ts';
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
 import { endpointUrl } from '@/stacks/operations/open.ts';

@@ -4,7 +4,7 @@ import type { Cloudflared } from '@/infrastructure/cloudflared.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import { routedNetworkKey } from '@/stacks/lib/proxyMounts.ts';
 import { containerOfService } from '@/stacks/lib/runningServices.ts';

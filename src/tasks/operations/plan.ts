@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { planTask } from '@/tasks/plan.ts';
+import { planTask } from '@/tasks/lib/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type PlanInput = {
