@@ -118,13 +118,20 @@ Deno.test(
     assertEquals(notes.shards, run);
     assertEquals(notes.removedContainers, []);
 
-    // Each shard's step has its own label and name, and the shard's environment.
+    // Each shard's step has its own name and the shard's environment. Which shard takes the
+    // first name counter depends on which gets its slots first.
     const runs = commands.filter((argv) => argv[0] === 'run');
     assertEquals(runs.length, 2);
-    assertEquals(runs[0].includes(`${composeProject}-web-run-1-1-1`), true);
-    assertEquals(runs[0].includes('ACE_SHARD=1'), true);
-    assertEquals(runs[1].includes(`${composeProject}-web-run-1-2-2`), true);
-    assertEquals(runs[1].includes('ACE_SHARDS=2'), true);
+
+    const first = runs.find((argv) => argv.includes('ACE_SHARD=1')) ?? [];
+    const second = runs.find((argv) => argv.includes('ACE_SHARD=2')) ?? [];
+    const names = new RegExp(`^${composeProject}-web-run-1-([12])-([12])$`);
+    const counterOf = (argv: string[], shard: string) =>
+      argv.map((word) => names.exec(word)).find((match) => match?.[1] === shard)?.[2];
+
+    assertEquals(first.includes('ACE_SHARDS=2'), true);
+    assertEquals(second.includes('ACE_SHARDS=2'), true);
+    assertEquals([counterOf(first, '1'), counterOf(second, '2')].sort(), ['1', '2']);
 
     // The limits folder is gone once the shards have ended.
     assertEquals(
@@ -132,11 +139,15 @@ Deno.test(
       ['s'],
     );
 
-    assertEquals(events.slice(0, 3), [
+    assertEquals(events.slice(0, 5), [
       'Tasks.RunShards started',
       'Tasks.RunShard started',
+      'Slots.Acquire started',
       'Tasks.RunShard started',
+      'Slots.Acquire started',
     ]);
+
+    assertEquals(events.filter((event) => event === 'Slots.Acquire completed').length, 2);
 
     assertEquals(events.filter((event) => event === 'Tasks.RunStep completed').length, 2);
     assertEquals(events.filter((event) => event === 'Tasks.RunShard completed').length, 2);
