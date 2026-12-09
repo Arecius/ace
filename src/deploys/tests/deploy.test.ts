@@ -119,6 +119,8 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
       'Deploys.RunScript started',
       'Deploys.RunScript completed',
       'Deploys.RemoveFolder started',
+      'Stacks.RemoveDisposableFolder started',
+      'Stacks.RemoveDisposableFolder completed',
       'Deploys.RemoveFolder completed',
       'Deploys.Run completed',
     ]);

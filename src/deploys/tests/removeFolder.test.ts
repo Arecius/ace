@@ -76,7 +76,12 @@ Deno.test(
       { force: true, locked: true },
     ]);
 
-    assertEquals(events, ['Deploys.RemoveFolder started', 'Deploys.RemoveFolder completed']);
+    assertEquals(events, [
+      'Deploys.RemoveFolder started',
+      'Stacks.RemoveDisposableFolder started',
+      'Stacks.RemoveDisposableFolder completed',
+      'Deploys.RemoveFolder completed',
+    ]);
   },
 );
 
@@ -111,7 +116,12 @@ Deno.test(
       'worktree',
     ]);
 
-    assertEquals(listed.events, ['Deploys.RemoveFolder started', 'Deploys.RemoveFolder rejected']);
+    assertEquals(listed.events, [
+      'Deploys.RemoveFolder started',
+      'Stacks.RemoveDisposableFolder started',
+      'Stacks.RemoveDisposableFolder completed',
+      'Deploys.RemoveFolder rejected',
+    ]);
 
     const mute = removing(await leftover(), { worktrees: fail('git_failed') });
 

@@ -4,7 +4,7 @@ import type { Git } from '@/infrastructure/git.ts';
 import { type ProcessRunner, repairWorktreePermissions } from '@/infrastructure/process.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
+import { RemoveDisposableFolder } from '@/stacks/operations/removeDisposableFolder.ts';
 
 type RemoveFolderInput = {
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
@@ -91,7 +91,7 @@ async function removeOwnFolder(input: RemoveFolderInput, found: Found): Promise<
     }
   }
 
-  const remaining = await removeDisposableFolder({
+  const remaining = await RemoveDisposableFolder.execute({
     folder,
     project: context.composeProject,
     runner,
