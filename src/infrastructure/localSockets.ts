@@ -39,35 +39,46 @@ export async function isListening(path: string): Promise<boolean> {
 }
 
 // Waits for the lock in a worker: a wait on a lock cannot be given up, and one left waiting in
-// this thread would keep the process from ending until the holder lets go.
+// this thread would keep the process from ending until the holder lets go. It says when it is
+// about to ask, so the time a busy machine takes to start it is not taken for a held lock.
 const lockProbe = `
 self.onmessage = async ({ data }) => {
   try {
     const file = await Deno.open(data, { read: true });
+    self.postMessage('asking');
     await file.lock(true);
     file.close();
   } catch {
     // A file that is not there is held by nobody.
   }
-  self.postMessage(null);
+  self.postMessage('free');
 };
 `;
+
+// How long a probe may take to start, and how long a free lock may take to be given.
+const probeStartMs = 10000;
+const lockAnswerMs = 500;
 
 // Whether a process holds the lock on the file. The system drops a lock when its process ends, by
 // whatever means, and keeps it while the process is stopped or too busy to answer; a machine too
 // busy to give a free lock in time says held, never free.
-export function lockHeld(path: string, waitMs = 250): Promise<boolean> {
+export function lockHeld(path: string, answerMs = lockAnswerMs): Promise<boolean> {
   // From its text and not from a file or a blob: the built binary loads neither as a worker.
   const worker = new Worker(`data:application/javascript,${encodeURIComponent(lockProbe)}`, {
     type: 'module',
   });
 
   return new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => resolve(true), waitMs);
+    let timer = setTimeout(() => resolve(true), probeStartMs);
 
-    worker.onmessage = () => {
+    worker.onmessage = ({ data }) => {
       clearTimeout(timer);
-      resolve(false);
+
+      if (data === 'asking') {
+        timer = setTimeout(() => resolve(true), answerMs);
+      } else {
+        resolve(false);
+      }
     };
 
     // A probe that cannot run says nothing, and must not end the command that asked.
