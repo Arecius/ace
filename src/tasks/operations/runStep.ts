@@ -4,13 +4,7 @@ import { onSystemError } from '@/core/systemError.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { resolveTaskEnvironment } from '@/tasks/lib/environment.ts';
-import type {
-  CleanupClock,
-  Invocation,
-  PlannedTask,
-  RunNotes,
-  Steps,
-} from '@/tasks/lib/runState.ts';
+import type { CleanupClock, Invocation, PlannedTask, RunNotes, Steps } from '@/tasks/runState.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
 import { RunContainer } from '@/tasks/operations/runContainer.ts';
 import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';

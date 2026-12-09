@@ -2,14 +2,8 @@ import { operation, Rejection } from '@/core/operation.ts';
 import { acquireSlots, type hostCapacity, type SlotLease } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { chooseShards } from '@/tasks/lib/chooseShards.ts';
-import {
-  endOf,
-  type Invocation,
-  type PlannedTask,
-  type ShardHost,
-  type StepEnd,
-  type Steps,
-} from '@/tasks/lib/runState.ts';
+import { endOf } from '@/tasks/lib/runState.ts';
+import type { Invocation, PlannedTask, ShardHost, StepEnd, Steps } from '@/tasks/runState.ts';
 import { ranOut, shardOutcome } from '@/tasks/lib/shardOutcome.ts';
 import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';

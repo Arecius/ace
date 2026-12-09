@@ -12,7 +12,7 @@ import {
   modelOf,
   tracing,
 } from '@/stacks/tests/fakes.ts';
-import type { PlannedTask, RunNotes } from '@/tasks/lib/runState.ts';
+import type { PlannedTask, RunNotes } from '@/tasks/runState.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 import { RunShards } from '@/tasks/operations/runShards.ts';
 import { stepDocker } from '@/tasks/tests/stepFakes.ts';

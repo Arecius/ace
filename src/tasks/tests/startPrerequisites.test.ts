@@ -10,7 +10,7 @@ import {
   modelOf,
   tracing,
 } from '@/stacks/tests/fakes.ts';
-import type { RunNotes } from '@/tasks/lib/runState.ts';
+import type { RunNotes } from '@/tasks/runState.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 import { StartPrerequisites } from '@/tasks/operations/startPrerequisites.ts';
 

@@ -6,15 +6,8 @@ import type { Compose } from '@/stacks/compose.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import { claimPauseMs } from '@/tasks/lib/nameClaim.ts';
 import { pause, removing } from '@/tasks/lib/removal.ts';
-import {
-  cleanupDeadline,
-  type CleanupClock,
-  type Invocation,
-  type PlannedTask,
-  renamed,
-  type RunNotes,
-  type StepEnd,
-} from '@/tasks/lib/runState.ts';
+import { cleanupDeadline, renamed } from '@/tasks/lib/runState.ts';
+import type { CleanupClock, Invocation, PlannedTask, RunNotes, StepEnd } from '@/tasks/runState.ts';
 import { ClaimName } from '@/tasks/operations/claimName.ts';
 import { RemoveOwnedContainers } from '@/tasks/operations/removeOwnedContainers.ts';
 

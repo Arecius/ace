@@ -1,6 +1,8 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import { type Docker, type DockerInspection } from '@/infrastructure/docker.ts';
+import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
+import { acquireSlots, hostCapacity, type SlotLease, slotPoolDir } from '@/slots/pool.ts';
+import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
 import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
@@ -9,7 +11,6 @@ import { notStarted } from '@/tasks/lib/notStarted.ts';
 import { RunShards } from '@/tasks/operations/runShards.ts';
 import { RunStep, type StepScope } from '@/tasks/operations/runStep.ts';
 import { StartPrerequisites } from '@/tasks/operations/startPrerequisites.ts';
-import { holdSlots } from '@/tasks/lib/slotHold.ts';
 import { withRunAdmission } from '@/runs/lib/admission.ts';
 import { Open } from '@/runs/operations/open.ts';
 import { Recover } from '@/runs/operations/recover.ts';
@@ -20,17 +21,19 @@ import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.t
 import {
   addNotes,
   endOf,
-  hostOf,
   newRunState,
   renamed,
   reporting,
-  type RunCounters,
-  type RunNotes,
-  type RunState,
-  type ShardHost,
-  type StepEnd,
   withNotes,
 } from '@/tasks/lib/runState.ts';
+import type {
+  PlannedTask,
+  RunCounters,
+  RunNotes,
+  RunState,
+  ShardHost,
+  StepEnd,
+} from '@/tasks/runState.ts';
 
 export { addNotes };
 
@@ -232,19 +235,21 @@ async function process(
         const held =
           context.manifest.tasks[entry.id].cpus === undefined
             ? null
-            : await holdSlots(state, context, entry, waits).catch((error) => {
-                if (!(error instanceof Rejection)) {
+            : await holdSlots(state.cleanupDocker, hostOf(state), context, entry, waits).catch(
+                (error) => {
+                  if (!(error instanceof Rejection)) {
+                    throw error;
+                  }
+
+                  state.notes.halted = order.slice(order.indexOf(entry.id));
+
+                  if (target?.parallel) {
+                    return notStarted(target, entry.id, shards, forwarded, error);
+                  }
+
                   throw error;
-                }
-
-                state.notes.halted = order.slice(order.indexOf(entry.id));
-
-                if (target?.parallel) {
-                  return notStarted(target, entry.id, shards, forwarded, error);
-                }
-
-                throw error;
-              });
+                },
+              );
 
         if (held) {
           slotWaits.push({ task: entry.id, waitedMs: held.waitedMs });
@@ -349,4 +354,64 @@ function refuseInput(input: RunInput): void {
   if (json && requiresTerminal(manifest, task)) {
     reject('interactive_json_not_allowed');
   }
+}
+
+// A step that declares cpus holds them from the machine's pool while it runs, waiting first while
+// other runs hold too much; its timeout starts once it holds them.
+async function holdSlots(
+  docker: Docker,
+  host: ShardHost,
+  context: DerivedContext,
+  task: PlannedTask,
+  waits: boolean,
+): Promise<{ waitedMs: number; release: () => Promise<void> }> {
+  const definition = context.manifest.tasks[task.id];
+  const cpus = definition.cpus!;
+  const memoryBytes = definition.memoryBytes ?? null;
+  const capacity = hostCapacity(await engineCapacity(docker));
+  const started = performance.now();
+  let lease: SlotLease;
+
+  try {
+    lease = await acquireSlots(host.slotsDir, {
+      cpus,
+      ...(memoryBytes === null ? {} : { memoryBytes }),
+      capacity: {
+        cpus: capacity.cpus,
+        ...(memoryBytes === null ? {} : { memoryBytes: capacity.memoryBytes }),
+      },
+      signal: host.signal,
+      owner: { stack: context.composeProject, task: task.id },
+      wait: waits,
+      onWait: (others, holders) =>
+        host.notice(waitNotice(task.id, others, holders, capacity, memoryBytes !== null)),
+    });
+  } catch (error) {
+    if (error instanceof Rejection && error.errors.some(({ id }) => id === 'slot_wait_cancelled')) {
+      return reject('operation_cancelled');
+    }
+
+    throw error;
+  }
+
+  const waitedMs = Math.round(performance.now() - started);
+
+  if (lease.waitedMs) {
+    host.notice({ id: 'slot_acquired', task: task.id, seconds: Math.round(waitedMs / 1000) });
+  }
+
+  return { waitedMs: lease.waitedMs ? waitedMs : 0, release: lease.release };
+}
+
+function defaultShardHost(): ShardHost {
+  return {
+    slotsDir: slotPoolDir(),
+    temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
+    notice: () => {},
+  };
+}
+
+// Resolved at each use: the default reads the slot pool's folder when it is made.
+function hostOf(state: RunState): ShardHost {
+  return state.shardHost ?? defaultShardHost();
 }

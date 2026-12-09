@@ -8,7 +8,8 @@ import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastruc
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
-import { shardLimitOverride, writeShardLimits } from '@/tasks/shardLimits.ts';
+import { shardLimitOverride } from '@/tasks/lib/shardLimitOverride.ts';
+import { writeShardLimits } from '@/tasks/shardLimits.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';

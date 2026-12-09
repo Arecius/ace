@@ -1,6 +1,6 @@
 import { Rejection } from '@/core/operation.ts';
 import { chooseShards } from '@/tasks/lib/chooseShards.ts';
-import type { PlannedTask } from '@/tasks/lib/runState.ts';
+import type { PlannedTask } from '@/tasks/runState.ts';
 import type { ShardRun } from '@/tasks/shards.ts';
 
 // A dependsOn task failed before any shard started: the run still fails as a shard run, and says

@@ -3,7 +3,7 @@ import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts'
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { claimObservationMs, claimPauseMs } from '@/tasks/lib/nameClaim.ts';
 import { pause, removing } from '@/tasks/lib/removal.ts';
-import type { RunNotes } from '@/tasks/lib/runState.ts';
+import type { RunNotes } from '@/tasks/runState.ts';
 
 type ClaimNameInput = {
   docker: Docker;

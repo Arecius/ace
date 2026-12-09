@@ -11,7 +11,7 @@ import {
   modelOf,
   tracing,
 } from '@/stacks/tests/fakes.ts';
-import type { PlannedTask, RunNotes } from '@/tasks/lib/runState.ts';
+import type { PlannedTask, RunNotes } from '@/tasks/runState.ts';
 import { RunContainer } from '@/tasks/operations/runContainer.ts';
 import { RunStep } from '@/tasks/operations/runStep.ts';
 import { stepDocker } from '@/tasks/tests/stepFakes.ts';

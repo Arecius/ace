@@ -5,7 +5,7 @@ import { type Compose, tryCompose } from '@/stacks/compose.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
-import type { Invocation, RunNotes } from '@/tasks/lib/runState.ts';
+import type { Invocation, RunNotes } from '@/tasks/runState.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 
 type StartPrerequisitesInput = {

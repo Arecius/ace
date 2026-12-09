@@ -1,6 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
-import { cleanupDeadline, type CleanupClock, type RunNotes } from '@/tasks/lib/runState.ts';
+import { cleanupDeadline } from '@/tasks/lib/runState.ts';
+import type { CleanupClock, RunNotes } from '@/tasks/runState.ts';
 import { RemoveOwnedContainers } from '@/tasks/operations/removeOwnedContainers.ts';
 
 type SweepContainersInput = {

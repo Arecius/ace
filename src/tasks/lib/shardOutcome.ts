@@ -1,7 +1,8 @@
 // What one shard's steps add up to: its result, and a step its deadline ended read as having run
 // out of time.
 import { Rejection, type RejectionError } from '@/core/operation.ts';
-import { exitOf, renamed, type StepEnd } from '@/tasks/lib/runState.ts';
+import { exitOf, renamed } from '@/tasks/lib/runState.ts';
+import type { StepEnd } from '@/tasks/runState.ts';
 import type { ShardResult } from '@/tasks/shards.ts';
 
 // One shard's result from its steps: a cancel wins, then running out of time, then the first step

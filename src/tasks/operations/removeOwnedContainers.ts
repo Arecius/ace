@@ -2,7 +2,7 @@ import { operation } from '@/core/operation.ts';
 import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { removing } from '@/tasks/lib/removal.ts';
-import type { RunNotes } from '@/tasks/lib/runState.ts';
+import type { RunNotes } from '@/tasks/runState.ts';
 
 type RemoveOwnedContainersInput = {
   docker: Docker;
