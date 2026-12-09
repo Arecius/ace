@@ -1,0 +1,61 @@
+import { Rejection } from '@/core/operation.ts';
+import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
+import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
+import {
+  collectUnknown,
+  type Folder,
+  type Objects,
+  ownerOfStack,
+  type Owners,
+  unknownStacks,
+} from '@/diagnostics/lib/stacks.ts';
+import type { DockerInspection } from '@/infrastructure/docker.ts';
+import { canonical } from '@/infrastructure/paths.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
+
+type Project = NonNullable<DoctorOutput['project']>;
+
+// Stacks of this project's name shape with no container and no folder that holds a workspace:
+// nothing on their volumes and networks says whose they are.
+export async function unownedStacks(
+  inspection: DockerInspection,
+  folders: Folder[],
+  owners: Owners,
+): Promise<Project['ownerUnknown']> {
+  const existing = await existingStacks(owners.project, folders);
+  let objects: Objects = new Map();
+
+  for (const kind of ['volume', 'network'] as const) {
+    const listed = await refusalOr(inspection.listByLabel(kind, 'com.docker.compose.project'));
+
+    objects = collectUnknown(
+      objects,
+      listed instanceof Rejection ? [] : listed,
+      kind,
+      existing,
+      owners.directories,
+      (stack) => ownerOfStack(stack, owners),
+    );
+  }
+
+  return unknownStacks(objects);
+}
+
+// The names of the stacks of these folders.
+async function existingStacks(project: string, folders: Folder[]): Promise<Set<string>> {
+  const existing = new Set<string>();
+
+  for (const { name, path } of folders) {
+    const stackName = await refusalOr(stackNameOf(project, name, path));
+
+    if (!(stackName instanceof Rejection)) {
+      existing.add(stackName);
+    }
+  }
+
+  return existing;
+}
+
+async function stackNameOf(project: string, workspace: string, path: string): Promise<string> {
+  return composeProjectName({ project, workspace, folder: await canonical(path) });
+}

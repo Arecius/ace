@@ -5,6 +5,7 @@ import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { readWorkspaceMarker } from '@/projects/marker.ts';
+import { isMarkedWorkspace } from '@/projects/namedWorkspaces.ts';
 
 type InvalidMarker = NonNullable<DoctorOutput['project']>['invalidMarkers'][number];
 
@@ -25,7 +26,7 @@ export async function invalidMarkersIn(
     for await (const entry of listFailed ? [] : Deno.readDir(root)) {
       if (entry.isDirectory && !markers.workspaces.includes(entry.name)) {
         const folder = join(root, entry.name);
-        const error = await markerError({ ...markers, primaryRoot }, entry.name, folder);
+        const error = await markerError({ ...markers, primaryRoot }, folder);
 
         if (error) {
           invalid.push({ folder, error });
@@ -41,10 +42,10 @@ export async function invalidMarkersIn(
   return invalid;
 }
 
-// Why the marker of a workspace folder is no good, or null when it is, or when there is none.
+// Why the marker of a workspace folder is no good, or null when it is, or when there is none: a
+// marker that names another workspace, project or checkout does not mark this folder.
 async function markerError(
   expected: { project: string; primaryRoot: string },
-  workspace: string,
   folder: string,
 ): Promise<RejectionError | null> {
   const marker = await refusalOr(readWorkspaceMarker(folder));
@@ -53,11 +54,11 @@ async function markerError(
     return marker.errors[0];
   }
 
+  const { project, primaryRoot } = expected;
+
   if (
     marker &&
-    (marker.workspace !== workspace ||
-      marker.project !== expected.project ||
-      (await canonical(marker.primaryRoot)) !== expected.primaryRoot)
+    !(await isMarkedWorkspace({ project, projectRoot: primaryRoot, workspaceRoot: folder }))
   ) {
     return { id: 'workspace_marker_mismatch' };
   }
