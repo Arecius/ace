@@ -1,5 +1,5 @@
 import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { PlannedResource } from '@/stacks/ownership.ts';
+import type { PlannedResource } from '@/stacks/lib/ownership.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { sameVariant } from '@/stacks/variants.ts';
 
