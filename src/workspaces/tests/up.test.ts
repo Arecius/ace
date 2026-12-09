@@ -2,8 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { createGit } from '@/infrastructure/git.ts';
 import type { Inspection } from '@/docker/lib/client.ts';
+import { createGit } from '@/git/lib/client.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import {
   container,
@@ -224,8 +224,20 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
       assertEquals(steps(events), [
         'Workspaces.Up started',
         'Stacks.Derive started',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Stacks.Derive completed',
         'Workspaces.RestoreCopies started',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Workspaces.RestoreCopies completed',
         'Workspaces.PrepareUp started',
         'Stacks.UpCheck started',
@@ -358,8 +370,20 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
       assertEquals(steps(events), [
         'Workspaces.Up started',
         'Stacks.Derive started',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Stacks.Derive completed',
         'Workspaces.RestoreCopies started',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Workspaces.RestoreCopies completed',
         'Workspaces.PrepareUp started',
         'Stacks.UpCheck started',
@@ -487,6 +511,10 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
           'Workspaces.Up started',
           'Workspaces.SeedVolumes started',
           'Stacks.Derive started',
+          'Git.ListCheckoutsBehind started',
+          'Git.ListCheckoutsBehind completed',
+          'Git.FetchLocalSetting started',
+          'Git.FetchLocalSetting completed',
           'Stacks.Derive completed',
           'Volumes.Seed started',
           'Docker.InspectVolume started',

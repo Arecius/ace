@@ -1,6 +1,7 @@
 import { basename, dirname, join, resolve } from '@std/path';
-import { ownWorktree } from '@/infrastructure/worktreeLinks.ts';
+import { FetchWorktreeRecord } from '@/git/operations/fetchWorktreeRecord.ts';
 import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
+import { ownWorktree } from '@/projects/lib/ownWorktree.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
@@ -21,7 +22,7 @@ export async function worktreeLinks(place: Place): Promise<WorktreeLink[]> {
     const repository = resolve(anchor, path);
     const folder = join(workspaceRoot, path);
     const name = join(basename(dirname(workspaceRoot)), basename(workspaceRoot), path);
-    const found = await ownWorktree({ repository, folder, place: name });
+    const found = ownWorktree(await FetchWorktreeRecord.execute({ repository, folder }), name);
 
     if (found) {
       links.push({ repository, folder, broken: found.broken });

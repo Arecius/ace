@@ -1,6 +1,9 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/lib/client.ts';
+import { FetchStatus } from '@/git/operations/fetchStatus.ts';
+import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
+import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
 import {
   createProcessRunner,
   type ProcessOutcome,
@@ -260,7 +263,7 @@ Deno.test('worktrees lists the checkout and every registered worktree', async ()
 
     await git(primary, 'worktree', 'add', '--quiet', '-b', 'feature', worktree);
 
-    const listed = await resultOf(() => Git.worktrees(primary));
+    const listed = await resultOf(() => ListWorktrees.execute({ git: Git, repository: primary }));
 
     assertEquals(listed.success && listed.data.sort(), [primary, worktree].sort());
   } finally {
@@ -283,20 +286,23 @@ Deno.test(
 
       await git(primary, 'worktree', 'add', '--quiet', '-b', 'feature', worktree);
 
-      assertEquals(await resultOf(() => Git.status(worktree)), {
+      assertEquals(await resultOf(() => FetchStatus.execute({ git: Git, path: worktree })), {
         success: true,
         data: [],
         errors: [],
       });
 
-      assertEquals(await resultOf(() => Git.unpublishedCommits(worktree)), {
-        success: true,
-        data: 0,
-        errors: [],
-      });
+      assertEquals(
+        await resultOf(() => FetchUnpublishedCount.execute({ git: Git, path: worktree })),
+        {
+          success: true,
+          data: 0,
+          errors: [],
+        },
+      );
 
       await Deno.writeTextFile(join(worktree, 'notes.txt'), 'x');
-      assertEquals(await resultOf(() => Git.status(worktree)), {
+      assertEquals(await resultOf(() => FetchStatus.execute({ git: Git, path: worktree })), {
         success: true,
         data: ['?? notes.txt'],
         errors: [],
@@ -315,11 +321,14 @@ Deno.test(
         'work',
       );
 
-      assertEquals(await resultOf(() => Git.unpublishedCommits(worktree)), {
-        success: true,
-        data: 1,
-        errors: [],
-      });
+      assertEquals(
+        await resultOf(() => FetchUnpublishedCount.execute({ git: Git, path: worktree })),
+        {
+          success: true,
+          data: 1,
+          errors: [],
+        },
+      );
     } finally {
       await Deno.remove(root, { recursive: true });
     }
@@ -387,7 +396,7 @@ Deno.test(
       await Deno.writeTextFile(join(worktree, 'my notes.txt'), 'x');
       await Deno.writeTextFile(join(worktree, '.env'), 'x');
 
-      assertEquals(await resultOf(() => Git.status(worktree)), {
+      assertEquals(await resultOf(() => FetchStatus.execute({ git: Git, path: worktree })), {
         success: true,
         data: [' M a.txt', ' D b.txt', 'R  moved c.txt', '?? .env', '?? my notes.txt'],
         errors: [],
@@ -395,7 +404,13 @@ Deno.test(
 
       // Only an untracked file named exactly in `ignore` is left out.
       assertEquals(
-        await resultOf(() => Git.status(worktree, { ignore: ['.env', 'a.txt', './my notes.txt'] })),
+        await resultOf(() =>
+          FetchStatus.execute({
+            git: Git,
+            path: worktree,
+            ignore: ['.env', 'a.txt', './my notes.txt'],
+          }),
+        ),
         {
           success: true,
           data: [' M a.txt', ' D b.txt', 'R  moved c.txt'],
@@ -417,7 +432,7 @@ Deno.test('worktrees reads a path with spaces whole', async () => {
 
     await git(primary, 'worktree', 'add', '--quiet', '-b', 'feature', worktree);
 
-    const listed = await resultOf(() => Git.worktrees(primary));
+    const listed = await resultOf(() => ListWorktrees.execute({ git: Git, repository: primary }));
 
     assertEquals(listed.success && listed.data.sort(), [primary, worktree].sort());
   } finally {

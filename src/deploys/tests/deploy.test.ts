@@ -113,7 +113,13 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
     assertEquals(events, [
       'Deploys.Run started',
       'Deploys.Validate started',
+      'Git.FetchCheckoutRoot started',
+      'Git.FetchCheckoutRoot completed',
       'Deploys.CheckCommit started',
+      'Git.FetchStatus started',
+      'Git.FetchStatus completed',
+      'Git.FetchCommit started',
+      'Git.FetchCommit completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
       'Deploys.PrepareWorktree started',
@@ -123,6 +129,8 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
       'Deploys.RemoveFolder started',
       'Stacks.RemoveDisposableFolder started',
       'Stacks.RemoveDisposableFolder completed',
+      'Git.ListWorktrees started',
+      'Git.ListWorktrees completed',
       'Deploys.RemoveFolder completed',
       'Deploys.Run completed',
     ]);
@@ -150,12 +158,23 @@ Deno.test('Deploys.Run records the outcome as a tag: pushed, or kept in the chec
 
 Deno.test('Deploys.Run stops at the first check that fails, and starts nothing', () =>
   withProject(deploy, {}, async ({ root, context }) => {
-    // `checked`: how Deploys.CheckCommit ended, or null when the refusal came before it ran.
+    const reads = (...names: string[]) =>
+      names.flatMap((name) => [`Git.${name} started`, `Git.${name} completed`]);
+
+    // The checkout's top, then Deploys.CheckCommit with the Git reads it made and how it ended.
+    const checked = (end: 'completed' | 'rejected', ...names: string[]) => [
+      ...reads('FetchCheckoutRoot'),
+      'Deploys.CheckCommit started',
+      ...reads(...names),
+      `Deploys.CheckCommit ${end}`,
+    ];
+
+    // `between`: what Deploys.Validate logged before it rejected.
     const refusalOf = async (
       answers: Answers,
       environment = 'production',
       ref = 'main',
-      checked: 'completed' | 'rejected' | null = 'completed',
+      between = checked('completed', 'FetchStatus', 'FetchCommit'),
     ) => {
       const refused = deploying(context, root, { answers });
       const rejection = await assertRejects(() => refused.run(environment, ref), Rejection);
@@ -165,7 +184,7 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       assertEquals(refused.events, [
         'Deploys.Run started',
         'Deploys.Validate started',
-        ...(checked ? ['Deploys.CheckCommit started', `Deploys.CheckCommit ${checked}`] : []),
+        ...between,
         'Deploys.Validate rejected',
         'Deploys.Run rejected',
       ]);
@@ -173,26 +192,50 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       return rejection;
     };
 
-    assertEquals((await refusalOf({}, 'ghost', 'main', null)).errors, [
+    assertEquals((await refusalOf({}, 'ghost', 'main', [])).errors, [
       { id: 'deploy_environment_unknown' },
     ]);
 
     assertEquals(
-      (await refusalOf({ checkoutTop: succeed(null) }, 'production', 'main', null)).errors,
+      (
+        await refusalOf(
+          {
+            git: [
+              {
+                argv: ['rev-parse', '--show-toplevel'],
+                outcome: { exitCode: 128, stderr: 'fatal: not a git repository' },
+              },
+            ],
+          },
+          'production',
+          'main',
+          reads('FetchCheckoutRoot'),
+        )
+      ).errors,
       [{ id: 'deploy_repository_missing' }],
     );
 
-    const dirty = await refusalOf({
-      status: succeed([' M a.txt', '?? b.txt']),
-      commitOf: succeed(null),
-    });
+    const dirty = await refusalOf(
+      {
+        git: [
+          { argv: ['status'], outcome: { stdout: ' M a.txt\0?? b.txt\0' } },
+          { argv: ['rev-parse', '--verify'], outcome: { exitCode: 1 } },
+        ],
+      },
+      'production',
+      'main',
+      checked('completed', 'FetchStatus'),
+    );
 
     assertEquals(dirty.errors, [{ id: 'deploy_tree_dirty' }]);
     assertEquals(dirty.details, { stderr: ' M a.txt\n?? b.txt', exitCode: null, truncated: false });
 
-    const unfetched = await refusalOf({
-      fetchOrigin: failWithDetails('git_failed', { stderr: 'no route', exitCode: 128 }, 'git'),
-    });
+    const unfetched = await refusalOf(
+      { fetchOrigin: failWithDetails('git_failed', { stderr: 'no route', exitCode: 128 }, 'git') },
+      'production',
+      'main',
+      checked('completed', 'FetchStatus'),
+    );
 
     assertEquals(unfetched.errors, [{ id: 'deploy_fetch_failed' }]);
 
@@ -203,14 +246,25 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       tool: 'git',
     });
 
-    const silent = await refusalOf({ originTags: fail('operation_timeout') });
+    const silent = await refusalOf(
+      { originTags: fail('operation_timeout') },
+      'production',
+      'main',
+      checked('completed', 'FetchStatus'),
+    );
 
     assertEquals(silent.errors, [{ id: 'deploy_fetch_failed' }]);
     assertEquals(silent.details?.stderr, 'Origin did not answer within the deadline.');
-    assertEquals((await refusalOf({}, 'production', '-x')).errors, [{ id: 'deploy_ref_invalid' }]);
-    assertEquals((await refusalOf({ commitOf: succeed(null) })).errors, [
-      { id: 'deploy_ref_unresolved' },
-    ]);
+    assertEquals(
+      (await refusalOf({}, 'production', '-x', checked('completed', 'FetchStatus'))).errors,
+      [{ id: 'deploy_ref_invalid' }],
+    );
+
+    assertEquals(
+      (await refusalOf({ git: [{ argv: ['rev-parse', '--verify'], outcome: { exitCode: 1 } }] }))
+        .errors,
+      [{ id: 'deploy_ref_unresolved' }],
+    );
 
     const moved = await refusalOf({
       refExists: (_root, ref) => succeed(ref === 'refs/tags/main'),
@@ -225,21 +279,37 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
 
     // The project sits one folder below the top of its checkout.
     const below = await refusalOf(
-      { checkoutTop: succeed(dirname(root)), folderExists: succeed(false) },
+      {
+        git: [
+          { argv: ['rev-parse', '--show-toplevel'], outcome: { stdout: `${dirname(root)}\n` } },
+          { argv: ['ls-tree', basename(root)], outcome: { stdout: '' } },
+        ],
+      },
       'scripted',
+      'main',
+      checked('completed', 'FetchStatus', 'FetchCommit', 'FetchFolderExists'),
     );
 
     assertEquals(below.errors, [{ id: 'deploy_folder_missing', folder: basename(root) }]);
 
-    assertEquals((await refusalOf({ fileMode: succeed(null) }, 'scripted')).errors, [
-      { id: 'deploy_script_missing', script: 'deploy.sh' },
-    ]);
+    assertEquals(
+      (
+        await refusalOf(
+          { git: [{ argv: ['ls-tree', 'deploy.sh'], outcome: { stdout: '' } }] },
+          'scripted',
+          'main',
+          checked('completed', 'FetchStatus', 'FetchCommit', 'FetchFileMode'),
+        )
+      ).errors,
+      [{ id: 'deploy_script_missing', script: 'deploy.sh' }],
+    );
 
     const cancelled = { fetchOrigin: fail('operation_cancelled') };
 
-    assertEquals((await refusalOf(cancelled, 'production', 'main', 'rejected')).errors, [
-      { id: 'operation_cancelled' },
-    ]);
+    assertEquals(
+      (await refusalOf(cancelled, 'production', 'main', checked('rejected', 'FetchStatus'))).errors,
+      [{ id: 'operation_cancelled' }],
+    );
   }),
 );
 
@@ -425,7 +495,12 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
 
 Deno.test('Deploys.Run adds a folder it could not remove to the outcome', () =>
   withProject(deploy, {}, async ({ root, context }) => {
-    const answers = { worktrees: fail('git_failed') };
+    const answers = {
+      git: [
+        { argv: ['worktree', 'list'], outcome: { exitCode: 128, stderr: 'fatal: bad object' } },
+      ],
+    };
+
     const left = deploying(context, root, { answers });
     const rejection = await assertRejects(() => left.run(), Rejection);
 

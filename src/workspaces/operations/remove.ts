@@ -9,7 +9,10 @@ import { sameBytes } from '@/infrastructure/fileCopies.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
+import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
+import { FetchStatus } from '@/git/operations/fetchStatus.ts';
+import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
 import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
@@ -465,7 +468,7 @@ async function leftBranches(
   const branchesLeft: RemoveOutput['branchesLeft'] = [];
 
   for (const { key, path } of worktrees) {
-    const branch = await git.currentBranch(path);
+    const branch = await FetchCurrentBranch.execute({ git, path });
 
     if (branch) {
       branchesLeft.push({ repository: key, branch });
@@ -531,11 +534,13 @@ type UnsavedWorkInput = {
 async function unsavedWork(input: UnsavedWorkInput): Promise<string[]> {
   const { git, path, workspaceRoot, repository } = input;
 
-  const status = await git.status(path, {
+  const status = await FetchStatus.execute({
+    git,
+    path,
     ignore: repository.environmentFiles.map((file) => file.destination),
   });
 
-  const unpublished = await git.unpublishedCommits(path);
+  const unpublished = await FetchUnpublishedCount.execute({ git, path });
   const place = relative(workspaceRoot, path) || '.';
 
   return [

@@ -1,33 +1,6 @@
-// A value of a repository's own configuration (gitrepository-layout), which `git config` writes and
-// no commit carries: what is true of one clone and not of another. Read from the file, so that
-// finding a project runs no process. `include` directives are not followed.
-import { dirname, join } from '@std/path';
-import { onSystemError } from '@/core/systemError.ts';
-import { commonDirectory } from '@/infrastructure/worktreeLinks.ts';
-
+// The text of a repository's own configuration file (gitrepository-layout), read as Git reads it.
+// `include` directives are not followed.
 const escapes: Record<string, string> = { n: '\n', t: '\t', b: '\b' };
-
-// The value of `section.key` in the repository around `directory`; null when it is in no
-// repository or the value is not set.
-export async function localSetting(
-  directory: string,
-  section: string,
-  key: string,
-): Promise<string | null> {
-  for (let folder = directory; ; folder = dirname(folder)) {
-    const common = await commonDirectory(folder);
-
-    if (common) {
-      const text = await Deno.readTextFile(join(common, 'config')).catch(onSystemError(''));
-
-      return configValue(text, section, key);
-    }
-
-    if (dirname(folder) === folder) {
-      return null;
-    }
-  }
-}
 
 // The last value of `section.key` in the text of a configuration file, as Git takes it; names match
 // whatever their case, and a section with a subsection is another one.

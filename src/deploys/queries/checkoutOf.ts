@@ -1,4 +1,5 @@
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
+import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
 
 // The top of the checkout a deploy works on, or null when there is none. A declared repository is
@@ -13,7 +14,7 @@ export async function checkoutOf(
     return null;
   }
 
-  const top = await git.checkoutTop(folder);
+  const top = await FetchCheckoutRoot.execute({ git, path: folder });
 
   if (!declared || top === null) {
     return top;

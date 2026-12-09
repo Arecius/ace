@@ -2,7 +2,7 @@ import { recordChange } from '@/core/changes.ts';
 import { join, relative, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
-import type { Git, GitRepository } from '@/infrastructure/git.ts';
+import type { Git, GitRepository } from '@/git/lib/client.ts';
 import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import { canonical, containedPath, contains, lstat } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -26,7 +26,13 @@ import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
+import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
+import { ListRecordedWorktrees } from '@/git/operations/listRecordedWorktrees.ts';
+import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
+import { FetchCommit } from '@/git/operations/fetchCommit.ts';
+import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
+import { FetchFolderExists } from '@/git/operations/fetchFolderExists.ts';
+import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
@@ -206,7 +212,8 @@ async function workspaceManifest(input: EnsureInput): Promise<Chosen> {
   return {
     manifest,
     projectPath,
-    gitMissing: folderUnasked && (await git.checkoutTop(projectRoot)) === null,
+    gitMissing:
+      folderUnasked && (await FetchCheckoutRoot.execute({ git, path: projectRoot })) === null,
   };
 }
 
@@ -250,8 +257,8 @@ async function existingWorktree(input: Placed, located: Located): Promise<Existi
   }
 
   return {
-    branch: await git.currentBranch(worktreeRoot),
-    commit: await git.commitOf(worktreeRoot, 'HEAD'),
+    branch: await FetchCurrentBranch.execute({ git, path: worktreeRoot }),
+    commit: await FetchCommit.execute({ git, path: worktreeRoot, revision: 'HEAD' }),
   };
 }
 
@@ -293,9 +300,13 @@ async function sourceCommit(input: Placed): Promise<{ branch: string; commit: st
   const branch = branches[ownCheckoutKey] ?? `${manifest.workspaces.branchPrefix}${name}`;
 
   const commit =
-    (await git.commitOf(directory, `refs/heads/${branch}`)) ??
-    (await git.commitOf(directory, `refs/remotes/origin/${branch}`)) ??
-    (await git.commitOf(directory, 'HEAD'));
+    (await FetchCommit.execute({ git, path: directory, revision: `refs/heads/${branch}` })) ??
+    (await FetchCommit.execute({
+      git,
+      path: directory,
+      revision: `refs/remotes/origin/${branch}`,
+    })) ??
+    (await FetchCommit.execute({ git, path: directory, revision: 'HEAD' }));
 
   return { branch, commit };
 }
@@ -310,7 +321,7 @@ async function refuseMissingFolder(input: Placed, located: Located): Promise<voi
 
   const present = existing
     ? (await Deno.stat(located.workspaceRoot).catch(onSystemError(null)))?.isDirectory
-    : commit && (await git.folderExists(top, commit, projectPath));
+    : commit && (await FetchFolderExists.execute({ git, path: top, commit, folder: projectPath }));
 
   if (present) {
     return;
@@ -484,7 +495,7 @@ async function addWorktree(
 
     // Git refuses a path it still records a deleted worktree at, so making one has it forget
     // every worktree whose folder is gone.
-    const recorded = await recordedWorktrees(primaryPath);
+    const recorded = await ListRecordedWorktrees.execute({ checkout: primaryPath });
 
     added = await git.worktree({ primaryPath, workspacePath, branch, baseRef });
     notice({ id: 'workspace_branch_checked_out', branch, folder: workspacePath });
@@ -507,7 +518,7 @@ async function sayForgotten(
   before: string[],
   notice: NoticeSink,
 ): Promise<void> {
-  const after = new Set(await recordedWorktrees(repository));
+  const after = new Set(await ListRecordedWorktrees.execute({ checkout: repository }));
 
   for (const folder of before.filter((recorded) => !after.has(recorded))) {
     notice({ id: 'worktree_forgotten', folder });
@@ -615,8 +626,8 @@ async function inspectFolder(input: InspectInput): Promise<void> {
 // Refuses a folder holding the worktree of another repository: a second clone's workspace.
 async function refuseOtherRepository(repositories: Repository[]): Promise<void> {
   for (const { primaryPath, workspacePath } of repositories) {
-    const [owner] = await checkoutsBehind(workspacePath);
-    const ours = owner ? await checkoutsBehind(primaryPath) : [];
+    const [owner] = await ListCheckoutsBehind.execute({ folder: workspacePath });
+    const ours = owner ? await ListCheckoutsBehind.execute({ folder: primaryPath }) : [];
 
     if (owner && owner !== (await canonical(primaryPath)) && !ours.includes(owner)) {
       rejectWithWords('workspace_owned_elsewhere', `The workspace belongs to ${owner}`);
@@ -658,7 +669,7 @@ async function refusingSystemErrors<T>(work: Promise<T>): Promise<T> {
 // The worktrees Git lists for a repository; none when Git cannot say.
 async function registeredWorktrees(git: Git, primaryPath: string): Promise<string[]> {
   try {
-    return await git.worktrees(primaryPath);
+    return await ListWorktrees.execute({ git, repository: primaryPath });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;

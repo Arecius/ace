@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/lib/client.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
@@ -62,7 +62,15 @@ Deno.test(
         primaryRoot: primary,
       });
 
-      assertEquals(events, ['Workspaces.Ensure started', 'Workspaces.Ensure completed']);
+      assertEquals(events, [
+        'Workspaces.Ensure started',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Workspaces.Ensure completed',
+      ]);
+
       assertEquals(requests, []);
 
       // A workspace that is already this one's is left as it is.

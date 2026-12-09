@@ -4,7 +4,7 @@ import { type Envelope, exitCode, renderEnvelope } from '@/cli/output.ts';
 import { fail } from '@/core/operation.ts';
 import { resolveRef } from '@/deploys/queries/resolveRef.ts';
 import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/lib/client.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import {

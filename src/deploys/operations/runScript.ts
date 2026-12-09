@@ -6,7 +6,7 @@ import { shellStart } from '@/deploys/lib/checks.ts';
 import type { Inspection } from '@/deploys/operations/checkCommit.ts';
 import { RecordTag } from '@/deploys/operations/recordTag.ts';
 import { type DeployResult, deployTagName } from '@/deploys/lib/tags.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import {
   type ProcessOutcome,
   type ProcessRunner,

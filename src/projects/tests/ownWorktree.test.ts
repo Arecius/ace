@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
-import { dirname, join } from '@std/path';
-import { checkoutsBehind, ownWorktree } from '@/infrastructure/worktreeLinks.ts';
+import { join } from '@std/path';
+import { FetchWorktreeRecord } from '@/git/operations/fetchWorktreeRecord.ts';
+import { ownWorktree } from '@/projects/lib/ownWorktree.ts';
 
 // Git's files for a repository `shop` and its worktree `spaces/feature`, written by hand.
 async function layout(run: (root: string) => Promise<void>): Promise<void> {
@@ -20,12 +21,19 @@ async function layout(run: (root: string) => Promise<void>): Promise<void> {
   }
 }
 
-const asked = (root: string, repository = 'shop', folder = 'spaces/feature') =>
-  ownWorktree({
-    repository: join(root, repository),
-    folder: join(root, folder),
-    place: 'spaces/feature',
-  });
+const asked = async (
+  root: string,
+  repository = 'shop',
+  folder = 'spaces/feature',
+  place = 'spaces/feature',
+) =>
+  ownWorktree(
+    await FetchWorktreeRecord.execute({
+      repository: join(root, repository),
+      folder: join(root, folder),
+    }),
+    place,
+  );
 
 async function repositoryAt(path: string): Promise<void> {
   await Deno.mkdir(join(path, '.git'), { recursive: true });
@@ -34,7 +42,6 @@ async function repositoryAt(path: string): Promise<void> {
 Deno.test('a worktree both links name is the repository its own', async () => {
   await layout(async (root) => {
     assertEquals(await asked(root), { broken: false });
-    assertEquals(await checkoutsBehind(join(root, 'spaces', 'feature')), [join(root, 'shop')]);
   });
 });
 
@@ -43,7 +50,23 @@ Deno.test('it still is once the repository moved, with a broken link', async () 
     await Deno.rename(join(root, 'shop'), join(root, 'store'));
 
     assertEquals(await asked(root, 'store'), { broken: true });
-    assertEquals(await checkoutsBehind(join(root, 'spaces', 'feature')), []);
+  });
+});
+
+Deno.test('it still is once both moved, by the place the worktree kept', async () => {
+  await layout(async (root) => {
+    await Deno.rename(join(root, 'shop'), join(root, 'store'));
+    await Deno.mkdir(join(root, 'elsewhere'));
+    await Deno.rename(join(root, 'spaces'), join(root, 'elsewhere', 'spaces'));
+
+    assertEquals(await asked(root, 'store', 'elsewhere/spaces/feature'), { broken: true });
+
+    await Deno.rename(
+      join(root, 'elsewhere', 'spaces', 'feature'),
+      join(root, 'elsewhere', 'spaces', 'renamed'),
+    );
+
+    assertEquals(await asked(root, 'store', 'elsewhere/spaces/renamed', 'spaces/renamed'), null);
   });
 });
 
@@ -58,18 +81,5 @@ Deno.test('it is not another repository its own, nor a copy of it', async () => 
 
     assertEquals(await asked(root, 'other'), null);
     assertEquals(await asked(root, 'shop', 'spaces/copy'), null);
-  });
-});
-
-Deno.test('a submodule is no linked worktree', async () => {
-  await layout(async (root) => {
-    const module = join(root, 'shop', '.git', 'modules', 'api');
-    const checkout = join(root, 'shop', 'api');
-
-    await Deno.mkdir(module, { recursive: true });
-    await Deno.mkdir(checkout, { recursive: true });
-    await Deno.writeTextFile(join(checkout, '.git'), `gitdir: ${dirname(module)}/api\n`);
-
-    assertEquals(await checkoutsBehind(checkout), []);
   });
 });

@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/lib/client.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Create } from '@/workspaces/operations/create.ts';
@@ -44,17 +44,31 @@ Deno.test(
         'Workspaces.Create started',
         'Projects.Select started',
         'Projects.Resolve started',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Projects.Load started',
         'Projects.Load completed',
         'Projects.Resolve completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Projects.Select rejected',
         'Projects.Select started',
         'Projects.Resolve started',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Projects.Load started',
         'Projects.Load completed',
         'Projects.Resolve completed',
         'Projects.Select completed',
         'Workspaces.Ensure started',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Workspaces.Ensure completed',
         'Workspaces.Create completed',
       ]);

@@ -1,7 +1,8 @@
 import { recordChange } from '@/core/changes.ts';
 import { join, resolve } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
+import { FetchCommit } from '@/git/operations/fetchCommit.ts';
 import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import { canonical, containedPath, isFile, lstat } from '@/infrastructure/paths.ts';
 import type { NoticeSink } from '@/core/notice.ts';
@@ -142,7 +143,7 @@ async function ownCheckoutCopies(git: Git, sources: Sources): Promise<CopiedFile
     ? await notInCommit({
         git,
         directory,
-        commit: await git.commitOf(workspaceRoot, 'HEAD'),
+        commit: await FetchCommit.execute({ git, path: workspaceRoot, revision: 'HEAD' }),
         files: lacked,
       })
     : [];

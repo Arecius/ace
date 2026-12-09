@@ -8,7 +8,10 @@ import {
 } from '@/deploys/lib/checks.ts';
 import { resolveRef } from '@/deploys/queries/resolveRef.ts';
 import { isDeployTag } from '@/deploys/lib/tags.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
+import { FetchFileMode } from '@/git/operations/fetchFileMode.ts';
+import { FetchFolderExists } from '@/git/operations/fetchFolderExists.ts';
+import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 
 // `note` is what a passing check could not settle.
 export type Check = { name: string; error: RejectionError | null; note?: string };
@@ -68,7 +71,7 @@ export const CheckCommit = operation({
 
 async function process(checks: CheckCommitInput): Promise<void> {
   const { git, root, ref, definition, inspection, record, fetching, stopped } = checks;
-  const dirty = await git.status(root);
+  const dirty = await FetchStatus.execute({ git, path: root });
 
   inspection.changes = dirty;
 
@@ -133,7 +136,7 @@ async function checkContents(
   const { folder } = inspection;
 
   if (folder) {
-    const present = await git.folderExists(root, commit, folder);
+    const present = await FetchFolderExists.execute({ git, path: root, commit, folder });
 
     record('folder exists at the commit', present ? null : { id: 'deploy_folder_missing', folder });
 
@@ -147,7 +150,7 @@ async function checkContents(
   }
 
   const script = definition.script.replace(/^\.\//, '');
-  const mode = await git.fileMode(root, commit, join(folder, script));
+  const mode = await FetchFileMode.execute({ git, path: root, commit, file: join(folder, script) });
 
   if (mode === null) {
     record('script exists at the commit', { id: 'deploy_script_missing', script });

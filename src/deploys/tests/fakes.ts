@@ -1,6 +1,6 @@
-import { dirname, join } from '@std/path';
+import { basename, dirname, join } from '@std/path';
 import { type OperationResult, Rejection, succeed } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import { createGit, type Git } from '@/git/lib/client.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { contextOf } from '@/stacks/tests/fakes.ts';
 
@@ -37,30 +37,54 @@ export async function withProject<T>(
 
 type Answer = OperationResult<unknown> | ((...args: string[]) => OperationResult<unknown>);
 
+// What Git prints for a request whose arguments hold `argv`, in order (the `-C <path>` every call
+// starts with left out). The first that matches answers.
+export type GitReply = { argv: string[]; outcome: Partial<ProcessOutcome> };
+
+// The methods deploys still calls on the Git handle; every other read goes out as a Git command.
+type Method =
+  | 'fetchOrigin'
+  | 'originTags'
+  | 'originUrl'
+  | 'refFormatValid'
+  | 'refExists'
+  | 'branchOnOrigin'
+  | 'onOrigin'
+  | 'reachableFrom'
+  | 'localTagsHolding'
+  | 'describe'
+  | 'detachedWorktree'
+  | 'removeWorktree'
+  | 'pushTag'
+  | 'createLocalTag'
+  | 'recordPendingTag'
+  | 'deployTags'
+  | 'localDeployTags'
+  | 'pendingTags'
+  | 'dropPendingTag';
+
+export type GitAnswers = Partial<Record<Method, Answer>> & { git?: GitReply[] };
+
 // A Git over a clean checkout at `root` whose every ref means the published commit `commit`,
-// version `v1`, with no tags anywhere. `answers` replaces what a method answers.
-export function fakeGit(root: string, answers: Record<string, Answer> = {}) {
+// version `v1`, with no tags anywhere. `answers` replaces what a method answers, and `answers.git`
+// what a Git command prints. `calls` names each method called and each Git command run, by what
+// the command reads (see `readOf`).
+export function fakeGit(root: string, answers: GitAnswers = {}) {
   const calls: string[] = [];
 
-  const defaults: Record<string, unknown> = {
-    checkoutTop: root,
-    status: [],
+  const defaults: Record<Method, unknown> = {
     fetchOrigin: '',
     originTags: new Map(),
     originUrl: 'git@example.com:shop.git',
     refFormatValid: true,
     refExists: false,
     branchOnOrigin: false,
-    commitOf: commit,
     onOrigin: true,
     reachableFrom: false,
     localTagsHolding: [],
     describe: 'v1',
-    folderExists: true,
-    fileMode: '100755',
     detachedWorktree: undefined,
     removeWorktree: undefined,
-    worktrees: [],
     pushTag: undefined,
     createLocalTag: undefined,
     recordPendingTag: undefined,
@@ -70,8 +94,22 @@ export function fakeGit(root: string, answers: Record<string, Answer> = {}) {
     dropPendingTag: undefined,
   };
 
-  const git = Object.fromEntries(
-    Object.keys(defaults).map((method) => [
+  const runner: ProcessRunner = {
+    run(request) {
+      const argv = request.argv[0] === '-C' ? request.argv.slice(2) : request.argv;
+
+      if (argv[0] !== '--version') {
+        calls.push(readOf(argv));
+      }
+
+      const reply = (answers.git ?? []).find((rule) => holds(argv, rule.argv));
+
+      return Promise.resolve(processOutcome(reply?.outcome ?? gitDefault(root, argv)));
+    },
+  };
+
+  const methods = Object.fromEntries(
+    (Object.keys(defaults) as Method[]).map((method) => [
       method,
       // The answers are written as results; the fake gives what the real Git does with one: its
       // data, or the same failure as a rejection.
@@ -90,9 +128,79 @@ export function fakeGit(root: string, answers: Record<string, Answer> = {}) {
         return result.data;
       },
     ]),
-  ) as unknown as Git;
+  );
+
+  const git = { ...createGit({ runner, signal: new AbortController().signal }), ...methods } as Git;
 
   return { git, calls };
+}
+
+// What the clean checkout prints: its top, no changes, `commit` for every revision, and at a
+// commit a folder for a name with no dot and an executable file for one with a dot.
+function gitDefault(root: string, argv: string[]): Partial<ProcessOutcome> {
+  const [command] = argv;
+  const last = argv.at(-1) ?? '';
+
+  if (command === '--version') {
+    return { stdout: 'git version 2.45.0\n' };
+  }
+
+  if (command === 'rev-parse' && argv.includes('--show-toplevel')) {
+    return { stdout: `${root}\n` };
+  }
+
+  if (command === 'rev-parse') {
+    return { stdout: `${commit}\n` };
+  }
+
+  if (command === 'ls-tree') {
+    const listed = basename(last).includes('.') ? '100755 blob' : '040000 tree';
+
+    return { stdout: `${listed} ${commit}\t${last}\n` };
+  }
+
+  return {};
+}
+
+// The name of what a Git command reads, as the tests call it; its subcommand for any other.
+function readOf(argv: string[]): string {
+  const [command] = argv;
+
+  if (command === 'rev-parse') {
+    return argv.includes('--show-toplevel') ? 'checkoutTop' : 'commitOf';
+  }
+
+  if (command === 'ls-tree') {
+    return basename(argv.at(-1) ?? '').includes('.') ? 'fileMode' : 'folderExists';
+  }
+
+  return command === 'worktree' ? 'worktrees' : command;
+}
+
+// Whether `argv` holds every one of `wanted`, in that order.
+function holds(argv: string[], wanted: string[]): boolean {
+  let at = 0;
+
+  for (const arg of argv) {
+    if (arg === wanted[at]) {
+      at += 1;
+    }
+  }
+
+  return at === wanted.length;
+}
+
+function processOutcome(outcome: Partial<ProcessOutcome>): ProcessOutcome {
+  return {
+    exitCode: 0,
+    signal: null,
+    timedOut: false,
+    cancelled: false,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    ...outcome,
+  };
 }
 
 // A runner that starts nothing and answers every request with this outcome.

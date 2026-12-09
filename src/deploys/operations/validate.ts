@@ -4,7 +4,7 @@ import { commandOf, type Recorder, sourceFolder } from '@/deploys/lib/checks.ts'
 import { checkoutOf } from '@/deploys/queries/checkoutOf.ts';
 import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
 import { CheckCommit, type Inspection } from '@/deploys/operations/checkCommit.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 export type InspectInput = {

@@ -12,7 +12,8 @@ import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
+import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
+import { ListRecordedWorktrees } from '@/git/operations/listRecordedWorktrees.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 
@@ -114,13 +115,15 @@ async function ownerOfFolder(own: Place, folder: string): Promise<string | null>
 // The main checkout behind a worktree at `worktree` when that is not the repository at `ours`.
 async function otherRepository(ours: string, worktree: string): Promise<string | null> {
   const repository = await canonical(ours);
-  const [behind] = await checkoutsBehind(worktree);
+  const [behind] = await ListCheckoutsBehind.execute({ folder: worktree });
 
   if (!behind || behind === repository) {
     return null;
   }
 
-  return (await checkoutsBehind(repository)).includes(behind) ? null : behind;
+  return (await ListCheckoutsBehind.execute({ folder: repository })).includes(behind)
+    ? null
+    : behind;
 }
 
 // The names in the workspaces folder a checkout's repositories record a worktree under.
@@ -131,7 +134,7 @@ async function recordedNames({ manifest, projectRoot }: Place, root: string): Pr
   for (const { path } of Object.values(manifest.repositories)) {
     const repository = resolve(anchor, path);
 
-    for (const folder of await recordedWorktrees(repository)) {
+    for (const folder of await ListRecordedWorktrees.execute({ checkout: repository })) {
       if (folder !== root && contains(root, folder)) {
         names.push(relative(root, folder).split(SEPARATOR)[0]);
       }
