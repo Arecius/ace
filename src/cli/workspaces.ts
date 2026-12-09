@@ -9,7 +9,12 @@ import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
 import { brokenLinks, hasBrokenLinks } from '@/workspaces/queries/brokenLinks.ts';
-import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import {
+  Prune,
+  type PruneOutput,
+  type PrunedStack,
+  prunesAnything,
+} from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { unknownSnapshotLine } from './human/snapshots.ts';
@@ -271,7 +276,7 @@ export async function pruneWorkspaces(
     Prune.execute({ ...request, apply: false, confirmed: false }),
   );
 
-  if (!listed.success || !(listed.data.stacks.length || listed.data.snapshots?.length)) {
+  if (!listed.success || !prunesAnything(listed.data)) {
     return listed;
   }
 
