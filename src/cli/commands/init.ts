@@ -1,10 +1,11 @@
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createDocker, volumeSizes } from '@/infrastructure/docker.ts';
+import { createDocker } from '@/infrastructure/docker.ts';
 import { createGit } from '@/infrastructure/git.ts';
-import type { SeedChoice } from '@/projects/lib/initDraft.ts';
+import { type SeedChoice, seedableVolumes } from '@/projects/lib/initDraft.ts';
 import { Init } from '@/projects/operations/init.ts';
 import { type InitVolume, PlanInit, type PlanInitInput } from '@/projects/operations/planInit.ts';
+import { seedVolumeSizes } from '@/projects/queries/seedVolumeSizes.ts';
 import type { Call, Outcome } from './call.ts';
 
 function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
@@ -19,7 +20,7 @@ function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
 // The names of the volumes the person wants new workspaces to get a copy of.
 async function askSeeds(call: Call, volumes: InitVolume[]): Promise<OperationResult<SeedChoice>> {
   const { runner, signal, question, ask } = call;
-  const seedable = volumes.filter(({ scope }) => scope === 'workspace');
+  const seedable = seedableVolumes(volumes);
 
   if (!seedable.length) {
     return succeed([]);
@@ -27,14 +28,12 @@ async function askSeeds(call: Call, volumes: InitVolume[]): Promise<OperationRes
 
   ask('Reading the volume sizes from Docker (up to 30 s)...\n');
 
-  const sizes = await volumeSizes(createDocker({ runner, signal }));
+  const sized = await seedVolumeSizes(createDocker({ runner, signal }), seedable);
   const chosen: string[] = [];
 
-  for (const { name, composeVolume } of seedable) {
-    const size = (composeVolume && sizes.get(composeVolume)) || 'size unknown';
-
+  for (const { name, size } of sized) {
     const answer = await question(
-      `Give each new workspace a copy of volume ${name} (${size})?\n` +
+      `Give each new workspace a copy of volume ${name} (${size ?? 'size unknown'})?\n` +
         "It is copied at the first ace up -w, with the source's service stopped meanwhile; a full copy asks first. [y/N] ",
     );
 
