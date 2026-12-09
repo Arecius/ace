@@ -1,7 +1,6 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { type Docker, type DockerInspection } from '@/infrastructure/docker.ts';
-import { removeStandins } from '@/stacks/standins.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
 import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
@@ -10,7 +9,10 @@ import { notStarted, runShards } from '@/tasks/lib/shardRun.ts';
 import { runTask } from '@/tasks/lib/step.ts';
 import { startPrerequisites } from '@/tasks/lib/prerequisites.ts';
 import { holdSlots } from '@/tasks/lib/slotHold.ts';
-import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/runOwner.ts';
+import { withRunAdmission } from '@/runs/lib/admission.ts';
+import { Open } from '@/runs/operations/open.ts';
+import { Recover } from '@/runs/operations/recover.ts';
+import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
 import { requiresTerminal } from '@/tasks/lib/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
@@ -146,22 +148,32 @@ async function process(
       state.notes.cleanupComplete = true;
 
       await withRunAdmission(context.composeProject, async () => {
-        state.owner = openRunOwner({
-          project: context.composeProject,
-          task,
-          cancel,
-          notice: hostOf(state).notice,
+        state.owner = Open.execute({
+          registration: {
+            project: context.composeProject,
+            task,
+            cancel,
+            notice: hostOf(state).notice,
+          },
         });
 
         await state.owner;
       });
 
       await reporting(state, () =>
-        removeStandins(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+        RemoveStandins.execute({
+          docker: state.cleanupDocker,
+          project: context.composeProject,
+          earlier: pendingOf(state.notes),
+        }),
       );
 
       await reporting(state, () =>
-        recoverTaskRuns(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+        Recover.execute({
+          docker: state.cleanupDocker,
+          project: context.composeProject,
+          earlier: pendingOf(state.notes),
+        }),
       );
 
       const started = await startPrerequisites(state, { context, invocation, planned, waits });

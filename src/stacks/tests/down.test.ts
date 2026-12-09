@@ -78,7 +78,14 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
 
   assertEquals(stack.commands, [['down', '--remove-orphans']]);
   assertEquals(stack.trace.report, {});
-  assertEquals(stack.events, ['Stacks.Down started', 'Stacks.Down completed']);
+  assertEquals(stack.events, [
+    'Stacks.Down started',
+    'Runs.RemoveStandins started',
+    'Runs.RemoveStandins completed',
+    'Runs.Recover started',
+    'Runs.Recover completed',
+    'Stacks.Down completed',
+  ]);
 
   const without = downing({ volumes: [] });
 

@@ -2,7 +2,7 @@ import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
-import { openRunOwner } from '@/stacks/runOwner.ts';
+import { Open } from '@/runs/operations/open.ts';
 import {
   createProcessRunner,
   type ProcessRequest,
@@ -795,13 +795,15 @@ for (const command of ['run', 'down']) {
       Deno.env.set('ACE_SLOTS_DIR', root);
       let cancelled = false;
 
-      const live = await openRunOwner({
-        project: 'app-unused',
-        task: 'test',
-        cancel: () => {
-          cancelled = true;
-          stack.containers.delete('app-live');
-          live.close(false);
+      const live = await Open.execute({
+        registration: {
+          project: 'app-unused',
+          task: 'test',
+          cancel: () => {
+            cancelled = true;
+            stack.containers.delete('app-live');
+            live.close(false);
+          },
         },
       });
 
@@ -1271,7 +1273,8 @@ cleanTest('a run owner rejects a slot folder too long for a socket path', async 
 
   try {
     const rejection = await assertRejects(
-      () => openRunOwner({ project: 'app-unused', task: 'test', cancel: () => {} }),
+      () =>
+        Open.execute({ registration: { project: 'app-unused', task: 'test', cancel: () => {} } }),
       Rejection,
     );
 

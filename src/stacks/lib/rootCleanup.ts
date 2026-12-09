@@ -8,7 +8,8 @@ import {
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
-import { openRunOwner, withRunAdmission } from '@/stacks/runOwner.ts';
+import { withRunAdmission } from '@/runs/lib/admission.ts';
+import { Open, type RunOwner } from '@/runs/operations/open.ts';
 
 // A known toolset, independent of service entrypoints, shells and users. Pull only on the
 // exceptional path; a cached digest works offline and a missing image fails closed.
@@ -80,14 +81,16 @@ export async function removeDisposableFolder({
   const deadline = Date.now() + 30000;
   const name = `ace-root-cleanup-${crypto.randomUUID()}`;
 
-  let owner: Awaited<ReturnType<typeof openRunOwner>>;
+  let owner: RunOwner;
 
   try {
     owner = await withRunAdmission(project, () =>
-      openRunOwner({
-        project,
-        task: 'root cleanup',
-        cancel: () => controller.abort(),
+      Open.execute({
+        registration: {
+          project,
+          task: 'root cleanup',
+          cancel: () => controller.abort(),
+        },
       }),
     );
   } catch {

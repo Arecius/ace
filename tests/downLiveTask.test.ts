@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
-import { openRunOwner } from '@/stacks/runOwner.ts';
+import { Open } from '@/runs/operations/open.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { createProject, fixtureProjectName, runAce, testRoot } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
@@ -14,13 +14,15 @@ for (const state of ['live', 'shards', 'dead', 'none', 'foreign', 'workspace', '
       Deno.env.set('ACE_SLOTS_DIR', slots);
       let closed = false;
 
-      const owner = await openRunOwner({
-        project:
-          state === 'dead' ? await fixtureProjectName(`down-${state}-${json}`) : 'app-unused',
-        task: 'test',
-        cancel: () => {
-          closed = true;
-          owner.close(false);
+      const owner = await Open.execute({
+        registration: {
+          project:
+            state === 'dead' ? await fixtureProjectName(`down-${state}-${json}`) : 'app-unused',
+          task: 'test',
+          cancel: () => {
+            closed = true;
+            owner.close(false);
+          },
         },
       });
 

@@ -1,18 +1,36 @@
-import { rejectWith } from '@/core/operation.ts';
+import { operation, rejectWith } from '@/core/operation.ts';
+import { outputLines } from '@/core/outputLines.ts';
 import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { outputLines } from '@/stacks/lib/outputLines.ts';
 
-// A process can die after creating a name holder. Only these never-started, labelled containers
-// of the selected Compose project are recovered; ordinary task containers belong to their runs.
-// What could not be removed rejects with `cleanup_incomplete`; its fields add to the pending
-// cleanup the caller already holds (`earlier`).
-export async function removeStandins(
-  docker: Docker,
-  project: string,
-  earlier: string[],
+type RemoveStandinsInput = {
+  docker: Docker;
+  project: string;
+  // The pending cleanup the caller already holds, which a `cleanup_incomplete` adds to.
+  earlier: string[];
+  deadline?: number;
+};
+
+/**
+ * Runs.RemoveStandins: removes the stand-ins (name holders) a dead process left. A process can die
+ * after creating a name holder. Only these never-started, labelled containers of the selected
+ * Compose project are recovered; ordinary task containers belong to their runs.
+ *
+ * @returns Nothing once the project has no stand-in left.
+ * @error `cleanup_incomplete`: a stand-in could not be listed or removed; the fields
+ *   `cleanupComplete` and `cleanupPending` (`earlier` and what is left) say which.
+ */
+export const RemoveStandins = operation({
+  name: 'Runs.RemoveStandins',
+  process,
+});
+
+async function process({
+  docker,
+  project,
+  earlier,
   deadline = Date.now() + 20000,
-): Promise<void> {
+}: RemoveStandinsInput): Promise<void> {
   const pending = await removeLabelled(docker, project, deadline);
 
   if (pending.length) {

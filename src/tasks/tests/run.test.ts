@@ -87,6 +87,12 @@ Deno.test('Tasks.Run runs the tasks a task depends on, then the task', async () 
 
   assertEquals(events, [
     'Tasks.Run started',
+    'Runs.Open started',
+    'Runs.Open completed',
+    'Runs.RemoveStandins started',
+    'Runs.RemoveStandins completed',
+    'Runs.Recover started',
+    'Runs.Recover completed',
     'Tasks.Exec started',
     'Tasks.Exec completed',
     'Tasks.Exec started',
@@ -179,6 +185,12 @@ Deno.test('Tasks.Run stops at the first task that fails and says what did not ru
 
   assertEquals(events, [
     'Tasks.Run started',
+    'Runs.Open started',
+    'Runs.Open completed',
+    'Runs.RemoveStandins started',
+    'Runs.RemoveStandins completed',
+    'Runs.Recover started',
+    'Runs.Recover completed',
     'Tasks.Exec started',
     'Tasks.Exec rejected',
     'Tasks.Run rejected',
