@@ -1,7 +1,7 @@
 // Two checkouts of one project (two clones, two copies of its folder) can be given the same
 // workspaces folder. What is read here, from Git's links and the folder workspaces' markers, keeps
 // each of them to its own workspaces.
-import { basename, join, relative, resolve, SEPARATOR } from '@std/path';
+import { join, relative, resolve, SEPARATOR } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical, contains, exists } from '@/infrastructure/paths.ts';
@@ -70,15 +70,6 @@ export async function otherCheckouts(place: Place): Promise<OtherCheckouts> {
     ),
     recorded: new Set(await recordedNames(own, root)),
   };
-}
-
-// What `git config ace.workspacesRoot` can be set to for a checkout to have a folder of its own,
-// named after the folder it is in.
-export function ownWorkspacesRoot(projectRoot: string, shared: string): string {
-  const name = basename(projectRoot);
-  const suggested = `../${name}-workspaces`;
-
-  return resolve(projectRoot, suggested) === shared ? `../${name}-own-workspaces` : suggested;
 }
 
 // The other checkout of this project a folder of the workspaces folder belongs to; null when it is

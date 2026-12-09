@@ -54,3 +54,18 @@ export function linkRefused(error: unknown): boolean {
     ['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(code as string)
   );
 }
+
+// Whether two files hold the same bytes; false when either is missing.
+export async function sameBytes(left: string, right: string): Promise<boolean> {
+  try {
+    const [a, b] = await Promise.all([Deno.readFile(left), Deno.readFile(right)]);
+
+    return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return false;
+    }
+
+    throw error;
+  }
+}

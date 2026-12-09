@@ -6,10 +6,10 @@ import { canonical, exists } from '@/infrastructure/paths.ts';
 import { onSystemError } from '@/core/systemError.ts';
 
 // `broken`: one of the two links no longer leads to the other, until Git repairs them.
-export type OwnWorktree = { broken: boolean };
+type OwnWorktree = { broken: boolean };
 
 // Where a worktree's `.git` file points; null when the folder has none.
-export async function gitPointer(folder: string): Promise<string | null> {
+async function gitPointer(folder: string): Promise<string | null> {
   const text = await textOf(join(folder, '.git'));
   const target = text?.match(/^gitdir: (.+)$/m)?.[1]?.trim();
 

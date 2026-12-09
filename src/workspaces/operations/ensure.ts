@@ -27,7 +27,8 @@ import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
+import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { checkoutProjects } from '@/workspaces/queries/worktreeUsers.ts';
 

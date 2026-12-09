@@ -4,10 +4,9 @@ import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { upFrom } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { type WorktreeLink, worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
+import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { type CopiedFile, definitionCopies } from '@/workspaces/lib/definitionCopies.ts';
-
-export type BrokenLinks = { worktrees: WorktreeLink[]; definitions: CopiedFile[] };
+import type { BrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
 
 // What a move or a rename of the main checkout broke in a workspace: the links between the
 // repositories and their worktrees, and the links to the definition files.
@@ -18,10 +17,6 @@ export async function brokenLinks(
     worktrees: (await worktreeLinks(place)).filter(({ broken }) => broken),
     definitions: await brokenDefinitionLinks(place),
   };
-}
-
-export function hasBrokenLinks({ worktrees, definitions }: BrokenLinks): boolean {
-  return worktrees.length > 0 || definitions.length > 0;
 }
 
 // The links to definition files that lead nowhere while the project has the file, as after the

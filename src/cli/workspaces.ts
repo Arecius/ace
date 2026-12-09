@@ -8,7 +8,8 @@ import { Create } from '@/workspaces/operations/create.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
-import { brokenLinks, hasBrokenLinks } from '@/workspaces/queries/brokenLinks.ts';
+import { brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
+import { hasBrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
 import {
   Prune,
   type PruneOutput,

@@ -22,7 +22,8 @@ import {
   type SeedChoice,
 } from '@/projects/lib/initDraft.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
+import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
 import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 

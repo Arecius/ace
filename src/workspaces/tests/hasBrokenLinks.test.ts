@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { hasBrokenLinks } from '@/workspaces/queries/brokenLinks.ts';
+import { hasBrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
 
 const worktree = { repository: '/a/shop/api', folder: '/a/spaces/feature/api', broken: true };
 
