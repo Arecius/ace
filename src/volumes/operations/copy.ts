@@ -1,14 +1,8 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
+import { type Docker, runHelperContainer, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import {
-  copyDeadlineMs,
-  copyScript,
-  listingScript,
-  readBoth,
-  reflinkScript,
-  runHelper,
-} from '@/volumes/helper.ts';
+import { readBoth } from '@/volumes/lib/readBoth.ts';
+import { copyDeadlineMs, copyScript, listingScript, reflinkScript } from '@/volumes/lib/scripts.ts';
 
 type CopyInput = {
   docker: Docker;
@@ -84,7 +78,7 @@ async function process(input: CopyInput) {
   }
 
   try {
-    await runHelper(docker, {
+    await runHelperContainer(docker, {
       image,
       mounts: [`${source}:/from:ro`, `${target}:/to`],
       script: reflink ? reflinkScript : copyScript,
@@ -113,7 +107,7 @@ async function removeTarget({ docker }: Pick<CopyInput, 'docker'>, target: strin
 }
 
 function listing({ docker }: Pick<CopyInput, 'docker'>, volume: string, image: string) {
-  return runHelper(docker, {
+  return runHelperContainer(docker, {
     image,
     mounts: [`${volume}:/v:ro`],
     script: listingScript,

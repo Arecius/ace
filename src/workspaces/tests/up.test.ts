@@ -13,7 +13,7 @@ import {
   modelOf,
   tracing,
 } from '@/stacks/tests/fakes.ts';
-import { sizeScript } from '@/volumes/helper.ts';
+import { sizeScript } from '@/volumes/lib/scripts.ts';
 import { writeVariant } from '@/stacks/variants.ts';
 import { type Reached, Up } from '@/workspaces/operations/up.ts';
 import { fakeRunner, withProject } from '@/workspaces/tests/fakes.ts';

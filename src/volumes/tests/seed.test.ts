@@ -8,7 +8,7 @@ import {
   reflinkProbeScript,
   reflinkScript,
   sizeScript,
-} from '@/volumes/helper.ts';
+} from '@/volumes/lib/scripts.ts';
 import { Seed } from '@/volumes/operations/seed.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { fakeDocker, runs, verbs } from './fakeDocker.ts';

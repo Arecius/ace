@@ -5,7 +5,7 @@ import {
   listingScript,
   reflinkProbeScript,
   sizeScript,
-} from '@/volumes/helper.ts';
+} from '@/volumes/lib/scripts.ts';
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };
 

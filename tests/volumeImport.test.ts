@@ -3,7 +3,7 @@ import { fail, Rejection } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Trace } from '@/core/trace.ts';
-import { copyScript, firstEntryScript, listingScript, sizeScript } from '@/volumes/helper.ts';
+import { copyScript, firstEntryScript, listingScript, sizeScript } from '@/volumes/lib/scripts.ts';
 import { Import } from '@/volumes/operations/import.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
