@@ -1,6 +1,5 @@
 import { operation, Rejection, rejectWith } from '@/core/operation.ts';
-import { tryCommand } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import { Copy } from '@/volumes/operations/copy.ts';
 import { Plan, type ImportPlan, type PlanInput } from '@/volumes/operations/plan.ts';
 
@@ -96,9 +95,7 @@ async function process(
       result.copied.push(volume.target);
 
       if (move) {
-        const removed = await tryCommand(docker, ['volume', 'rm', source]);
-
-        const gone = removed !== null && processSucceeded(removed);
+        const [gone] = await RemoveVolumes.execute({ docker, names: [source], bestEffort: true });
 
         (gone ? result.removed : result.notRemoved).push(source);
       }

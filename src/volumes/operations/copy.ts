@@ -1,6 +1,9 @@
-import { operation, reject, rejectTool } from '@/core/operation.ts';
-import { type Docker, runHelperContainer, tryCommand } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { operation, reject } from '@/core/operation.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
+import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
+import { CreateSeedVolume } from '@/volumes/operations/createSeedVolume.ts';
+import { RunHelper } from '@/volumes/operations/runHelper.ts';
 import { readBoth } from '@/volumes/lib/readBoth.ts';
 import { copyDeadlineMs, copyScript, listingScript, reflinkScript } from '@/volumes/lib/scripts.ts';
 
@@ -60,27 +63,22 @@ async function process(input: CopyInput) {
 
   // An empty volume of that name may exist (the plan refused a non-empty one): it is replaced
   // so the new one carries Compose's labels.
-  const existing = await docker.inspect('volume', target);
+  const existing = await InspectVolume.execute({ docker, name: target });
 
   if (existing) {
     await removeTarget({ docker }, target);
   }
 
-  const created = await docker.command([
-    'volume',
-    'create',
-    ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
-    target,
-  ]);
-
-  if (!processSucceeded(created)) {
-    return rejectTool('docker', 'volume_copy_failed', created);
-  }
+  await CreateSeedVolume.execute({ docker, name: target, labels });
 
   try {
-    await runHelperContainer(docker, {
+    await RunHelper.execute({
+      docker,
       image,
-      mounts: [`${source}:/from:ro`, `${target}:/to`],
+      mounts: [
+        { volume: source, destination: '/from', readOnly: true },
+        { volume: target, destination: '/to' },
+      ],
       script: reflink ? reflinkScript : copyScript,
       deadlineMs: copyDeadlineMs,
     });
@@ -103,13 +101,14 @@ async function process(input: CopyInput) {
 }
 
 async function removeTarget({ docker }: Pick<CopyInput, 'docker'>, target: string) {
-  await tryCommand(docker, ['volume', 'rm', target]);
+  await RemoveVolumes.execute({ docker, names: [target], bestEffort: true });
 }
 
 function listing({ docker }: Pick<CopyInput, 'docker'>, volume: string, image: string) {
-  return runHelperContainer(docker, {
+  return RunHelper.execute({
+    docker,
     image,
-    mounts: [`${volume}:/v:ro`],
+    mounts: [{ volume, destination: '/v', readOnly: true }],
     script: listingScript,
     deadlineMs: copyDeadlineMs,
   });

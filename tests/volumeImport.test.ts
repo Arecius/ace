@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { fail, Rejection } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import { createDocker, createDockerInspection } from '@/docker/lib/client.ts';
 import type { Trace } from '@/core/trace.ts';
 import { copyScript, firstEntryScript, listingScript, sizeScript } from '@/volumes/lib/scripts.ts';
 import { Import } from '@/volumes/operations/import.ts';
@@ -47,6 +47,7 @@ const done = (stdout = '', exitCode = 0) => ({
   exitCode,
   signal: null,
   timedOut: false,
+  cancelled: false,
   truncated: false,
 });
 
@@ -99,72 +100,70 @@ function fakeDocker(options: FakeOptions = {}) {
     return done('', 1);
   }
 
-  const docker = {
-    command(argv: string[]) {
-      calls.push(argv);
+  const { signal } = new AbortController();
+  const docker = createDocker({ signal, runner: { run: ({ argv }) => respond(argv) } });
+  const inspection = createDockerInspection({ docker, signal });
 
-      if (argv[0] === 'ps') {
-        const volume = argv.at(-1)?.replace('volume=', '') as string;
+  function respond(argv: string[]) {
+    if (argv[0] === 'volume' && argv[1] === 'inspect') {
+      const name = argv[4];
+      const volume = volumes.get(name);
 
-        return Promise.resolve(
-          done((options.users?.[volume] ?? []).map((id) => `${id}\n`).join('')),
-        );
-      }
+      const output = volume
+        ? done(JSON.stringify([{ Name: name, Labels: volume.labels }]))
+        : { ...done('', 1), stderr: 'No such volume' };
 
-      if (argv[0] === 'volume' && argv[1] === 'create') {
-        const labels = Object.fromEntries(
-          argv.flatMap((word, index) => (argv[index - 1] === '--label' ? [word.split('=')] : [])),
-        );
+      return Promise.resolve(output);
+    }
 
-        volumes.set(argv.at(-1) as string, { labels, files: '', sizeKb: 0 });
+    if (argv[0] === 'volume' && argv[1] === 'ls' && argv[2] === '--quiet') {
+      const [key, value] = argv[4].slice('label='.length).split('=');
 
-        return Promise.resolve(done(`${argv.at(-1)}\n`));
-      }
+      const names = [...volumes.entries()]
+        .filter(([, volume]) => volume.labels[key] === value)
+        .map(([name]) => name);
 
-      if (argv[0] === 'volume' && argv[1] === 'rm') {
-        if (options.undeletable?.includes(argv.at(-1) as string)) {
-          return Promise.resolve(done('', 1));
-        }
+      return Promise.resolve(done(names.join('\n')));
+    }
 
-        volumes.delete(argv.at(-1) as string);
+    calls.push(argv);
 
-        return Promise.resolve(done());
-      }
+    if (argv[0] === 'ps') {
+      const volume = argv.at(-1)?.replace('volume=', '') as string;
 
-      if (argv[0] === 'image' && argv[1] === 'inspect') {
-        return Promise.resolve(
-          images.has(argv.at(-1) as string) ? done('sha256:1\n') : done('', 1),
-        );
-      }
+      return Promise.resolve(done((options.users?.[volume] ?? []).map((id) => `${id}\n`).join('')));
+    }
 
-      if (argv[0] === 'run') {
-        return Promise.resolve(helper(argv));
-      }
-
-      return Promise.reject(new Rejection(['unexpected_call']));
-    },
-    inspect(kind: string, id: string) {
-      if (kind === 'volume') {
-        const volume = volumes.get(id);
-
-        return Promise.resolve(volume ? ({ Name: id, Labels: volume.labels } as Inspection) : null);
-      }
-
-      return Promise.resolve(images.has(id) ? ({ Id: id } as Inspection) : null);
-    },
-  } as unknown as Docker;
-
-  const inspection = {
-    listByLabel(kind: string, label: string) {
-      const [key, value] = label.split('=');
-
-      return Promise.resolve(
-        [...volumes.entries()]
-          .filter(([, volume]) => volume.labels[key] === value)
-          .map(([name, volume]) => ({ Name: name, Labels: volume.labels }) as Inspection),
+    if (argv[0] === 'volume' && argv[1] === 'create') {
+      const labels = Object.fromEntries(
+        argv.flatMap((word, index) => (argv[index - 1] === '--label' ? [word.split('=')] : [])),
       );
-    },
-  } as unknown as DockerInspection;
+
+      volumes.set(argv.at(-1) as string, { labels, files: '', sizeKb: 0 });
+
+      return Promise.resolve(done(`${argv.at(-1)}\n`));
+    }
+
+    if (argv[0] === 'volume' && argv[1] === 'rm') {
+      if (options.undeletable?.includes(argv.at(-1) as string)) {
+        return Promise.resolve(done('', 1));
+      }
+
+      volumes.delete(argv.at(-1) as string);
+
+      return Promise.resolve(done());
+    }
+
+    if (argv[0] === 'image' && argv[1] === 'inspect') {
+      return Promise.resolve(images.has(argv.at(-1) as string) ? done('sha256:1\n') : done('', 1));
+    }
+
+    if (argv[0] === 'run') {
+      return Promise.resolve(helper(argv));
+    }
+
+    return Promise.reject(new Rejection(['unexpected_call']));
+  }
 
   return { docker, inspection, volumes, calls };
 }

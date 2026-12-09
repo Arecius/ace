@@ -1,7 +1,10 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { type Changes, recordChange, updateChange } from '@/core/changes.ts';
-import { type Docker, runHelperContainer, tryCommand } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { StartContainers } from '@/docker/operations/startContainers.ts';
+import { StopContainers } from '@/docker/operations/stopContainers.ts';
+import { RunHelper } from '@/volumes/operations/runHelper.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { sizeScript } from '@/volumes/lib/scripts.ts';
 
@@ -92,9 +95,10 @@ async function roomForCopy(
   source: string,
   image: string,
 ): Promise<void> {
-  const sizes = await runHelperContainer(docker, {
+  const sizes = await RunHelper.execute({
+    docker,
     image,
-    mounts: [`${source}:/v:ro`],
+    mounts: [{ volume: source, destination: '/v', readOnly: true }],
     script: sizeScript,
   });
 
@@ -114,7 +118,7 @@ async function pause({ docker }: { docker: Docker }, ids: string[]): Promise<voi
     return;
   }
 
-  const stopped = await docker.command(['stop', ...ids]);
+  const stopped = await StopContainers.execute({ docker, ids });
 
   if (!processSucceeded(stopped)) {
     rejectTool('docker', 'volume_seed_source_stop_failed', stopped);
@@ -129,7 +133,5 @@ async function resume(
     return true;
   }
 
-  const started = await tryCommand(restartDocker, ['start', ...ids]);
-
-  return started !== null && processSucceeded(started);
+  return StartContainers.execute({ docker: restartDocker, ids });
 }

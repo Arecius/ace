@@ -45,8 +45,8 @@ function releasing({ listFails = false, undeletable = [] as string[] } = {}) {
     projectId: 'cru',
     workspaceId: 'feature',
     report: {},
-    emit: ({ event }) => {
-      events.push(event as string);
+    emit: ({ event, operation }) => {
+      events.push(event === 'notice' || event === 'change' ? event : `${operation} ${event}`);
     },
   };
 
@@ -76,7 +76,18 @@ Deno.test(
       ],
     );
 
-    assertEquals(events, ['started', 'notice', 'change', 'completed']);
+    assertEquals(events, [
+      'Volumes.Release started',
+      'Docker.ListVolumes started',
+      'Docker.ListVolumes completed',
+      'Docker.RemoveVolumes started',
+      'Docker.RemoveVolumes completed',
+      'Docker.RemoveVolumes started',
+      'Docker.RemoveVolumes completed',
+      'notice',
+      'change',
+      'Volumes.Release completed',
+    ]);
   },
 );
 
@@ -96,7 +107,12 @@ Deno.test(
     assertEquals(rejection.errors, [{ id: 'docker_inspect_failed' }]);
     assertEquals(rejection.details?.stderr, 'daemon down');
     assertEquals(calls.length, 1);
-    assertEquals(events, ['started', 'rejected']);
+    assertEquals(events, [
+      'Volumes.Release started',
+      'Docker.ListVolumes started',
+      'Docker.ListVolumes rejected',
+      'Volumes.Release rejected',
+    ]);
   },
 );
 
@@ -116,7 +132,18 @@ Deno.test('Volumes.Release names the volumes Docker refused to remove', async ()
   );
 
   assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 2);
-  assertEquals(events, ['started', 'notice', 'change', 'completed']);
+  assertEquals(events, [
+    'Volumes.Release started',
+    'Docker.ListVolumes started',
+    'Docker.ListVolumes completed',
+    'Docker.RemoveVolumes started',
+    'Docker.RemoveVolumes completed',
+    'Docker.RemoveVolumes started',
+    'Docker.RemoveVolumes completed',
+    'notice',
+    'change',
+    'Volumes.Release completed',
+  ]);
 });
 
 Deno.test(
