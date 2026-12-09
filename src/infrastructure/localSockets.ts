@@ -38,6 +38,49 @@ export async function isListening(path: string): Promise<boolean> {
   }
 }
 
+// Waits for the lock in a worker: a wait on a lock cannot be given up, and one left waiting in
+// this thread would keep the process from ending until the holder lets go.
+const lockProbe = `
+self.onmessage = async ({ data }) => {
+  try {
+    const file = await Deno.open(data, { read: true });
+    await file.lock(true);
+    file.close();
+  } catch {
+    // A file that is not there is held by nobody.
+  }
+  self.postMessage(null);
+};
+`;
+
+// Whether a process holds the lock on the file. The system drops a lock when its process ends, by
+// whatever means, and keeps it while the process is stopped or too busy to answer; a machine too
+// busy to give a free lock in time says held, never free.
+export function lockHeld(path: string, waitMs = 250): Promise<boolean> {
+  // From its text and not from a file or a blob: the built binary loads neither as a worker.
+  const worker = new Worker(`data:application/javascript,${encodeURIComponent(lockProbe)}`, {
+    type: 'module',
+  });
+
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(true), waitMs);
+
+    worker.onmessage = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+
+    // A probe that cannot run says nothing, and must not end the command that asked.
+    worker.onerror = (event) => {
+      event.preventDefault();
+      clearTimeout(timer);
+      resolve(false);
+    };
+
+    worker.postMessage(path);
+  }).finally(() => worker.terminate());
+}
+
 // Holds a lock file for the moment `work` takes; the system drops it when the process ends.
 export async function withFileMutex<T>(path: string, work: () => Promise<T>): Promise<T> {
   const mutex = await Deno.open(path, {
