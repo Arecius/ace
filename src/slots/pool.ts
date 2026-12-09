@@ -11,11 +11,12 @@ export const socketPathTooLong: RejectionError = {
 //
 // A holder is a Unix socket the holding process listens on, named for what it holds. While the
 // process lives, connecting to it succeeds; once it ends, crashed or not, the system closes the
-// socket and a connection is refused, so its slots are free without anyone cleaning up, and the
-// reader that finds it refused removes the file. Deno 2.4 has only a blocking file lock, which
-// cannot ask whether a lock is held without waiting for it, so the lock serves only as the pool
-// mutex: acquirers hold pool.lock for the moment it takes to count and add a holder, so two
-// processes never both take the last slot.
+// socket and a connection is refused, so its slots are free without anyone cleaning up. A live
+// holder refuses too while it is stopped or too busy to accept, so it also holds the lock on a file
+// of its own beside its socket for as long as it holds its slots; the system drops that lock when
+// the process ends. A reader takes a holder that refuses for gone only once nobody holds its lock,
+// and then removes its files. Acquirers hold pool.lock for the moment it takes to count and add a
+// holder, so two processes never both take the last slot.
 //
 // Cpus are counted in thousandths, so half a cpu adds up exactly; memory in bytes. Both are written
 // in base 36 in the holder's name, which stays short because macOS allows socket paths of 104 bytes

@@ -9,7 +9,7 @@ import {
   withFileMutex,
 } from '@/infrastructure/localSockets.ts';
 import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
-import { holderPaths, isBindingName } from '@/slots/lib/holderNames.ts';
+import { holderByName, holderPaths, isBindingName, lockOwnerId } from '@/slots/lib/holderNames.ts';
 import { fits, fromUnits, sameAmount, sumAmounts, toUnits } from '@/slots/lib/units.ts';
 import {
   type SlotAmount,
@@ -95,7 +95,7 @@ async function process(request: AcquireInput, loaded: Loaded): Promise<SlotLease
         return { granted: false as const, cancelled: true as const };
       }
 
-      await removeStaleBindings(dir);
+      await removeLeftovers(dir);
       const held = sumAmounts(await liveHolders(dir));
 
       return !waits || fits(held, wanted, limit, budgetsMemory)
@@ -137,35 +137,51 @@ async function removeStale(path: string): Promise<void> {
 }
 
 // A holder binds under a name readers ignore and takes its counted name only once it listens, so no
-// reader can find it refused between the two and remove it as stale.
+// reader can find it refused between the two and remove it as stale. It locks its lock file before
+// that, so no reader finds a counted holder whose lock is free while it lives.
 async function addHolder(
   dir: string,
   units: SlotAmount,
   owner: SlotOwner | undefined,
 ): Promise<SlotLease['release']> {
-  const { binding, holder } = holderPaths(dir, units, crypto.randomUUID().slice(0, 8));
-
-  const listener = Deno.listen({ transport: 'unix', path: binding });
+  const { binding, holder, lock } = holderPaths(dir, units, crypto.randomUUID().slice(0, 8));
+  const lockFile = await Deno.open(lock, { write: true, createNew: true, mode: 0o600 });
+  let listener: Deno.Listener | null = null;
 
   try {
+    await lockFile.lock(true);
+    listener = Deno.listen({ transport: 'unix', path: binding });
     await Deno.rename(binding, holder);
   } catch (error) {
-    listener.close();
+    listener?.close();
     await removeStale(binding);
+    lockFile.close();
+    await removeStale(lock);
     throw error;
   }
 
   const answer = `${JSON.stringify({ owner: owner ?? null, pid: Deno.pid })}\n`;
 
-  return answerConnections(listener, answer, () => removeStale(holder));
+  return answerConnections(listener, answer, async () => {
+    await removeStale(holder);
+    await removeStale(lock);
+    lockFile.close();
+  });
 }
 
-// Under the pool mutex nobody is binding, so a binding left behind is one whose holder crashed.
-async function removeStaleBindings(dir: string): Promise<void> {
-  for await (const { name } of Deno.readDir(dir)) {
+// Under the pool mutex nobody is binding, so a binding left behind is one whose holder crashed,
+// and a lock file with no holder socket is one whose holder crashed or let go before it was named.
+async function removeLeftovers(dir: string): Promise<void> {
+  const names = await Array.fromAsync(Deno.readDir(dir), ({ name }) => name);
+  const holderIds = new Set(names.flatMap((name) => holderByName(name)?.id ?? []));
+
+  for (const name of names) {
     const path = join(dir, name);
+    const lockOwner = lockOwnerId(name);
 
     if (isBindingName(name) && !(await isListening(path))) {
+      await removeStale(path);
+    } else if (lockOwner !== null && !holderIds.has(lockOwner)) {
       await removeStale(path);
     }
   }
