@@ -1,7 +1,7 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/docker/lib/client.ts';
 import { removeVolumeArgs } from '@/docker/lib/removeVolumeArgs.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 
 type RemoveVolumesInput = {
   docker: Pick<Docker, 'command'>;
@@ -9,6 +9,7 @@ type RemoveVolumesInput = {
   bestEffort?: boolean;
   // The first volume Docker refuses to remove rejects, and the rest are left.
   strict?: boolean;
+  onRefusal?: (outcome: ProcessOutcome) => void;
 };
 
 /** Removes volumes one by one in the given order.
@@ -23,15 +24,25 @@ export const RemoveVolumes = operation({
   process,
 });
 
-async function process({ docker, names, bestEffort = false, strict = false }: RemoveVolumesInput) {
+async function process({
+  docker,
+  names,
+  bestEffort = false,
+  strict = false,
+  onRefusal,
+}: RemoveVolumesInput) {
   const removed: boolean[] = [];
 
   for (const name of names) {
     const argv = removeVolumeArgs(name);
     const outcome = bestEffort ? await tryCommand(docker, argv) : await docker.command(argv);
 
-    if (outcome && !processSucceeded(outcome) && strict) {
-      rejectTool('docker', 'docker_remove_failed', outcome);
+    if (outcome && !processSucceeded(outcome)) {
+      if (strict) {
+        rejectTool('docker', 'docker_remove_failed', outcome);
+      }
+
+      onRefusal?.(outcome);
     }
 
     removed.push(outcome !== null && processSucceeded(outcome));

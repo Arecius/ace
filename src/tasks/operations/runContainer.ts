@@ -1,6 +1,6 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
-import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { type ContainerLook, InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { generateOperationLabels } from '@/runs/lib/labels.ts';
@@ -321,7 +321,7 @@ async function proveGone({
       let removed = false;
 
       while (Date.now() < deadline) {
-        const looked = await InspectContainer.execute({
+        const looked: ContainerLook | null = await InspectContainer.execute({
           docker,
           id: watch.id,
           deadline,
@@ -332,7 +332,7 @@ async function proveGone({
           break;
         }
 
-        const { inspection: inspected } = looked;
+        const inspected: ContainerLook['inspection'] = looked.inspection;
 
         if (!inspected) {
           removed = watch.destroyed;

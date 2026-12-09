@@ -1,11 +1,12 @@
 import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { ComposeModel } from '@/docker/lib/composeModel.ts';
-import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import { createDocker, createDockerInspection, type Inspection } from '@/docker/lib/client.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { noVariant } from '@/stacks/lib/variants.ts';
+import { outcome as processOutcome } from '../../../tests/helpers/fakeDocker.ts';
 
 export const composeProject = 'ace-shop-feature-abcd1234';
 
@@ -102,12 +103,35 @@ export function container(
   } as Inspection;
 }
 
-// The inspection of a stack that has these containers; every one of them is ready.
+// The stack listing shows the supplied containers. A subsequent readiness inspection is healthy.
 export function fakeInspection(containers: Inspection[] = []) {
-  return {
-    listByLabel: () => Promise.resolve(containers),
-    waitForReady: () => Promise.resolve({ state: 'ready', exitCode: 0 }),
-  } as unknown as DockerInspection;
+  const { signal } = new AbortController();
+
+  const docker = createDocker({
+    signal,
+    runner: {
+      run({ argv }) {
+        if (argv[0] === 'ps') {
+          return Promise.resolve(
+            processOutcome({
+              stdout: containers.map((_entry, index) => `listed-${index}`).join('\n'),
+            }),
+          );
+        }
+
+        const reference = argv.at(-1) ?? '';
+        const listed = Number(/^listed-(\d+)$/.exec(reference)?.[1]);
+
+        const inspected = containers[listed] ?? {
+          State: { Status: 'running', ExitCode: 0, Health: { Status: 'healthy' } },
+        };
+
+        return Promise.resolve(processOutcome({ stdout: JSON.stringify([inspected]) }));
+      },
+    },
+  });
+
+  return createDockerInspection({ docker, signal });
 }
 
 // A Docker that answers every command with success and knows no object, unless told otherwise.
@@ -120,14 +144,31 @@ export function fakeDocker({
 } = {}) {
   const calls: string[][] = [];
 
+  const { signal } = new AbortController();
+
+  const client = createDocker({
+    signal,
+    runner: {
+      run({ argv }) {
+        const found = inspect(argv[0], argv.at(-1)!);
+
+        return Promise.resolve(
+          processOutcome(
+            found ? { stdout: JSON.stringify([found]) } : { exitCode: 1, stderr: 'No such object' },
+          ),
+        );
+      },
+    },
+  });
+
   const docker = {
+    ...client,
     command(argv: string[]) {
       calls.push(argv);
 
-      return Promise.resolve(outcome(answer(argv)));
+      return Promise.resolve(processOutcome(answer(argv)));
     },
-    inspect: (kind: string, name: string) => Promise.resolve(inspect(kind, name)),
-  } as unknown as Docker;
+  };
 
   return { docker, calls };
 }

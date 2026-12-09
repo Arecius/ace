@@ -1,6 +1,9 @@
+import { TagImage } from '@/docker/operations/tagImage.ts';
+import { RemoveImages } from '@/docker/operations/removeImages.ts';
+import { FetchImageContent } from '@/docker/operations/fetchImageContent.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { PruneBuildCache } from '@/stacks/operations/pruneBuildCache.ts';
 import { PruneBuildImages } from '@/stacks/operations/pruneBuildImages.ts';
@@ -279,7 +282,7 @@ function isHash(hash: string | null | undefined): hash is string {
 }
 
 async function tagImage(docker: Docker, source: string, target: string): Promise<void> {
-  const tagged = await docker.command(['image', 'tag', source, target]);
+  const tagged = await TagImage.execute({ docker, source, target });
 
   if (!processSucceeded(tagged)) {
     reject('image_tag_failed');
@@ -353,20 +356,18 @@ async function tagBuilt(images: BuiltImages, built: BuiltServices): Promise<void
     const old = previous?.get(hash);
 
     if (old && old.tag !== `${hash}-${seconds}s`) {
-      await tryCommand(docker, ['image', 'rm', '--force', `${repository}:${old.tag}`]);
+      await RemoveImages.execute({
+        docker,
+        ids: [`${repository}:${old.tag}`],
+        output: 'outcome',
+        force: true,
+        bestEffort: true,
+      });
     }
   }
 }
 
 // What an image holds, apart from its id and dates: null when there is no such image.
-async function imageContent(docker: Docker, name: string): Promise<string | null> {
-  const inspected = await tryCommand(docker, [
-    'image',
-    'inspect',
-    '--format',
-    '{{json .RootFS.Layers}}\t{{json .Config}}',
-    name,
-  ]);
-
-  return inspected && processSucceeded(inspected) ? inspected.stdout.trim() || null : null;
+function imageContent(docker: Docker, name: string): Promise<string | null> {
+  return FetchImageContent.execute({ docker, name, bestEffort: true });
 }

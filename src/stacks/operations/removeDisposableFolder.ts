@@ -1,12 +1,11 @@
+import { CreateClient } from '@/docker/operations/createClient.ts';
+import { FetchContainerMounts } from '@/docker/operations/fetchContainerMounts.ts';
+import { ListContainerIds } from '@/docker/operations/listContainerIds.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
+import { RunCleanupContainer } from '@/docker/operations/runCleanupContainer.ts';
 import { isAbsolute, parse } from '@std/path';
-import { createDocker, tryCommand } from '@/docker/lib/client.ts';
 import { contains } from '@/infrastructure/paths.ts';
-import {
-  hostEnvironment,
-  processSucceeded,
-  runDocker,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { cleanupMounts, helperImage, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import { operation } from '@/core/operation.ts';
 import { withFolderMutex } from '@/infrastructure/localSockets.ts';
@@ -78,7 +77,7 @@ async function process({
   }
 
   const controller = new AbortController();
-  const docker = createDocker({ runner, signal: controller.signal });
+  const docker = await CreateClient.execute({ runner, signal: controller.signal });
   const deadline = Date.now() + 30000;
   const name = `ace-root-cleanup-${crypto.randomUUID()}`;
 
@@ -106,82 +105,46 @@ async function process({
   try {
     // A deploy script can leave a detached writer. Refuse cleanup while any running container
     // has a writable bind intersecting this folder, including a bind of its parent.
-    const running = await tryCommand(docker, ['ps', '--quiet'], deadline);
+    const running = await ListContainerIds.execute({ docker, bestEffort: true, deadline });
 
-    if (!running || !processSucceeded(running)) {
+    if (!running || !processSucceeded(running.outcome)) {
       return result(await remainingPaths(folder));
     }
 
-    for (const id of running.stdout.trim().split(/\s+/).filter(Boolean)) {
-      const inspected = await tryCommand(
-        docker,
-        ['inspect', '--format', '{{json .Mounts}}', id],
-        deadline,
-      );
+    for (const id of running.ids) {
+      const mounts = await FetchContainerMounts.execute({ docker, id, bestEffort: true, deadline });
 
-      if (!inspected || !processSucceeded(inspected)) {
+      if (!mounts) {
         return result(await remainingPaths(folder));
       }
-
-      const mounts = JSON.parse(inspected.stdout) as {
-        Type: string;
-        Source: string;
-        RW: boolean;
-      }[];
 
       if (
         mounts.some(
           (mount) =>
-            mount.Type === 'bind' &&
-            mount.RW &&
-            (contains(folder, mount.Source) || contains(mount.Source, folder)),
+            mount.type === 'bind' &&
+            mount.writable &&
+            (contains(folder, mount.source) || contains(mount.source, folder)),
         )
       ) {
         return result(await remainingPaths(folder));
       }
     }
 
-    const ran = await runDocker(runner, {
-      argv: [
-        'run',
-        '--rm',
-        '--name',
-        name,
-        '--pull=missing',
-        '--network',
-        'none',
-        '--user',
-        '0:0',
-        '--read-only',
-        '--cap-drop=ALL',
-        '--cap-add=DAC_OVERRIDE',
-        '--cap-add=FOWNER',
-        '--security-opt=no-new-privileges',
-        '--pids-limit=32',
-        '--memory=32m',
-        '--cpus=0.5',
-        '--label',
-        `com.docker.compose.project=${project}`,
-        '--label',
-        `dev.ace.operation=${name}`,
-        '--label',
-        `dev.ace.owner=${owner.path}`,
-        '--label',
-        'dev.ace.root-cleanup=true',
-        '--mount',
-        `type=bind,src=${folder},dst=/cleanup,bind-recursive=disabled,bind-propagation=rprivate`,
-        '--entrypoint',
-        '/bin/sh',
-        helperImage,
-        '-c',
-        'find /cleanup -xdev -depth -mindepth 1 -delete',
-      ],
-      cwd: folder,
-      env: hostEnvironment(),
-      stdin: 'closed',
-      output: 'capture',
-      timeoutMs: Math.max(1, deadline - Date.now()),
+    const ran = await RunCleanupContainer.execute({
+      runner,
       signal: controller.signal,
+      deadline,
+      name,
+      image: helperImage,
+      folder,
+      destination: '/cleanup',
+      labels: {
+        'com.docker.compose.project': project,
+        'dev.ace.operation': name,
+        'dev.ace.owner': owner.path,
+        'dev.ace.root-cleanup': 'true',
+      },
+      script: 'find /cleanup -xdev -depth -mindepth 1 -delete',
     });
 
     helperSucceeded = processSucceeded(ran);
@@ -190,14 +153,18 @@ async function process({
     // the ordinary cleanup failure. Never change user namespaces to acquire host root.
   } finally {
     // --rm handles normal exit; explicitly remove a timed-out/disconnected container as well.
-    const cleanup = createDocker({ runner, signal: new AbortController().signal });
+    const cleanup = await CreateClient.execute({ runner, signal: new AbortController().signal });
 
     try {
-      const removed = await tryCommand(cleanup, ['rm', '--force', name], Date.now() + 5000);
+      const removed = await RemoveContainers.execute({
+        docker: cleanup,
+        ids: [name],
+        output: 'outcome',
+        bestEffort: true,
+        deadline: Date.now() + 5000,
+      });
 
-      removedContainer =
-        removed !== null &&
-        (processSucceeded(removed) || /No such container/i.test(removed.stderr));
+      removedContainer = removed !== null && (processSucceeded(removed.outcome) || removed.missing);
     } catch {
       // Preserve the refused owner socket so normal recovery can find this helper.
     }

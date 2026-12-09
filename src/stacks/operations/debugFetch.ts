@@ -1,3 +1,4 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/lib/client.ts';
 import { type Debugger, describeDebugger, readyDebugger } from '@/stacks/lib/debuggers.ts';
@@ -34,10 +35,11 @@ export const DebugFetch = operation({
 });
 
 async function validate({ inspection, context, service }: DebugFetchInput): Promise<Debugger[]> {
-  const containers = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const containers = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   if (service !== null) {
     return [readyDebugger({ context, service, containers })];

@@ -138,9 +138,17 @@ Deno.test(
     assertEquals(stack.trace.report, {});
     assertEquals(stack.events, [
       'Stacks.Up started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
       'Stacks.Launch started',
       'Stacks.Launch completed',
       'Stacks.AwaitReady started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
       'Stacks.AwaitReady completed',
       'Stacks.Up completed',
     ]);

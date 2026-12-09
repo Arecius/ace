@@ -1,3 +1,6 @@
+import { InspectNetwork } from '@/docker/operations/inspectNetwork.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
@@ -181,10 +184,7 @@ async function refuseForeignObjects(docker: Docker, check: ForeignObjectCheck): 
   const existing: ExistingResource[] = [];
 
   for (const resource of planned) {
-    const inspected = await docker.inspect(
-      resource.kind as 'container' | 'volume' | 'network',
-      resource.name,
-    );
+    const inspected = await inspectResource(docker, resource);
 
     if (inspected) {
       existing.push({ ...resource, labels: inspectedLabels(inspected) });
@@ -192,6 +192,16 @@ async function refuseForeignObjects(docker: Docker, check: ForeignObjectCheck): 
   }
 
   checkNameConflicts(planned, existing, { 'com.docker.compose.project': composeProject });
+}
+
+async function inspectResource(docker: Docker, { kind, name }: { kind: string; name: string }) {
+  if (kind === 'container') {
+    return (await InspectContainer.execute({ docker, id: name })).inspection;
+  }
+
+  const inspect = kind === 'volume' ? InspectVolume : InspectNetwork;
+
+  return inspect.execute({ docker, name });
 }
 
 async function composeBuild(

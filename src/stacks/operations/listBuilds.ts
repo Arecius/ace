@@ -1,3 +1,4 @@
+import { ListImageTags } from '@/docker/operations/listImageTags.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
@@ -22,11 +23,11 @@ export const ListBuilds = operation({
 });
 
 async function process({ docker, repository }: ListBuildsInput): Promise<CachedBuilds> {
-  const listed = await docker.command(['image', 'ls', '--format', '{{.Tag}}', repository]);
+  const { outcome, tags } = await ListImageTags.execute({ docker, repository });
 
-  if (!processSucceeded(listed)) {
+  if (!processSucceeded(outcome)) {
     return reject('image_list_failed');
   }
 
-  return parseCachedBuilds(listed.stdout);
+  return parseCachedBuilds(tags);
 }

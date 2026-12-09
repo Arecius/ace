@@ -18,7 +18,13 @@ export const ListContainersByLabel = operation({
   name: 'Docker.ListContainersByLabel',
   context: ({ label, value }: ListContainersByLabelInput) => ({ label, value }),
 
-  process({ inspection, label, value }): Promise<Inspection[]> {
-    return inspection.listByLabel('container', value === undefined ? label : `${label}=${value}`);
+  validate,
+
+  process(_input, containers): Inspection[] {
+    return containers;
   },
 });
+
+function validate({ inspection, label, value }: ListContainersByLabelInput) {
+  return inspection.listByLabel('container', value === undefined ? label : `${label}=${value}`);
+}

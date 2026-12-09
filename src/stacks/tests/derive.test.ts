@@ -87,6 +87,8 @@ Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of 
       'Projects.Load completed',
       'Projects.Resolve completed',
       'Projects.Select completed',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
       'Stacks.ResolvePorts started',
       'Stacks.ResolvePorts completed',
       'Stacks.Derive completed',

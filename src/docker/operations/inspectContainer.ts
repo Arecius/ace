@@ -12,6 +12,11 @@ type InspectContainerInput = {
 
 export type ContainerLook = { inspection: Inspection | null };
 
+type InspectContainerOperation = {
+  execute(input: InspectContainerInput & { bestEffort?: false }): Promise<ContainerLook>;
+  execute(input: InspectContainerInput): Promise<ContainerLook | null>;
+};
+
 /** Inspects a container.
  * @returns The container's metadata under `inspection`, null there when Docker has no such
  *   container; null with `bestEffort` when Docker could not run or refused the inspection.
@@ -22,10 +27,14 @@ export type ContainerLook = { inspection: Inspection | null };
 export const InspectContainer = operation({
   name: 'Docker.InspectContainer',
   context: ({ id }: InspectContainerInput) => ({ id }),
-  process,
-});
+  validate,
 
-async function process(input: InspectContainerInput): Promise<ContainerLook | null> {
+  process(_input, looked) {
+    return looked;
+  },
+}) as InspectContainerOperation;
+
+async function validate(input: InspectContainerInput): Promise<ContainerLook | null> {
   const { docker, id, deadline, bestEffort = false } = input;
 
   if (bestEffort) {

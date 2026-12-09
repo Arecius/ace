@@ -19,7 +19,12 @@ Deno.test('Stacks.ListBuilds gives each cached build of the repository by its ha
 
   assertEquals(builds, new Map([[hash, { tag: `${hash}-9s`, seconds: 9 }]]));
   assertEquals(calls, [['image', 'ls', '--format', '{{.Tag}}', 'ace-build-shop']]);
-  assertEquals(events, ['Stacks.ListBuilds started', 'Stacks.ListBuilds completed']);
+  assertEquals(events, [
+    'Stacks.ListBuilds started',
+    'Docker.ListImageTags started',
+    'Docker.ListImageTags completed',
+    'Stacks.ListBuilds completed',
+  ]);
 });
 
 Deno.test('Stacks.ListBuilds gives no builds for a repository with none', async () => {
@@ -38,5 +43,10 @@ Deno.test('Stacks.ListBuilds rejects when Docker cannot list the images', async 
   );
 
   assertEquals(rejection.errors, [{ id: 'image_list_failed' }]);
-  assertEquals(events, ['Stacks.ListBuilds started', 'Stacks.ListBuilds rejected']);
+  assertEquals(events, [
+    'Stacks.ListBuilds started',
+    'Docker.ListImageTags started',
+    'Docker.ListImageTags completed',
+    'Stacks.ListBuilds rejected',
+  ]);
 });

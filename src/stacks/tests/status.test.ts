@@ -30,7 +30,12 @@ Deno.test(
       ],
     });
 
-    assertEquals(events, ['Stacks.Status started', 'Stacks.Status completed']);
+    assertEquals(events, [
+      'Stacks.Status started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Stacks.Status completed',
+    ]);
   },
 );
 

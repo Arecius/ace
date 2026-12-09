@@ -1,3 +1,4 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/lib/client.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
@@ -84,10 +85,11 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
   const { inspection, probe, variant: asked, changeVariant = false } = input;
   const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } = selected;
 
-  const containers = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${composeProject}`,
-  );
+  const containers = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: composeProject,
+  });
 
   const running = runningVariant(containers, await readVariant(workspaceRoot, composeProject));
   const variant = asked ?? running ?? noVariant;

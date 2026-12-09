@@ -1,8 +1,15 @@
+import { FetchImageSizes, type SizedImage } from '@/docker/operations/fetchImageSizes.ts';
+import { FetchContainerImages } from '@/docker/operations/fetchContainerImages.ts';
+import { FetchImageRemovalCommand } from '@/docker/operations/fetchImageRemovalCommand.ts';
+import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
+import { ListContainerIds } from '@/docker/operations/listContainerIds.ts';
+import { ListImageIds } from '@/docker/operations/listImageIds.ts';
+import { RemoveImages } from '@/docker/operations/removeImages.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { outputLines } from '@/core/outputLines.ts';
+import type { ProcessOutcome } from '@/infrastructure/process.ts';
 import { buildCacheRepository } from '@/stacks/lib/buildNames.ts';
 import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
@@ -35,13 +42,6 @@ export type PruneImagesOutput = {
 };
 
 type LegacyOwner = 'own' | 'foreign' | 'ambiguous';
-
-type DescribedImage = {
-  id: string;
-  size: string;
-  tags: string[];
-  labels: Record<string, string>;
-};
 
 // What decides an image's fate for one project and stack.
 type PruneScope = {
@@ -78,21 +78,24 @@ async function process(input: PruneImagesInput): Promise<PruneImagesOutput> {
   const { docker, projectId, composeProject, legacy = false, dryRun = false } = input;
   const repository = buildCacheRepository(projectId);
 
-  const listed = await read(docker, ['image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}']);
+  const listed = await ListImageIds.execute({ docker, selection: { all: true } });
+  requireWholeListing(listed.outcome);
   const used = await imagesInUse(docker);
-  const descriptions = await describeImages(docker, [...new Set(listed)]);
+  const descriptions = await describeImages(docker, [...new Set(listed.ids)]);
   const scope: PruneScope = { projectId, composeProject, repository, legacy, dryRun, used };
   const removed: PrunedImage[] = [];
   const decisions: ImageDecision[] = [];
 
-  for (const line of descriptions) {
-    const outcome = await pruneImage(docker, parseImage(line), scope);
+  for (const batch of descriptions) {
+    for (const image of batch) {
+      const outcome = await pruneImage(docker, image, scope);
 
-    if (outcome.pruned) {
-      removed.push(outcome.pruned);
+      if (outcome.pruned) {
+        removed.push(outcome.pruned);
+      }
+
+      decisions.push(outcome.decision);
     }
-
-    decisions.push(outcome.decision);
   }
 
   return {
@@ -106,11 +109,11 @@ async function process(input: PruneImagesInput): Promise<PruneImagesOutput> {
 
 async function pruneImage(
   docker: Docker,
-  image: DescribedImage,
+  image: SizedImage,
   scope: PruneScope,
 ): Promise<RemovalOutcome> {
   const ownership = ownershipOf(image, scope);
-  const decided = await confirmStackIdle(docker, decide(image, ownership, scope), ownership);
+  const decided = await confirmStackIdle(docker, await decide(image, ownership, scope), ownership);
 
   if (decided.decision !== 'remove') {
     return { decision: decided };
@@ -121,54 +124,38 @@ async function pruneImage(
 
 // The ids of the images any container, running or not, was made from.
 async function imagesInUse(docker: Docker): Promise<Set<string>> {
-  const containers = await read(docker, ['ps', '--all', '--quiet', '--no-trunc']);
+  const containers = await ListContainerIds.execute({ docker, all: true, noTrunc: true });
 
-  if (!containers.length) {
+  requireWholeListing(containers.outcome);
+
+  if (!containers.ids.length) {
     return new Set();
   }
 
-  const images = await read(docker, [
-    'container',
-    'inspect',
-    '--format',
-    '{{.Image}}',
-    ...containers,
-  ]);
+  const { outcome, images } = await FetchContainerImages.execute({ docker, ids: containers.ids });
+
+  requireWholeListing(outcome);
 
   return new Set(images);
 }
 
-// One line per image: its id, size, tags and labels, asked of Docker in batches.
-async function describeImages(docker: Docker, ids: string[]): Promise<string[]> {
-  const descriptions: string[] = [];
+async function describeImages(docker: Docker, ids: string[]): Promise<Iterable<SizedImage>[]> {
+  const descriptions: Iterable<SizedImage>[] = [];
 
   for (let index = 0; index < ids.length; index += 100) {
-    const described = await read(docker, [
-      'image',
-      'inspect',
-      '--format',
-      '{{.Id}}\t{{.Size}}\t{{json .RepoTags}}\t{{json (index .Config "Labels")}}',
-      ...ids.slice(index, index + 100),
-    ]);
+    const { outcome, images } = await FetchImageSizes.execute({
+      docker,
+      ids: ids.slice(index, index + 100),
+    });
 
-    descriptions.push(...described);
+    requireWholeListing(outcome);
+    descriptions.push(images);
   }
 
   return descriptions;
 }
 
-function parseImage(line: string): DescribedImage {
-  const [id, size, tagsJson, labelsJson] = line.split('\t');
-
-  return {
-    id,
-    size,
-    tags: (JSON.parse(tagsJson) ?? []) as string[],
-    labels: (JSON.parse(labelsJson ?? '{}') ?? {}) as Record<string, string>,
-  };
-}
-
-function ownershipOf(image: DescribedImage, scope: PruneScope): ImageOwnership {
+function ownershipOf(image: SizedImage, scope: PruneScope): ImageOwnership {
   const { tags, labels } = image;
   const stack = labels['com.docker.compose.project'] ?? '';
   const cacheTags = tags.filter((tag) => tag.startsWith(`${scope.repository}:`));
@@ -177,19 +164,19 @@ function ownershipOf(image: DescribedImage, scope: PruneScope): ImageOwnership {
   return { stack, cacheTags, owned, owner: legacyOwner(scope.projectId, stack) };
 }
 
-function decide(
-  image: DescribedImage,
+async function decide(
+  image: SizedImage,
   ownership: ImageOwnership,
   scope: PruneScope,
-): ImageDecision {
-  const { id, size, tags } = image;
+): Promise<ImageDecision> {
+  const { id, sizeBytes, tags } = image;
   const { stack, owned, owner } = ownership;
   const { composeProject, legacy, used } = scope;
 
   const item: ImageDecision = {
     id,
     tags,
-    sizeBytes: Number(size),
+    sizeBytes,
     decision: 'keep',
     reason: 'foreign_owner',
   };
@@ -203,7 +190,9 @@ function decide(
   }
 
   if (!owned && owner === 'ambiguous') {
-    const command = `docker image rm ${tags.length ? tags.map(quote).join(' ') : quote(id)}`;
+    const command = await FetchImageRemovalCommand.execute({
+      references: tags.length ? tags : [id],
+    });
 
     return { ...item, decision: 'skip', reason: 'ambiguous_owner', command };
   }
@@ -233,15 +222,15 @@ async function confirmStackIdle(
     return item;
   }
 
-  const live = await read(docker, [
-    'ps',
-    '--all',
-    '--quiet',
-    '--filter',
-    `label=com.docker.compose.project=${stack}`,
-  ]);
+  const live = await ListContainerIdsByLabel.execute({
+    docker,
+    labels: [`com.docker.compose.project=${stack}`],
+    output: 'outcome',
+  });
 
-  return live.length ? { ...item, decision: 'keep', reason: 'compose_project_in_use' } : item;
+  requireWholeListing(live.outcome);
+
+  return live.ids.length ? { ...item, decision: 'keep', reason: 'compose_project_in_use' } : item;
 }
 
 type RemovalOutcome = { decision: ImageDecision; pruned?: PrunedImage };
@@ -249,12 +238,12 @@ type RemovalOutcome = { decision: ImageDecision; pruned?: PrunedImage };
 // Removes the tags that are the project's (the image itself when it has none), unless `dryRun`.
 async function removeImage(
   docker: Docker,
-  image: DescribedImage,
+  image: SizedImage,
   item: ImageDecision,
   ownership: ImageOwnership,
   scope: PruneScope,
 ): Promise<RemovalOutcome> {
-  const { id, size, tags } = image;
+  const { id, tags } = image;
   const targets = tags.filter((tag) => isOwnTag(tag, scope, ownership));
 
   if (!tags.length && ownership.owned) {
@@ -262,14 +251,14 @@ async function removeImage(
   }
 
   if (!targets.length) {
-    const command = `docker image rm ${tags.map(quote).join(' ')}`;
+    const command = await FetchImageRemovalCommand.execute({ references: tags });
 
     return { decision: { ...item, decision: 'skip', reason: 'ambiguous_owner', command } };
   }
 
   if (!scope.dryRun) {
     for (const tag of targets) {
-      const untagged = await docker.command(['image', 'rm', tag]);
+      const untagged = await RemoveImages.execute({ docker, ids: [tag], output: 'outcome' });
 
       if (!processSucceeded(untagged)) {
         return reject('image_remove_failed');
@@ -277,7 +266,7 @@ async function removeImage(
     }
   }
 
-  const sizeBytes = targets.length === tags.length || !tags.length ? Number(size) : 0;
+  const sizeBytes = targets.length === tags.length || !tags.length ? image.sizeBytes : 0;
 
   return { decision: item, pruned: { id, tags: targets, sizeBytes } };
 }
@@ -299,13 +288,10 @@ function isOwnTag(tag: string, scope: PruneScope, ownership: ImageOwnership): bo
   );
 }
 
-// The lines Docker printed, whole.
-async function read(docker: Docker, argv: string[]): Promise<string[]> {
-  const result = await docker.command(argv);
-
-  return processSucceeded(result) && !result.truncated
-    ? outputLines(result.stdout)
-    : reject('image_list_failed');
+function requireWholeListing(outcome: ProcessOutcome): void {
+  if (!processSucceeded(outcome) || outcome.truncated) {
+    reject('image_list_failed');
+  }
 }
 
 // Enumerate every split allowed by the manifest and workspace validators. A 20-character project
@@ -342,9 +328,4 @@ function legacyOwner(project: string, stack: string): LegacyOwner {
   }
 
   return truncated || owners.size !== 1 || !owners.has(project) ? 'ambiguous' : 'own';
-}
-
-// Docker commands shown for manual review must quote tags as shell data.
-function quote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
