@@ -152,11 +152,19 @@ type WatchState = {
   observed: () => void;
   decoder: TextDecoder;
   name: string;
-  operation: string;
-  project: string;
+  labels: Record<string, string>;
+  without: Record<string, string>;
 };
 
-function watchCreates(deps: DockerDependencies, project: string, operation: string, name: string) {
+// Watches the daemon for the creation and the destruction of the container with this name that
+// carries every one of these labels.
+function watchCreates(
+  deps: DockerDependencies,
+  name: string,
+  labels: Record<string, string>,
+  // A container that carries any of these is somebody else's and is not the one watched.
+  without: Record<string, string> = {},
+) {
   const { runner, environment } = deps;
 
   const state: WatchState = {
@@ -172,8 +180,8 @@ function watchCreates(deps: DockerDependencies, project: string, operation: stri
     observed: () => {},
     decoder: new TextDecoder(),
     name,
-    operation,
-    project,
+    labels,
+    without,
   };
 
   const ready = new Promise<boolean>((resolve) => {
@@ -194,7 +202,7 @@ function watchCreates(deps: DockerDependencies, project: string, operation: stri
           type: ['container'],
           event: ['create', 'destroy'],
           container: [name],
-          label: [`dev.ace.operation=${operation}`, `com.docker.compose.project=${project}`],
+          label: Object.entries(labels).map(([key, value]) => `${key}=${value}`),
         }),
       )} HTTP/1.0\r\nHost: docker\r\n\r\n`,
     ),
@@ -291,9 +299,8 @@ function receiveWatchOutput(
       if (
         (event.Action === 'create' || event.Action === 'destroy') &&
         attributes?.name === current.name &&
-        attributes['dev.ace.operation'] === current.operation &&
-        attributes['com.docker.compose.project'] === current.project &&
-        attributes['dev.ace.standin'] !== 'true' &&
+        Object.entries(current.labels).every(([key, value]) => attributes[key] === value) &&
+        Object.entries(current.without).every(([key, value]) => attributes[key] !== value) &&
         typeof event.Actor.ID === 'string' &&
         event.Actor.ID
       ) {

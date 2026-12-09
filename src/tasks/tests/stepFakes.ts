@@ -28,8 +28,8 @@ export function stepDocker({
   const watches: string[][] = [];
 
   const watching = Object.assign(docker, {
-    watchCreates: (project: string, operation: string, name: string) => {
-      watches.push([project, operation, name]);
+    watchCreates: (name: string, labels: Record<string, string>) => {
+      watches.push([labels['com.docker.compose.project'], labels['dev.ace.operation'], name]);
 
       return {
         created: new Promise<void>(() => {}),

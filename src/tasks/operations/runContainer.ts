@@ -1,3 +1,7 @@
+import {
+  type ContainerCreateWatch,
+  WatchContainerCreates,
+} from '@/docker/operations/watchContainerCreates.ts';
 import { ComposeRun } from '@/docker/operations/composeRun.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Docker, Compose } from '@/docker/docker.ts';
@@ -71,7 +75,18 @@ async function process(input: RunContainerInput): Promise<void> {
   const name = `${composeProject}-${task.service}-${operationLabel}-${names.next}`;
 
   cleanup.deadlines.delete(operationLabel);
-  const watch = docker.watchCreates(composeProject, operationLabel, name);
+
+  const watch = await WatchContainerCreates.execute({
+    docker,
+    name,
+    labels: {
+      'dev.ace.operation': operationLabel,
+      'com.docker.compose.project': composeProject,
+    },
+    // The stand-in that holds the name is created under the same name and labels.
+    without: { 'dev.ace.standin': 'true' },
+  });
+
   const interruptedWithoutCreate = new Set<boolean>();
   const onInterrupt = markInterrupt.bind(null, watch, interruptedWithoutCreate);
   const beforeInterrupt = waitBeforeInterrupt.bind(null, cleanup, operationLabel, watch);
@@ -179,7 +194,7 @@ async function process(input: RunContainerInput): Promise<void> {
   }
 }
 
-function markInterrupt(watch: ReturnType<Docker['watchCreates']>, interrupted: Set<boolean>): void {
+function markInterrupt(watch: ContainerCreateWatch, interrupted: Set<boolean>): void {
   if (!watch.id) {
     interrupted.add(true);
   }
@@ -188,7 +203,7 @@ function markInterrupt(watch: ReturnType<Docker['watchCreates']>, interrupted: S
 async function waitBeforeInterrupt(
   cleanup: CleanupClock,
   operationLabel: string,
-  watch: ReturnType<Docker['watchCreates']>,
+  watch: ContainerCreateWatch,
   exited: Promise<unknown>,
 ): Promise<void> {
   const deadline = cleanupDeadline(cleanup, operationLabel);
@@ -230,7 +245,7 @@ async function proveGone({
   name: string;
   image: string;
   // The watch itself: its `id`, `destroyed` and `healthy` change while this runs.
-  watch: ReturnType<Docker['watchCreates']>;
+  watch: ContainerCreateWatch;
   // Null when Compose could not be run at all.
   result: ProcessOutcome | null;
   interrupted: () => boolean;

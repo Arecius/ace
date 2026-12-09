@@ -203,6 +203,8 @@ Deno.test(
 
     assertEquals(events, [
       'Tasks.RunContainer started',
+      'Docker.WatchContainerCreates started',
+      'Docker.WatchContainerCreates completed',
       'Docker.ComposeRun started',
       'Docker.ComposeRun completed',
       'Tasks.RemoveOwnedContainers started',
@@ -253,6 +255,11 @@ Deno.test(
     assertEquals(error.errors, [{ id: 'cleanup_incomplete' }]);
     assertEquals(commands, []);
     assertEquals(notes, { cleanupComplete: false, cleanupPending: [name] });
-    assertEquals(events, ['Tasks.RunContainer started', 'Tasks.RunContainer rejected']);
+    assertEquals(events, [
+      'Tasks.RunContainer started',
+      'Docker.WatchContainerCreates started',
+      'Docker.WatchContainerCreates completed',
+      'Tasks.RunContainer rejected',
+    ]);
   },
 );

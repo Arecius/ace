@@ -15,6 +15,8 @@ import { testRoot } from './helpers/testRoot.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { within } from './helpers/deadline.ts';
 
+const WATCH_LABELS = { 'dev.ace.operation': 'run', 'com.docker.compose.project': 'app' };
+
 async function project(name: string) {
   return (await createProject(`proof-${name}`, ['tasks: { test: { service: web, argv: [test] } }']))
     .project;
@@ -42,7 +44,7 @@ cleanTest('a silent events client exits when its owner is SIGKILLed', async () =
     import { createDocker } from ${JSON.stringify(dockerModule)};
     import { createProcessRunner } from ${JSON.stringify(processModule)};
     setTimeout(() => Deno.exit(0), 6000);
-    createDocker({ runner: createProcessRunner(), signal: new AbortController().signal }).watchCreates('app', 'run', 'app-web');
+    createDocker({ runner: createProcessRunner(), signal: new AbortController().signal }).watchCreates('app-web', WATCH_LABELS, { 'dev.ace.standin': 'true' });
   `,
   );
 
@@ -390,9 +392,9 @@ cleanTest('cleanup proof promptly reaps an events client that ignores TERM', asy
   };
 
   const watch = createDocker({ runner, signal: new AbortController().signal }).watchCreates(
-    'app',
-    'run',
     'app-web',
+    WATCH_LABELS,
+    { 'dev.ace.standin': 'true' },
   );
 
   const start = Date.now();
@@ -447,9 +449,9 @@ cleanTest('the events watch reads a chunked response', async () => {
   };
 
   const watch = createDocker({ runner, signal: new AbortController().signal }).watchCreates(
-    'app',
-    'run',
     'app-web',
+    WATCH_LABELS,
+    { 'dev.ace.standin': 'true' },
   );
 
   try {
