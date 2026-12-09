@@ -2,9 +2,8 @@
 // take their slots, where a step runs, the clean-up deadline of a label and how a step ended.
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Rejection } from '@/core/operation.ts';
-import type { ComposeInvocation, Docker, DockerInspection } from '@/docker/docker.ts';
+import type { ComposeInvocation, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import type { RunOwner } from '@/runs/operations/open.ts';
-import type { Compose } from '@/stacks/compose.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 

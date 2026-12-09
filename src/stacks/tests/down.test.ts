@@ -5,11 +5,17 @@ import { runWithTrace } from '@/core/trace.ts';
 import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
 import { composeProject, contextOf, fakeCompose, fakeDocker, modelOf, tracing } from './fakes.ts';
 
-const context = contextOf({ resources: { volumes: { cache: { persistent: false } } } });
+const context = contextOf({
+  resources: { volumes: { cache: { persistent: false }, shared: { scope: 'external' } } },
+});
 
 const model = modelOf(
   { web: { build: '.' }, db: {} },
-  { data: {}, cache: {}, shared: { external: true, name: 'shared' } },
+  {
+    data: { name: `${composeProject}_data` },
+    cache: { name: `${composeProject}_cache` },
+    shared: { external: true, name: 'shared' },
+  },
 );
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };
@@ -76,6 +82,10 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
   assertEquals(stack.trace.report, {});
   assertEquals(stack.events, [
     'Stacks.Down started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
     'Docker.ListContainerIdsByLabel started',
     'Docker.ListContainerIdsByLabel completed',
     'Runs.RemoveStandins started',
@@ -86,6 +96,8 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
     'Docker.ListContainerIdsByLabel started',
     'Docker.ListContainerIdsByLabel completed',
     'Runs.Recover completed',
+    'Docker.ComposeDown started',
+    'Docker.ComposeDown completed',
     'Docker.InspectVolume started',
     'Docker.InspectVolume completed',
     'Stacks.Down completed',
@@ -171,6 +183,10 @@ Deno.test(
     assertEquals(stack.commands, []);
     assertEquals(stack.events, [
       'Stacks.Down started',
+      'Stacks.Prepare started',
+      'Docker.FetchComposeModel started',
+      'Docker.FetchComposeModel completed',
+      'Stacks.Prepare completed',
       'Docker.ListContainerIdsByLabel started',
       'Docker.ListContainerIdsByLabel completed',
       'Docker.InspectContainer started',

@@ -1,8 +1,8 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { basename } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/docker/docker.ts';
+import type { Compose, Docker, DockerInspection } from '@/docker/docker.ts';
 import { FetchComposeVersion } from '@/docker/operations/fetchComposeVersion.ts';
 import { FetchVersion } from '@/docker/operations/fetchVersion.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
@@ -263,7 +263,7 @@ async function prepareWorkspace(
   input: DoctorInput,
   projectRoot: string,
   name: string,
-): ReturnType<Compose['prepare']> {
+): ReturnType<typeof Prepare.execute> {
   const { inspection, compose, probe } = input;
 
   const context = await Derive.execute({
@@ -273,7 +273,7 @@ async function prepareWorkspace(
     workspace: name,
   });
 
-  return compose.prepare({ context });
+  return Prepare.execute({ compose, context });
 }
 
 // The tasks that run as shards, with their parallel block as the manifest resolves it.

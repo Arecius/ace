@@ -1,12 +1,19 @@
+import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { type ComposeModel, ComposeSchema } from '@/docker/docker.ts';
+import {
+  type ComposeInvocation,
+  type ComposeModel,
+  ComposeSchema,
+  createCompose,
+} from '@/docker/docker.ts';
 import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import type { StackVariant } from '@/stacks/lib/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
+import { composeTail, outcome } from '../../../tests/helpers/fakeDocker.ts';
 import { composeProject, contextOf, tracing } from './fakes.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
@@ -30,23 +37,47 @@ async function withFolder(run: (folder: string) => Promise<void>): Promise<void>
 async function prepare(
   context: DerivedContext,
   model: ComposeModel,
-  options: { saveVariant?: boolean; refusal?: Rejection } = {},
+  options: { saveVariant?: boolean; exitCode?: number } = {},
 ) {
   const { trace, events } = tracing();
   const rendered: string[][] = [];
 
-  const normalize = (invocation: { prefix: string[] }) => {
-    rendered.push([...invocation.prefix]);
+  const commands: string[][] = [];
 
-    return options.refusal ? Promise.reject(options.refusal) : Promise.resolve(model);
-  };
+  const compose = createCompose({
+    signal: new AbortController().signal,
+    runner: {
+      run({ argv }) {
+        const command = composeTail(argv);
+
+        if (command.join(' ') === 'config --format json') {
+          rendered.push(argv.slice(0, -command.length));
+
+          return Promise.resolve(
+            outcome({ stdout: JSON.stringify(model), exitCode: options.exitCode ?? 0 }),
+          );
+        }
+
+        assertEquals(command, ['ps']);
+        commands.push(argv.slice(0, -command.length));
+
+        return Promise.resolve(outcome());
+      },
+    },
+  });
+
+  async function prefix(invocation: ComposeInvocation) {
+    await ComposePassthrough.execute({ compose, invocation, argv: ['ps'] });
+
+    return commands.at(-1)!;
+  }
 
   const run = () =>
     runWithTrace(trace, () =>
-      Prepare.execute({ normalize, context, saveVariant: options.saveVariant }),
+      Prepare.execute({ compose, context, saveVariant: options.saveVariant }),
     );
 
-  return { run, rendered, events };
+  return { run, rendered, events, prefix };
 }
 
 // The identifiers Stacks.Prepare rejects with; none when it prepares.
@@ -118,7 +149,7 @@ Deno.test(
   () =>
     withFolder(async (root) => {
       const { context, model, workspaceRoot, borrowed } = await routedProject(root);
-      const { run, rendered, events } = await prepare(context, model);
+      const { run, rendered, events, prefix } = await prepare(context, model);
 
       const invocation = await run();
 
@@ -134,7 +165,7 @@ Deno.test(
         ],
       ]);
 
-      assertEquals(invocation.prefix, [
+      assertEquals(await prefix(invocation), [
         'compose',
         '-f',
         join(root, 'compose.yaml'),
@@ -182,18 +213,23 @@ Deno.test(
         `{\n  "stack": "${composeProject}",\n  "variant": "online",\n  "set": {\n    "CRU_X": "1"\n  }\n}\n`,
       );
 
-      assertEquals(events, ['Stacks.Prepare started', 'Stacks.Prepare completed']);
+      assertEquals(events, [
+        'Stacks.Prepare started',
+        'Docker.FetchComposeModel started',
+        'Docker.FetchComposeModel completed',
+        'Stacks.Prepare completed',
+      ]);
     }),
 );
 
 Deno.test('Stacks.Prepare that only looks at the model writes no routes and no variant', () =>
   withFolder(async (root) => {
     const { context, model, workspaceRoot } = await routedProject(root);
-    const { run } = await prepare(context, model, { saveVariant: false });
+    const { run, prefix } = await prepare(context, model, { saveVariant: false });
 
     const invocation = await run();
 
-    assertEquals(invocation.prefix, [
+    assertEquals(await prefix(invocation), [
       'compose',
       '-f',
       join(root, 'compose.yaml'),
@@ -215,11 +251,11 @@ Deno.test('Stacks.Prepare removes the routes once no endpoint is proxied', () =>
 
     await (await prepare(context, model)).run();
 
-    const { run } = await prepare({ ...context, endpoints: [] }, model);
+    const { run, prefix } = await prepare({ ...context, endpoints: [] }, model);
     const invocation = await run();
 
     assertEquals(
-      invocation.prefix.includes(join(workspaceRoot, '.ace', 'proxy-routes.json')),
+      (await prefix(invocation)).includes(join(workspaceRoot, '.ace', 'proxy-routes.json')),
       false,
     );
 
@@ -248,12 +284,19 @@ Deno.test(
   () =>
     withFolder(async (root) => {
       const { context, model, workspaceRoot } = await routedProject(root);
-      const compose = new Rejection([{ id: 'compose_failed' }], { fields: { childExitCode: 15 } });
-      const { run } = await prepare(context, model, { refusal: compose });
+      const { run } = await prepare(context, model, { exitCode: 15 });
 
       const refusal = await assertRejects(run, Rejection);
 
-      assertEquals(refusal, compose);
+      assertEquals(refusal.errors, [{ id: 'compose_failed' }]);
+      assertEquals(refusal.fields, { childExitCode: 15 });
+      assertEquals(refusal.details, {
+        stderr: '',
+        exitCode: 15,
+        truncated: false,
+        tool: 'docker compose',
+      });
+
       assertEquals(await Deno.stat(workspaceRoot).catch(() => null), null);
     }),
 );

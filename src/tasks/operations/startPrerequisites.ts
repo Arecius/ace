@@ -1,10 +1,12 @@
+import { FetchComposeServiceHashes } from '@/docker/operations/fetchComposeServiceHashes.ts';
+import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { ComposeBuild } from '@/docker/operations/composeBuild.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/docker/docker.ts';
+import type { Docker, Compose } from '@/docker/docker.ts';
 import { FetchContainerStates } from '@/docker/operations/fetchContainerStates.ts';
 import { FetchImageIds } from '@/docker/operations/fetchImageIds.ts';
 import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
-import { type Compose, tryCompose } from '@/stacks/compose.ts';
-import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import type { Invocation, RunNotes } from '@/tasks/runState.ts';
@@ -54,32 +56,34 @@ async function process(input: StartPrerequisitesInput): Promise<BuildResult[]> {
       context,
       model: invocation.model,
       services: planned.builds,
-      build: (services) => runCompose(compose, invocation, ['build', ...services]),
+      build: (services) => ComposeBuild.execute({ compose, invocation, services }),
       wait: waits,
     });
 
     notes.taskBuilds = results;
   } else if (planned.builds.length) {
-    await runCompose(compose, invocation, ['build', ...planned.builds]);
+    await ComposeBuild.execute({ compose, invocation, services: planned.builds });
   }
 
   if (!prerequisites.length || (await prerequisitesCurrent(input, prerequisites))) {
     return results;
   }
 
-  await runCompose(compose, invocation, ['up', '-d', '--wait', ...prerequisites]);
-
-  return results;
-}
-
-async function runCompose(compose: Compose, invocation: Invocation, argv: string[]): Promise<void> {
-  const result = await compose.command({ invocation, argv });
+  const result = (await ComposeUp.execute({
+    compose,
+    invocation,
+    services: prerequisites,
+    detached: true,
+    wait: true,
+  }))!;
 
   if (!processSucceeded(result)) {
     rejectTool('docker compose', 'compose_failed', result, {
       childExitCode: result.exitCode,
     });
   }
+
+  return results;
 }
 
 // A failed or unreadable probe is never evidence that Compose can be skipped.
@@ -101,11 +105,7 @@ async function prerequisitesCurrent(
     // These read-only probes are independent. Wait for every result, including a thrown
     // probe, before falling back to `up --wait` so no probe outlives this check.
     const probes = await Promise.allSettled([
-      tryCompose(compose, {
-        invocation,
-        argv: ['config', '--hash', services.join(',')],
-        captureBytes: DockerReadCaptureBytes,
-      }),
+      FetchComposeServiceHashes.execute({ compose, invocation, services, bestEffort: true }),
       ListContainerIdsByLabel.execute({
         docker,
         labels: [`com.docker.compose.project=${composeProject}`, 'com.docker.compose.oneoff=False'],
@@ -124,27 +124,11 @@ async function prerequisitesCurrent(
       return false;
     }
 
-    const hashes = hashProbe.value;
+    const expected = hashProbe.value?.hashes;
     const ids = listProbe.value;
     const imageIds = imageProbe.value;
 
-    if (!hashes || !processSucceeded(hashes) || hashes.truncated) {
-      return false;
-    }
-
-    const expected = new Map<string, string>();
-
-    for (const line of hashes.stdout.trim().split('\n')) {
-      const parts = line.trim().split(/\s+/);
-
-      if (parts.length !== 2 || !parts[1] || expected.has(parts[0])) {
-        return false;
-      }
-
-      expected.set(parts[0], parts[1]);
-    }
-
-    if (services.some((service) => !expected.has(service))) {
+    if (!expected || services.some((service) => !expected.has(service))) {
       return false;
     }
 

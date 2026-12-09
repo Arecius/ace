@@ -1,8 +1,8 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { operation } from '@/core/operation.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import type { Docker, DockerInspection } from '@/docker/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Seed, type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
@@ -42,7 +42,7 @@ async function process(input: SeedWorkspaceVolumesInput): Promise<SeededVolume[]
     return [];
   }
 
-  const { model } = await compose.prepare({ context, saveVariant: false });
+  const { model } = await Prepare.execute({ compose, context, saveVariant: false });
   const sources: Record<string, string> = {};
 
   for (const name of names) {

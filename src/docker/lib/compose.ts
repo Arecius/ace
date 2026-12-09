@@ -1,35 +1,64 @@
-import { reject, rejectTool } from '@/core/operation.ts';
-import { ComposeSchema, type ComposeModel } from '@/docker/lib/composeModel.ts';
+import { reject, Rejection } from '@/core/operation.ts';
+import type { ComposeModel } from '@/docker/lib/composeModel.ts';
 import { currentTrace } from '@/core/trace.ts';
-import {
-  DockerReadCaptureBytes,
-  runDocker,
-  type ProcessOutcome,
-  type ProcessRunner,
-  processSucceeded,
-} from '@/infrastructure/process.ts';
+import { runDocker, type ProcessOutcome, type ProcessRunner } from '@/infrastructure/process.ts';
 
-export type ComposeInvocation = {
-  prefix: string[];
-  environment: Record<string, string>;
+export type ComposeTarget = {
   directory: string;
-  model: ComposeModel;
+  environment: Record<string, string>;
+  files?: string[];
+  environmentFiles?: string[];
+  projectDirectory?: string;
+  projectName?: string;
+  profiles?: string[];
+  // Per-command overrides go after all of the project's global options.
+  trailingFiles?: string[];
 };
 
-// Runs Compose for an invocation somebody else built: the command itself and the rendered model.
-export function createComposeCommands(input: { runner: ProcessRunner; signal: AbortSignal }) {
-  const { runner, signal } = input;
+export type ComposeInvocation = ComposeTarget & { model: ComposeModel };
 
-  const deps = { runner, signal };
+type ComposeDependencies = { runner: ProcessRunner; signal: AbortSignal };
 
-  return {
-    command: (...args: Tail<Parameters<typeof command>>) => command(deps, ...args),
-    normalize: (...args: Tail<Parameters<typeof normalize>>) => normalize(deps, ...args),
-  };
+export type ComposeInput = { compose: Compose; invocation: ComposeTarget };
+
+export type ComposeInterrupts = {
+  beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
+  onInterrupt?: () => void;
+};
+
+type CommandInput = ComposeInterrupts & {
+  invocation: ComposeTarget;
+  argv: string[];
+  output?: 'capture' | 'stream' | 'inherit';
+  stdin?: 'closed' | 'inherit';
+  timeoutMs?: number | null;
+  linePrefix?: string;
+  until?: AbortSignal;
+  captureBytes?: number;
+  // Emit Compose's stderr lines as step events while a captured command runs.
+  steps?: boolean;
+};
+
+export function createCompose(dependencies: ComposeDependencies) {
+  return { command: (input: CommandInput) => command(dependencies, input) };
 }
 
-type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
-type ComposeDependencies = { runner: ProcessRunner; signal: AbortSignal };
+export type Compose = ReturnType<typeof createCompose>;
+
+export async function tryCompose(
+  compose: Compose,
+  request: CommandInput,
+): Promise<ProcessOutcome | null> {
+  try {
+    return await compose.command(request);
+  } catch (error) {
+    if (!(error instanceof Rejection)) {
+      throw error;
+    }
+
+    return null;
+  }
+}
 
 type StepEventState = { decoder: TextDecoder; pending: string };
 
@@ -68,33 +97,11 @@ function emitStepEvents(
   }
 }
 
-async function command(
-  deps: ComposeDependencies,
-  input: {
-    invocation: Omit<ComposeInvocation, 'model'>;
-    argv: string[];
-    stream?: boolean;
-    // `inherit` hands the terminal to the child, which interactive commands need.
-    output?: 'capture' | 'stream' | 'inherit';
-    stdin?: 'closed' | 'inherit';
-    timeoutMs?: number | null;
-    linePrefix?: string;
-    // Ends this command early, as a cancel does: a sharded run's task deadline.
-    until?: AbortSignal;
-    beforeInterrupt?: (exited: Promise<unknown>) => Promise<void>;
-    onInterrupt?: () => void;
-    // Raised for output Ace parses; see DockerReadCaptureBytes.
-    captureBytes?: number;
-    // Compose's lines on standard error (`Container … Started`) go out as `compose_step` events
-    // while it runs, for a command whose output is otherwise only read at its end.
-    steps?: boolean;
-  },
-): Promise<ProcessOutcome> {
+async function command(deps: ComposeDependencies, input: CommandInput): Promise<ProcessOutcome> {
   const {
     invocation,
     argv,
-    stream = false,
-    output = stream ? 'stream' : 'capture',
+    output = 'capture',
     stdin = 'closed',
     timeoutMs = 120000,
     linePrefix,
@@ -108,7 +115,7 @@ async function command(
   const { runner, signal } = deps;
 
   const outcome = await runDocker(runner, {
-    argv: [...invocation.prefix, ...argv],
+    argv: [...prefixOf(invocation), ...argv],
     cwd: invocation.directory,
     env: invocation.environment,
     stdin,
@@ -133,33 +140,25 @@ async function command(
   return outcome;
 }
 
-async function normalize(
-  deps: ComposeDependencies,
-  invocation: Omit<ComposeInvocation, 'model'>,
-): Promise<ComposeModel> {
-  const outcome = await command(deps, {
-    invocation,
-    argv: ['config', '--format', 'json'],
-    captureBytes: DockerReadCaptureBytes,
-  });
+function prefixOf({
+  files = [],
+  environmentFiles = [],
+  projectDirectory,
+  projectName,
+  profiles = [],
+  trailingFiles = [],
+}: ComposeTarget): string[] {
+  return [
+    'compose',
+    ...files.flatMap((file) => ['-f', file]),
+    ...environmentFiles.flatMap((file) => ['--env-file', file]),
+    ...(projectDirectory === undefined ? [] : ['--project-directory', projectDirectory]),
+    ...(projectName === undefined ? [] : ['--project-name', projectName]),
+    ...profiles.flatMap((profile) => ['--profile', profile]),
+    ...trailingFiles.flatMap((file) => ['-f', file]),
+  ];
+}
 
-  if (outcome.truncated) {
-    reject('compose_output_invalid');
-  }
-
-  if (!processSucceeded(outcome)) {
-    rejectTool('docker compose', 'compose_failed', outcome, {
-      childExitCode: outcome.exitCode,
-    });
-  }
-
-  let parsed;
-
-  try {
-    parsed = ComposeSchema.safeParse(JSON.parse(outcome.stdout));
-  } catch {
-    reject('compose_output_invalid');
-  }
-
-  return parsed.success ? parsed.data : reject('compose_output_invalid');
+export function composeEnvironmentArgs(environment: Record<string, string>): string[] {
+  return Object.entries(environment).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
 }

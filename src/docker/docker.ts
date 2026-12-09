@@ -8,6 +8,11 @@ export {
   type Inspection,
 } from '@/docker/lib/client.ts';
 
-export { type ComposeInvocation, createComposeCommands } from '@/docker/lib/compose.ts';
+export {
+  type Compose,
+  type ComposeInvocation,
+  type ComposeTarget,
+  createCompose,
+} from '@/docker/lib/compose.ts';
 
 export { type ComposeModel, ComposeSchema } from '@/docker/lib/composeModel.ts';

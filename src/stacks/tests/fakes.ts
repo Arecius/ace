@@ -1,27 +1,28 @@
-import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
 import {
   type ComposeModel,
+  createCompose,
   createDocker,
   createDockerInspection,
   type Inspection,
 } from '@/docker/docker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { noVariant } from '@/stacks/lib/variants.ts';
-import { outcome as processOutcome } from '../../../tests/helpers/fakeDocker.ts';
+import { assertEquals } from '@std/assert';
+import { join } from '@std/path';
+import type { ProcessOutcome } from '@/infrastructure/process.ts';
+import {
+  composeProjectOf,
+  composeTail,
+  outcome as processOutcome,
+} from '../../../tests/helpers/fakeDocker.ts';
+
+import { testRoot } from '../../../tests/helpers/testRoot.ts';
 
 export const composeProject = 'ace-shop-feature-abcd1234';
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number; truncated?: boolean };
-
-const outcome = ({ stdout = '', stderr = '', exitCode = 0, truncated = false }: Answer = {}) => ({
-  stdout,
-  stderr,
-  exitCode,
-  truncated,
-});
 
 // A trace that keeps each log line as `<operation> <event>`.
 export function tracing() {
@@ -60,7 +61,7 @@ export function contextOf(
     }),
     projectRoot: '/work/shop',
     workspaceName: 'feature',
-    workspaceRoot: '/work/shop-workspaces/feature',
+    workspaceRoot: join(testRoot, 'stack-contexts', crypto.randomUUID()),
     composeProject,
     ports: [],
     variant: noVariant,
@@ -70,28 +71,51 @@ export function contextOf(
   } as DerivedContext;
 }
 
-// Compose with a model already rendered: `prepare` gives it, or rejects with `refusal`; `command`
-// records the argv and answers with success unless `answer` says otherwise.
+// Records the requested Compose actions after the global options. Model requests have their own
+// reply so callers can still assert the action sequence when an operation renders first.
 export function fakeCompose({
   model = modelOf({ web: {}, db: {} }),
   refusal = null,
+  modelExitCode = 1,
   answer = () => undefined,
 }: {
-  model?: ComposeModel;
-  refusal?: string | RejectionError | null;
-  answer?: (argv: string[]) => Answer | undefined;
+  model?: ComposeModel | ((project: string) => ComposeModel);
+  refusal?: string | null;
+  modelExitCode?: number;
+  answer?: (argv: string[]) => Partial<ProcessOutcome> | undefined;
 } = {}) {
   const commands: string[][] = [];
 
-  const compose = {
-    prepare: () =>
-      refusal ? Promise.reject(new Rejection([refusal])) : Promise.resolve({ model }),
-    command: ({ argv }: { argv: string[] }) => {
-      commands.push(argv);
+  const compose = createCompose({
+    signal: new AbortController().signal,
+    runner: {
+      run({ argv }) {
+        assertEquals(argv[0], 'compose');
+        const action = composeTail(argv);
 
-      return Promise.resolve(outcome(answer(argv)));
+        if (action.join(' ') === 'config --format json') {
+          if (refusal === 'compose_must_not_run') {
+            throw new Error('Compose was asked to render the model');
+          }
+
+          if (refusal === 'compose_failed') {
+            return Promise.resolve(processOutcome({ exitCode: modelExitCode }));
+          }
+
+          const rendered = typeof model === 'function' ? model(composeProjectOf(argv)) : model;
+
+          const stdout =
+            refusal === 'compose_output_invalid' ? 'not JSON' : JSON.stringify(rendered);
+
+          return Promise.resolve(processOutcome({ stdout }));
+        }
+
+        commands.push(action);
+
+        return Promise.resolve(processOutcome(answer(action)));
+      },
     },
-  } as unknown as Compose;
+  });
 
   return { compose, commands };
 }

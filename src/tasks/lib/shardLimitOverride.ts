@@ -33,8 +33,3 @@ export function shardLimitFile(limits: ShardLimits): {
 } {
   return { prefix: 'shard-limits-', suffix: '.yaml', text: shardLimitOverride(limits) };
 }
-
-// The global Compose options that add the override, after the project's own files.
-export function shardLimitArguments(path: string): string[] {
-  return ['-f', path];
-}

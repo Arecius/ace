@@ -1,6 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { UpCheck } from '@/stacks/operations/upCheck.ts';
 import { container, contextOf, fakeCompose, fakeInspection, modelOf, tracing } from './fakes.ts';
@@ -70,6 +69,10 @@ Deno.test('Stacks.UpCheck rejects when every service up would start already runs
     'Stacks.UpCheck started',
     'Docker.ListContainersByLabel started',
     'Docker.ListContainersByLabel completed',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
     'Docker.ListContainersByLabel started',
     'Docker.ListContainersByLabel completed',
     'Stacks.UpCheck rejected',
@@ -100,10 +103,18 @@ Deno.test('Stacks.UpCheck leaves what it cannot answer for up to report', async 
     'Stacks.UpCheck started',
     'Docker.ListContainersByLabel started',
     'Docker.ListContainersByLabel completed',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel rejected',
+    'Stacks.Prepare rejected',
     'Stacks.UpCheck completed',
     'Stacks.UpCheck started',
     'Docker.ListContainersByLabel started',
     'Docker.ListContainersByLabel completed',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
     'Stacks.UpCheck completed',
   ]);
 });
@@ -111,10 +122,7 @@ Deno.test('Stacks.UpCheck leaves what it cannot answer for up to report', async 
 Deno.test('Stacks.UpCheck hands on the exit code of a Compose that refused to render', async () => {
   const { trace } = tracing();
 
-  const compose = {
-    prepare: () =>
-      Promise.reject(new Rejection(['compose_failed'], { fields: { childExitCode: 17 } })),
-  } as unknown as Compose;
+  const { compose } = fakeCompose({ refusal: 'compose_failed', modelExitCode: 17 });
 
   const inspection = fakeInspection([container('web')]);
 

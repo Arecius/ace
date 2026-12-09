@@ -47,6 +47,10 @@ Deno.test('Stacks.PlanUp gives the stack plan with the setup plan as setup', asy
     assertEquals(events, [
       'Stacks.PlanUp started',
       'Stacks.Plan started',
+      'Stacks.Prepare started',
+      'Docker.FetchComposeModel started',
+      'Docker.FetchComposeModel completed',
+      'Stacks.Prepare completed',
       'Stacks.Plan completed',
       'Projects.Setup.Plan started',
       'Projects.Setup.Plan completed',

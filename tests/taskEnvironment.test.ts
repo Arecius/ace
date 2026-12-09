@@ -1,9 +1,13 @@
+import { createCompose } from '@/docker/docker.ts';
+import { ComposeExec } from '@/docker/operations/composeExec.ts';
+import { recordingRunner } from '@/docker/tests/recordingRunner.ts';
 import { assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { parseDotenv } from '@/core/dotenv.ts';
-import { environmentArguments, resolveTaskEnvironment } from '@/tasks/lib/environment.ts';
+import { resolveTaskEnvironment } from '@/tasks/lib/environment.ts';
 import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
+import { outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/testRoot.ts';
 
@@ -118,13 +122,17 @@ Deno.test(
   },
 );
 
-Deno.test('environmentArguments turns each value into one literal -e pair', () => {
-  assertEquals(environmentArguments({ A: '1', PRICE: '$5', EMPTY: '' }), [
-    '-e',
-    'A=1',
-    '-e',
-    'PRICE=$5',
-    '-e',
-    'EMPTY=',
-  ]);
+Deno.test('Compose uses one literal -e pair for each environment entry', async () => {
+  const { runner, requests } = recordingRunner(() => outcome());
+  const compose = createCompose({ runner, signal: new AbortController().signal });
+  await ComposeExec.execute({
+    compose,
+    invocation: { directory: '/project', environment: {} },
+    service: 'web',
+    command: ['true'],
+    environment: { A: '1', PRICE: '$5', EMPTY: '' },
+    timeoutMs: 500,
+  });
+
+  assertEquals(requests[0].argv.slice(3, -2), ['-e', 'A=1', '-e', 'PRICE=$5', '-e', 'EMPTY=']);
 });

@@ -18,7 +18,16 @@ Deno.test('Stacks.Restart restarts the named services, or every declared one', a
   );
 
   assertEquals(named.commands, [['restart', 'db']]);
-  assertEquals(events, ['Stacks.Restart started', 'Stacks.Restart completed']);
+  assertEquals(events, [
+    'Stacks.Restart started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Docker.ComposeRestart started',
+    'Docker.ComposeRestart completed',
+    'Stacks.Restart completed',
+  ]);
 
   const all = fakeCompose();
 

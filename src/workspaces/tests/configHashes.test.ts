@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { changedServices, parseHashes } from '@/workspaces/lib/configHashes.ts';
+import { changedServices } from '@/workspaces/lib/configHashes.ts';
 
 const container = (service: string, hash?: string) => ({
   Config: {
@@ -8,20 +8,6 @@ const container = (service: string, hash?: string) => ({
       ...(hash ? { 'com.docker.compose.config-hash': hash } : {}),
     },
   },
-});
-
-Deno.test('parseHashes reads one service and hash a line, and nothing else', () => {
-  assertEquals(
-    parseHashes('web aaa\ndb bbb\n'),
-    new Map([
-      ['web', 'aaa'],
-      ['db', 'bbb'],
-    ]),
-  );
-
-  assertEquals(parseHashes('{"services":{}}'), null);
-  assertEquals(parseHashes('web aaa\nweb bbb\n'), null);
-  assertEquals(parseHashes(''), null);
 });
 
 Deno.test('changedServices names the services a container of which was made from another', () => {

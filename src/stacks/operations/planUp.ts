@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import { PlanSetup, type SetupPlan } from '@/projects/operations/planSetup.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { Compose } from '@/docker/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Plan } from '@/stacks/operations/plan.ts';
 

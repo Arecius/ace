@@ -71,6 +71,11 @@ function sharedContext() {
   return { ...context, endpoints: resolveEndpoints(context.manifest, ports, 'feature') };
 }
 
+const sharedModel = modelOf({
+  web: { ports: [{ target: 80, published: '8080', host_ip: '127.0.0.1' }] },
+  admin: { ports: [{ target: 3000, published: '8081', host_ip: '127.0.0.1' }] },
+});
+
 const webSpec: ShareSpec = {
   composeProject,
   endpoint: 'web',
@@ -214,7 +219,7 @@ function startInput(overrides: Partial<ShareStartInput> = {}): ShareStartInput {
   const engine = fakeEngine();
 
   return {
-    compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+    compose: fakeCompose({ model: sharedModel }).compose,
     docker: engine.docker,
     inspection: engine.inspection,
     context: sharedContext(),
@@ -602,9 +607,12 @@ Deno.test('Share.Start refuses before Docker is asked to do anything', async () 
   const stopped = fakeEngine({ containers: [container('web', { Status: 'exited', ExitCode: 0 })] });
 
   const internal = {
-    services: { web: { networks: { back: {} } }, admin: {} },
-    volumes: {},
-    networks: { back: { internal: true } },
+    ...sharedModel,
+    services: {
+      ...sharedModel.services,
+      web: { ...sharedModel.services.web, networks: { back: {} } },
+    },
+    networks: { back: { name: `${composeProject}_back`, internal: true } },
   } as unknown as ComposeModel;
 
   const cases: [Partial<ShareStartInput>, unknown[]][] = [
@@ -794,7 +802,7 @@ Deno.test('Stacks.Stop ends the shares of the services it stops and keeps the ot
   const one = fakeEngine({ containers: both() });
 
   await Stop.execute({
-    compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+    compose: fakeCompose({ model: sharedModel }).compose,
     docker: one.docker,
     inspection: one.inspection,
     context,
@@ -808,7 +816,7 @@ Deno.test('Stacks.Stop ends the shares of the services it stops and keeps the ot
 
   await runWithTrace(trace, () =>
     Stop.execute({
-      compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+      compose: fakeCompose({ model: sharedModel }).compose,
       docker: all.docker,
       inspection: all.inspection,
       context,
@@ -841,7 +849,7 @@ Deno.test('Stacks.Down removes the shares before Compose removes the network', a
   };
 
   const { compose } = fakeCompose({
-    model: modelOf({ web: {} }),
+    model: sharedModel,
     answer: (argv) => {
       order.push(`compose ${argv.join(' ')}`);
 
@@ -1254,7 +1262,7 @@ function refusingRemovals({ docker }: ReturnType<typeof fakeEngine>): Docker {
 
 Deno.test('a share stop or down cannot remove is said, and the command goes on', async () => {
   const failure = { endpoint: 'web', provider: 'cloudflare', stderr: 'device busy' };
-  const compose = () => fakeCompose({ model: modelOf({ web: {} }) }).compose;
+  const compose = () => fakeCompose({ model: sharedModel }).compose;
 
   for (const work of [Stop, Down]) {
     const engine = fakeEngine({ containers: [container('web'), shareContainer(webSpec)] });

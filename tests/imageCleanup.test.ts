@@ -4,7 +4,7 @@ import { parseArguments } from '@/cli/arguments.ts';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker, ComposeModel } from '@/docker/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import { contextOf, fakeCompose, modelOf } from '@/stacks/tests/fakes.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { Down } from '@/stacks/operations/down.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
@@ -151,27 +151,16 @@ Deno.test('down --rmi local untags only this stack and leaves shared build tags'
     { id: 'shared', tags: [`${own}-app:latest`, `${other}-app:latest`, cache], stack: own },
   ]);
 
-  const composeCalls: string[][] = [];
-
-  const compose = {
-    prepare: () =>
-      Promise.resolve({ model: { services: { app: { build: '.' } }, volumes: {}, networks: {} } }),
-    command: ({ argv }: { argv: string[] }) => {
-      composeCalls.push(argv);
-
-      return Promise.resolve(outcome());
-    },
-  } as unknown as Compose;
+  const { compose, commands: composeCalls } = fakeCompose({
+    model: modelOf({ app: { build: '.' } }),
+  });
 
   // Admission/recovery queries are empty; only image inventory queries have results.
   const base = fake.docker.command;
   fake.docker.command = (argv: string[]) =>
     argv[0] === 'ps' ? Promise.resolve(outcome()) : base(argv);
 
-  const context = {
-    composeProject: own,
-    manifest: { resources: { volumes: {} } },
-  } as DerivedContext;
+  const context = contextOf({}, { composeProject: own });
 
   const request = { context, rmi: 'local' as const };
 

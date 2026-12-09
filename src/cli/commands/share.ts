@@ -1,8 +1,7 @@
 import { fail, type OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createCloudflared } from '@/infrastructure/cloudflared.ts';
-import { createDocker, createDockerInspection } from '@/docker/docker.ts';
-import { createCompose } from '@/stacks/compose.ts';
+import { createDocker, createDockerInspection, createCompose } from '@/docker/docker.ts';
 import { isShareProvider, shareAuth, type ShareProvider } from '@/stacks/lib/shareConfig.ts';
 import { ShareStart, type ShareStartInput } from '@/stacks/operations/shareStart.ts';
 import { ShareStop } from '@/stacks/operations/shareStop.ts';

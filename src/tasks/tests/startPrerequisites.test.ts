@@ -39,7 +39,7 @@ function starting(failing: string | null = null) {
     compose,
     docker,
     context: contextOf({}),
-    invocation: { model, prefix: [] } as unknown as ComposeInvocation,
+    invocation: { model, directory: '/work/shop', environment: {} } as unknown as ComposeInvocation,
     planned,
     waits: true,
     notes,
@@ -80,10 +80,16 @@ Deno.test(
 
     assertEquals(events, [
       'Tasks.StartPrerequisites started',
+      'Docker.ComposeBuild started',
+      'Docker.ComposeBuild completed',
+      'Docker.FetchComposeServiceHashes started',
       'Docker.ListContainerIdsByLabel started',
       'Docker.FetchImageIds started',
       'Docker.ListContainerIdsByLabel completed',
       'Docker.FetchImageIds completed',
+      'Docker.FetchComposeServiceHashes completed',
+      'Docker.ComposeUp started',
+      'Docker.ComposeUp completed',
       'Tasks.StartPrerequisites completed',
     ]);
   },
@@ -108,14 +114,20 @@ Deno.test('Tasks.StartPrerequisites rejects with compose_failed when Compose ref
       failing === 'build'
         ? []
         : [
+            'Docker.FetchComposeServiceHashes started',
             'Docker.ListContainerIdsByLabel started',
             'Docker.FetchImageIds started',
             'Docker.ListContainerIdsByLabel completed',
             'Docker.FetchImageIds completed',
+            'Docker.FetchComposeServiceHashes completed',
+            'Docker.ComposeUp started',
+            'Docker.ComposeUp completed',
           ];
 
     assertEquals(events, [
       'Tasks.StartPrerequisites started',
+      'Docker.ComposeBuild started',
+      failing === 'build' ? 'Docker.ComposeBuild rejected' : 'Docker.ComposeBuild completed',
       ...probes,
       'Tasks.StartPrerequisites rejected',
     ]);

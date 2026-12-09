@@ -1,34 +1,26 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import type { Compose } from '@/stacks/compose.ts';
 import { Stop } from '@/stacks/operations/stop.ts';
-import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import { contextOf, fakeCompose } from './fakes.ts';
 
-const context = { workspaceName: 'feature' } as DerivedContext;
-const invocation = { model: { services: { web: {}, db: {} } } };
+const context = contextOf();
 
 function stopping({ exitCode = 0, refusal = null as string | null } = {}) {
-  const commands: string[][] = [];
   const events: string[] = [];
 
-  const compose = {
-    prepare: () =>
-      refusal ? Promise.reject(new Rejection([refusal])) : Promise.resolve(invocation),
-    command: ({ argv }: { argv: string[] }) => {
-      commands.push(argv);
-
-      return Promise.resolve({ exitCode, stdout: '', stderr: exitCode ? 'no such container' : '' });
-    },
-  } as unknown as Compose;
+  const { compose, commands } = fakeCompose({
+    refusal,
+    answer: () => ({ exitCode, stderr: exitCode ? 'no such container' : '' }),
+  });
 
   const trace: Trace = {
     invocationId: 'invocation-1',
     projectId: 'shop',
     workspaceId: 'feature',
     report: {},
-    emit: ({ event }) => {
-      events.push(event as string);
+    emit: ({ operation, event }) => {
+      events.push(`${operation} ${event}`);
     },
   };
 
@@ -46,7 +38,16 @@ Deno.test('Stacks.Stop stops the named services, or every declared one', async (
   );
 
   assertEquals(named.commands, [['stop', 'db']]);
-  assertEquals(named.events, ['started', 'completed']);
+  assertEquals(named.events, [
+    'Stacks.Stop started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Docker.ComposeStop started',
+    'Docker.ComposeStop completed',
+    'Stacks.Stop completed',
+  ]);
 
   const all = stopping();
 
@@ -70,7 +71,14 @@ Deno.test(
 
     assertEquals(rejection.errors, [{ id: 'service_unknown' }]);
     assertEquals(commands, []);
-    assertEquals(events, ['started', 'rejected']);
+    assertEquals(events, [
+      'Stacks.Stop started',
+      'Stacks.Prepare started',
+      'Docker.FetchComposeModel started',
+      'Docker.FetchComposeModel completed',
+      'Stacks.Prepare completed',
+      'Stacks.Stop rejected',
+    ]);
   },
 );
 

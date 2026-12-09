@@ -19,7 +19,13 @@ import { stepDocker } from '@/tasks/tests/stepFakes.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 const model = modelOf({ web: { image: 'web' } });
-const invocation = { model, prefix: ['compose'], environment: {} } as unknown as ComposeInvocation;
+
+const invocation = {
+  model,
+  directory: '/work/shop',
+  environment: {},
+} as unknown as ComposeInvocation;
+
 const parallel = { shards: 2, cpus: 1, memoryBytes: null, max: 8 };
 const tasks = { suite: { service: 'web', argv: ['bin/suite'], parallel: { shards: 2, cpus: 1 } } };
 

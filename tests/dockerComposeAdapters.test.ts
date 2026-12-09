@@ -1,9 +1,10 @@
+import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { fail } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/docker/docker.ts';
+import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import {
   DockerReadCaptureBytes,
@@ -145,7 +146,7 @@ Deno.test(
         signal: new AbortController().signal,
       });
 
-      const result = await resultOf(() => compose.prepare({ context }));
+      const result = await resultOf(() => Prepare.execute({ compose, context }));
 
       assert(result.success);
       assertEquals(requests.length, 1);
@@ -201,7 +202,7 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
   });
 
   // The exit code is a field of the refusal, which the bridge puts in the report.
-  const result = await attempt(t, () => compose.prepare({ context }));
+  const result = await attempt(t, () => Prepare.execute({ compose, context }));
 
   assertEquals(result, {
     success: false,
@@ -221,7 +222,7 @@ Deno.test('compose normalize rejects unparseable output with compose_output_inva
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result, fail('compose_output_invalid'));
 });
@@ -238,7 +239,7 @@ Deno.test('compose normalize reads the model whole and rejects a cut one', async
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result, fail('compose_output_invalid'));
   assertEquals(requests.length, 1);
@@ -261,9 +262,9 @@ Deno.test('compose command surfaces cancellation and timeout as specific identif
     });
 
     const result = await resultOf(() =>
-      compose.command({
-        invocation: { prefix: ['compose'], environment: {}, directory: project.root },
-        argv: ['config', '--format', 'json'],
+      FetchComposeModel.execute({
+        compose,
+        invocation: { environment: {}, directory: project.root },
       }),
     );
 
@@ -292,7 +293,7 @@ Deno.test('an unmanaged published port is rejected', async () => {
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result.success, false);
 
@@ -325,7 +326,7 @@ Deno.test('a bind-mount source outside the workspace root is rejected', async ()
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result.success, false);
 
@@ -353,7 +354,7 @@ Deno.test('a build image tag outside the workspace namespace is rejected', async
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result.success, false);
 

@@ -1,8 +1,9 @@
+import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { pause } from '@/infrastructure/localSockets.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { ComposeInvocation, Docker, DockerInspection } from '@/docker/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { ComposeInvocation, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import { proxyRouteLabel, proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { trySyncProxy } from '@/stacks/operations/proxySync.ts';
@@ -34,7 +35,7 @@ export const Start = operation({
 });
 
 async function validate({ compose, context, services }: StartInput): Promise<ValidatedStart> {
-  const invocation = await compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose, context });
   const declared = Object.keys(invocation.model.services);
 
   if (services.some((service) => !declared.includes(service))) {
@@ -61,16 +62,7 @@ async function process(input: StartInput, loaded: ValidatedStart): Promise<Start
     : null;
 
   try {
-    // Foreground (stream) mode, no `-d`: stdin, stdout and stderr are inherited through the
-    // ProcessRunner's `stream` output mode.
-    const result = await compose.command({
-      invocation,
-      argv: ['up', ...services],
-      stream: true,
-      stdin: 'inherit',
-      // Attached mode has no wall-clock deadline; it ends on child exit or cancellation.
-      timeoutMs: null,
-    });
+    const result = (await ComposeUp.execute({ compose, invocation, services, detached: false }))!;
 
     if (result.exitCode !== 0) {
       return rejectTool(
