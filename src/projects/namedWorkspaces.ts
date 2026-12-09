@@ -106,13 +106,22 @@ async function isWorkspace(place: {
     return true;
   }
 
-  // A marker that belongs to another project or checkout, or claims another name, makes no
-  // workspace of this project.
+  return isMarkedWorkspace({ project: manifest.project.id, projectRoot, workspaceRoot });
+}
+
+// Whether a folder is a folder workspace of a checkout (`projectRoot`, canonical): a marker that
+// belongs to another project or checkout, or claims another name, makes none.
+export async function isMarkedWorkspace(place: {
+  project: string;
+  projectRoot: string;
+  workspaceRoot: string;
+}): Promise<boolean> {
+  const { project, projectRoot, workspaceRoot } = place;
   const marker = await usableMarker(workspaceRoot);
 
   return (
-    marker?.project === manifest.project.id &&
-    marker.workspace === name &&
+    marker?.project === project &&
+    marker.workspace === basename(workspaceRoot) &&
     (await canonical(marker.primaryRoot)) === projectRoot
   );
 }

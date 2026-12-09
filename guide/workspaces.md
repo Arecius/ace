@@ -120,6 +120,11 @@ work, unless another project of the repository still uses it (see
 [A worktree two projects share](#a-worktree-two-projects-share)). A bind mount of any folder of the
 repository is accepted.
 
+Such a project used to get folder workspaces in `../<project id>-workspaces` next to its own folder.
+Those are not moved or deleted, and are no longer listed from the main checkout; `ace doctor` names
+them (`workspaces_old_folder`). Run Ace from inside one to use it. To remove it, run `ace down` there
+and delete its folder: `ace workspace remove` does not find it.
+
 Several projects of one repository share its workspaces folder, and a workspace's worktree:
 
 ```text
