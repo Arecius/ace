@@ -1,4 +1,5 @@
 import type { Git } from '@/git/lib/client.ts';
+import { FetchCommit } from '@/git/operations/fetchCommit.ts';
 
 // `tag` is the tag's plain name, when the ref named a tag.
 type ResolvedRef = { commit: string | null; error: string | null; tag?: string };
@@ -53,14 +54,21 @@ async function resolveBranch(
   branch: string,
   local: boolean,
 ): Promise<ResolvedRef> {
-  const published = await git.commitOf(root, `refs/remotes/origin/${branch}`);
-  const held = local ? await git.commitOf(root, `refs/heads/${branch}`) : published;
+  const published = await FetchCommit.execute({
+    git,
+    path: root,
+    revision: `refs/remotes/origin/${branch}`,
+  });
+
+  const held = local
+    ? await FetchCommit.execute({ git, path: root, revision: `refs/heads/${branch}` })
+    : published;
 
   return { commit: published, error: held === published ? null : 'deploy_branch_differs' };
 }
 
 async function resolveCommit(git: Git, root: string, revision: string): Promise<ResolvedRef> {
-  const commit = await git.commitOf(root, revision);
+  const commit = await FetchCommit.execute({ git, path: root, revision });
 
   return { commit, error: commit ? null : 'deploy_ref_unresolved' };
 }

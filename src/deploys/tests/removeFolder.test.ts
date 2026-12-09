@@ -80,6 +80,8 @@ Deno.test(
       'Deploys.RemoveFolder started',
       'Stacks.RemoveDisposableFolder started',
       'Stacks.RemoveDisposableFolder completed',
+      'Git.ListWorktrees started',
+      'Git.ListWorktrees completed',
       'Deploys.RemoveFolder completed',
     ]);
   },
@@ -97,7 +99,16 @@ Deno.test(
   'Deploys.RemoveFolder rejects when Git still lists the worktree, or cannot say',
   async () => {
     const folder = await leftover();
-    const listed = removing(folder, { worktrees: succeed([join(folder, 'invocation-1')]) });
+
+    const listed = removing(folder, {
+      git: [
+        {
+          argv: ['worktree', 'list'],
+          outcome: { stdout: `worktree ${join(folder, 'invocation-1')}\0` },
+        },
+      ],
+    });
+
     const rejection = await assertRejects(() => listed.remove(), Rejection);
 
     assertEquals(rejection.errors, [{ id: 'cleanup_incomplete' }]);
@@ -120,10 +131,16 @@ Deno.test(
       'Deploys.RemoveFolder started',
       'Stacks.RemoveDisposableFolder started',
       'Stacks.RemoveDisposableFolder completed',
+      'Git.ListWorktrees started',
+      'Git.ListWorktrees completed',
       'Deploys.RemoveFolder rejected',
     ]);
 
-    const mute = removing(await leftover(), { worktrees: fail('git_failed') });
+    const mute = removing(await leftover(), {
+      git: [
+        { argv: ['worktree', 'list'], outcome: { exitCode: 128, stderr: 'fatal: bad object' } },
+      ],
+    });
 
     assertEquals((await assertRejects(() => mute.remove(), Rejection)).errors, [
       { id: 'cleanup_incomplete' },

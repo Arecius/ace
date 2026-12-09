@@ -1,5 +1,5 @@
 import { reject, Rejection, rejectTool } from '@/core/operation.ts';
-import { dirname, isAbsolute, normalize } from '@std/path';
+import { isAbsolute } from '@std/path';
 import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
 import {
   hostEnvironment,
@@ -20,7 +20,7 @@ export type GitRepository = {
   existing: 'branch' | 'origin_branch' | null;
 };
 
-type GitDependencies = {
+export type GitDependencies = {
   runner: ProcessRunner;
   signal: AbortSignal;
 };
@@ -40,7 +40,7 @@ function refine(rejection: Rejection, error: string): Rejection {
     : rejection;
 }
 
-async function refined<T>(error: string, run: () => Promise<T>): Promise<T> {
+export async function refined<T>(error: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (thrown) {
@@ -81,25 +81,18 @@ function withoutPrompts() {
 
 export type Git = ReturnType<typeof createGit>;
 
+// The handle every operation of `git` runs Git through. Outside this domain it is only passed on.
 export function createGit(deps: GitDependencies) {
   return {
+    runner: deps.runner,
+    signal: deps.signal,
     // For an operation that changes something before it first uses a repository.
     requireSupported: (path: string) => requireSupportedGit(deps, path),
     worktree: (...args: Tail<Parameters<typeof worktree>>) => worktree(deps, ...args),
-    clone: (...args: Tail<Parameters<typeof clone>>) => clone(deps, ...args),
-    worktrees: (...args: Tail<Parameters<typeof worktrees>>) => worktrees(deps, ...args),
     removeWorktree: (...args: Tail<Parameters<typeof removeWorktree>>) =>
       removeWorktree(deps, ...args),
     repairWorktree: (...args: Tail<Parameters<typeof repairWorktree>>) =>
       repairWorktree(deps, ...args),
-    status: (...args: Tail<Parameters<typeof status>>) => status(deps, ...args),
-    currentBranch: (...args: Tail<Parameters<typeof currentBranch>>) =>
-      currentBranch(deps, ...args),
-    unpublishedCommits: (...args: Tail<Parameters<typeof unpublishedCommits>>) =>
-      unpublishedCommits(deps, ...args),
-    checkoutTop: (...args: Tail<Parameters<typeof checkoutTop>>) => checkoutTop(deps, ...args),
-    unignoredFiles: (...args: Tail<Parameters<typeof unignoredFiles>>) =>
-      unignoredFiles(deps, ...args),
     fetchOrigin: (...args: Tail<Parameters<typeof fetchOrigin>>) => fetchOrigin(deps, ...args),
     originTags: (...args: Tail<Parameters<typeof originTags>>) => originTags(deps, ...args),
     originUrl: (...args: Tail<Parameters<typeof originUrl>>) => originUrl(deps, ...args),
@@ -119,17 +112,12 @@ export function createGit(deps: GitDependencies) {
     refExists: (...args: Tail<Parameters<typeof refExists>>) => refExists(deps, ...args),
     branchOnOrigin: (...args: Tail<Parameters<typeof branchOnOrigin>>) =>
       branchOnOrigin(deps, ...args),
-    commitOf: (...args: Tail<Parameters<typeof commitOf>>) => commitOf(deps, ...args),
-    buildFiles: (...args: Tail<Parameters<typeof buildFiles>>) => buildFiles(deps, ...args),
-    filesNamed: (...args: Tail<Parameters<typeof filesNamed>>) => filesNamed(deps, ...args),
     onOrigin: (...args: Tail<Parameters<typeof onOrigin>>) => onOrigin(deps, ...args),
     localTagsHolding: (...args: Tail<Parameters<typeof localTagsHolding>>) =>
       localTagsHolding(deps, ...args),
     reachableFrom: (...args: Tail<Parameters<typeof reachableFrom>>) =>
       reachableFrom(deps, ...args),
     describe: (...args: Tail<Parameters<typeof describe>>) => describe(deps, ...args),
-    fileMode: (...args: Tail<Parameters<typeof fileMode>>) => fileMode(deps, ...args),
-    folderExists: (...args: Tail<Parameters<typeof folderExists>>) => folderExists(deps, ...args),
     detachedWorktree: (...args: Tail<Parameters<typeof detachedWorktree>>) =>
       detachedWorktree(deps, ...args),
   };
@@ -143,7 +131,7 @@ const pendingPrefix = 'refs/ace/pending/';
 const installedVersions = new WeakMap<ProcessRunner, string | null>();
 
 // Refuses a Git older than Ace works with. One whose version cannot be read is let through.
-async function requireSupportedGit(deps: GitDependencies, cwd: string): Promise<void> {
+export async function requireSupportedGit(deps: GitDependencies, cwd: string): Promise<void> {
   if (!installedVersions.has(deps.runner)) {
     const asked = await launchGit(deps, cwd, ['--version']);
     const read = processSucceeded(asked) ? parseGitVersion(asked.stdout) : null;
@@ -159,7 +147,7 @@ async function requireSupportedGit(deps: GitDependencies, cwd: string): Promise<
 }
 
 // Every use of a repository goes through here or `checkoutTop`, so this is where Git is checked.
-async function runGit(
+export async function runGit(
   deps: GitDependencies,
   cwd: string,
   ...rest: [argv: string[], timeoutMs?: number, group?: boolean, env?: Record<string, string>]
@@ -169,7 +157,7 @@ async function runGit(
   return launchGit(deps, cwd, ...rest);
 }
 
-async function launchGit(
+export async function launchGit(
   deps: GitDependencies,
   cwd: string,
   argv: string[],
@@ -202,7 +190,7 @@ async function launchGit(
   return outcome;
 }
 
-async function execute(
+export async function execute(
   deps: GitDependencies,
   cwd: string,
   argv: string[],
@@ -217,7 +205,11 @@ async function execute(
     : rejectTool('git', 'git_failed', outcome);
 }
 
-async function probe(deps: GitDependencies, cwd: string, argv: string[]): Promise<string | null> {
+export async function probe(
+  deps: GitDependencies,
+  cwd: string,
+  argv: string[],
+): Promise<string | null> {
   const outcome = await runGit(deps, cwd, [...argv.slice(0, -1), '--quiet', ...argv.slice(-1)]);
 
   if (processSucceeded(outcome)) {
@@ -378,7 +370,10 @@ async function worktree(
 }
 
 // The folders of every worktree registered to a repository, its own checkout included.
-async function worktrees(deps: GitDependencies, primaryPath: string): Promise<string[]> {
+export async function worktreeFolders(
+  deps: GitDependencies,
+  primaryPath: string,
+): Promise<string[]> {
   const listed = await runGit(deps, primaryPath, [
     '-C',
     primaryPath,
@@ -405,25 +400,6 @@ async function repairWorktree(
   path: string,
 ): Promise<void> {
   await execute(deps, repository, ['-C', repository, 'worktree', 'repair', path]);
-}
-
-async function clone(
-  deps: GitDependencies,
-  input: {
-    remote: string;
-    destination: string;
-  },
-): Promise<void> {
-  const { remote, destination } = input;
-
-  if (!remote || remote.includes('\0')) {
-    reject('source_missing');
-  }
-
-  await refined(
-    'source_missing',
-    execute.bind(null, deps, dirname(destination), ['clone', '--', remote, destination]),
-  );
 }
 
 // Git refuses a worktree with modified or untracked files unless force is passed explicitly, and
@@ -482,7 +458,7 @@ async function unregistered(
   path: string,
 ): Promise<boolean> {
   try {
-    return !(await worktrees(deps, repository)).includes(path);
+    return !(await worktreeFolders(deps, repository)).includes(path);
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;
@@ -490,110 +466,6 @@ async function unregistered(
 
     return false;
   }
-}
-
-// Uncommitted or untracked changes in a checkout, one `XY path` entry each (git's short status
-// format), except untracked files whose path is exactly one of `ignore` (relative to the
-// checkout, such as copied env files). The output is read raw and NUL-separated: a trimmed
-// listing loses the leading space of ` M path`, and `--porcelain` text quotes odd paths.
-async function status(
-  deps: GitDependencies,
-  path: string,
-  { ignore = [] }: { ignore?: string[] } = {},
-): Promise<string[]> {
-  const listed = await runGit(deps, path, [
-    '-C',
-    path,
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=all',
-  ]);
-
-  if (!processSucceeded(listed)) {
-    rejectTool('git', 'git_failed', listed);
-  }
-
-  const tokens = listed.stdout.split('\0').filter(Boolean);
-  const entries: string[] = [];
-
-  for (let index = 0; index < tokens.length; index += 1) {
-    const entry = tokens[index];
-
-    entries.push(entry);
-
-    // A rename or copy is followed by the path it came from, which has no status of its own.
-    if (/[RC]/.test(entry.slice(0, 2))) {
-      index += 1;
-    }
-  }
-
-  const copies = ignore.map((file) => normalize(file));
-
-  return entries.filter((entry) => !(entry.startsWith('?? ') && copies.includes(entry.slice(3))));
-}
-
-// The branch a checkout is on; empty when HEAD is detached.
-function currentBranch(deps: GitDependencies, path: string): Promise<string> {
-  return execute(deps, path, ['-C', path, 'branch', '--show-current']);
-}
-
-// Commits of the checked-out branch that no other branch, local or remote, contains.
-async function unpublishedCommits(deps: GitDependencies, path: string): Promise<number> {
-  const branch = await execute(deps, path, ['-C', path, 'branch', '--show-current']);
-
-  const counted = await execute(deps, path, [
-    '-C',
-    path,
-    'rev-list',
-    '--count',
-    'HEAD',
-    '--not',
-    ...(branch ? [`--exclude=${branch}`] : []),
-    '--branches',
-    '--remotes',
-  ]);
-
-  return Number(counted);
-}
-
-// The top of the checkout holding a folder; null when the folder is in no Git repository.
-async function checkoutTop(deps: GitDependencies, path: string): Promise<string | null> {
-  // Asking whether there is a repository needs no particular Git; using the one found does.
-  const listed = await launchGit(deps, path, ['-C', path, 'rev-parse', '--show-toplevel']);
-
-  if (!processSucceeded(listed)) {
-    return null;
-  }
-
-  await requireSupportedGit(deps, path);
-
-  return listed.stdout.trim();
-}
-
-// Those of the files, relative to the checkout, that Git neither tracks nor ignores.
-async function unignoredFiles(
-  deps: GitDependencies,
-  path: string,
-  files: string[],
-): Promise<string[]> {
-  if (!files.length) {
-    return [];
-  }
-
-  const listed = await execute(deps, path, [
-    '-C',
-    path,
-    '--literal-pathspecs',
-    'ls-files',
-    '-z',
-    '--others',
-    '--exclude-standard',
-    '--',
-    ...files,
-  ]);
-
-  return splitEntries(listed);
 }
 
 // Pruning drops the tracking refs of branches origin deleted, so they stop counting as published.
@@ -786,82 +658,6 @@ async function refExists(deps: GitDependencies, path: string, ref: string): Prom
   return found !== null;
 }
 
-// The full sha a revision names; null when it names no commit.
-async function commitOf(
-  deps: GitDependencies,
-  path: string,
-  revision: string,
-): Promise<string | null> {
-  const checked = await runGit(deps, path, [
-    '-C',
-    path,
-    'rev-parse',
-    '--verify',
-    '--quiet',
-    `${revision}^{commit}`,
-  ]);
-
-  return processSucceeded(checked) ? checked.stdout.trim() : null;
-}
-
-// The files Git sees under a folder, for an image build's inputs: each tracked file with the blob
-// its index holds, and the paths that differ from it in the working tree (changed, deleted or
-// untracked and not ignored). Null when the folder is not in a Git repository.
-async function buildFiles(
-  deps: GitDependencies,
-  path: string,
-): Promise<{ tracked: string[]; changed: string[] } | null> {
-  const tracked = await runGit(deps, path, ['-C', path, 'ls-files', '-z', '--stage', '--', '.']);
-
-  if (!processSucceeded(tracked)) {
-    return null;
-  }
-
-  const changed = await runGit(deps, path, [
-    '-C',
-    path,
-    'ls-files',
-    '-z',
-    '--modified',
-    '--deleted',
-    '--others',
-    '--exclude-standard',
-    '--',
-    '.',
-  ]);
-
-  if (!processSucceeded(changed)) {
-    return null;
-  }
-
-  return {
-    tracked: splitEntries(tracked.stdout),
-    changed: [...new Set(splitEntries(changed.stdout))],
-  };
-}
-
-// The files of a checkout with this name, at any depth, that Git tracks or would add, as paths from
-// the checkout. One listing; null when the folder is not in a Git repository.
-async function filesNamed(
-  deps: GitDependencies,
-  path: string,
-  name: string,
-): Promise<string[] | null> {
-  const listed = await runGit(deps, path, [
-    '-C',
-    path,
-    'ls-files',
-    '-z',
-    '--cached',
-    '--others',
-    '--exclude-standard',
-    '--',
-    `:(glob)**/${name}`,
-  ]);
-
-  return processSucceeded(listed) ? [...new Set(splitEntries(listed.stdout))] : null;
-}
-
 // Whether `origin` has this branch as of the last fetch. The symbolic origin/HEAD only points at
 // one, and a name that merely starts with this one is another branch.
 async function branchOnOrigin(
@@ -958,34 +754,6 @@ function describe(deps: GitDependencies, path: string, commit: string): Promise<
   ]);
 }
 
-// The mode of a file at a commit (`100755`), or null when the commit has no such file.
-async function fileMode(
-  deps: GitDependencies,
-  path: string,
-  commit: string,
-  file: string,
-): Promise<string | null> {
-  const listed = await execute(deps, path, ['-C', path, 'ls-tree', commit, '--', file]);
-
-  const [mode, type] = listed.split(/\s+/);
-
-  return type === 'blob' ? mode : null;
-}
-
-// Whether a commit has a folder, or a link standing for one.
-async function folderExists(
-  deps: GitDependencies,
-  path: string,
-  commit: string,
-  folder: string,
-): Promise<boolean> {
-  const listed = await execute(deps, path, ['-C', path, 'ls-tree', commit, '--', folder]);
-
-  const [mode, type] = listed.split(/\s+/);
-
-  return type === 'tree' || mode === '120000';
-}
-
 // `worktree add` checks out in a child process, which would outlive it and go on writing the
 // folder; its own process group ends them together.
 async function detachedWorktree(
@@ -1003,6 +771,6 @@ async function detachedWorktree(
   );
 }
 
-function splitEntries(output: string): string[] {
+export function splitEntries(output: string): string[] {
   return output.split('\0').filter(Boolean);
 }

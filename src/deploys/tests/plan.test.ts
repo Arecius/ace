@@ -60,7 +60,13 @@ Deno.test('Deploys.Plan gives what a deploy would run, with every check, and fet
     assertEquals(events, [
       'Deploys.Plan started',
       'Deploys.Validate started',
+      'Git.FetchCheckoutRoot started',
+      'Git.FetchCheckoutRoot completed',
       'Deploys.CheckCommit started',
+      'Git.FetchStatus started',
+      'Git.FetchStatus completed',
+      'Git.FetchCommit started',
+      'Git.FetchCommit completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
       'Deploys.Plan completed',
@@ -86,10 +92,15 @@ Deno.test('Deploys.Plan says what a local tag alone cannot confirm', () =>
 Deno.test('Deploys.Plan rejects with every failed check at once, and the plan', () =>
   withProject(deploy, files, async ({ root, context }) => {
     const dirty = planning(context, root, {
-      status: succeed([' M a.txt']),
+      git: [
+        { argv: ['status'], outcome: { stdout: ' M a.txt\0' } },
+        {
+          argv: ['ls-tree', 'deploy.sh'],
+          outcome: { stdout: `100644 blob ${commit}\tdeploy.sh\n` },
+        },
+      ],
       onOrigin: succeed(false),
       localTagsHolding: succeed(['deploy/production/20261031T050817Z-succeeded']),
-      fileMode: succeed('100644'),
     });
 
     const rejection = await assertRejects(() => dirty.plan('scripted'), Rejection);
@@ -115,7 +126,15 @@ Deno.test('Deploys.Plan rejects with every failed check at once, and the plan', 
     assertEquals(dirty.events, [
       'Deploys.Plan started',
       'Deploys.Validate started',
+      'Git.FetchCheckoutRoot started',
+      'Git.FetchCheckoutRoot completed',
       'Deploys.CheckCommit started',
+      'Git.FetchStatus started',
+      'Git.FetchStatus completed',
+      'Git.FetchCommit started',
+      'Git.FetchCommit completed',
+      'Git.FetchFileMode started',
+      'Git.FetchFileMode completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
       'Deploys.Plan rejected',
@@ -134,12 +153,23 @@ Deno.test('Deploys.Plan names each thing the environment, the ref or the commit 
       ).errors.filter(({ id }) => !id.startsWith('deploy_environment_file_'));
 
     assertEquals(await refusalsOf({}, 'ghost'), [{ id: 'deploy_environment_unknown' }]);
-    assertEquals(await refusalsOf({ checkoutTop: succeed(null) }), [
-      { id: 'deploy_repository_missing' },
-    ]);
+    assertEquals(
+      await refusalsOf({
+        git: [
+          {
+            argv: ['rev-parse', '--show-toplevel'],
+            outcome: { exitCode: 128, stderr: 'fatal: not a git repository' },
+          },
+        ],
+      }),
+      [{ id: 'deploy_repository_missing' }],
+    );
 
     assertEquals(await refusalsOf({}, 'production', '-x'), [{ id: 'deploy_ref_invalid' }]);
-    assertEquals(await refusalsOf({ commitOf: succeed(null) }), [{ id: 'deploy_ref_unresolved' }]);
+    assertEquals(
+      await refusalsOf({ git: [{ argv: ['rev-parse', '--verify'], outcome: { exitCode: 1 } }] }),
+      [{ id: 'deploy_ref_unresolved' }],
+    );
 
     assertEquals(await refusalsOf({ refExists: succeed(true), branchOnOrigin: succeed(true) }), [
       { id: 'deploy_ref_ambiguous' },
@@ -149,21 +179,37 @@ Deno.test('Deploys.Plan names each thing the environment, the ref or the commit 
 
     assertEquals(await refusalsOf({ refExists: localOnly }), [{ id: 'deploy_commit_unpublished' }]);
 
-    const differs = (_root: string, ref: string) =>
-      succeed(ref === 'refs/heads/main' ? 'def456' : commit);
+    const differs = [
+      { argv: ['rev-parse', 'refs/heads/main^{commit}'], outcome: { stdout: 'def456\n' } },
+    ];
 
     assertEquals(
-      await refusalsOf({ refExists: localOnly, branchOnOrigin: succeed(true), commitOf: differs }),
+      await refusalsOf({ refExists: localOnly, branchOnOrigin: succeed(true), git: differs }),
       [{ id: 'deploy_branch_differs' }],
     );
 
-    assertEquals(await refusalsOf({ fileMode: succeed(null) }, 'scripted'), [
-      { id: 'deploy_script_missing', script: 'deploy.sh' },
-    ]);
+    assertEquals(
+      await refusalsOf(
+        { git: [{ argv: ['ls-tree', 'deploy.sh'], outcome: { stdout: '' } }] },
+        'scripted',
+      ),
+      [{ id: 'deploy_script_missing', script: 'deploy.sh' }],
+    );
 
-    assertEquals(await refusalsOf({ fileMode: succeed('100644') }, 'scripted'), [
-      { id: 'deploy_script_not_executable', script: 'deploy.sh' },
-    ]);
+    assertEquals(
+      await refusalsOf(
+        {
+          git: [
+            {
+              argv: ['ls-tree', 'deploy.sh'],
+              outcome: { stdout: `100644 blob ${commit}\tdeploy.sh\n` },
+            },
+          ],
+        },
+        'scripted',
+      ),
+      [{ id: 'deploy_script_not_executable', script: 'deploy.sh' }],
+    );
   }),
 );
 

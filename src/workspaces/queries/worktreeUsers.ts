@@ -5,6 +5,7 @@ import { parse } from '@std/yaml';
 import { reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/git/lib/client.ts';
+import { ListFilesNamed } from '@/git/operations/listFilesNamed.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
@@ -35,7 +36,7 @@ type Workspace = {
 
 type WorktreeUsersInput = Workspace & {
   top: string;
-  git: Pick<Git, 'filesNamed'>;
+  git: Git;
   inspection: Pick<DockerInspection, 'listByLabel'>;
 };
 
@@ -56,18 +57,12 @@ export async function worktreeUsers(input: WorktreeUsersInput): Promise<Worktree
 }
 
 // Whether the checkout holds an ace.yaml other than the one at its top: one Git listing.
-export async function holdsOtherProjects(
-  git: Pick<Git, 'filesNamed'>,
-  checkout: string,
-): Promise<boolean> {
+export async function holdsOtherProjects(git: Git, checkout: string): Promise<boolean> {
   return (await projectPaths(git, checkout)).some((path) => path !== '.');
 }
 
 // The projects one checkout has an ace.yaml for: one Git listing.
-export function checkoutProjects(
-  git: Pick<Git, 'filesNamed'>,
-  checkout: string,
-): Promise<RepositoryProject[]> {
+export function checkoutProjects(git: Git, checkout: string): Promise<RepositoryProject[]> {
   return repositoryProjects(git, checkout, checkout);
 }
 
@@ -125,7 +120,7 @@ async function userAt(
 
 // Every project either checkout has an ace.yaml for, with the id of each copy: the worktree's first.
 async function repositoryProjects(
-  git: Pick<Git, 'filesNamed'>,
+  git: Git,
   worktreeRoot: string,
   top: string,
 ): Promise<RepositoryProject[]> {
@@ -160,8 +155,11 @@ async function repositoryProjects(
 // The folders of a checkout with an ace.yaml Git tracks or would add, but those in a folder
 // workspace: an old one left inside the repository is not another project of it. A listing that
 // fails must not read as no projects.
-async function projectPaths(git: Pick<Git, 'filesNamed'>, checkout: string): Promise<string[]> {
-  const files = (await git.filesNamed(checkout, 'ace.yaml')) ?? reject('git_failed');
+async function projectPaths(git: Git, checkout: string): Promise<string[]> {
+  const files =
+    (await ListFilesNamed.execute({ git, path: checkout, name: 'ace.yaml' })) ??
+    reject('git_failed');
+
   const paths: string[] = [];
 
   for (const path of files.filter((file) => basename(file) === 'ace.yaml').map(dirname)) {

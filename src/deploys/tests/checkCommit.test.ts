@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { fail, Rejection, rejectionError, succeed } from '@/core/operation.ts';
+import { Rejection, rejectionError, succeed } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { type Definition, type Recorder } from '@/deploys/lib/checks.ts';
 import { CheckCommit, type Inspection } from '@/deploys/operations/checkCommit.ts';
@@ -82,7 +82,7 @@ Deno.test(
 Deno.test(
   'Deploys.CheckCommit stops at a dirty tree when asked to, and goes on otherwise',
   async () => {
-    const dirty = { status: succeed([' M a.txt']) };
+    const dirty = { git: [{ argv: ['status'], outcome: { stdout: ' M a.txt\0' } }] };
     const stopping = checking(dirty, { fetching: true });
 
     await stopping.run();
@@ -180,7 +180,7 @@ Deno.test('Deploys.CheckCommit refuses a tag that points elsewhere on origin', a
 
 Deno.test('Deploys.CheckCommit checks the folder and the script at the commit', async () => {
   const absent = checking(
-    { folderExists: succeed(false) },
+    { git: [{ argv: ['ls-tree', 'sub'], outcome: { stdout: '' } }] },
     { folder: 'sub', script: './deploy.sh' },
   );
 
@@ -190,7 +190,10 @@ Deno.test('Deploys.CheckCommit checks the folder and the script at the commit', 
     error: { id: 'deploy_folder_missing', folder: 'sub' },
   });
 
-  const missing = checking({ fileMode: succeed(null) }, { script: './deploy.sh' });
+  const missing = checking(
+    { git: [{ argv: ['ls-tree', 'deploy.sh'], outcome: { stdout: '' } }] },
+    { script: './deploy.sh' },
+  );
 
   await missing.run();
   assertEquals(missing.inspection.checks.at(-1), {
@@ -198,7 +201,17 @@ Deno.test('Deploys.CheckCommit checks the folder and the script at the commit', 
     error: { id: 'deploy_script_missing', script: 'deploy.sh' },
   });
 
-  const plain = checking({ fileMode: succeed('100644') }, { script: 'deploy.sh' });
+  const plain = checking(
+    {
+      git: [
+        {
+          argv: ['ls-tree', 'deploy.sh'],
+          outcome: { stdout: `100644 blob ${commit}\tdeploy.sh\n` },
+        },
+      ],
+    },
+    { script: 'deploy.sh' },
+  );
 
   await plain.run();
 
@@ -225,14 +238,32 @@ Deno.test(
 
     await runWithTrace(trace, answered.run);
 
-    assertEquals(events, ['Deploys.CheckCommit started', 'Deploys.CheckCommit completed']);
+    assertEquals(events, [
+      'Deploys.CheckCommit started',
+      'Git.FetchStatus started',
+      'Git.FetchStatus completed',
+      'Git.FetchCommit started',
+      'Git.FetchCommit completed',
+      'Deploys.CheckCommit completed',
+    ]);
 
-    const silent = checking({ status: fail('git_failed') });
+    const silent = checking({
+      git: [
+        { argv: ['status'], outcome: { exitCode: 128, stderr: 'fatal: not a git repository' } },
+      ],
+    });
+
     const refused = tracing();
     const rejection = await assertRejects(() => runWithTrace(refused.trace, silent.run), Rejection);
 
     assertEquals(rejection.errors, [{ id: 'git_failed' }]);
-    assertEquals(refused.events, ['Deploys.CheckCommit started', 'Deploys.CheckCommit rejected']);
+    assertEquals(refused.events, [
+      'Deploys.CheckCommit started',
+      'Git.FetchStatus started',
+      'Git.FetchStatus rejected',
+      'Deploys.CheckCommit rejected',
+    ]);
+
     assertEquals(silent.inspection.checks, []);
   },
 );

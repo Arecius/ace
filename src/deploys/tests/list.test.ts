@@ -84,7 +84,14 @@ Deno.test(
       });
 
       assertEquals(all.calls.filter((call) => call === 'dropPendingTag').length, 1);
-      assertEquals(all.events, ['Deploys.List started', 'Deploys.List completed']);
+      assertEquals(all.events, [
+        'Deploys.List started',
+        'Git.FetchCheckoutRoot started',
+        'Git.FetchCheckoutRoot completed',
+        'Git.FetchCheckoutRoot started',
+        'Git.FetchCheckoutRoot completed',
+        'Deploys.List completed',
+      ]);
 
       const one = await listing(context, root, answers).list('staging');
 
@@ -107,7 +114,15 @@ Deno.test('Deploys.List rejects an unknown environment and a folder that is no c
     assertEquals(unknown.events, ['Deploys.List started', 'Deploys.List rejected']);
 
     const missing = await assertRejects(
-      () => listing(context, root, { checkoutTop: succeed(null) }).list(),
+      () =>
+        listing(context, root, {
+          git: [
+            {
+              argv: ['rev-parse', '--show-toplevel'],
+              outcome: { exitCode: 128, stderr: 'fatal: not a git repository' },
+            },
+          ],
+        }).list(),
       Rejection,
     );
 

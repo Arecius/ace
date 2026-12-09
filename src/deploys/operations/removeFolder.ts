@@ -1,6 +1,7 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
 import type { Git } from '@/git/lib/client.ts';
+import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
 import { type ProcessRunner, repairWorktreePermissions } from '@/infrastructure/process.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
@@ -139,7 +140,7 @@ async function tolerated(step: () => Promise<unknown>): Promise<void> {
 // Whether Git no longer lists the worktree; false when it cannot say.
 async function unregistered(git: Git, repository: string, worktree: string): Promise<boolean> {
   try {
-    return !(await git.worktrees(repository)).includes(worktree);
+    return !(await ListWorktrees.execute({ git, repository })).includes(worktree);
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;

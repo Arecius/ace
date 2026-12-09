@@ -4,6 +4,8 @@ import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import type { Git } from '@/git/lib/client.ts';
+import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
+import { ListUnignoredFiles } from '@/git/operations/listUnignoredFiles.ts';
 import { canonical, existsStrictly } from '@/infrastructure/paths.ts';
 import {
   activeServices,
@@ -128,10 +130,14 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
 
   refuseUnseedable(contents.volumes, seed);
 
-  const inRepository = (await git.checkoutTop(root)) !== null;
+  const inRepository = (await FetchCheckoutRoot.execute({ git, path: root })) !== null;
 
   const unignored = inRepository
-    ? await git.unignoredFiles(root, await presentFiles(root, environmentCandidates(contents)))
+    ? await ListUnignoredFiles.execute({
+        git,
+        path: root,
+        files: await presentFiles(root, environmentCandidates(contents)),
+      })
     : [];
 
   const { projectId, text, edits, volumes, notes } = draftManifest({

@@ -64,7 +64,13 @@ Deno.test('Deploys.Validate gives what the checks found, with fetching or withou
     assertEquals(fetching.calls.includes('fetchOrigin'), true);
     assertEquals(fetching.events, [
       'Deploys.Validate started',
+      'Git.FetchCheckoutRoot started',
+      'Git.FetchCheckoutRoot completed',
       'Deploys.CheckCommit started',
+      'Git.FetchStatus started',
+      'Git.FetchStatus completed',
+      'Git.FetchCommit started',
+      'Git.FetchCommit completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
     ]);
@@ -81,7 +87,7 @@ Deno.test(
   () =>
     withProject(deploy, files, async ({ root, context }) => {
       const { validate, calls, events } = validating(context, root, {
-        status: succeed([' M a.txt']),
+        git: [{ argv: ['status'], outcome: { stdout: ' M a.txt\0' } }],
         onOrigin: succeed(false),
       });
 
@@ -92,7 +98,11 @@ Deno.test(
       assertEquals(calls, ['checkoutTop', 'status']);
       assertEquals(events, [
         'Deploys.Validate started',
+        'Git.FetchCheckoutRoot started',
+        'Git.FetchCheckoutRoot completed',
         'Deploys.CheckCommit started',
+        'Git.FetchStatus started',
+        'Git.FetchStatus completed',
         'Deploys.CheckCommit completed',
         'Deploys.Validate rejected',
       ]);
@@ -110,7 +120,7 @@ Deno.test(
 Deno.test('Deploys.Validate without fetching gives every failed check instead of raising', () =>
   withProject(deploy, files, async ({ root, context }) => {
     const { validate, events } = validating(context, root, {
-      status: succeed([' M a.txt']),
+      git: [{ argv: ['status'], outcome: { stdout: ' M a.txt\0' } }],
       onOrigin: succeed(false),
     });
 
@@ -125,7 +135,13 @@ Deno.test('Deploys.Validate without fetching gives every failed check instead of
     assertEquals(found.refusal?.errors, [{ id: 'deploy_tree_dirty' }]);
     assertEquals(events, [
       'Deploys.Validate started',
+      'Git.FetchCheckoutRoot started',
+      'Git.FetchCheckoutRoot completed',
       'Deploys.CheckCommit started',
+      'Git.FetchStatus started',
+      'Git.FetchStatus completed',
+      'Git.FetchCommit started',
+      'Git.FetchCommit completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
     ]);

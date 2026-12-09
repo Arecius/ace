@@ -110,6 +110,8 @@ Deno.test('Projects.Setup clones what is missing and copies the environment file
       'Projects.Setup.Plan started',
       'Projects.Setup.Plan completed',
       'Projects.Setup planned',
+      'Git.Clone started',
+      'Git.Clone completed',
       'Projects.Setup completed',
     ]);
 
