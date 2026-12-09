@@ -2,6 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { acquireSlots, hostCapacity, readHeld, readHolders, slotPoolDir } from '@/slots/pool.ts';
+import { until } from './helpers/deadline.ts';
 import { cleanTest, watchChild } from './helpers/fixtureProcesses.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
@@ -458,9 +459,16 @@ cleanTest('slot pool: a holder says who holds its slots until it is killed', asy
     const printed = await within(15000, firstLine(child.stdout));
 
     assertEquals(Number(printed), child.pid);
-    assertEquals(await within(5000, readHolders(dir)), [
-      { cpus: 3, memoryBytes: 0, owner, pid: child.pid },
-    ]);
+    let holders = await within(5000, readHolders(dir));
+
+    // A holder that is slow to answer shows no name yet; that it gives it is what is asserted.
+    await until('the holder to say who it is', async () => {
+      holders = await readHolders(dir);
+
+      return holders[0]?.pid !== null;
+    });
+
+    assertEquals(holders, [{ cpus: 3, memoryBytes: 0, owner, pid: child.pid }]);
 
     child.kill('SIGKILL');
     await within(5000, child.status);
