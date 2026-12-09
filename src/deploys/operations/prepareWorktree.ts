@@ -2,6 +2,7 @@ import { dirname, isAbsolute, join } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { shellStart } from '@/deploys/lib/checks.ts';
 import type { Git } from '@/git/lib/client.ts';
+import { AddDetachedWorktree } from '@/git/operations/addDetachedWorktree.ts';
 import { type ProcessRunner, processSucceeded } from '@/infrastructure/process.ts';
 
 type PrepareWorktreeInput = {
@@ -89,7 +90,7 @@ async function addWorktree(input: PrepareWorktreeInput): Promise<void> {
   const { git, repository, worktree, commit } = input;
 
   try {
-    await git.detachedWorktree(repository, worktree, commit);
+    await AddDetachedWorktree.execute({ git, repository, path: worktree, commit });
   } catch (error) {
     if (error instanceof Rejection && error.errors[0].id === 'git_failed') {
       throw new Rejection(['deploy_worktree_failed'], { details: error.details });

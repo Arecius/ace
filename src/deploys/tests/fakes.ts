@@ -39,59 +39,26 @@ type Answer = OperationResult<unknown> | ((...args: string[]) => OperationResult
 
 // What Git prints for a request whose arguments hold `argv`, in order (the `-C <path>` every call
 // starts with left out). The first that matches answers.
-export type GitReply = { argv: string[]; outcome: Partial<ProcessOutcome> };
+export type GitReply = {
+  argv: string[];
+  outcome: Partial<ProcessOutcome> | ((argv: string[]) => Partial<ProcessOutcome>);
+};
 
-// The methods deploys still calls on the Git handle; every other read goes out as a Git command.
-type Method =
-  | 'fetchOrigin'
-  | 'originTags'
-  | 'originUrl'
-  | 'refFormatValid'
-  | 'refExists'
-  | 'branchOnOrigin'
-  | 'onOrigin'
-  | 'reachableFrom'
-  | 'localTagsHolding'
-  | 'describe'
-  | 'detachedWorktree'
-  | 'removeWorktree'
-  | 'pushTag'
-  | 'createLocalTag'
-  | 'recordPendingTag'
-  | 'deployTags'
-  | 'localDeployTags'
-  | 'pendingTags'
-  | 'dropPendingTag';
+// The only method deploys still calls on the Git handle; everything else goes out as a Git command.
+type Method = 'removeWorktree';
 
 export type GitAnswers = Partial<Record<Method, Answer>> & { git?: GitReply[] };
 
 // A Git over a clean checkout at `root` whose every ref means the published commit `commit`,
 // version `v1`, with no tags anywhere. `answers` replaces what a method answers, and `answers.git`
 // what a Git command prints. `calls` names each method called and each Git command run, by what
-// the command reads (see `readOf`).
+// the command reads (see `readOf`), and `requests` holds the exact argv of each Git command.
 export function fakeGit(root: string, answers: GitAnswers = {}) {
   const calls: string[] = [];
+  const requests: string[][] = [];
 
   const defaults: Record<Method, unknown> = {
-    fetchOrigin: '',
-    originTags: new Map(),
-    originUrl: 'git@example.com:shop.git',
-    refFormatValid: true,
-    refExists: false,
-    branchOnOrigin: false,
-    onOrigin: true,
-    reachableFrom: false,
-    localTagsHolding: [],
-    describe: 'v1',
-    detachedWorktree: undefined,
     removeWorktree: undefined,
-    pushTag: undefined,
-    createLocalTag: undefined,
-    recordPendingTag: undefined,
-    deployTags: new Map(),
-    localDeployTags: new Map(),
-    pendingTags: new Map(),
-    dropPendingTag: undefined,
   };
 
   const runner: ProcessRunner = {
@@ -100,11 +67,17 @@ export function fakeGit(root: string, answers: GitAnswers = {}) {
 
       if (argv[0] !== '--version') {
         calls.push(readOf(argv));
+        requests.push(request.argv);
       }
 
       const reply = (answers.git ?? []).find((rule) => holds(argv, rule.argv));
+      let outcome = gitDefault(root, argv);
 
-      return Promise.resolve(processOutcome(reply?.outcome ?? gitDefault(root, argv)));
+      if (reply) {
+        outcome = typeof reply.outcome === 'function' ? reply.outcome(argv) : reply.outcome;
+      }
+
+      return Promise.resolve(processOutcome(outcome));
     },
   };
 
@@ -132,11 +105,12 @@ export function fakeGit(root: string, answers: GitAnswers = {}) {
 
   const git = { ...createGit({ runner, signal: new AbortController().signal }), ...methods } as Git;
 
-  return { git, calls };
+  return { git, calls, requests };
 }
 
-// What the clean checkout prints: its top, no changes, `commit` for every revision, and at a
-// commit a folder for a name with no dot and an executable file for one with a dot.
+// What the clean checkout prints: its top, no changes, `commit` for every revision, `v1` for
+// `describe`, `origin` holding every commit, and at a commit a folder for a name with no dot and
+// an executable file for one with a dot.
 function gitDefault(root: string, argv: string[]): Partial<ProcessOutcome> {
   const [command] = argv;
   const last = argv.at(-1) ?? '';
@@ -159,6 +133,26 @@ function gitDefault(root: string, argv: string[]): Partial<ProcessOutcome> {
     return { stdout: `${listed} ${commit}\t${last}\n` };
   }
 
+  if (command === 'remote' && argv[1] === 'get-url') {
+    return { stdout: 'git@example.com:shop.git\n' };
+  }
+
+  if (command === 'show-ref') {
+    return { exitCode: 1 };
+  }
+
+  if (command === 'for-each-ref' && argv.includes('--count=1')) {
+    return { stdout: `${commit} commit\trefs/remotes/origin/main\n` };
+  }
+
+  if (command === 'rev-list') {
+    return { stdout: '1\n' };
+  }
+
+  if (command === 'describe') {
+    return { stdout: 'v1\n' };
+  }
+
   return {};
 }
 
@@ -174,7 +168,31 @@ function readOf(argv: string[]): string {
     return basename(argv.at(-1) ?? '').includes('.') ? 'fileMode' : 'folderExists';
   }
 
-  return command === 'worktree' ? 'worktrees' : command;
+  if (command === 'worktree') {
+    return argv[1] === 'add' ? 'detachedWorktree' : 'worktrees';
+  }
+
+  if (command === 'fetch') {
+    return 'fetchOrigin';
+  }
+
+  if (command === 'ls-remote') {
+    return argv.includes('refs/tags/deploy/*') ? 'deployTags' : 'originTags';
+  }
+
+  if (command === 'push') {
+    return 'pushTag';
+  }
+
+  if (command === 'tag') {
+    return 'createLocalTag';
+  }
+
+  if (command === 'update-ref') {
+    return argv.includes('-d') ? 'dropPendingTag' : 'recordPendingTag';
+  }
+
+  return command;
 }
 
 // Whether `argv` holds every one of `wanted`, in that order.

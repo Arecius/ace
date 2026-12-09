@@ -2,8 +2,23 @@ import { resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { originRejection, sourceFolder } from '@/deploys/lib/checks.ts';
 import { checkoutOf } from '@/deploys/queries/checkoutOf.ts';
-import { type DeployResult, parseDeployTag, pushTagCommand } from '@/deploys/lib/tags.ts';
+import {
+  type DeployResult,
+  deployTagPattern,
+  deployTagPrefix,
+  deployTagTimeoutMs,
+  parseDeployTag,
+  pendingDeployTagPrefix,
+  pendingTagName,
+  pushTagCommand,
+} from '@/deploys/lib/tags.ts';
 import type { Git } from '@/git/lib/client.ts';
+import { DeleteRef } from '@/git/operations/deleteRef.ts';
+import { FetchDescription } from '@/git/operations/fetchDescription.ts';
+import { FetchOriginUrl } from '@/git/operations/fetchOriginUrl.ts';
+import { ListLocalTags } from '@/git/operations/listLocalTags.ts';
+import { ListOriginTags } from '@/git/operations/listOriginTags.ts';
+import { ListRefs } from '@/git/operations/listRefs.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type ListInput = { git: Git; context: ResolveOutput; environment?: string };
@@ -86,7 +101,7 @@ async function process({ git, context, environment }: ListInput): Promise<Deploy
   const fromHere = local.length ? await repositoriesOf(git, context, local) : [];
 
   for (const repository of fromHere) {
-    const tags = await git.localDeployTags(repository);
+    const tags = await ListLocalTags.execute({ git, path: repository, prefix: deployTagPrefix });
     const entries = await entriesOf(git, repository, tags);
 
     merged.deploys.push(...entries.deploys.filter((entry) => local.includes(entry.environment)));
@@ -137,7 +152,7 @@ async function originOf(git: Git, checkout: string): Promise<string> {
   let url: string;
 
   try {
-    url = await git.originUrl(checkout);
+    url = await FetchOriginUrl.execute({ git, path: checkout });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;
@@ -178,7 +193,13 @@ async function readRepository(git: Git, repository: string): Promise<DeployHisto
   let tags: Map<string, string>;
 
   try {
-    tags = await git.deployTags(repository);
+    tags = await ListOriginTags.execute({
+      git,
+      path: repository,
+      pattern: deployTagPattern,
+      timeoutMs: deployTagTimeoutMs,
+      noPrompts: true,
+    });
   } catch (error) {
     if (!(error instanceof Rejection) || error.errors[0].id === 'operation_cancelled') {
       throw error;
@@ -200,16 +221,22 @@ async function readPending(
   repository: string,
   onOrigin: Map<string, string> | null,
 ): Promise<PendingEntry[]> {
-  const pending = await git.pendingTags(repository);
+  const pending = await ListRefs.execute({
+    git,
+    path: repository,
+    prefix: pendingDeployTagPrefix,
+  });
+
   const versions = new Map<string, string | null>();
   const entries: PendingEntry[] = [];
 
-  for (const [tag, commit] of pending) {
+  for (const [ref, commit] of pending) {
+    const tag = pendingTagName(ref);
     const parsed = parseDeployTag(tag);
 
     if (onOrigin?.has(tag)) {
       try {
-        await git.dropPendingTag(repository, tag);
+        await DeleteRef.execute({ git, path: repository, ref });
       } catch (error) {
         if (!(error instanceof Rejection)) {
           throw error;
@@ -236,7 +263,15 @@ async function versionOf(
 ): Promise<string | null> {
   if (!versions.has(commit)) {
     try {
-      versions.set(commit, await git.describe(repository, commit));
+      versions.set(
+        commit,
+        await FetchDescription.execute({
+          git,
+          path: repository,
+          commit,
+          exclude: [deployTagPattern],
+        }),
+      );
     } catch (error) {
       if (!(error instanceof Rejection) || error.errors[0].id === 'operation_cancelled') {
         throw error;

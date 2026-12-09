@@ -7,11 +7,13 @@ import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastruc
 export function fakeGit(...outcomes: Partial<ProcessOutcome>[]) {
   const requests: string[][] = [];
   const cwds: string[] = [];
+  const calls: ProcessRequest[] = [];
 
   const runner: ProcessRunner = {
     run(request: ProcessRequest) {
       requests.push(request.argv);
       cwds.push(request.cwd);
+      calls.push(request);
 
       const given = request.argv[0] === '--version' ? { stdout: 'git version 2.45.0\n' } : null;
 
@@ -28,7 +30,12 @@ export function fakeGit(...outcomes: Partial<ProcessOutcome>[]) {
     },
   };
 
-  return { git: createGit({ runner, signal: new AbortController().signal }), requests, cwds };
+  return {
+    git: createGit({ runner, signal: new AbortController().signal }),
+    requests,
+    cwds,
+    calls,
+  };
 }
 
 export const refused = { exitCode: 128, stderr: 'fatal: not a git repository' };
