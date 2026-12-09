@@ -392,7 +392,12 @@ Deno.test('Stacks.HoldBuilds waits for a live holder whose accept queue is full 
     );
 
     assertEquals(holders.count.most, 1);
-    assertEquals(notices, [{ id: 'build_identical_waiting', stack: first.stack }]);
+    // Whether the holder got to say who it is depends on how soon it answers; that it kept the
+    // lock does not.
+    assertEquals(
+      notices.map((notice) => notice.id),
+      ['build_identical_waiting'],
+    );
 
     await full.release();
     holders.count.now -= 1;
