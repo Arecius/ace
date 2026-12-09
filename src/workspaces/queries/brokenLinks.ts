@@ -1,9 +1,10 @@
 import { join } from '@std/path';
 import { leadsNowhere, reachable } from '@/infrastructure/paths.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { checkoutOf, upFrom } from '@/projects/ownCheckout.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { upFrom } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { type WorktreeLink, worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
+import { type WorktreeLink, worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { type CopiedFile, definitionCopies } from '@/workspaces/lib/definitionCopies.ts';
 
 export type BrokenLinks = { worktrees: WorktreeLink[]; definitions: CopiedFile[] };

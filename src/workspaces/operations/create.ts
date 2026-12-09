@@ -3,7 +3,7 @@ import type { Git } from '@/infrastructure/git.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { unfinished } from '@/projects/worktreeWorkspaces.ts';
+import { unfinished } from '@/workspaces/queries/unfinished.ts';
 import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 
 type CreateInput = {

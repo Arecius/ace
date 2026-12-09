@@ -1,4 +1,5 @@
-import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
+import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { resolve } from '@std/path';
 import { contains, canonical } from '@/infrastructure/paths.ts';

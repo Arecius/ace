@@ -5,13 +5,12 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
-import { gitConfigBase, workspacesRoot } from '@/projects/marker.ts';
-import {
-  listHeldFolders,
-  listNamedWorkspaces,
-  workspaceFolder,
-} from '@/projects/namedWorkspaces.ts';
-import { checkoutOf } from '@/projects/ownCheckout.ts';
+import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
+import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { listHeldFolders } from '@/workspaces/queries/listHeldFolders.ts';
+import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
+import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';

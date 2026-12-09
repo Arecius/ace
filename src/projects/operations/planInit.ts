@@ -21,9 +21,9 @@ import {
   type DraftVolume,
   type SeedChoice,
 } from '@/projects/lib/initDraft.ts';
-import { gitConfigBase } from '@/projects/marker.ts';
+import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
-import { repositoryPlace } from '@/projects/ownCheckout.ts';
+import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
 export type PlanInitInput = {

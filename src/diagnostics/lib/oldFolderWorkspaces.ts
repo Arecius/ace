@@ -2,7 +2,7 @@ import { join, resolve } from '@std/path';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { isMarkedWorkspace } from '@/projects/namedWorkspaces.ts';
+import { isMarkedWorkspace } from '@/projects/queries/isMarkedWorkspace.ts';
 
 type OldWorkspaces = NonNullable<DoctorOutput['project']>['oldWorkspaces'];
 

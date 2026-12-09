@@ -17,20 +17,18 @@ import { notInCommit } from '@/workspaces/queries/notInCommit.ts';
 import { workspaceCopies } from '@/workspaces/queries/workspaceCopies.ts';
 import {
   checkoutAnchor,
-  checkoutOf,
   ownCheckoutKey,
   usesOwnCheckout,
   withOwnCheckoutCopies,
-} from '@/projects/ownCheckout.ts';
-import {
-  gitConfigBase,
-  readWorkspaceMarker,
-  WorkspaceMarkerSchema,
-  workspacesRoot,
-} from '@/projects/marker.ts';
+} from '@/projects/lib/ownCheckout.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
+import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
+import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
 import { otherCheckouts, ownWorkspacesRoot } from '@/projects/queries/otherCheckouts.ts';
-import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
+import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { checkoutProjects } from '@/workspaces/queries/worktreeUsers.ts';
 
 export type EnsureInput = {

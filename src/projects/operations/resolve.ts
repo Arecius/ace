@@ -5,16 +5,14 @@ import { canonical, linksOut, reachableStrictly } from '@/infrastructure/paths.t
 import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import {
-  checkoutOf,
-  upFrom,
-  usesOwnCheckout,
-  withOwnCheckout,
-  worktreeTop,
-} from '@/projects/ownCheckout.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { upFrom, usesOwnCheckout, withOwnCheckout } from '@/projects/lib/ownCheckout.ts';
+import { worktreeTop } from '@/projects/queries/worktreeTop.ts';
 import { workspaceDefinitionDirectory } from '@/projects/lib/workspaceDefinitionDirectory.ts';
-import { readWorkspaceMarker } from '@/projects/marker.ts';
-import { lostWorkspaceAt, manifestIn, worktreeWorkspaceAt } from '@/projects/worktreeWorkspaces.ts';
+import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
+import { lostWorkspaceAt } from '@/projects/queries/lostWorkspaceAt.ts';
+import { manifestIn } from '@/projects/queries/manifestIn.ts';
+import { worktreeWorkspaceAt } from '@/projects/queries/worktreeWorkspaceAt.ts';
 
 type ResolveInput = {
   directory: string;

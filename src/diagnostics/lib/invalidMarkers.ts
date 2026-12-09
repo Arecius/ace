@@ -4,7 +4,7 @@ import { Rejection } from '@/core/operation.ts';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { readWorkspaceMarker } from '@/projects/marker.ts';
+import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
 
 type InvalidMarker = NonNullable<DoctorOutput['project']>['invalidMarkers'][number];
 

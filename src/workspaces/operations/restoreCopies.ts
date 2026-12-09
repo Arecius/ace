@@ -11,7 +11,8 @@ import {
   type ResolvedWorkspace,
   type ResolveOutput,
 } from '@/projects/operations/resolve.ts';
-import { checkoutAnchor, usesOwnCheckout, worktreeTop } from '@/projects/ownCheckout.ts';
+import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
+import { worktreeTop } from '@/projects/queries/worktreeTop.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
 import { notInCommit } from '@/workspaces/queries/notInCommit.ts';

@@ -24,7 +24,7 @@ import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
-import { unfinished } from '@/projects/worktreeWorkspaces.ts';
+import { unfinished } from '@/workspaces/queries/unfinished.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
 
 export type UpInput = {

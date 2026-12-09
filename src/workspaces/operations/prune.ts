@@ -2,9 +2,10 @@ import { operation, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { workspacesRoot } from '@/projects/marker.ts';
-import { listHeldFolders, workspaceFolder } from '@/projects/namedWorkspaces.ts';
-import { checkoutOf } from '@/projects/ownCheckout.ts';
+import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { listHeldFolders } from '@/workspaces/queries/listHeldFolders.ts';
+import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import {
   type OwnSnapshots,

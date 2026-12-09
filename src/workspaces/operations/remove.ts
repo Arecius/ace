@@ -11,8 +11,8 @@ import type { Docker, DockerInspection, Inspection } from '@/infrastructure/dock
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
-import { checkoutAnchor, usesOwnCheckout } from '@/projects/ownCheckout.ts';
+import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
+import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';

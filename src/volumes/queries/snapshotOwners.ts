@@ -4,10 +4,10 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeNamePrefix, composeProjectName, slug } from '@/projects/lib/composeName.ts';
-import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
+import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { manifestIn } from '@/projects/worktreeWorkspaces.ts';
+import { manifestIn } from '@/projects/queries/manifestIn.ts';
 
 // `checkout` is the label; empty on a snapshot without it.
 export type Snapshot = { name: string; stack: string; checkout: string };
