@@ -6,7 +6,7 @@
     "lint": "cd .. && eslint --no-eslintrc --config tools/.eslintrc.cjs --resolve-plugins-relative-to tools --ext .ts --max-warnings 0 src tests checks",
     "lint:fix": "npm run lint -- --fix",
     "format": "npm run lint:fix",
-    "format:check": "cd .. && prettier --check 'src/**/*.ts' 'tests/**/*.ts' 'checks/**/*.ts'"
+    "format:check": "cd .. && prettier --check 'src/**/*.ts' 'tests/**/*.ts' 'checks/**/*.ts' '*.md' 'skills/**/*.md'"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "8.42.0",
