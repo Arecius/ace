@@ -62,6 +62,8 @@ export type UpInput = {
   // What an earlier call of the same command reached before the seed needed a yes: this call
   // goes on from the seed, without finding, creating, checking or setting up the workspace again.
   resume?: Reached;
+  // The volumes the earlier call seeded before it was refused; they lead `seeded` in the answer.
+  seededBefore?: SeededVolume[];
 };
 
 // The workspace a call works on, and whether that call created it.
@@ -191,7 +193,8 @@ async function process(
     return alreadyUp(input, context, prepared);
   }
 
-  const seeded = await withNotes(prepared, SeedWorkspaceVolumes.execute({ ...input, context }));
+  const seededNow = await withNotes(prepared, SeedWorkspaceVolumes.execute({ ...input, context }));
+  const seeded = [...(input.seededBefore ?? []), ...seededNow];
 
   const started = await withNotes(
     prepared,

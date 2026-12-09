@@ -404,12 +404,23 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
 
       const before = seeded.events.length;
 
+      // What the refused call had seeded leads the answer of the call that resumes.
+      const earlier = {
+        key: 'cache',
+        target: 'feature_cache',
+        from: 'default',
+        source: 'ace-shop-default-0000_cache',
+        strategy: 'copy' as const,
+        paused: [],
+      };
+
       // A branch is refused on a workspace that exists; a call that resumes does not ask again.
       const confirmed = await seeded.up({
         seedStrategy: 'copy',
         branches: { api: 'feature-1' },
         confirmSeedCopy: true,
         resume: { context: seeded.reached().context, created: true },
+        seededBefore: [earlier],
       });
 
       const [source] = sources;
@@ -423,6 +434,7 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
         projectId: 'shop',
         services: [{ service: 'web', containerId: 'id-web', state: 'ready' }],
         seeded: [
+          earlier,
           {
             key: 'pgdata',
             target: 'feature_pgdata',
