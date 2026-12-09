@@ -1,24 +1,21 @@
-// One shard of a sharded run: its slots, its setup, the task under its limits and its teardown,
-// and the result those steps add up to.
-import { Rejection, type RejectionError } from '@/core/operation.ts';
+import { operation, Rejection } from '@/core/operation.ts';
 import { acquireSlots, type hostCapacity, type SlotLease } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import type { chooseShards } from '@/tasks/lib/chooseShards.ts';
 import {
   endOf,
-  exitOf,
   type Invocation,
   type PlannedTask,
-  renamed,
-  type RunState,
   type ShardHost,
   type StepEnd,
-  type StepOptions,
+  type Steps,
 } from '@/tasks/lib/runState.ts';
+import { ranOut, shardOutcome } from '@/tasks/lib/shardOutcome.ts';
 import { waitNotice } from '@/tasks/lib/slotNotices.ts';
-import { runTask } from '@/tasks/lib/step.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
+import { RunStep, type RunStepInput, type StepScope } from '@/tasks/operations/runStep.ts';
 import { writeShardLimits } from '@/tasks/shardLimits.ts';
-import type { chooseShards, ShardResult } from '@/tasks/shards.ts';
+import type { ShardResult } from '@/tasks/shards.ts';
 
 // What one shard takes from its run: the same for every shard of the run.
 export type ShardPlan = {
@@ -39,57 +36,32 @@ export type ShardPlan = {
   folder: string;
   waits: boolean;
   host: ShardHost;
+  // What every step of the run shares.
+  scope: StepScope;
+  // Where the steps run, and where a teardown runs: a Compose a cancel does not reach.
+  live: Steps;
+  lasting: Steps;
+  // The label value of the run's containers, which each shard's steps extend.
+  operationId: string;
 };
 
-// One shard's result from its steps: a cancel wins, then running out of time, then the first step
-// that failed. `task` is undefined when the setup failed and the task never ran.
-export function shardOutcome(
-  setup: StepEnd,
-  task: StepEnd | undefined,
-  teardown: StepEnd,
-): Pick<ShardResult, 'result' | 'exitCode' | 'errors'> {
-  const steps = [setup, task, teardown].filter((step) => step instanceof Rejection);
-  const errors = distinct(steps.flatMap((step) => step.errors));
+type RunShardInput = { plan: ShardPlan; shard: number };
 
-  if (endedBy(setup, 'operation_cancelled') || endedBy(task, 'operation_cancelled')) {
-    return { result: 'cancelled', exitCode: null, errors };
-  }
+/**
+ * Tasks.RunShard: runs one shard of a sharded run: it takes its slots, then runs its setup, the
+ * task under its limits and its teardown, which runs whatever came before it.
+ *
+ * @returns The shard's result: a cancel wins, then running out of time, then the first step that
+ *   failed; with its exit code, its errors, how long it ran and how long it waited for its slots.
+ *   A shard is never refused: what refused its steps or its slots is in its result.
+ */
+export const RunShard = operation({
+  name: 'Tasks.RunShard',
+  context: ({ plan, shard }: RunShardInput) => ({ task: plan.task.id, shard }),
+  process,
+});
 
-  if (endedBy(setup, 'operation_timeout') || endedBy(task, 'operation_timeout')) {
-    return { result: 'timed_out', exitCode: null, errors };
-  }
-
-  if (setup) {
-    return { result: 'setup_failed', exitCode: exitOf(setup), errors };
-  }
-
-  if (task) {
-    return { result: 'failed', exitCode: exitOf(task), errors };
-  }
-
-  if (teardown) {
-    return { result: 'teardown_failed', exitCode: exitOf(teardown), errors };
-  }
-
-  return { result: 'ok', exitCode: 0, errors };
-}
-
-// Each error once, the first time it appears.
-function distinct(errors: RejectionError[]): RejectionError[] {
-  const seen = new Set<string>();
-
-  return errors.filter((error) => {
-    const key = JSON.stringify(error);
-
-    return !seen.has(key) && Boolean(seen.add(key));
-  });
-}
-
-export async function runShard(
-  state: RunState,
-  plan: ShardPlan,
-  shard: number,
-): Promise<ShardResult> {
+async function process({ plan, shard }: RunShardInput): Promise<ShardResult> {
   const {
     context,
     invocation,
@@ -106,7 +78,13 @@ export async function runShard(
     folder,
     waits,
     host,
+    scope,
+    live,
+    lasting,
+    operationId,
   } = plan;
+
+  const { notes } = scope;
 
   const tag = `${shard}/${count}`;
   const waitStarted = performance.now();
@@ -163,14 +141,15 @@ export async function runShard(
 
     const setup = shardSetup
       ? ranOut(
-          await endOf(state, () =>
-            runTask(
-              state,
+          await endOf(notes, () =>
+            RunStep.execute({
+              ...scope,
+              steps: live,
               context,
-              shardInvocation,
-              shardSetup,
-              stepOptions('setup', environment, state, shard, tag, cancelled, deadline),
-            ),
+              invocation: shardInvocation,
+              step: shardSetup,
+              ...stepOptions('setup', environment, operationId, shard, tag, cancelled, deadline),
+            }),
           ),
           deadline.signal,
           cancelled,
@@ -197,14 +176,15 @@ export async function runShard(
           };
 
           ran = ranOut(
-            await endOf(state, () =>
-              runTask(
-                state,
+            await endOf(notes, () =>
+              RunStep.execute({
+                ...scope,
+                steps: live,
                 context,
-                limited,
-                task,
-                stepOptions(null, environment, state, shard, tag, cancelled, deadline),
-              ),
+                invocation: limited,
+                step: task,
+                ...stepOptions(null, environment, operationId, shard, tag, cancelled, deadline),
+              }),
             ),
             deadline.signal,
             cancelled,
@@ -216,10 +196,14 @@ export async function runShard(
     }
 
     const teardown = shardTeardown
-      ? await endOf(state, () =>
-          runTask(state, context, shardInvocation, shardTeardown, {
-            ...stepOptions('teardown', environment, state, shard, tag, cancelled, deadline),
-            steps: state.lasting,
+      ? await endOf(notes, () =>
+          RunStep.execute({
+            ...scope,
+            context,
+            invocation: shardInvocation,
+            step: shardTeardown,
+            ...stepOptions('teardown', environment, operationId, shard, tag, cancelled, deadline),
+            steps: lasting,
             until: undefined,
           }),
         )
@@ -237,37 +221,18 @@ export async function runShard(
   }
 }
 
-function endedBy(step: StepEnd | undefined, error: string): boolean {
-  return step instanceof Rejection && step.errors.some(({ id }) => id === error);
-}
-
-// A step its deadline ended reads as cancelled; it ran out of time.
-function ranOut(step: StepEnd, deadline: AbortSignal, cancelled: AbortSignal): StepEnd {
-  return step &&
-    deadline.aborted &&
-    !cancelled.aborted &&
-    step.errors.some(({ id }) => id === 'operation_cancelled')
-    ? renamed(
-        step,
-        step.errors.map((error) =>
-          error.id === 'operation_cancelled' ? 'operation_timeout' : error,
-        ),
-      )
-    : step;
-}
-
 function stepOptions(
   name: string | null,
   environment: Record<string, string>,
-  state: RunState,
+  operationId: string,
   shard: number,
   tag: string,
   cancelled: AbortSignal,
   deadline: AbortController,
-): StepOptions {
+): Pick<RunStepInput, 'environment' | 'operationLabel' | 'linePrefix' | 'until'> {
   return {
     environment,
-    operation: `${state.operationId}-${shard}${name ? `-${name}` : ''}`,
+    operationLabel: `${operationId}-${shard}${name ? `-${name}` : ''}`,
     linePrefix: `[${tag}${name ? ` ${name}` : ''}] `,
     until: AbortSignal.any([cancelled, deadline.signal]),
   };

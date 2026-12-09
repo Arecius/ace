@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import { MaxStderrLength, Rejection, type RejectionError } from '@/core/operation.ts';
-import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
+import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRequest } from '@/infrastructure/process.ts';
 import type { Manifest } from '@/projects/schemas.ts';

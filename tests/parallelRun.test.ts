@@ -18,7 +18,8 @@ import {
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { shardHeader } from '@/cli/notices.ts';
-import { chooseShards, type ShardRun } from '@/tasks/shards.ts';
+import { chooseShards } from '@/tasks/lib/chooseShards.ts';
+import type { ShardRun } from '@/tasks/shards.ts';
 import { acquireSlots, readHeld } from '@/slots/pool.ts';
 import { composeTail, type FakeContainer, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import {

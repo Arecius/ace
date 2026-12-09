@@ -143,12 +143,12 @@ export function cleanupDeadline(clock: CleanupClock, label: string): number {
 // What a rejection says beside its identifiers goes to the notes at once, not when the caller
 // reads the rejection: closing the run's owner reads `cleanupComplete` from the notes, and the
 // run goes on after a shard's step is refused.
-export async function reporting<T>(state: RunState, run: () => Promise<T>): Promise<T> {
+export async function reporting<T>(notes: RunNotes, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
     if (error instanceof Rejection) {
-      Object.assign(state.notes, error.fields);
+      Object.assign(notes, error.fields);
     }
 
     throw error;
@@ -214,9 +214,9 @@ export const renamed = (rejection: Rejection, errors: (string | RejectionError)[
   new Rejection(errors, { fields: rejection.fields, details: rejection.details });
 
 // How a step ended.
-export async function endOf(state: RunState, step: () => Promise<void>): Promise<StepEnd> {
+export async function endOf(notes: RunNotes, step: () => Promise<void>): Promise<StepEnd> {
   try {
-    await reporting(state, step);
+    await reporting(notes, step);
 
     return null;
   } catch (error) {

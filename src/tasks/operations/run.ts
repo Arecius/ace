@@ -5,8 +5,9 @@ import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
 import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
 import { SweepContainers } from '@/tasks/operations/sweepContainers.ts';
-import { notStarted, runShards } from '@/tasks/lib/shardRun.ts';
-import { runTask } from '@/tasks/lib/step.ts';
+import { notStarted } from '@/tasks/lib/notStarted.ts';
+import { RunShards } from '@/tasks/operations/runShards.ts';
+import { RunStep, type StepScope } from '@/tasks/operations/runStep.ts';
 import { StartPrerequisites } from '@/tasks/operations/startPrerequisites.ts';
 import { holdSlots } from '@/tasks/lib/slotHold.ts';
 import { withRunAdmission } from '@/runs/lib/admission.ts';
@@ -25,6 +26,7 @@ import {
   reporting,
   type RunCounters,
   type RunNotes,
+  type RunState,
   type ShardHost,
   type StepEnd,
   withNotes,
@@ -160,7 +162,9 @@ async function process(
         await state.owner;
       });
 
-      await reporting(state, () =>
+      const scope = scopeOf(state, (await state.owner)!.path);
+
+      await reporting(state.notes, () =>
         RemoveStandins.execute({
           docker: state.cleanupDocker,
           project: context.composeProject,
@@ -168,7 +172,7 @@ async function process(
         }),
       );
 
-      await reporting(state, () =>
+      await reporting(state.notes, () =>
         Recover.execute({
           docker: state.cleanupDocker,
           project: context.composeProject,
@@ -192,7 +196,12 @@ async function process(
 
       for (const entry of planned.tasks) {
         if (entry.id === task && entry.parallel) {
-          const sharded = await runShards(state, {
+          const sharded = await RunShards.execute({
+            scope,
+            live: state.live,
+            lasting: state.lasting,
+            operationId: state.operationId,
+            host: hostOf(state),
             context,
             invocation,
             planned,
@@ -245,7 +254,16 @@ async function process(
         let failure: StepEnd;
 
         try {
-          failure = await endOf(state, () => runTask(state, context, invocation, entry));
+          failure = await endOf(state.notes, () =>
+            RunStep.execute({
+              ...scope,
+              steps: state.live,
+              operationLabel: state.operationId,
+              context,
+              invocation,
+              step: entry,
+            }),
+          );
         } finally {
           await held?.release();
         }
@@ -292,6 +310,18 @@ async function process(
       state.owner = undefined;
     }
   });
+}
+
+function scopeOf(state: RunState, owner: string): StepScope {
+  return {
+    docker: state.cleanupDocker,
+    cleanup: state.cleanup,
+    names: state.names,
+    notes: state.notes,
+    owner,
+    task: state.task,
+    temporaryFolder: hostOf(state).temporaryFolder,
+  };
 }
 
 function pendingOf(notes: RunNotes): string[] {

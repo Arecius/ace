@@ -2,11 +2,8 @@ import { assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { parseDotenv } from '@/core/dotenv.ts';
-import {
-  environmentArguments,
-  loadEnvironmentFiles,
-  resolveTaskEnvironment,
-} from '@/tasks/lib/environment.ts';
+import { environmentArguments, resolveTaskEnvironment } from '@/tasks/lib/environment.ts';
+import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
 import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/testRoot.ts';
 
