@@ -7,42 +7,41 @@ import {
   runDocker,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
-import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
+import { cleanupMounts, helperImage, remainingPaths } from '@/infrastructure/rootCleanup.ts';
+import { operation } from '@/core/operation.ts';
 import { withRunAdmission } from '@/runs/lib/admission.ts';
 import { Open, type RunOwner } from '@/runs/operations/open.ts';
 
-// A known toolset, independent of service entrypoints, shells and users. Pull only on the
-// exceptional path; a cached digest works offline and a missing image fails closed.
-// The small pinned image Ace's own short-lived helper containers run.
-export const helperImage =
-  'alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f';
+export type RemoveDisposableFolderInput = {
+  folder: string;
+  // The Compose project the helper container is labelled with and its run owner is opened for.
+  project: string;
+  runner: ProcessRunner;
+};
 
-const image = helperImage;
+export type CleanupResult = { complete: boolean; remaining: string[] };
 
-function permissionFailure(error: unknown): boolean {
-  return (
-    error instanceof Deno.errors.PermissionDenied ||
-    (error instanceof Error && /permission denied|operation not permitted/i.test(error.message))
-  );
-}
+/**
+ * Stacks.RemoveDisposableFolder: deletes a disposable folder. Call it only for a folder whose
+ * deletion is already authorized and whose writers have stopped. The host attempt is the
+ * permission probe: ordinary cleanup starts no container. Only when the host refuses for
+ * permission does a short-lived root helper container empty the folder, and never while a running
+ * container has a writable bind on it.
+ *
+ * @returns Whether the folder is gone, and the paths that are left. It never rejects: a folder it
+ *   may not touch (an alias, a symlink, a mount inside) is reported as left.
+ */
+export const RemoveDisposableFolder = operation({
+  name: 'Stacks.RemoveDisposableFolder',
+  context: ({ folder, project }: RemoveDisposableFolderInput) => ({ folder, project }),
+  process,
+});
 
-type CleanupResult = { complete: boolean; remaining: string[] };
-
-function result(remaining: string[], complete = remaining.length === 0): CleanupResult {
-  return { complete, remaining };
-}
-
-// Call only for a disposable folder whose deletion is already authorized and whose writers
-// have stopped. The host attempt is the permission probe: ordinary cleanup starts no container.
-export async function removeDisposableFolder({
+async function process({
   folder,
   project,
   runner,
-}: {
-  folder: string;
-  project: string;
-  runner: ProcessRunner;
-}): Promise<CleanupResult> {
+}: RemoveDisposableFolderInput): Promise<CleanupResult> {
   // Reject aliases before any host deletion as well as before mounting the folder.
   if (!isAbsolute(folder) || folder === parse(folder).root || /[,\n\r\0]/.test(folder)) {
     return result([folder]);
@@ -169,7 +168,7 @@ export async function removeDisposableFolder({
         `type=bind,src=${folder},dst=/cleanup,bind-recursive=disabled,bind-propagation=rprivate`,
         '--entrypoint',
         '/bin/sh',
-        image,
+        helperImage,
         '-c',
         'find /cleanup -xdev -depth -mindepth 1 -delete',
       ],
@@ -218,4 +217,15 @@ export async function removeDisposableFolder({
   const left = await remainingPaths(folder);
 
   return result(left, helperSucceeded && removedContainer && !left.length);
+}
+
+function permissionFailure(error: unknown): boolean {
+  return (
+    error instanceof Deno.errors.PermissionDenied ||
+    (error instanceof Error && /permission denied|operation not permitted/i.test(error.message))
+  );
+}
+
+function result(remaining: string[], complete = remaining.length === 0): CleanupResult {
+  return { complete, remaining };
 }

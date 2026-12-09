@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
-import { inputHash } from '@/stacks/lib/buildInputs.ts';
+import { inputHash } from '@/stacks/queries/inputHash.ts';
 import { Up } from '@/stacks/operations/up.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';

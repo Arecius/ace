@@ -5,7 +5,8 @@ import { withFileMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import { proxyContainer, proxyDataVolume } from '@/stacks/lib/proxyConfig.ts';
-import { ensureSecureProxyDir, proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
 
 export type ProxyDownInput = {
   docker: Docker;
@@ -33,7 +34,7 @@ export const ProxyDown = operation({
 });
 
 async function process(input: ProxyDownInput): Promise<ProxyDownOutput> {
-  const dir = await ensureSecureProxyDir(input.proxyDir ?? proxyRuntimeDir());
+  const dir = await EnsureProxyDir.execute({ dir: input.proxyDir ?? proxyRuntimeDir() });
 
   return withFileMutex(join(dir, 'proxy.lock'), () => takeDown(input, dir));
 }

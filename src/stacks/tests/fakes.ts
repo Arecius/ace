@@ -5,7 +5,7 @@ import type { Docker, DockerInspection, Inspection } from '@/infrastructure/dock
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { noVariant } from '@/stacks/variants.ts';
+import { noVariant } from '@/stacks/lib/variants.ts';
 
 export const composeProject = 'ace-shop-feature-abcd1234';
 

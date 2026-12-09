@@ -2,7 +2,7 @@ import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { checkNameConflicts, type ExistingResource } from '@/stacks/ownership.ts';
+import { checkNameConflicts, type ExistingResource } from '@/stacks/lib/ownership.ts';
 import { type Plan, plan } from '@/stacks/lib/plan.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import { AwaitReady, type ServiceReadiness } from '@/stacks/operations/awaitReady.ts';
@@ -11,7 +11,8 @@ import { ProxySync } from '@/stacks/operations/proxySync.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import { inspectedLabels } from '@/stacks/lib/runningServices.ts';
 import { plannedResources, selectRoots, variantChanged } from '@/stacks/lib/upPlanning.ts';
-import { refuseRunningStack } from '@/stacks/runningStack.ts';
+import { refuseRunningStack } from '@/stacks/lib/runningStack.ts';
+import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { type ComposeInvocation } from '@/infrastructure/compose.ts';
@@ -96,7 +97,7 @@ async function validate(input: UpInput): Promise<Preflight> {
   // --build rebuilds a running stack too; Compose then recreates what the new images changed.
   // Another variant re-renders it, and Compose recreates what that changed.
   if (!build && !variantChanged(context)) {
-    await refuseRunningStack({ context, inspection, model, runtime });
+    refuseRunningStack(await ownedContainers(inspection, context), { context, model, runtime });
   }
 
   await refuseForeignObjects(docker, { composeProject: context.composeProject, model, runtime });

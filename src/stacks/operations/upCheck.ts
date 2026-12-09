@@ -3,7 +3,9 @@ import type { Compose } from '@/stacks/compose.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
 import { selectRoots } from '@/stacks/lib/upPlanning.ts';
 import { plan } from '@/stacks/lib/plan.ts';
-import { listOwned, refuseOnlyRunning, refuseRunningStack } from '@/stacks/runningStack.ts';
+import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/lib/runningStack.ts';
+import { listOwned } from '@/stacks/queries/listOwned.ts';
+import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type UpCheckInput = {
@@ -57,5 +59,5 @@ async function findRunning(input: UpCheckInput): Promise<void> {
   const { model } = await compose.prepare({ context });
   const { runtime } = plan(context.manifest, model, selectRoots(context, services));
 
-  await refuseRunningStack({ context, inspection, model, runtime });
+  refuseRunningStack(await ownedContainers(inspection, context), { context, model, runtime });
 }

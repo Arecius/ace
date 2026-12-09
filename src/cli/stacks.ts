@@ -17,7 +17,7 @@ import { Restart } from '@/stacks/operations/restart.ts';
 import { Start as StackStart } from '@/stacks/operations/start.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import { Stop } from '@/stacks/operations/stop.ts';
-import type { StackVariant } from '@/stacks/variants.ts';
+import type { StackVariant } from '@/stacks/lib/variants.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';

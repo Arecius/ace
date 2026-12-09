@@ -8,7 +8,8 @@ import {
   proxyImage,
   proxyRootCertContainerPath,
 } from '@/stacks/lib/proxyConfig.ts';
-import { ensureSecureProxyDir, proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
 
 export type ProxyTrustInput = {
   docker: Docker;
@@ -43,7 +44,7 @@ export const ProxyTrust = operation({
 
 async function process(input: ProxyTrustInput): Promise<ProxyTrustOutput> {
   const { docker, runner, signal, print = false, os = Deno.build.os } = input;
-  const dir = await ensureSecureProxyDir(input.proxyDir ?? proxyRuntimeDir());
+  const dir = await EnsureProxyDir.execute({ dir: input.proxyDir ?? proxyRuntimeDir() });
   const cert = await exportPublicRootCert(docker);
   const certPath = join(dir, 'caddy-root-ca.crt');
 

@@ -2,7 +2,7 @@ import { reject } from '@/core/operation.ts';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import { acceptsConnection } from '@/infrastructure/tcpPorts.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { describeVariant, noVariant } from '@/stacks/variants.ts';
+import { describeVariant, noVariant } from '@/stacks/lib/variants.ts';
 
 export const debugHost = '127.0.0.1';
 

@@ -7,7 +7,7 @@ import { changedServices, parseHashes } from '@/workspaces/lib/configHashes.ts';
 import { selectRoots } from '@/stacks/lib/upPlanning.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { plan } from '@/stacks/lib/plan.ts';
-import { listOwned } from '@/stacks/runningStack.ts';
+import { listOwned } from '@/stacks/queries/listOwned.ts';
 
 export type DefinitionChanged = { services: string[]; command: string };
 

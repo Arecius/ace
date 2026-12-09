@@ -8,7 +8,8 @@ import type { CleanupClock, Invocation, PlannedTask, RunNotes, Steps } from '@/t
 import { Exec } from '@/tasks/operations/exec.ts';
 import { RunContainer } from '@/tasks/operations/runContainer.ts';
 import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
-import { writeShardLimits } from '@/tasks/shardLimits.ts';
+import { writeTempFile } from '@/infrastructure/tempFiles.ts';
+import { shardLimitArguments, shardLimitFile } from '@/tasks/lib/shardLimitOverride.ts';
 
 // What every step of one run shares.
 export type StepScope = {
@@ -125,18 +126,23 @@ async function process(input: RunStepInput, environment: Record<string, string>)
   }
 
   try {
-    const limits = await writeShardLimits({
+    const limits = await writeTempFile({
       directory: folder,
-      service: task.service,
-      cpus,
-      memoryBytes: definition.memoryBytes ?? null,
+      ...shardLimitFile({
+        service: task.service,
+        cpus,
+        memoryBytes: definition.memoryBytes ?? null,
+      }),
     }).catch(onSystemError(null));
 
     if (!limits) {
       return reject('task_limits_unwritable');
     }
 
-    const limited = { ...invocation, prefix: [...invocation.prefix, ...limits.composeArguments] };
+    const limited = {
+      ...invocation,
+      prefix: [...invocation.prefix, ...shardLimitArguments(limits.path)],
+    };
 
     return await RunContainer.execute(containerOf(input, limited, variables, timeoutMs));
   } finally {

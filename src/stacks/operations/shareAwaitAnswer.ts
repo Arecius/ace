@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { helperImage } from '@/stacks/lib/rootCleanup.ts';
+import { helperImage } from '@/infrastructure/rootCleanup.ts';
 
 export type ShareAwaitAnswerInput = {
   docker: Docker;

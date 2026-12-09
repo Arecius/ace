@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
-import { pruneBuildImages } from '@/stacks/buildImages.ts';
+import { PruneBuildImages } from '@/stacks/operations/pruneBuildImages.ts';
 import { runWithTrace, silentTrace } from '@/core/trace.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -132,7 +132,13 @@ async function prune(name: string, images: FakeImage[], options: FakeOptions & {
   const notices: Notice[] = [];
 
   const run = () =>
-    pruneBuildImages(fake.docker, dir, repository, (notice) => notices.push(notice), now);
+    PruneBuildImages.execute({
+      docker: fake.docker,
+      dir,
+      repository,
+      notice: (notice) => notices.push(notice),
+      now,
+    });
 
   try {
     await run();

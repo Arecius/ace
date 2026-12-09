@@ -1,10 +1,25 @@
 import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import { join } from '@std/path';
+import { operation } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { claimMaintenance, maintenanceHours } from '@/stacks/buildCache.ts';
+import { stampUnlessYounger } from '@/infrastructure/stampFiles.ts';
 import { ensurePoolDir } from '@/slots/pool.ts';
+import {
+  maintenanceFiles,
+  maintenanceHours,
+  maintenanceIntervalMs,
+} from '@/stacks/lib/maintenance.ts';
+
+export type PruneBuildImagesInput = {
+  docker: Docker;
+  // The machine's pool folder, where the maintenance stamp is kept.
+  dir: string;
+  // The project's build cache repository.
+  repository: string;
+  notice: NoticeSink;
+  now?: number;
+};
 
 // Every build of new inputs leaves a build tag, and nothing else ever removes one: a project whose
 // images change with its source would keep an image per edit. A build is unused when no copy's
@@ -21,6 +36,86 @@ const lines = (text: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+
+/**
+ * Stacks.PruneBuildImages: removes the build tags of the project's builds unused for longer than
+ * ACE_BUILD_IMAGE_HOURS (6 by default, 0 disables it), at most once per quarter of that time
+ * across every Ace process of the user, and says which services got many new images in that time.
+ * Best effort, launched alongside a build and joined before its owner exits, as the cache prune.
+ *
+ * @returns Nothing. It never rejects: an invalid setting, a skipped, unfinished or failed removal
+ *   is said as a notice and the build goes on.
+ */
+export const PruneBuildImages = operation({
+  name: 'Stacks.PruneBuildImages',
+  context: ({ repository }: PruneBuildImagesInput) => ({ repository }),
+  process,
+});
+
+async function process(input: PruneBuildImagesInput): Promise<void> {
+  const { docker, dir, repository, notice, now = Date.now() } = input;
+
+  try {
+    const hours = settingHours(notice);
+
+    if (hours === null) {
+      return;
+    }
+
+    if (!(await ensurePoolDir(dir))) {
+      notice({ id: 'build_image_prune_skipped' });
+
+      return;
+    }
+
+    const { stamp, lock } = maintenanceFiles(dir, `build-images-${repository}`);
+
+    if (!(await stampUnlessYounger(stamp, lock, maintenanceIntervalMs(hours)))) {
+      return;
+    }
+
+    const { removed, finished, recent } = await removeUnused(
+      docker,
+      repository,
+      now - hours * 3600000,
+    );
+
+    for (const [service, count] of recent) {
+      if (count >= churnBuilds) {
+        notice({ id: 'build_image_churn', count, service, hours });
+      }
+    }
+
+    if (removed > 0) {
+      notice({ id: 'build_images_removed', count: removed, hours });
+      recordChange('buildImagesRemoved', { count: removed, unusedForHours: hours });
+    }
+
+    if (!finished) {
+      await Deno.remove(stamp).catch(() => {});
+      notice({ id: 'build_image_prune_unfinished' });
+    }
+  } catch {
+    notice({ id: 'build_image_prune_failed' });
+  }
+}
+
+// The setting's hours; null when it disables the removal or is invalid, which is said.
+function settingHours(notice: NoticeSink): number | null {
+  const hours = maintenanceHours(Deno.env.get('ACE_BUILD_IMAGE_HOURS') ?? '6');
+
+  if (hours === 'invalid') {
+    notice({
+      id: 'build_maintenance_setting_invalid',
+      variable: 'ACE_BUILD_IMAGE_HOURS',
+      label: 'image',
+    });
+
+    return null;
+  }
+
+  return hours;
+}
 
 type Build = { tags: string[]; tagged: number; created: number; service: string };
 
@@ -109,69 +204,4 @@ async function removeUnused(
   }
 
   return { removed, finished: true, recent };
-}
-
-export async function pruneBuildImages(
-  docker: Docker,
-  dir: string,
-  repository: string,
-  notice: NoticeSink,
-  now = Date.now(),
-): Promise<void> {
-  try {
-    const hours = maintenanceHours('ACE_BUILD_IMAGE_HOURS', '6', 'image', notice);
-
-    if (hours === null) {
-      return;
-    }
-
-    if (!(await ensurePoolDir(dir))) {
-      notice({ id: 'build_image_prune_skipped' });
-
-      return;
-    }
-
-    const name = `build-images-${repository}`;
-
-    if (!(await claimMaintenance(dir, name, hours))) {
-      return;
-    }
-
-    const { removed, finished, recent } = await removeUnused(
-      docker,
-      repository,
-      now - hours * 3600000,
-    );
-
-    for (const [service, count] of recent) {
-      if (count >= churnBuilds) {
-        notice({ id: 'build_image_churn', count, service, hours });
-      }
-    }
-
-    if (removed > 0) {
-      notice({ id: 'build_images_removed', count: removed, hours });
-      recordChange('buildImagesRemoved', { count: removed, unusedForHours: hours });
-    }
-
-    if (!finished) {
-      await Deno.remove(join(dir, `${name}.stamp`)).catch(() => {});
-      notice({ id: 'build_image_prune_unfinished' });
-    }
-  } catch {
-    notice({ id: 'build_image_prune_failed' });
-  }
-}
-
-// What an image holds, apart from its id and dates: null when there is no such image.
-export async function imageContent(docker: Docker, name: string): Promise<string | null> {
-  const inspected = await tryCommand(docker, [
-    'image',
-    'inspect',
-    '--format',
-    '{{json .RootFS.Layers}}\t{{json .Config}}',
-    name,
-  ]);
-
-  return inspected && processSucceeded(inspected) ? inspected.stdout.trim() || null : null;
 }

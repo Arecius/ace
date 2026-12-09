@@ -5,7 +5,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
 import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import { inputHash } from '@/stacks/lib/buildInputs.ts';
+import { inputHash } from '@/stacks/queries/inputHash.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
@@ -21,6 +21,35 @@ const context = (root: string) =>
 
 const model = (build: unknown) =>
   ({ services: { app: { build } }, volumes: {}, networks: {} }) as ComposeModel;
+
+// The machine's maintenance runs beside the build, so the lines of its two operations interleave
+// with each other in an order that varies between runs: each keeps its own order, and together
+// they are all that is logged between holding the cpus and the end of the build.
+const cachePrune = [
+  'Stacks.PruneBuildCache started',
+  'Ace change',
+  'Ace change',
+  'Stacks.PruneBuildCache completed',
+];
+
+const imagePrune = ['Stacks.PruneBuildImages started', 'Stacks.PruneBuildImages completed'];
+
+function assertBuildEvents(events: string[], before: string[], after: string[]): void {
+  const maintenance = events.slice(before.length, events.length - after.length);
+
+  assertEquals(events.slice(0, before.length), before);
+  assertEquals(events.slice(events.length - after.length), after);
+  assertEquals(maintenance.length, cachePrune.length + imagePrune.length);
+  assertEquals(
+    maintenance.filter((event) => !event.startsWith('Stacks.PruneBuildImages')),
+    cachePrune,
+  );
+
+  assertEquals(
+    maintenance.filter((event) => event.startsWith('Stacks.PruneBuildImages')),
+    imagePrune,
+  );
+}
 
 async function withFolder(run: (folder: string) => Promise<void>): Promise<void> {
   await Deno.mkdir(testRoot, { recursive: true });
@@ -102,16 +131,17 @@ Deno.test('Stacks.Build builds what no earlier build holds, and says so', () =>
       [{ id: 'build_finished', services: ['app'], seconds: 0 }],
     );
 
-    assertEquals(events, [
-      'Stacks.Build started',
-      'Stacks.ListBuilds started',
-      'Stacks.ListBuilds completed',
-      'Stacks.HoldCpus started',
-      'Stacks.HoldCpus completed',
-      'Ace change',
-      'Ace change',
-      'Stacks.Build completed',
-    ]);
+    assertBuildEvents(
+      events,
+      [
+        'Stacks.Build started',
+        'Stacks.ListBuilds started',
+        'Stacks.ListBuilds completed',
+        'Stacks.HoldCpus started',
+        'Stacks.HoldCpus completed',
+      ],
+      ['Stacks.Build completed'],
+    );
   }),
 );
 
@@ -234,15 +264,16 @@ Deno.test('Stacks.Build passes on what the build rejects with', () =>
     );
 
     assertEquals(rejection.errors, [{ id: 'compose_failed' }]);
-    assertEquals(events, [
-      'Stacks.Build started',
-      'Stacks.ListBuilds started',
-      'Stacks.ListBuilds completed',
-      'Stacks.HoldCpus started',
-      'Stacks.HoldCpus completed',
-      'Ace change',
-      'Ace change',
-      'Stacks.Build rejected',
-    ]);
+    assertBuildEvents(
+      events,
+      [
+        'Stacks.Build started',
+        'Stacks.ListBuilds started',
+        'Stacks.ListBuilds completed',
+        'Stacks.HoldCpus started',
+        'Stacks.HoldCpus completed',
+      ],
+      ['Stacks.Build rejected'],
+    );
   }),
 );

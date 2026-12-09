@@ -1,5 +1,5 @@
 import type { DefinitionChanged } from '@/workspaces/queries/definitionChange.ts';
-import { describeVariant, type StackVariant, variantActive } from '@/stacks/variants.ts';
+import { describeVariant, type StackVariant, variantActive } from '@/stacks/lib/variants.ts';
 import type { Style } from '@/cli/style.ts';
 import {
   createdWorkspace,

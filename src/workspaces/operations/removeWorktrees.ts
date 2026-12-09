@@ -4,7 +4,7 @@ import { reachableStrictly } from '@/infrastructure/paths.ts';
 import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { definitionCopies } from '@/workspaces/lib/definitionCopies.ts';
-import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
+import { RemoveDisposableFolder } from '@/stacks/operations/removeDisposableFolder.ts';
 import { foreignContents } from '@/workspaces/queries/contents.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 
@@ -125,7 +125,7 @@ async function removeBlocked(input: RemoveWorktreesInput, blocked: Worktree[]): 
 
 // Deletes the folder, through the helper that can remove what a container left as another user.
 async function emptyFolder(runner: ProcessRunner, folder: string, project: string): Promise<void> {
-  const cleared = await removeDisposableFolder({ folder, project, runner });
+  const cleared = await RemoveDisposableFolder.execute({ folder, project, runner });
 
   if (!cleared.complete) {
     rejectWithWords(

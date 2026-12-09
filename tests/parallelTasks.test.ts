@@ -1,5 +1,6 @@
 import { assert, assertEquals } from '@std/assert';
 import { parse } from '@std/yaml';
+import { basename } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { renderHuman } from '@/cli/human.ts';
 import { createCompose } from '@/stacks/compose.ts';
@@ -8,8 +9,12 @@ import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastruc
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
-import { shardLimitOverride } from '@/tasks/lib/shardLimitOverride.ts';
-import { writeShardLimits } from '@/tasks/shardLimits.ts';
+import { writeTempFile } from '@/infrastructure/tempFiles.ts';
+import {
+  shardLimitArguments,
+  shardLimitFile,
+  shardLimitOverride,
+} from '@/tasks/lib/shardLimitOverride.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
@@ -435,11 +440,9 @@ Deno.test('a shard run passes its override file to Compose and removes it after'
   const directory = await Deno.makeTempDir({ dir: testRoot, prefix: 'shard-limits-' });
 
   try {
-    const limits = await writeShardLimits({
+    const limits = await writeTempFile({
       directory,
-      service: 'app',
-      cpus: 1,
-      memoryBytes: 1073741824,
+      ...shardLimitFile({ service: 'app', cpus: 1, memoryBytes: 1073741824 }),
     });
 
     const { runner, requests } = recordingRunner(() => outcome());
@@ -457,12 +460,17 @@ Deno.test('a shard run passes its override file to Compose and removes it after'
 
     await resultOf(() =>
       compose.command({
-        invocation: { ...invocation, prefix: [...invocation.prefix, ...limits.composeArguments] },
+        invocation: {
+          ...invocation,
+          prefix: [...invocation.prefix, ...shardLimitArguments(limits.path)],
+        },
         argv: ['run', '--rm', 'app'],
       }),
     );
 
-    assertEquals(limits.composeArguments, ['-f', limits.path]);
+    assertEquals(shardLimitArguments(limits.path), ['-f', limits.path]);
+    assert(basename(limits.path).startsWith('shard-limits-'));
+    assert(limits.path.endsWith('.yaml'));
     assert(limits.path.startsWith(directory));
     assertEquals(requests[0].argv, [
       'compose',

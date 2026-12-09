@@ -1,9 +1,19 @@
 import { assertEquals } from '@std/assert';
-import { readVariant, variantFile, writeVariant } from '@/stacks/variants.ts';
+import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
+import { savedVariant, variantFile } from '@/stacks/lib/variants.ts';
+import { writeVariant } from '@/stacks/operations/derive.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 const composeProject = 'ace-shop-feature-abcd1234';
 const online = { name: 'online', set: { CRU_X: '1' } };
+
+// The variant the workspace's file says for the stack, as `Stacks.Derive` reads it.
+async function readVariant(workspaceRoot: string, stack: string) {
+  return savedVariant(
+    await Deno.readTextFile(variantFile(workspaceRoot)).catch(missingAsNull),
+    stack,
+  );
+}
 
 async function withWorkspace(run: (workspaceRoot: string) => Promise<void>): Promise<void> {
   await Deno.mkdir(testRoot, { recursive: true });

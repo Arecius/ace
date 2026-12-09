@@ -4,7 +4,8 @@ import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { isNameConflict } from '@/stacks/lib/upPlanning.ts';
-import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/runningStack.ts';
+import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/lib/runningStack.ts';
+import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type LaunchInput = {
@@ -74,8 +75,12 @@ async function process(request: LaunchInput): Promise<void> {
 }
 
 // Refuses when the other `up` has brought the stack up.
-function findRunning(request: LaunchInput): Promise<void> {
+async function findRunning(request: LaunchInput): Promise<void> {
   const { context, inspection, prepared, runtime } = request;
 
-  return refuseRunningStack({ context, inspection, model: prepared.model, runtime });
+  refuseRunningStack(await ownedContainers(inspection, context), {
+    context,
+    model: prepared.model,
+    runtime,
+  });
 }
