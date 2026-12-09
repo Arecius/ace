@@ -1,7 +1,9 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { type Docker, type EngineCapacity, engineCapacity } from '@/infrastructure/docker.ts';
-import { acquireSlots, hostCapacity, type SlotOwner } from '@/slots/pool.ts';
+import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
+import { Acquire } from '@/slots/operations/acquire.ts';
+import type { SlotOwner } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type HoldCpusInput = {
@@ -43,7 +45,8 @@ async function process(request: HoldCpusInput): Promise<() => Promise<void>> {
   const wanted = wantedCpus(context, services);
 
   try {
-    const lease = await acquireSlots(slotsDir(), {
+    const lease = await Acquire.execute({
+      dir: slotsDir(),
       cpus: Math.min(wanted, pool.cpus),
       capacity: { cpus: pool.cpus },
       ...(signal ? { signal } : {}),

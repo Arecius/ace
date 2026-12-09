@@ -1,4 +1,5 @@
-import { acquireSlots, readHeld } from '../../src/slots/pool.ts';
+import { Acquire } from '../../src/slots/operations/acquire.ts';
+import { readHeld } from '../../src/slots/queries/held.ts';
 import { resultOf } from './result.ts';
 
 // A child process for the slot pool tests. It ends by itself at its deadline whatever happens.
@@ -16,11 +17,7 @@ if (mode === 'hold') {
   const owner = rest.length === 3 ? JSON.parse(rest[1]) : undefined;
 
   const lease = await resultOf(() =>
-    acquireSlots(dir, {
-      cpus: Number(rest[0]),
-      capacity: { cpus: 64 },
-      owner,
-    }),
+    Acquire.execute({ dir, cpus: Number(rest[0]), capacity: { cpus: 64 }, owner }),
   );
 
   if (!lease.success) {
@@ -38,7 +35,8 @@ if (mode === 'race') {
   const [log, holdMs] = rest;
 
   const lease = await resultOf(() =>
-    acquireSlots(dir, {
+    Acquire.execute({
+      dir,
       cpus: 1,
       capacity: { cpus: 1 },
       pollMs: 1,

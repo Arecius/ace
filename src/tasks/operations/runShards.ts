@@ -1,6 +1,8 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { engineCapacity } from '@/infrastructure/docker.ts';
-import { hostCapacity, readHeld, type SlotAmount } from '@/slots/pool.ts';
+import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
+import type { SlotAmount } from '@/slots/pool.ts';
+import { readHeld } from '@/slots/queries/held.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { chooseShards } from '@/tasks/lib/chooseShards.ts';
 import type { Invocation, PlannedTask, ShardHost, Steps } from '@/tasks/runState.ts';

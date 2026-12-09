@@ -3,7 +3,8 @@ import { join } from '@std/path';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { readHolders, type SlotOwner } from '@/slots/pool.ts';
+import type { SlotOwner } from '@/slots/pool.ts';
+import { readHolders } from '@/slots/queries/holders.ts';
 import { HoldCpus } from '@/stacks/operations/holdCpus.ts';
 import { contextOf, fakeDocker, tracing } from './fakes.ts';
 import { until, within } from '../../../tests/helpers/deadline.ts';
@@ -57,7 +58,12 @@ Deno.test('Stacks.HoldCpus holds the cpus the services want from the pool, until
       }),
     );
 
-    assertEquals(events, ['Stacks.HoldCpus started', 'Stacks.HoldCpus completed']);
+    assertEquals(events, [
+      'Stacks.HoldCpus started',
+      'Slots.Acquire started',
+      'Slots.Acquire completed',
+      'Stacks.HoldCpus completed',
+    ]);
 
     // web wants 1 and api the default of 2.
     assertEquals(
@@ -224,7 +230,12 @@ Deno.test('Stacks.HoldCpus rejects when cancelled while it waits', () =>
     const rejection = await cancelled;
 
     assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
-    assertEquals(events, ['Stacks.HoldCpus started', 'Stacks.HoldCpus rejected']);
+    assertEquals(events, [
+      'Stacks.HoldCpus started',
+      'Slots.Acquire started',
+      'Slots.Acquire rejected',
+      'Stacks.HoldCpus rejected',
+    ]);
 
     await full();
   }),

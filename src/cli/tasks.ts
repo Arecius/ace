@@ -8,7 +8,7 @@ import type { Trace } from '@/core/trace.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
 import { newRunCounters } from '@/tasks/lib/runState.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 

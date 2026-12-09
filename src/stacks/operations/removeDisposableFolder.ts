@@ -9,8 +9,10 @@ import {
 } from '@/infrastructure/process.ts';
 import { cleanupMounts, helperImage, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import { operation } from '@/core/operation.ts';
-import { withRunAdmission } from '@/runs/lib/admission.ts';
+import { withFolderMutex } from '@/infrastructure/localSockets.ts';
+import { admissionLock } from '@/runs/lib/admission.ts';
 import { Open, type RunOwner } from '@/runs/operations/open.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 
 export type RemoveDisposableFolderInput = {
   folder: string;
@@ -83,7 +85,9 @@ async function process({
   let owner: RunOwner;
 
   try {
-    owner = await withRunAdmission(project, () =>
+    const admission = await admissionLock(slotPoolDir(), project);
+
+    owner = await withFolderMutex(admission, () =>
       Open.execute({
         registration: {
           project,

@@ -1,7 +1,11 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
-import { acquireSlots, hostCapacity, type SlotLease, slotPoolDir } from '@/slots/pool.ts';
+import { withFolderMutex } from '@/infrastructure/localSockets.ts';
+import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
+import { Acquire } from '@/slots/operations/acquire.ts';
+import type { SlotLease } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
@@ -11,7 +15,7 @@ import { notStarted } from '@/tasks/lib/notStarted.ts';
 import { RunShards } from '@/tasks/operations/runShards.ts';
 import { RunStep, type StepScope } from '@/tasks/operations/runStep.ts';
 import { StartPrerequisites } from '@/tasks/operations/startPrerequisites.ts';
-import { withRunAdmission } from '@/runs/lib/admission.ts';
+import { admissionLock } from '@/runs/lib/admission.ts';
 import { Open } from '@/runs/operations/open.ts';
 import { Recover } from '@/runs/operations/recover.ts';
 import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
@@ -153,7 +157,9 @@ async function process(
       state.notes.halted = order;
       state.notes.cleanupComplete = true;
 
-      await withRunAdmission(context.composeProject, async () => {
+      const admission = await admissionLock(slotPoolDir(), context.composeProject);
+
+      await withFolderMutex(admission, async () => {
         state.owner = Open.execute({
           registration: {
             project: context.composeProject,
@@ -374,7 +380,8 @@ async function holdSlots(
   let lease: SlotLease;
 
   try {
-    lease = await acquireSlots(host.slotsDir, {
+    lease = await Acquire.execute({
+      dir: host.slotsDir,
       cpus,
       ...(memoryBytes === null ? {} : { memoryBytes }),
       capacity: {

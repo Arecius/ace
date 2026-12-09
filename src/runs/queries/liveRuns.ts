@@ -6,7 +6,7 @@ import { processSucceeded } from '@/infrastructure/process.ts';
 import { operationContainersArgv } from '@/runs/lib/labels.ts';
 import { recordName } from '@/runs/lib/records.ts';
 import { deadOwner } from '@/runs/queries/deadOwner.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 
 export type LiveRun = { path: string; task: string };
 

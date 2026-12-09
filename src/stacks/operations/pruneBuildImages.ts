@@ -4,7 +4,7 @@ import { operation } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { stampUnlessYounger } from '@/infrastructure/stampFiles.ts';
-import { ensurePoolDir } from '@/slots/pool.ts';
+import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
 import {
   maintenanceFiles,
   maintenanceHours,
@@ -62,7 +62,7 @@ async function process(input: PruneBuildImagesInput): Promise<void> {
       return;
     }
 
-    if (!(await ensurePoolDir(dir))) {
+    if (!(await ensurePrivateFolder(dir))) {
       notice({ id: 'build_image_prune_skipped' });
 
       return;
