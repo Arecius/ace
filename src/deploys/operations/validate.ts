@@ -1,12 +1,8 @@
 import { relative } from '@std/path';
 import { operation, Rejection, rejectionError } from '@/core/operation.ts';
-import {
-  checkoutOf,
-  commandOf,
-  readEnvironment,
-  type Recorder,
-  sourceFolder,
-} from '@/deploys/lib/checks.ts';
+import { commandOf, type Recorder, sourceFolder } from '@/deploys/lib/checks.ts';
+import { checkoutOf } from '@/deploys/queries/checkoutOf.ts';
+import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
 import { checkCommit, type Inspection } from '@/deploys/lib/commitChecks.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';

@@ -1,5 +1,5 @@
 // A script's help: the first comment block after the shebang, starting with `# ace: <summary>`.
-// Listings, plans, `ace help` and `ace doctor` all read it here, and nothing here runs the script.
+// Listings, plans, `ace help` and `ace doctor` read it through `readHeader`; nothing runs the script.
 
 import { printable } from '@/core/text.ts';
 
@@ -7,45 +7,12 @@ export type ScriptHelp = { summary: string; text: string };
 
 export type ScriptHeader = { help: ScriptHelp | null; readable: boolean };
 
-const prefixBytes = 65536;
 const hash = 0x23;
 const newline = 0x0a;
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
-// Null for anything but a regular file: reading a FIFO would wait for a writer.
-async function readPrefix(path: string): Promise<{ bytes: Uint8Array; whole: boolean } | null> {
-  try {
-    if (!(await Deno.stat(path)).isFile) {
-      return null;
-    }
-
-    const file = await Deno.open(path);
-
-    try {
-      const bytes = new Uint8Array(prefixBytes);
-      let length = 0;
-
-      while (length < prefixBytes) {
-        const read = await file.read(bytes.subarray(length));
-
-        if (read === null) {
-          return { bytes: bytes.subarray(0, length), whole: true };
-        }
-
-        length += read;
-      }
-
-      return { bytes, whole: false };
-    } finally {
-      file.close();
-    }
-  } catch {
-    return null;
-  }
-}
-
-function* linesOf(bytes: Uint8Array, whole: boolean): Generator<Uint8Array> {
+export function* linesOf(bytes: Uint8Array, whole: boolean): Generator<Uint8Array> {
   let start = 0;
 
   while (start < bytes.length) {
@@ -67,7 +34,7 @@ function* linesOf(bytes: Uint8Array, whole: boolean): Generator<Uint8Array> {
 
 // Only the block is decoded, so what follows it may be anything. Null for a line in the block that
 // is no text.
-function decodeBlock(lines: Generator<Uint8Array>): string[] | null {
+export function decodeBlock(lines: Generator<Uint8Array>): string[] | null {
   const block: string[] = [];
   let first = true;
 
@@ -98,7 +65,7 @@ function decodeBlock(lines: Generator<Uint8Array>): string[] | null {
   return block;
 }
 
-function parseBlock(block: string[]): ScriptHelp | null {
+export function parseBlock(block: string[]): ScriptHelp | null {
   const [, written] = /^# ace: (.*)$/su.exec(block[0] ?? '') ?? [];
   const summary = printable(written ?? '').trim();
 
@@ -109,16 +76,4 @@ function parseBlock(block: string[]): ScriptHelp | null {
   const rest = block.slice(1).map((line) => printable(line.replace(/^# ?/, '')));
 
   return { summary, text: [summary, ...rest].join('\n').trimEnd() };
-}
-
-export async function readHeader(path: string): Promise<ScriptHeader> {
-  const prefix = await readPrefix(path);
-
-  if (!prefix) {
-    return { help: null, readable: false };
-  }
-
-  const block = decodeBlock(linesOf(prefix.bytes, prefix.whole));
-
-  return { help: block && parseBlock(block), readable: true };
 }

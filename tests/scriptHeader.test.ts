@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { readHeader } from '@/deploys/lib/header.ts';
+import { readHeader } from '@/deploys/queries/readHeader.ts';
 import { testRoot } from './helpers/testRoot.ts';
 
 async function inFolder<T>(body: (folder: string) => Promise<T>): Promise<T> {

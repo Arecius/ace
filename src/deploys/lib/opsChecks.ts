@@ -1,8 +1,9 @@
 import { resolve } from '@std/path';
 import { reject, type RejectionError } from '@/core/operation.ts';
-import { commandOf, readEnvironment, sourceFolder } from '@/deploys/lib/checks.ts';
+import { commandOf, sourceFolder } from '@/deploys/lib/checks.ts';
+import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
 import { printable } from '@/core/text.ts';
-import { readHeader } from '@/deploys/lib/header.ts';
+import { readHeader } from '@/deploys/queries/readHeader.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 

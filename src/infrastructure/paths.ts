@@ -34,3 +34,18 @@ export async function containedPath(root: string, path: string): Promise<string 
 
   return !path.includes('\0') && contains(await canonical(root), actual) ? actual : null;
 }
+
+// Whether anything is at `path`; a symbolic link counts by what it points at.
+export async function pathExists(path: string): Promise<boolean> {
+  try {
+    await Deno.stat(path);
+
+    return true;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return false;
+    }
+
+    throw error;
+  }
+}

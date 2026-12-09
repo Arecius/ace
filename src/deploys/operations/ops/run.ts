@@ -81,6 +81,7 @@ async function process(input: RunInput, inspection: Inspection): Promise<OpsRun>
     environment,
     folder,
     command,
+    host: Deno.env.toObject(),
     values,
     variables: { ACE_OPS_TASK: task },
     // An interactive or following command reads the terminal itself.
