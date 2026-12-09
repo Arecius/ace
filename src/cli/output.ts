@@ -202,6 +202,8 @@ const messages: Record<string, string> = {
     'A named workspace is a Git worktree and this project is in no Git repository. Run git init and commit your files, or set workspaces.mode: directory in ace.yaml for a stack that runs only images.',
   workspace_commit_required:
     'A named workspace is a Git worktree and holds only what is committed. Commit the Compose files listed below first, or set workspaces.mode: directory in ace.yaml.',
+  compose_directory_outside_repository:
+    "compose.projectDirectory leads outside the repository, so a workspace's worktree cannot hold it. Keep it inside the repository, or use workspaces.mode: directory.",
   project_id_shared:
     '{error.folder} of this repository is also project {error.project}. Give one of them another id in its ace.yaml.',
   workspace_project_folder_missing:

@@ -190,17 +190,33 @@ async function runFrom(folders: { top: string; worktreeRoot: string }, project: 
   }
 }
 
-Deno.test('worktreeUsers names another project after the folder its stack runs from', () =>
+Deno.test(
+  'worktreeUsers names another project after its ace.yaml folder, not its stack folder',
+  () =>
+    withRepository(async (folders) => {
+      await runFrom(folders, 'web');
+      const fromTop = await stackOf(folders.worktreeRoot, 'web', '.');
+      const fromFolder = await stackOf(folders.worktreeRoot, 'web');
+
+      assertEquals(await reading(folders, { container: [of(fromFolder)] }).users(), [
+        { ...web, composeProject: fromFolder },
+      ]);
+
+      assertEquals(await reading(folders, { container: [of(fromTop)] }).users(), []);
+    }),
+);
+
+Deno.test('worktreeUsers leaves out an ace.yaml in a folder workspace inside the repository', () =>
   withRepository(async (folders) => {
-    await runFrom(folders, 'web');
-    const fromTop = await stackOf(folders.worktreeRoot, 'web', '.');
-    const fromFolder = await stackOf(folders.worktreeRoot, 'web');
+    const old = join(folders.top, 'web-workspaces', 'old');
+    const marker = { schemaVersion: 1, project: 'web', workspace: 'old', primaryRoot: old };
 
-    assertEquals(await reading(folders, { container: [of(fromTop)] }).users(), [
-      { ...web, composeProject: fromTop },
-    ]);
+    await write(join(old, 'ace.yaml'), manifest('admin'));
+    await write(join(old, '.ace', 'workspace.json'), JSON.stringify(marker));
 
-    assertEquals(await reading(folders, { container: [of(fromFolder)] }).users(), []);
+    const oldStack = await stackOf(folders.worktreeRoot, 'admin', join('web-workspaces', 'old'));
+
+    assertEquals(await reading(folders, { container: [of(oldStack)] }).users(), []);
   }),
 );
 

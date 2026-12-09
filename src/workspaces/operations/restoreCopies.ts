@@ -130,10 +130,11 @@ async function ownCheckoutCopies(git: Git, sources: Sources): Promise<CopiedFile
   }
 
   const directory = await canonical(resolve(projectRoot, manifest.compose.projectDirectory));
+  const composeFolder = resolve(workspaceRoot, manifest.compose.projectDirectory);
   const lacked: string[] = [];
 
   for (const file of await environmentFilesRead({ manifest, projectRoot, directory })) {
-    if (!(await lstat(join(workspaceRoot, file)))) {
+    if (!(await lstat(join(composeFolder, file)))) {
       lacked.push(file);
     }
   }
@@ -150,7 +151,7 @@ async function ownCheckoutCopies(git: Git, sources: Sources): Promise<CopiedFile
 
   return files.map((file) => ({
     source: join(directory, file),
-    destination: join(workspaceRoot, file),
+    destination: join(composeFolder, file),
   }));
 }
 

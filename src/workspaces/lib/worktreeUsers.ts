@@ -7,7 +7,8 @@ import type { DockerInspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/composeName.ts';
-import { isSystemError } from '@/core/systemError.ts';
+import { isSystemError, onSystemError } from '@/core/systemError.ts';
+import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -15,10 +16,9 @@ const stackLabel = 'com.docker.compose.project';
 export type RepositoryProject = {
   // Null for an ace.yaml that is there but cannot be read.
   projectId: string | null;
-  // The folder of its ace.yaml below the top of the repository; `.` at the top.
+  // The folder of its ace.yaml below the top of the repository, which its stacks are named after;
+  // `.` at the top.
   projectPath: string;
-  // Its Compose project directory from that folder, where its stacks run and are named after.
-  composeDirectory?: string;
 };
 
 // A project whose ace.yaml cannot be read has no id: Ace cannot tell whether it uses the worktree.
@@ -106,16 +106,12 @@ async function userAt(
   workspace: string,
   stacks: Set<string>,
 ): Promise<WorktreeUser | null> {
-  const named = copies.flatMap(({ projectId, projectPath, composeDirectory = '.' }) =>
-    projectId === null ? [] : [{ projectId, projectPath, composeDirectory }],
+  const named = copies.flatMap(({ projectId, projectPath }) =>
+    projectId === null ? [] : [{ projectId, projectPath }],
   );
 
-  for (const { projectId, projectPath, composeDirectory } of named) {
-    const composeProject = await composeProjectName({
-      project: projectId,
-      workspace,
-      folder: resolve(folder, composeDirectory),
-    });
+  for (const { projectId, projectPath } of named) {
+    const composeProject = await composeProjectName({ project: projectId, workspace, folder });
 
     if (stacks.has(composeProject)) {
       return { projectId, projectPath, composeProject };
@@ -161,19 +157,52 @@ async function repositoryProjects(
   return projects;
 }
 
-// The folders of a checkout with an ace.yaml Git tracks or would add. A listing that fails must not
-// read as no projects.
+// The folders of a checkout with an ace.yaml Git tracks or would add, but those in a folder
+// workspace: an old one left inside the repository is not another project of it. A listing that
+// fails must not read as no projects.
 async function projectPaths(git: Pick<Git, 'filesNamed'>, checkout: string): Promise<string[]> {
   const files = (await git.filesNamed(checkout, 'ace.yaml')) ?? reject('git_failed');
+  const paths: string[] = [];
 
-  return files.filter((path) => basename(path) === 'ace.yaml').map((path) => dirname(path));
+  for (const path of files.filter((file) => basename(file) === 'ace.yaml').map(dirname)) {
+    if (!(await inFolderWorkspace(checkout, path))) {
+      paths.push(path);
+    }
+  }
+
+  return paths;
 }
 
-// The id the folder's ace.yaml names, with its Compose project directory when it is not the
-// folder; undefined when there is none, a null id when it cannot be read.
-async function projectIn(
-  folder: string,
-): Promise<{ projectId: string | null; composeDirectory?: string } | undefined> {
+// Whether the folder, or one above it below the top of the checkout, holds a workspace marker.
+async function inFolderWorkspace(checkout: string, path: string): Promise<boolean> {
+  for (let folder = path; folder !== '.'; folder = dirname(folder)) {
+    if (await hasMarker(join(checkout, folder))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function hasMarker(folder: string): Promise<boolean> {
+  const marker = await Deno.readTextFile(join(folder, '.ace', 'workspace.json')).catch(
+    onSystemError(null),
+  );
+
+  return marker !== null && WorkspaceMarkerSchema.safeParse(parsedJson(marker)).success;
+}
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+// The id the folder's ace.yaml names; undefined when there is none, a null id when it cannot be
+// read.
+async function projectIn(folder: string): Promise<{ projectId: string | null } | undefined> {
   let text: string;
 
   try {
@@ -197,11 +226,7 @@ async function projectIn(
       return { projectId: null };
     }
 
-    const { project, compose } = parsed.data;
-
-    return compose.projectDirectory === '.'
-      ? { projectId: project.id }
-      : { projectId: project.id, composeDirectory: compose.projectDirectory };
+    return { projectId: parsed.data.project.id };
   } catch (error) {
     if (error instanceof SyntaxError) {
       return { projectId: null };
