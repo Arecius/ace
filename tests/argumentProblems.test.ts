@@ -152,6 +152,11 @@ Deno.test('a refused command says which argument was wrong and shows its usage',
       'ace init [--seed all|none|<volume>,...]',
     ],
     [
+      ['up', '--services', ','],
+      '--services needs service names separated by commas.',
+      'ace up [service ...] [--branch repo:branch] [--seed-strategy reflink|overlay|copy] [-f]',
+    ],
+    [
       ['init', '--seed='],
       '--seed needs all, none or volume names separated by commas.',
       'ace init [--seed all|none|<volume>,...]',

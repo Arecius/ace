@@ -414,12 +414,18 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     return refuse(valueProblems.seed, _);
   }
 
+  const serviceNames = services.flatMap((value) => value.split(',')).filter(Boolean);
+
+  if (services.length && !serviceNames.length) {
+    return refuse(valueProblems.services, _);
+  }
+
   return succeed({
     command: canonicalCommand(_),
     forwarded,
     workspace,
     root,
-    services: services.flatMap((value) => value.split(',')).filter(Boolean),
+    services: serviceNames,
     branches,
     profiles: profile,
     variant,
