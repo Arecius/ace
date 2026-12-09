@@ -17,7 +17,7 @@ import {
   proxyRouteLabel,
   renderCaddyfile,
 } from '@/stacks/lib/proxyConfig.ts';
-import { ensureSecureProxyDir } from '@/stacks/lib/proxyDir.ts';
+import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
 import { writeProxyMounts } from '@/stacks/lib/proxyMounts.ts';
 import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
@@ -996,7 +996,7 @@ Deno.test('withProxyLock runs one holder at a time and releases after a failure'
 });
 
 Deno.test(
-  'ensureSecureProxyDir makes a private folder and refuses one it cannot trust',
+  'Stacks.EnsureProxyDir makes a private folder and rejects with proxy_dir_untrusted one it cannot trust',
   async () => {
     const base = join(testRoot, 'proxy-secure-dir');
     await Deno.remove(base, { recursive: true }).catch(() => {});
@@ -1004,12 +1004,12 @@ Deno.test(
 
     const dir = join(base, 'nested', 'proxy');
 
-    assertEquals(await ensureSecureProxyDir(dir), dir);
+    assertEquals(await EnsureProxyDir.execute({ dir }), dir);
     assertEquals((await Deno.lstat(dir)).mode! % 0o1000, 0o700);
 
     // A loose folder of the user's own is closed to the others.
     await Deno.chmod(dir, 0o755);
-    await ensureSecureProxyDir(dir);
+    await EnsureProxyDir.execute({ dir });
 
     assertEquals((await Deno.lstat(dir)).mode! % 0o1000, 0o700);
 
@@ -1018,14 +1018,14 @@ Deno.test(
     await Deno.mkdir(target);
     await symlink(target, link);
 
-    const viaLink = await assertRejects(() => ensureSecureProxyDir(link), Rejection);
+    const viaLink = await assertRejects(() => EnsureProxyDir.execute({ dir: link }), Rejection);
 
     assertEquals(viaLink.errors, [{ id: 'proxy_dir_untrusted' }]);
 
     const file = join(base, 'file');
     await Deno.writeTextFile(file, '');
 
-    const notFolder = await assertRejects(() => ensureSecureProxyDir(file), Rejection);
+    const notFolder = await assertRejects(() => EnsureProxyDir.execute({ dir: file }), Rejection);
 
     assertEquals(notFolder.errors, [{ id: 'proxy_dir_untrusted' }]);
 
@@ -1033,7 +1033,7 @@ Deno.test(
     const mine = (await Deno.lstat(dir)).uid;
 
     const foreign = await assertRejects(
-      () => ensureSecureProxyDir(dir, () => (mine ?? 0) + 1),
+      () => EnsureProxyDir.execute({ dir, uid: () => (mine ?? 0) + 1 }),
       Rejection,
     );
 

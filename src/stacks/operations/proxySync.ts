@@ -20,7 +20,8 @@ import {
   type ProxyRoute,
   type RouteConflict,
 } from '@/stacks/lib/proxyConfig.ts';
-import { ensureSecureProxyDir, proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
 
 export type ProxySyncInput = {
   docker: Docker;
@@ -188,7 +189,7 @@ async function underProxyLock<T>(
 async function lockDirectory(docker: Docker, proxyDir?: string): Promise<string> {
   const mounted = proxyDir === undefined ? await mountedParent(docker) : null;
 
-  return ensureSecureProxyDir(mounted ?? proxyDir ?? proxyRuntimeDir());
+  return EnsureProxyDir.execute({ dir: mounted ?? proxyDir ?? proxyRuntimeDir() });
 }
 
 async function mountedParent(docker: Docker): Promise<string | null> {
@@ -270,7 +271,7 @@ async function caddyTarget(
     return { caddyDir: source, mountLost: false };
   }
 
-  const caddyDir = await ensureSecureProxyDir(defaultCaddyDir);
+  const caddyDir = await EnsureProxyDir.execute({ dir: defaultCaddyDir });
 
   return {
     caddyDir,
