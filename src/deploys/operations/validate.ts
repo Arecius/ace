@@ -3,7 +3,7 @@ import { operation, Rejection, rejectionError } from '@/core/operation.ts';
 import { commandOf, type Recorder, sourceFolder } from '@/deploys/lib/checks.ts';
 import { checkoutOf } from '@/deploys/queries/checkoutOf.ts';
 import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
-import { checkCommit, type Inspection } from '@/deploys/lib/commitChecks.ts';
+import { CheckCommit, type Inspection } from '@/deploys/operations/checkCommit.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
@@ -106,7 +106,16 @@ async function inspect(options: {
     inspection.repository = root;
     inspection.folder = relative(root, folder);
 
-    await checkCommit({ git, root, ref, definition, inspection, record }, fetching, stopped);
+    await CheckCommit.execute({
+      git,
+      root,
+      ref,
+      definition,
+      inspection,
+      record,
+      fetching,
+      stopped,
+    });
   }
 
   if (stopped()) {

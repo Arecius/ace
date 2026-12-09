@@ -62,7 +62,12 @@ Deno.test('Deploys.Validate gives what the checks found, with fetching or withou
     );
 
     assertEquals(fetching.calls.includes('fetchOrigin'), true);
-    assertEquals(fetching.events, ['Deploys.Validate started', 'Deploys.Validate completed']);
+    assertEquals(fetching.events, [
+      'Deploys.Validate started',
+      'Deploys.CheckCommit started',
+      'Deploys.CheckCommit completed',
+      'Deploys.Validate completed',
+    ]);
 
     const planning = validating(context, root);
 
@@ -85,7 +90,12 @@ Deno.test(
       assertEquals(rejection.errors, [{ id: 'deploy_tree_dirty' }]);
       assertEquals(rejection.details, { stderr: ' M a.txt', exitCode: null, truncated: false });
       assertEquals(calls, ['checkoutTop', 'status']);
-      assertEquals(events, ['Deploys.Validate started', 'Deploys.Validate rejected']);
+      assertEquals(events, [
+        'Deploys.Validate started',
+        'Deploys.CheckCommit started',
+        'Deploys.CheckCommit completed',
+        'Deploys.Validate rejected',
+      ]);
 
       const unknown = validating(context, root);
 
@@ -113,7 +123,12 @@ Deno.test('Deploys.Validate without fetching gives every failed check instead of
 
     assertEquals(found.changes, [' M a.txt']);
     assertEquals(found.refusal?.errors, [{ id: 'deploy_tree_dirty' }]);
-    assertEquals(events, ['Deploys.Validate started', 'Deploys.Validate completed']);
+    assertEquals(events, [
+      'Deploys.Validate started',
+      'Deploys.CheckCommit started',
+      'Deploys.CheckCommit completed',
+      'Deploys.Validate completed',
+    ]);
   }),
 );
 

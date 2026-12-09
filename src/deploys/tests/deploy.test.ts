@@ -113,6 +113,8 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
     assertEquals(events, [
       'Deploys.Run started',
       'Deploys.Validate started',
+      'Deploys.CheckCommit started',
+      'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
       'Deploys.PrepareWorktree started',
       'Deploys.PrepareWorktree completed',
@@ -146,7 +148,13 @@ Deno.test('Deploys.Run records the outcome as a tag: pushed, or kept in the chec
 
 Deno.test('Deploys.Run stops at the first check that fails, and starts nothing', () =>
   withProject(deploy, {}, async ({ root, context }) => {
-    const refusalOf = async (answers: Answers, environment = 'production', ref = 'main') => {
+    // `checked`: how Deploys.CheckCommit ended, or null when the refusal came before it ran.
+    const refusalOf = async (
+      answers: Answers,
+      environment = 'production',
+      ref = 'main',
+      checked: 'completed' | 'rejected' | null = 'completed',
+    ) => {
       const refused = deploying(context, root, { answers });
       const rejection = await assertRejects(() => refused.run(environment, ref), Rejection);
 
@@ -155,6 +163,7 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       assertEquals(refused.events, [
         'Deploys.Run started',
         'Deploys.Validate started',
+        ...(checked ? ['Deploys.CheckCommit started', `Deploys.CheckCommit ${checked}`] : []),
         'Deploys.Validate rejected',
         'Deploys.Run rejected',
       ]);
@@ -162,11 +171,14 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       return rejection;
     };
 
-    assertEquals((await refusalOf({}, 'ghost')).errors, [{ id: 'deploy_environment_unknown' }]);
-
-    assertEquals((await refusalOf({ checkoutTop: succeed(null) })).errors, [
-      { id: 'deploy_repository_missing' },
+    assertEquals((await refusalOf({}, 'ghost', 'main', null)).errors, [
+      { id: 'deploy_environment_unknown' },
     ]);
+
+    assertEquals(
+      (await refusalOf({ checkoutTop: succeed(null) }, 'production', 'main', null)).errors,
+      [{ id: 'deploy_repository_missing' }],
+    );
 
     const dirty = await refusalOf({
       status: succeed([' M a.txt', '?? b.txt']),
@@ -221,7 +233,9 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       { id: 'deploy_script_missing', script: 'deploy.sh' },
     ]);
 
-    assertEquals((await refusalOf({ fetchOrigin: fail('operation_cancelled') })).errors, [
+    const cancelled = { fetchOrigin: fail('operation_cancelled') };
+
+    assertEquals((await refusalOf(cancelled, 'production', 'main', 'rejected')).errors, [
       { id: 'operation_cancelled' },
     ]);
   }),
