@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { writesTerminalItself } from '@/deploys/lib/opsTerminal.ts';
+import { writesTerminalItself } from '@/infrastructure/terminalStreams.ts';
 import { foregroundOnTerminal } from '@/infrastructure/process.ts';
 
 Deno.test(

@@ -3,7 +3,7 @@ import { operation, reject, Rejection, type RejectionError } from '@/core/operat
 import { checkoutRun, sourceFolder } from '@/deploys/lib/checks.ts';
 import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
-import { scriptCommand } from '@/tasks/lib/plan.ts';
+import { scriptCommand } from '@/infrastructure/scriptCommand.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type StatusInput = {

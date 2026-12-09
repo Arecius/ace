@@ -3,7 +3,7 @@ import { Prepare } from '@/stacks/operations/prepare.ts';
 // What an `up` with nothing to start says about a stack whose definition changed since.
 import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Compose } from '@/docker/docker.ts';
-import { changedServices } from '@/workspaces/lib/configHashes.ts';
+import { changedServices } from '@/stacks/lib/configHashes.ts';
 import { selectRoots } from '@/stacks/lib/upPlanning.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { plan } from '@/stacks/lib/plan.ts';

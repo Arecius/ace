@@ -3,7 +3,7 @@ import { attempt } from '@/cli/attempt.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Plan } from '@/deploys/operations/ops/plan.ts';
-import { writesTerminalItself } from '@/deploys/lib/opsTerminal.ts';
+import { writesTerminalItself } from '@/infrastructure/terminalStreams.ts';
 import { Run } from '@/deploys/operations/ops/run.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import type { Arguments } from './arguments.ts';

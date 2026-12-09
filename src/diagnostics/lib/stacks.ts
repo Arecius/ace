@@ -1,7 +1,8 @@
+import { newestCreation } from '@/core/newestCreation.ts';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import type { Inspection } from '@/docker/docker.ts';
 import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
-import { stackOwner, type StackOwner, newestCreation } from '@/workspaces/lib/stackOwner.ts';
+import { stackOwner, type StackOwner } from '@/workspaces/lib/stackOwner.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
 

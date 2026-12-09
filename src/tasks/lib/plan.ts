@@ -1,3 +1,4 @@
+import { scriptCommand } from '@/infrastructure/scriptCommand.ts';
 import { reject } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
 import { plan } from '@/stacks/lib/plan.ts';
@@ -25,12 +26,6 @@ export type TaskPlan = {
   repositories: string[];
   startupRoots: string[];
 };
-
-// A script path as written, made explicitly relative when it has no directory part so the file
-// runs instead of a program of that name on PATH.
-export function scriptCommand(script: string): string {
-  return script.includes('/') ? script : `./${script}`;
-}
 
 // The command a task runs: its argv, or its script.
 function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string[] {

@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { newestCreation, stackOwner } from '@/workspaces/lib/stackOwner.ts';
+import { stackOwner } from '@/workspaces/lib/stackOwner.ts';
 
 const root = '/work/shop-workspaces';
 const held = new Set(['feature']);
@@ -35,17 +35,6 @@ Deno.test('stackOwner: everything else with containers is foreign', () => {
   );
 
   assertEquals(owner('ace-shop-admin-gone-12345678', [`${root}/gone`]), 'foreign');
-});
-
-Deno.test('newestCreation: the newest readable creation time, or null', () => {
-  assertEquals(
-    newestCreation(['2026-09-01T00:00:00Z', '2026-10-27T12:00:00Z']),
-    '2026-10-27T12:00:00.000Z',
-  );
-
-  assertEquals(newestCreation(['2026-10-26T12:00:00Z', undefined]), '2026-10-26T12:00:00.000Z');
-  assertEquals(newestCreation([undefined, 'not a date']), null);
-  assertEquals(newestCreation([]), null);
 });
 
 Deno.test("stackOwner: another checkout's stack is foreign, containers or none", () => {

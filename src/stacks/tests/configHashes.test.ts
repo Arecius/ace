@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { changedServices } from '@/workspaces/lib/configHashes.ts';
+import { changedServices } from '@/stacks/lib/configHashes.ts';
 
 const container = (service: string, hash?: string) => ({
   Config: {
