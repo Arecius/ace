@@ -2,7 +2,8 @@ import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
 import { linkIfMissing } from '@/infrastructure/fileCopies.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
+import { RepairWorktree } from '@/git/operations/repairWorktree.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import type { BrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
 import { brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
@@ -37,7 +38,7 @@ async function process(input: RepairInput, broken: BrokenLinks): Promise<{ repai
   const { worktrees, definitions } = broken;
 
   for (const { repository, folder } of worktrees) {
-    await git.repairWorktree(repository, folder);
+    await RepairWorktree.execute({ git, repository, path: folder });
   }
 
   for (const { source, destination } of definitions) {

@@ -3,7 +3,7 @@ import { parse } from '@std/yaml';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
 import { ListUnignoredFiles } from '@/git/operations/listUnignoredFiles.ts';
 import { canonical, existsStrictly } from '@/infrastructure/paths.ts';

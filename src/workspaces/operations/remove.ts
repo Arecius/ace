@@ -15,7 +15,7 @@ import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { RemoveNetworks } from '@/docker/operations/removeNetworks.ts';
 import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';

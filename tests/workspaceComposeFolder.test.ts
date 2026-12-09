@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { dirname, join } from '@std/path';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import { createGit } from '@/git/lib/client.ts';
+import { createGit } from '@/git/git.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';

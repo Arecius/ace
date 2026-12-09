@@ -1,4 +1,4 @@
-import { createGit } from '@/git/lib/client.ts';
+import { createGit } from '@/git/git.ts';
 import { container, fakeDocker, fakeInspection } from '@/stacks/tests/fakes.ts';
 import { fakeRunner } from '@/workspaces/tests/fakes.ts';
 

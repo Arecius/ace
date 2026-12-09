@@ -7,7 +7,7 @@ import type { DockerInspection } from '@/docker/lib/client.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { ListFilesNamed } from '@/git/operations/listFilesNamed.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';

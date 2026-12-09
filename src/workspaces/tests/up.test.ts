@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/docker/lib/client.ts';
-import { createGit } from '@/git/lib/client.ts';
+import { createGit } from '@/git/git.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import {
   container,

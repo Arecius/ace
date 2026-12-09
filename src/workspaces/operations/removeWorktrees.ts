@@ -1,5 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
+import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
 import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
@@ -71,7 +72,12 @@ async function removeWorktrees(input: RemoveWorktreesInput): Promise<Worktree[]>
 
   for (const worktree of worktrees) {
     try {
-      await git.removeWorktree(worktree.primaryPath, worktree.path, { force: true });
+      await RemoveWorktree.execute({
+        git,
+        repository: worktree.primaryPath,
+        path: worktree.path,
+        force: true,
+      });
     } catch (error) {
       if (!(error instanceof Rejection)) {
         throw error;
@@ -112,7 +118,13 @@ async function removeBlocked(input: RemoveWorktreesInput, blocked: Worktree[]): 
 
   for (const { primaryPath, path } of blocked) {
     try {
-      await git.removeWorktree(primaryPath, path, { force: true, locked: true });
+      await RemoveWorktree.execute({
+        git,
+        repository: primaryPath,
+        path,
+        force: true,
+        locked: true,
+      });
     } catch (error) {
       if (!(error instanceof Rejection)) {
         throw error;
