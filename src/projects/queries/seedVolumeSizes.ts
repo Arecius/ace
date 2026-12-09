@@ -1,4 +1,5 @@
-import { type Docker, volumeSizes } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { FetchVolumeSizes } from '@/docker/operations/fetchVolumeSizes.ts';
 import type { InitVolume } from '@/projects/operations/planInit.ts';
 
 export type SizedVolume = { name: string; size: string | null };
@@ -9,7 +10,7 @@ export async function seedVolumeSizes(
   docker: Pick<Docker, 'command'>,
   volumes: InitVolume[],
 ): Promise<SizedVolume[]> {
-  const sizes = await volumeSizes(docker);
+  const sizes = await FetchVolumeSizes.execute({ docker });
 
   return volumes.map(({ name, composeVolume }) => ({
     name,

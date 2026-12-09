@@ -1,6 +1,7 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
-import { type Docker, engineCapacity } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import type { SlotAmount, SlotHolder } from '@/slots/pool.ts';
 import { readHolders } from '@/slots/queries/holders.ts';
@@ -57,7 +58,7 @@ function process(
 // Docker's refusal to say its cpus is not a refusal of the listing: the pool then has no capacity.
 async function sizeOfEngine(docker: Docker): Promise<SlotAmount | null> {
   try {
-    return await engineCapacity(docker);
+    return await FetchEngineCapacity.execute({ docker });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;

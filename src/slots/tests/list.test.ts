@@ -20,8 +20,8 @@ function tracing() {
     projectId: null,
     workspaceId: null,
     report: {},
-    emit: ({ event, context }) => {
-      events.push(`${event} ${JSON.stringify(context)}`);
+    emit: ({ event, operation, context }) => {
+      events.push(`${operation} ${event} ${JSON.stringify(context)}`);
     },
   };
 
@@ -43,7 +43,12 @@ Deno.test(
         holders: [],
       });
 
-      assertEquals(events, ['started {}', 'completed {}']);
+      assertEquals(events, [
+        'Slots.List started {}',
+        'Docker.FetchEngineCapacity started {}',
+        'Docker.FetchEngineCapacity rejected {"errors":[{"id":"docker_unavailable"}]}',
+        'Slots.List completed {}',
+      ]);
     } finally {
       await Deno.remove(dir, { recursive: true });
     }
@@ -62,5 +67,10 @@ Deno.test('Slots.List rejects a pool folder it cannot read', async () => {
   );
 
   assertEquals(rejection.errors, [{ id: 'slot_pool_unusable' }]);
-  assertEquals(events, ['started {}', 'rejected {"errors":[{"id":"slot_pool_unusable"}]}']);
+  assertEquals(events, [
+    'Slots.List started {}',
+    'Docker.FetchEngineCapacity started {}',
+    'Docker.FetchEngineCapacity rejected {"errors":[{"id":"docker_unavailable"}]}',
+    'Slots.List rejected {"errors":[{"id":"slot_pool_unusable"}]}',
+  ]);
 });

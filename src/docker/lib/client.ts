@@ -79,7 +79,7 @@ const inspectTemplates = {
 export type Inspection = z.infer<typeof InspectionSchema>[number];
 
 // What a JSON text holds; undefined when it is not JSON, which no schema here accepts.
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -88,7 +88,7 @@ function parseJson(text: string): unknown {
 }
 
 // Output Ace cannot read keeps what Docker said, so the user can see what it printed.
-function unreadable(output: ProcessOutcome): never {
+export function unreadable(output: ProcessOutcome): never {
   return rejectWithOutput(
     'docker_output_invalid',
     { stderr: output.stderr, exitCode: output.exitCode },
@@ -481,13 +481,6 @@ async function inspect(
 
 export type Docker = ReturnType<typeof createDocker>;
 
-const CapacitySchema = z.strictObject({
-  cpus: z.number().int().positive(),
-  memoryBytes: z.number().int().positive(),
-});
-
-export type EngineCapacity = z.infer<typeof CapacitySchema>;
-
 // The outcome of a Docker call whose refusal the caller lives with; null when Docker could not be
 // run at all (the call raised a rejection).
 export async function tryCommand(
@@ -631,54 +624,6 @@ export async function removeVolumes(docker: Pick<Docker, 'command'>, names: stri
   for (const name of names) {
     await tryCommand(docker, ['volume', 'rm', name]);
   }
-}
-
-// The CPUs and memory of the Docker engine (its VM's on macOS), which is what shards share.
-export async function engineCapacity(docker: Docker): Promise<EngineCapacity> {
-  const outcome = await docker.command([
-    'info',
-    '--format',
-    '{"cpus":{{json .NCPU}},"memoryBytes":{{json .MemTotal}}}',
-  ]);
-
-  if (!processSucceeded(outcome)) {
-    rejectTool('docker', 'docker_info_failed', outcome);
-  }
-
-  const parsed = CapacitySchema.safeParse(parseJson(outcome.stdout));
-
-  return parsed.success ? parsed.data : unreadable(outcome);
-}
-
-// Docker measures every volume on the machine for this: 17 s with 600 of them.
-const volumeSizeDeadlineMs = 30000;
-
-// What each volume takes on disk, as Docker words it (`1.2GB`), by volume name. Docker is asked
-// once, and a volume it cannot say in time, or at all, is not in the map.
-export async function volumeSizes(docker: Pick<Docker, 'command'>): Promise<Map<string, string>> {
-  const outcome = await tryCommand(
-    docker,
-    [
-      'system',
-      'df',
-      '--verbose',
-      '--format',
-      '{{range .Volumes}}{{.Name}}{{"\\t"}}{{.Size}}{{println}}{{end}}',
-    ],
-    Date.now() + volumeSizeDeadlineMs,
-  );
-
-  if (!outcome || !processSucceeded(outcome)) {
-    return new Map();
-  }
-
-  return new Map(
-    outcome.stdout
-      .split('\n')
-      .map((line) => line.trim().split('\t'))
-      .filter(([, size]) => size && size !== 'N/A')
-      .map(([name, size]) => [name, size]),
-  );
 }
 
 export type Readiness = { state: 'ready' | 'unverified' | 'exited'; exitCode: number | null };
