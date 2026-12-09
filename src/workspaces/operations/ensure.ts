@@ -2,7 +2,7 @@ import { recordChange } from '@/core/changes.ts';
 import { join, relative, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
-import type { Git, GitRepository } from '@/git/lib/client.ts';
+import type { Git, GitRepository } from '@/git/git.ts';
 import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import { canonical, containedPath, contains, lstat } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';

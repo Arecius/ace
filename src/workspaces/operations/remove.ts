@@ -9,7 +9,7 @@ import { sameBytes } from '@/infrastructure/fileCopies.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';

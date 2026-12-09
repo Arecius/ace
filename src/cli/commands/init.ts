@@ -1,7 +1,7 @@
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker } from '@/docker/lib/client.ts';
-import { createGit } from '@/git/lib/client.ts';
+import { createGit } from '@/git/git.ts';
 import { type SeedChoice, seedableVolumes } from '@/projects/lib/initDraft.ts';
 import { Init } from '@/projects/operations/init.ts';
 import { type InitVolume, PlanInit, type PlanInitInput } from '@/projects/operations/planInit.ts';

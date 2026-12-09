@@ -1,5 +1,5 @@
 import { operation, reject, Rejection, rejectWith } from '@/core/operation.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';

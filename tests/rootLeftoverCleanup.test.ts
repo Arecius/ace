@@ -612,7 +612,7 @@ Deno.test('nested bind mount blocks host deletion and Git worktree removal', asy
   const { remainingPaths } = await import('@/infrastructure/rootCleanup.ts');
   const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
 
-  const { createGit } = await import('@/git/lib/client.ts');
+  const { createGit } = await import('@/git/git.ts');
   const { base, project } = await createRepositoryProject('root-nested-mount');
   const folder = join(base, 'disposable');
   const source = join(base, 'outside');

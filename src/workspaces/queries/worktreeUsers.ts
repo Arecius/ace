@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/lib/client.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { ListFilesNamed } from '@/git/operations/listFilesNamed.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';

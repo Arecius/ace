@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { createGit } from '@/git/lib/client.ts';
+import { createGit } from '@/git/git.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
 import { ListWorktrees } from '@/git/operations/listWorktrees.ts';

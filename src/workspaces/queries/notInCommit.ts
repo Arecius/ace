@@ -1,4 +1,4 @@
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { FetchFileMode } from '@/git/operations/fetchFileMode.ts';
 
 // The files a commit does not hold; all of them when there is no commit.

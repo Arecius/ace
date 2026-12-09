@@ -2,7 +2,7 @@ import { basename, dirname, join } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { currentTrace } from '@/core/trace.ts';
-import { createGit } from '@/git/lib/client.ts';
+import { createGit } from '@/git/git.ts';
 import { Clone } from '@/git/operations/clone.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
