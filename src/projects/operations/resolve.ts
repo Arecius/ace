@@ -1,7 +1,7 @@
 import { basename, dirname, join } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import { canonical } from '@/infrastructure/paths.ts';
+import { canonical, linksOut, reachableStrictly } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
@@ -12,8 +12,7 @@ import {
   withOwnCheckout,
   worktreeTop,
 } from '@/projects/ownCheckout.ts';
-import { workspaceDefinitionDirectory } from '@/projects/definitionFiles.ts';
-import { linksOut } from '@/projects/definitionLinks.ts';
+import { workspaceDefinitionDirectory } from '@/projects/lib/workspaceDefinitionDirectory.ts';
 import { readWorkspaceMarker } from '@/projects/marker.ts';
 import { lostWorkspaceAt, manifestIn, worktreeWorkspaceAt } from '@/projects/worktreeWorkspaces.ts';
 
@@ -195,7 +194,7 @@ async function locate(directory: string): Promise<Located | null> {
       return reject('workspace_link_broken');
     }
 
-    if (await exists(join(folder, 'ace.yaml'))) {
+    if (await reachableStrictly(join(folder, 'ace.yaml'))) {
       return {
         workspaceName: 'default',
         workspaceRoot: folder,
@@ -245,7 +244,7 @@ async function loadWorkspaceProject(input: {
   const own = join(workspaceRoot, 'ace.yaml');
 
   // A linked ace.yaml is the project's, read for the workspace folder.
-  if (await exists(own)) {
+  if (await reachableStrictly(own)) {
     return Load.execute({
       manifestFile: own,
       definitionDirectory: (await linksOut(own, workspaceRoot)) ? workspaceRoot : undefined,
@@ -255,7 +254,7 @@ async function loadWorkspaceProject(input: {
 
   const primary = join(projectRoot, 'ace.yaml');
 
-  if (!(await exists(primary))) {
+  if (!(await reachableStrictly(primary))) {
     return reject('project_required');
   }
 
@@ -273,7 +272,7 @@ async function loadWorkspaceProject(input: {
   const inside = join(directory, 'ace.yaml');
 
   return Load.execute({
-    manifestFile: (await exists(inside)) ? inside : primary,
+    manifestFile: (await reachableStrictly(inside)) ? inside : primary,
     definitionDirectory: directory,
     primaryDirectory: projectRoot,
   });
@@ -294,19 +293,5 @@ function asWorktree(project: Project, worktree: boolean): Project {
 async function isWorktree(worktreeRoot: string): Promise<boolean> {
   const git = join(worktreeRoot, '.git');
 
-  return (await exists(git)) && (await Deno.stat(git)).isFile;
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await Deno.stat(path);
-
-    return true;
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return false;
-    }
-
-    throw error;
-  }
+  return (await reachableStrictly(git)) && (await Deno.stat(git)).isFile;
 }

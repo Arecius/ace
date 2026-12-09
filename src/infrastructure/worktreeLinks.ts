@@ -2,7 +2,7 @@
 // file naming its folder under the repository's `worktrees/`, and that folder's `gitdir` names the
 // worktree's `.git` back. Moving the repository breaks the first; moving a worktree, the second.
 import { basename, dirname, join, resolve } from '@std/path';
-import { canonical } from '@/infrastructure/paths.ts';
+import { canonical, exists } from '@/infrastructure/paths.ts';
 import { onSystemError } from '@/core/systemError.ts';
 
 // `broken`: one of the two links no longer leads to the other, until Git repairs them.
@@ -145,10 +145,6 @@ function endsWith(path: string, place: string): boolean {
 
 async function textOf(path: string): Promise<string | null> {
   return Deno.readTextFile(path).catch(onSystemError(null));
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await Deno.lstat(path).catch(onSystemError(null))) !== null;
 }
 
 async function entryNames(folder: string): Promise<string[]> {

@@ -1,18 +1,6 @@
-import { dirname, join } from '@std/path';
-import { linkRefused, linkTarget } from '@/projects/definitionLinks.ts';
-
-// What the path is, without following a link; null when there is nothing there.
-export async function lstat(path: string): Promise<Deno.FileInfo | null> {
-  try {
-    return await Deno.lstat(path);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return null;
-    }
-
-    throw error;
-  }
-}
+// Copying and linking a file into place without overwriting what is there.
+import { dirname, relative } from '@std/path';
+import { lstat } from '@/infrastructure/paths.ts';
 
 // Copies a file unless something is already at the destination; says whether it copied.
 export async function copyIfMissing(from: string, to: string): Promise<boolean> {
@@ -50,20 +38,19 @@ export async function linkIfMissing(from: string, to: string): Promise<'linked' 
   return 'linked';
 }
 
-export // Refuses to write the marker through a link: a checked-out `.ace` could point anywhere.
-async function markerFolderSafe(workspaceRoot: string): Promise<boolean> {
-  const folder = join(workspaceRoot, '.ace');
-  const found = await lstat(folder);
+// Relative, so the link holds when the project and its workspaces move together.
+export function linkTarget(source: string, destination: string): string {
+  return relative(dirname(destination), source);
+}
 
-  if (found && !found.isDirectory) {
-    return false;
-  }
+// The refusals of a system or filesystem that makes no symbolic links: Windows without the
+// privilege for them, FAT, some network shares.
+export function linkRefused(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
 
-  for (const file of ['.gitignore', 'workspace.json']) {
-    if ((await lstat(join(folder, file)))?.isSymlink) {
-      return false;
-    }
-  }
-
-  return true;
+  return (
+    error instanceof Deno.errors.PermissionDenied ||
+    error instanceof Deno.errors.NotSupported ||
+    ['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(code as string)
+  );
 }

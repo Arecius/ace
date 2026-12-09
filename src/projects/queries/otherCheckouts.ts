@@ -4,7 +4,7 @@
 import { basename, join, relative, resolve, SEPARATOR } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
-import { canonical, contains } from '@/infrastructure/paths.ts';
+import { canonical, contains, exists } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { readWorkspaceMarker, workspacesRoot } from '@/projects/marker.ts';
 import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
@@ -209,8 +209,4 @@ async function folderNames(root: string): Promise<string[]> {
   } catch (error) {
     return onSystemError<string[]>([])(error);
   }
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await Deno.lstat(path).catch(onSystemError(null))) !== null;
 }

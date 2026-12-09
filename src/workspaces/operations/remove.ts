@@ -6,13 +6,14 @@ import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import { foreignContents, sameBytes } from '@/workspaces/queries/contents.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
-import type { CopiedFile } from '@/projects/definitionFiles.ts';
+import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
 import type { Git } from '@/infrastructure/git.ts';
-import { canonical, contains, containedPath } from '@/infrastructure/paths.ts';
+import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/ownCheckout.ts';
+import type { Manifest } from '@/projects/schemas.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
@@ -24,13 +25,9 @@ import {
 import type { ResolvedWorkspace, ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
-import {
-  environmentFilesRead,
-  notInCommit,
-  workspaceCopies,
-} from '@/workspaces/lib/environmentCopies.ts';
-import { exists } from '@/workspaces/lib/exists.ts';
-import { unsavedWork } from '@/workspaces/lib/unsavedWork.ts';
+import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
+import { notInCommit } from '@/workspaces/queries/notInCommit.ts';
+import { workspaceCopies } from '@/workspaces/queries/workspaceCopies.ts';
 import { holdsOtherProjects, worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { RemoveWorktrees } from '@/workspaces/operations/removeWorktrees.ts';
 
@@ -352,7 +349,7 @@ async function ownSource(
   const present: string[] = [];
 
   for (const file of read) {
-    if (await exists(join(folder, file))) {
+    if (await reachableStrictly(join(folder, file))) {
       present.push(file);
     }
   }
@@ -449,7 +446,7 @@ async function checkedWorktrees(
   for (const [key, repository] of Object.entries(manifest.repositories)) {
     const path = await containedPath(worktreeRoot, repository.path);
 
-    if (path && (await exists(join(path, '.git')))) {
+    if (path && (await reachableStrictly(join(path, '.git')))) {
       worktrees.push({ key, primaryPath: resolve(anchor, repository.path), path });
 
       unsaved.push(...(await unsavedWork({ git, path, workspaceRoot: worktreeRoot, repository })));
@@ -519,4 +516,29 @@ async function removeObjects(
 
     gone(id);
   }
+}
+
+type UnsavedWorkInput = {
+  git: Git;
+  path: string;
+  workspaceRoot: string;
+  repository: Manifest['repositories'][string];
+};
+
+// What a worktree holds that no branch or remote does: uncommitted or untracked changes, except
+// the environment files Ace copied into it, and commits that only this checkout has.
+async function unsavedWork(input: UnsavedWorkInput): Promise<string[]> {
+  const { git, path, workspaceRoot, repository } = input;
+
+  const status = await git.status(path, {
+    ignore: repository.environmentFiles.map((file) => file.destination),
+  });
+
+  const unpublished = await git.unpublishedCommits(path);
+  const place = relative(workspaceRoot, path) || '.';
+
+  return [
+    ...status.map((entry) => `${entry.slice(0, 3)}${join(place, entry.slice(3))}`),
+    ...(unpublished > 0 ? [`${place}: ${unpublished} unpublished commit(s)`] : []),
+  ];
 }

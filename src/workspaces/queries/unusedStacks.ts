@@ -1,20 +1,12 @@
-import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName, hasComposeNameShape } from '@/projects/lib/composeName.ts';
-import { workspacesRoot } from '@/projects/marker.ts';
-import { listHeldFolders, workspaceFolder } from '@/projects/namedWorkspaces.ts';
-import { checkoutOf } from '@/projects/ownCheckout.ts';
+import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
-import type { Select } from '@/projects/operations/select.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
 import type { OnlyVolumes, PrunedStack } from '@/workspaces/operations/prune.ts';
 import { newestCreation, stackOwner, type StackOwner } from '@/workspaces/lib/stackOwner.ts';
 
 const stackLabel = 'com.docker.compose.project';
 const directoryLabel = 'com.docker.compose.project.working_dir';
-
-type OwnStacksInput = Pick<Awaited<ReturnType<typeof Select.execute>>, 'manifest' | 'projectRoot'>;
 
 type UnusedStacksInput = {
   inspection: DockerInspection;
@@ -31,36 +23,6 @@ type Kind = 'container' | 'network' | 'volume' | 'image';
 
 // Every object of this project's shape, grouped by stack, for each kind.
 type Held = Record<Kind, Map<string, Inspection[]>>;
-
-// The stacks never pruned: this checkout's default workspace and every folder under its workspaces
-// root that still holds a workspace.
-export async function ownStacks(input: OwnStacksInput): Promise<{
-  stacks: Set<string>;
-  heldFolders: Set<string>;
-}> {
-  const { manifest, projectRoot } = input;
-  const held = await listHeldFolders({ manifest, projectRoot });
-  const own = new Set<string>();
-
-  for (const [workspace, folder] of await workspaceFolders(input, held)) {
-    try {
-      own.add(
-        await composeProjectName({
-          project: manifest.project.id,
-          workspace,
-          folder: await canonical(folder),
-        }),
-      );
-    } catch (error) {
-      // A workspace whose name gives no stack name has no stack to protect.
-      if (!(error instanceof Rejection)) {
-        throw error;
-      }
-    }
-  }
-
-  return { stacks: own, heldFolders: new Set(held) };
-}
 
 // The stacks `stackOwner` calls this checkout's leftovers, then those of unknown owner, with what
 // each one holds; and the unknown ones that hold only volumes the flags leave.
@@ -101,28 +63,6 @@ export async function unusedStacks(
   }
 
   return { unused: [...leftovers, ...unknown], onlyVolumes };
-}
-
-// The default workspace and each held folder, with its path.
-async function workspaceFolders(
-  input: OwnStacksInput,
-  held: string[],
-): Promise<[string, string][]> {
-  const { manifest, projectRoot } = input;
-  const root = await workspacesRoot(manifest, projectRoot);
-  const { projectPath } = await checkoutOf(manifest, projectRoot);
-
-  return [
-    ['default', projectRoot],
-    ...(await Promise.all(
-      held.map(
-        async (name): Promise<[string, string]> => [
-          name,
-          await workspaceFolder(root, name, projectPath),
-        ],
-      ),
-    )),
-  ];
 }
 
 // What Docker holds of this project's shape; images only when they are asked for.

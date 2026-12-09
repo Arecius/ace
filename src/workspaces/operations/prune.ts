@@ -1,6 +1,10 @@
-import { operation, rejectWith } from '@/core/operation.ts';
+import { operation, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import { canonical } from '@/infrastructure/paths.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
+import { listHeldFolders, workspaceFolder } from '@/projects/namedWorkspaces.ts';
+import { checkoutOf } from '@/projects/ownCheckout.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import {
   type OwnSnapshots,
@@ -11,7 +15,7 @@ import {
 import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
-import { ownStacks, unusedStacks } from '@/workspaces/lib/unusedStacks.ts';
+import { unusedStacks } from '@/workspaces/queries/unusedStacks.ts';
 import { RemoveDockerObjects } from '@/workspaces/operations/removeDockerObjects.ts';
 
 type PruneInput = {
@@ -223,4 +227,58 @@ async function process(input: PruneInput, planned: Planned): Promise<PruneResult
     ...(released.removed.length ? { snapshots: released.removed } : {}),
     ...(released.notRemoved.length ? { volumesNotRemoved: released.notRemoved } : {}),
   };
+}
+
+type OwnStacksInput = Pick<Awaited<ReturnType<typeof Select.execute>>, 'manifest' | 'projectRoot'>;
+
+// The stacks never pruned: this checkout's default workspace and every folder under its workspaces
+// root that still holds a workspace.
+async function ownStacks(input: OwnStacksInput): Promise<{
+  stacks: Set<string>;
+  heldFolders: Set<string>;
+}> {
+  const { manifest, projectRoot } = input;
+  const held = await listHeldFolders({ manifest, projectRoot });
+  const own = new Set<string>();
+
+  for (const [workspace, folder] of await workspaceFolders(input, held)) {
+    try {
+      own.add(
+        await composeProjectName({
+          project: manifest.project.id,
+          workspace,
+          folder: await canonical(folder),
+        }),
+      );
+    } catch (error) {
+      // A workspace whose name gives no stack name has no stack to protect.
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+    }
+  }
+
+  return { stacks: own, heldFolders: new Set(held) };
+}
+
+// The default workspace and each held folder, with its path.
+async function workspaceFolders(
+  input: OwnStacksInput,
+  held: string[],
+): Promise<[string, string][]> {
+  const { manifest, projectRoot } = input;
+  const root = await workspacesRoot(manifest, projectRoot);
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
+
+  return [
+    ['default', projectRoot],
+    ...(await Promise.all(
+      held.map(
+        async (name): Promise<[string, string]> => [
+          name,
+          await workspaceFolder(root, name, projectPath),
+        ],
+      ),
+    )),
+  ];
 }

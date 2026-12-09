@@ -1,7 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { onSystemError } from '@/core/systemError.ts';
-import { canonical } from '@/infrastructure/paths.ts';
+import { canonical, exists } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/marker.ts';
 import { listNamedWorkspaces, workspaceFolder } from '@/projects/namedWorkspaces.ts';
@@ -78,10 +77,6 @@ async function process(input: ListInput, loaded: Loaded): Promise<WorkspaceEntry
   }
 
   return entries;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await Deno.lstat(path).catch(onSystemError(null))) !== null;
 }
 
 // What Docker holds for a stack, from its containers; unknown when Docker could not be asked.
