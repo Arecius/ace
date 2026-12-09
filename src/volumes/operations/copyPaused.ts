@@ -1,9 +1,9 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { type Changes, recordChange, updateChange } from '@/core/changes.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
+import { type Docker, runHelperContainer, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { runHelper, sizeScript } from '@/volumes/helper.ts';
+import { sizeScript } from '@/volumes/lib/scripts.ts';
 
 type CopyPausedInput = {
   docker: Docker;
@@ -92,7 +92,7 @@ async function roomForCopy(
   source: string,
   image: string,
 ): Promise<void> {
-  const sizes = await runHelper(docker, {
+  const sizes = await runHelperContainer(docker, {
     image,
     mounts: [`${source}:/v:ro`],
     script: sizeScript,

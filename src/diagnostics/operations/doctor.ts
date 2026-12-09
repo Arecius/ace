@@ -4,7 +4,7 @@ import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
+import { helpWarnings } from '@/deploys/queries/helpWarnings.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { listHeldFolders } from '@/workspaces/queries/listHeldFolders.ts';
@@ -20,16 +20,12 @@ import { Select } from '@/projects/operations/select.ts';
 import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
 import { unusedSnapshots } from '@/volumes/operations/release.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
-import { invalidMarkersIn } from '@/diagnostics/lib/invalidMarkers.ts';
-import { oldFolderWorkspaces } from '@/diagnostics/lib/oldFolderWorkspaces.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
-import {
-  leftoverStacks,
-  unownedStacks,
-  workingDirectories,
-  type Folder,
-  type Owners,
-} from '@/diagnostics/lib/stacks.ts';
+import { type Folder, type Owners, workingDirectories } from '@/diagnostics/lib/stacks.ts';
+import { invalidMarkersIn } from '@/diagnostics/queries/invalidMarkers.ts';
+import { leftoverStacks } from '@/diagnostics/queries/leftoverStacks.ts';
+import { oldFolderWorkspaces } from '@/diagnostics/queries/oldFolderWorkspaces.ts';
+import { unownedStacks } from '@/diagnostics/queries/unownedStacks.ts';
 
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 
@@ -146,7 +142,6 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       manifest: { valid: true, error: null },
       workspaces,
       orphans,
-      leftoverVolumes: [],
       ownerUnknown,
       invalidMarkers,
       ...(unknownSnapshots.length ? { unknownSnapshots } : {}),

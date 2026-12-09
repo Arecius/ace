@@ -60,6 +60,8 @@ Deno.test('Deploys.Plan gives what a deploy would run, with every check, and fet
     assertEquals(events, [
       'Deploys.Plan started',
       'Deploys.Validate started',
+      'Deploys.CheckCommit started',
+      'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
       'Deploys.Plan completed',
     ]);
@@ -113,6 +115,8 @@ Deno.test('Deploys.Plan rejects with every failed check at once, and the plan', 
     assertEquals(dirty.events, [
       'Deploys.Plan started',
       'Deploys.Validate started',
+      'Deploys.CheckCommit started',
+      'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
       'Deploys.Plan rejected',
     ]);

@@ -1,7 +1,13 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
-import { reflinkProbeScript, runHelper } from '@/volumes/helper.ts';
-import { createOverlay, createVolume, removeVolumes } from '@/volumes/overlaySupport.ts';
+import {
+  createOverlayVolume,
+  createVolume,
+  type Docker,
+  removeVolumes,
+  runHelperContainer,
+  tryCommand,
+} from '@/infrastructure/docker.ts';
+import { reflinkProbeScript } from '@/volumes/lib/scripts.ts';
 import { upperScript } from '@/volumes/operations/layerOverlay.ts';
 import type { SeedStrategy } from '@/volumes/operations/seed.ts';
 
@@ -60,13 +66,10 @@ async function probeReflink(
 ): Promise<boolean> {
   const scratch = `${composeProject}_seedprobe`;
 
-  await createVolume({ docker }, scratch, [
-    '--label',
-    `com.docker.compose.project=${composeProject}`,
-  ]);
+  await createVolume(docker, scratch, ['--label', `com.docker.compose.project=${composeProject}`]);
 
   try {
-    const probed = await runHelper(docker, {
+    const probed = await runHelperContainer(docker, {
       image,
       mounts: [`${source}:/from:ro`, `${scratch}:/to`],
       script: reflinkProbeScript,
@@ -98,30 +101,30 @@ async function probeOverlay(
 
   try {
     for (const name of [lower, upper]) {
-      await createVolume({ docker }, name, owned);
+      await createVolume(docker, name, owned);
     }
   } catch (error) {
-    await removeVolumes({ docker }, [upper, lower]);
+    await removeVolumes(docker, [upper, lower]);
 
     throw error;
   }
 
   try {
-    await runHelper(docker, {
+    await runHelperContainer(docker, {
       image,
       mounts: [`${lower}:/b:ro`, `${upper}:/u`],
       script: upperScript,
     });
 
-    await createOverlay(
-      { docker },
+    await createOverlayVolume(
+      docker,
       merged,
       lower,
       upper,
       Object.fromEntries([owned[1].split('=')]),
     );
 
-    await runHelper(docker, { image, mounts: [`${merged}:/v`], script: 'true' });
+    await runHelperContainer(docker, { image, mounts: [`${merged}:/v`], script: 'true' });
 
     return true;
   } catch (error) {
@@ -131,6 +134,6 @@ async function probeOverlay(
 
     throw error;
   } finally {
-    await removeVolumes({ docker }, [merged, upper, lower]);
+    await removeVolumes(docker, [merged, upper, lower]);
   }
 }

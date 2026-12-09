@@ -67,7 +67,12 @@ Deno.test('Ops.Run runs a read-only task from the checkout without asking', () =
 
     // The exit code is in what it returns; the command line puts it in the report.
     assertEquals(trace.report, {});
-    assertEquals(events, ['Ops.Run started', 'Ops.Run completed']);
+    assertEquals(events, [
+      'Ops.Run started',
+      'Ops.Inspect started',
+      'Ops.Inspect completed',
+      'Ops.Run completed',
+    ]);
   }),
 );
 
@@ -83,7 +88,12 @@ Deno.test('Ops.Run runs a task that changes things only when the run is confirme
 
     assertEquals(confirmed.requests.length, 1);
     assertEquals(confirmed.requests[0].argv, ['-c', 'exec "$0" "$@"', 'restart-it', '-f']);
-    assertEquals(confirmed.events, ['Ops.Run started', 'Ops.Run completed']);
+    assertEquals(confirmed.events, [
+      'Ops.Run started',
+      'Ops.Inspect started',
+      'Ops.Inspect completed',
+      'Ops.Run completed',
+    ]);
 
     const unconfirmed = running(context);
 
@@ -95,7 +105,12 @@ Deno.test('Ops.Run runs a task that changes things only when the run is confirme
     assertEquals(refused.errors, [{ id: 'ops_confirmation_required' }]);
     assertEquals(refused.fields, {});
     assertEquals(unconfirmed.requests, []);
-    assertEquals(unconfirmed.events, ['Ops.Run started', 'Ops.Run rejected']);
+    assertEquals(unconfirmed.events, [
+      'Ops.Run started',
+      'Ops.Inspect started',
+      'Ops.Inspect completed',
+      'Ops.Run rejected',
+    ]);
 
     // A read-only task needs no confirmation either way.
     const readOnly = running(context);
@@ -132,7 +147,12 @@ Deno.test('Ops.Run rejects a task that failed, was cancelled or ran out of time'
     assertEquals(rejection.fields, { childExitCode: 2 });
     assertEquals(rejection.details, { stderr: '', exitCode: 2, truncated: false });
     assertEquals(failed.trace.report, {});
-    assertEquals(failed.events, ['Ops.Run started', 'Ops.Run rejected']);
+    assertEquals(failed.events, [
+      'Ops.Run started',
+      'Ops.Inspect started',
+      'Ops.Inspect completed',
+      'Ops.Run rejected',
+    ]);
 
     const cancelled = running(context, { outcome: { exitCode: null, cancelled: true } });
     const stopped = await assertRejects(() => cancelled.run('logs'), Rejection);

@@ -1,5 +1,5 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import { exists } from '@/deploys/lib/checks.ts';
+import { reachableStrictly } from '@/infrastructure/paths.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { type ProcessRunner, repairWorktreePermissions } from '@/infrastructure/process.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
@@ -106,7 +106,7 @@ async function removeOwnFolder(input: RemoveFolderInput, found: Found): Promise<
   // Asked whatever the helper found, as before.
   const unlisted = await unregistered(cleanupGit, repository, worktree);
 
-  return remaining.complete && unlisted && !(await exists(folder));
+  return remaining.complete && unlisted && !(await reachableStrictly(folder));
 }
 
 async function blocked(folder: string, found: Found): Promise<boolean> {

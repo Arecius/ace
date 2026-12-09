@@ -1,5 +1,5 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { Check } from '@/deploys/lib/commitChecks.ts';
+import type { Check } from '@/deploys/operations/checkCommit.ts';
 import { type InspectInput, Validate } from '@/deploys/operations/validate.ts';
 import { tagPrefix } from '@/deploys/lib/tags.ts';
 

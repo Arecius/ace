@@ -1,12 +1,12 @@
 import { join } from '@std/path';
-import { Rejection, type RejectionError } from '@/core/operation.ts';
+import { operation, Rejection, type RejectionError } from '@/core/operation.ts';
 import {
   type Definition,
   originRejection,
   type Recorder,
   refusalWith,
-  resolveRef,
 } from '@/deploys/lib/checks.ts';
+import { resolveRef } from '@/deploys/queries/resolveRef.ts';
 import { isDeployTag } from '@/deploys/lib/tags.ts';
 import type { Git } from '@/infrastructure/git.ts';
 
@@ -34,18 +34,99 @@ export type Inspection = {
 const unconfirmedTag =
   'only a local tag reaches it, and that cannot be confirmed without the network; ace deploy will confirm it against origin';
 
-export type CommitChecks = {
+export type CheckCommitInput = {
   git: Git;
   root: string;
   ref: string;
   definition: Definition | undefined;
   inspection: Inspection;
   record: Recorder;
+  // `ace deploy` fetches origin; the plan does not.
+  fetching: boolean;
+  // Whether to stop after the check just recorded.
+  stopped: () => boolean;
 };
+
+/**
+ * Deploys.CheckCommit: every check that looks at the checkout or the commit a deploy runs from, in
+ * this order: the working tree is clean, origin was fetched (only with `fetching`), the ref
+ * resolves to a commit, a tag is the same on origin, the commit is on origin, and the commit holds
+ * the folder and the script. Each check goes to `record` with what it found, and it stops as soon
+ * as `stopped` says so. Nothing it finds is raised: the caller decides what a failed check means.
+ *
+ * @returns Nothing: the changes in the way, the commit and its version are set on `inspection`.
+ * @error What Git refuses passes through, a cancelled fetch included. A failed check is recorded,
+ *   not raised: `deploy_tree_dirty`, `deploy_fetch_failed`, `deploy_ref_invalid`,
+ *   `deploy_ref_unresolved`, `deploy_ref_ambiguous`, `deploy_branch_differs`,
+ *   `deploy_commit_unpublished`, `deploy_tag_differs`, `deploy_folder_missing` (`folder`),
+ *   `deploy_script_missing` (`script`), `deploy_script_not_executable` (`script`).
+ */
+export const CheckCommit = operation({
+  name: 'Deploys.CheckCommit',
+  process,
+});
+
+async function process(checks: CheckCommitInput): Promise<void> {
+  const { git, root, ref, definition, inspection, record, fetching, stopped } = checks;
+  const dirty = await git.status(root);
+
+  inspection.changes = dirty;
+
+  record(
+    'working tree is clean',
+    dirty.length ? 'deploy_tree_dirty' : null,
+    refusalWith('deploy_tree_dirty', dirty.join('\n')),
+  );
+
+  if (stopped()) {
+    return;
+  }
+
+  let originTags: Map<string, string> | null = null;
+
+  if (fetching) {
+    originTags = await readOrigin(git, root, record);
+
+    if (stopped()) {
+      return;
+    }
+  }
+
+  const { commit, error, tag } = await resolveRef({ git, root, ref });
+
+  record('ref resolves to a commit', error);
+
+  if (stopped() || !commit) {
+    return;
+  }
+
+  if (tag && originTags) {
+    const held = originTags.get(tag);
+
+    record('tag is the same on origin', held && held !== commit ? 'deploy_tag_differs' : null);
+
+    if (stopped()) {
+      return;
+    }
+  }
+
+  await checkPublished(checks, commit, originTags);
+
+  if (stopped()) {
+    return;
+  }
+
+  inspection.version = await git.describe(root, commit);
+  inspection.commit = commit;
+
+  if (definition) {
+    await checkContents({ ...checks, definition, commit });
+  }
+}
 
 // What a commit has to hold for the deploy to run from it.
 async function checkContents(
-  input: CommitChecks & { definition: Definition; commit: string },
+  input: CheckCommitInput & { definition: Definition; commit: string },
 ): Promise<void> {
   const { git, root, definition, inspection, record, commit } = input;
 
@@ -130,7 +211,7 @@ async function publishedByTag(
 // Without `originTags` this is a plan, which has only the local tags to go by and says what it
 // could not confirm.
 async function checkPublished(
-  input: CommitChecks,
+  input: CheckCommitInput,
   commit: string,
   originTags: Map<string, string> | null,
 ): Promise<void> {
@@ -150,69 +231,6 @@ async function checkPublished(
     inspection.checks.push({ name, error: null, note: unconfirmedTag });
   } else {
     record(name, tagged ? null : 'deploy_commit_unpublished');
-  }
-}
-
-// Every check that looks at the checkout or the commit, stopping as `stopped` says.
-export async function checkCommit(
-  checks: CommitChecks,
-  fetching: boolean,
-  stopped: () => boolean,
-): Promise<void> {
-  const { git, root, ref, definition, inspection, record } = checks;
-  const dirty = await git.status(root);
-
-  inspection.changes = dirty;
-
-  record(
-    'working tree is clean',
-    dirty.length ? 'deploy_tree_dirty' : null,
-    refusalWith('deploy_tree_dirty', dirty.join('\n')),
-  );
-
-  if (stopped()) {
-    return;
-  }
-
-  let originTags: Map<string, string> | null = null;
-
-  if (fetching) {
-    originTags = await readOrigin(git, root, record);
-
-    if (stopped()) {
-      return;
-    }
-  }
-
-  const { commit, error, tag } = await resolveRef({ git, root, ref });
-
-  record('ref resolves to a commit', error);
-
-  if (stopped() || !commit) {
-    return;
-  }
-
-  if (tag && originTags) {
-    const held = originTags.get(tag);
-
-    record('tag is the same on origin', held && held !== commit ? 'deploy_tag_differs' : null);
-
-    if (stopped()) {
-      return;
-    }
-  }
-
-  await checkPublished(checks, commit, originTags);
-
-  if (stopped()) {
-    return;
-  }
-
-  inspection.version = await git.describe(root, commit);
-  inspection.commit = commit;
-
-  if (definition) {
-    await checkContents({ ...checks, definition, commit });
   }
 }
 

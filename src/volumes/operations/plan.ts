@@ -1,13 +1,12 @@
 import { operation, reject, type RejectionError, rejectTool } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import { type Docker, type DockerInspection, runHelperContainer } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import {
   copyDeadlineMs,
   firstEntryScript,
   listingScript,
-  runHelper,
   sizeScript,
-} from '@/volumes/helper.ts';
+} from '@/volumes/lib/scripts.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
 export type PlanInput = {
@@ -179,7 +178,7 @@ async function sameListing(
   const listings: string[] = [];
 
   for (const volume of [source, target]) {
-    const listed = await runHelper(docker, {
+    const listed = await runHelperContainer(docker, {
       image,
       mounts: [`${volume}:/v:ro`],
       script: listingScript,
@@ -247,7 +246,7 @@ async function planVolume(
   const existing = await docker.inspect('volume', target);
 
   if (existing) {
-    const first = await runHelper(docker, {
+    const first = await runHelperContainer(docker, {
       image,
       mounts: [`${target}:/v:ro`],
       script: firstEntryScript,
@@ -260,7 +259,7 @@ async function planVolume(
     }
   }
 
-  const sizes = await runHelper(docker, {
+  const sizes = await runHelperContainer(docker, {
     image,
     mounts: [`${source}:/v:ro`],
     script: sizeScript,

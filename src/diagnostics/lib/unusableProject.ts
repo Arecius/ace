@@ -1,5 +1,5 @@
 import type { RejectionError } from '@/core/operation.ts';
-import type { DoctorOutput } from '@/diagnostics/operations/doctor.ts';
+import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 
 // Outside a project only the tools are checked; a project that cannot be read says why.
 export function unusableProject(error: RejectionError): DoctorOutput['project'] {
@@ -12,7 +12,6 @@ export function unusableProject(error: RejectionError): DoctorOutput['project'] 
     manifest: { valid: false, error },
     workspaces: [],
     orphans: [],
-    leftoverVolumes: [],
     ownerUnknown: [],
     invalidMarkers: [],
     helpWarnings: [],

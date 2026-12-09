@@ -122,9 +122,9 @@ in [commands](references/commands.md#changes-in-report).
    at the same moment and Docker refused a name: run it once more.
 4. `ace doctor` reports the tool versions, the manifest, the isolation checks of each workspace,
    stacks whose workspace folder is gone (with the command that removes their containers and
-   network; their volumes are listed with them, and under `leftoverVolumes` once the containers are
-   gone: volumes named like this project's workspaces with no stack and no workspace folder; their
-   `deleteDataCommand` deletes data) and workspace folders with a bad marker.
+   network; their volumes are listed with them, and their `deleteDataCommand` deletes data), stacks
+   with no container whose owner is unknown (under `ownerUnknown`) and workspace folders with a bad
+   marker.
 
 ## What not to do
 
@@ -133,8 +133,8 @@ in [commands](references/commands.md#changes-in-report).
 - Do not edit or delete the `.ace/` folder of a workspace; do not move a workspace folder by hand.
   Use `ace workspace remove`.
 - Do not delete a workspace folder yourself: its stack keeps running (`ace doctor` lists it under
-  `orphans`, with its volumes and two commands). After the first command, the volumes are listed
-  under `leftoverVolumes`; its `deleteDataCommand` deletes data, so ask the user before running it.
+  `orphans`, with its volumes and two commands). Its `deleteDataCommand` deletes data, so ask the
+  user before running it; once its containers are gone, the stack is listed under `ownerUnknown`.
 - Do not add Compose content or helper files for Ace; do not search for Compose files: they are
   listed in `compose.files`.
 - Do not pass `--delete-data` or `--discard-source` unasked.

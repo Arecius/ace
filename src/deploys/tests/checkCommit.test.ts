@@ -1,8 +1,10 @@
-import { assertEquals } from '@std/assert';
-import { rejectionError, succeed } from '@/core/operation.ts';
+import { assertEquals, assertRejects } from '@std/assert';
+import { fail, Rejection, rejectionError, succeed } from '@/core/operation.ts';
+import { runWithTrace } from '@/core/trace.ts';
 import { type Definition, type Recorder } from '@/deploys/lib/checks.ts';
-import { checkCommit, type Inspection } from '@/deploys/lib/commitChecks.ts';
+import { CheckCommit, type Inspection } from '@/deploys/operations/checkCommit.ts';
 import { commit, fakeGit } from '@/deploys/tests/fakes.ts';
+import { tracing } from '@/stacks/tests/fakes.ts';
 
 type Answers = Parameters<typeof fakeGit>[1];
 
@@ -41,11 +43,16 @@ function checking(
   const stopped = () => fetching && inspection.checks.some(({ error }) => error);
 
   const run = () =>
-    checkCommit(
-      { git, root: '/repository', ref: 'main', definition, inspection, record },
+    CheckCommit.execute({
+      git,
+      root: '/repository',
+      ref: 'main',
+      definition,
+      inspection,
+      record,
       fetching,
       stopped,
-    );
+    });
 
   return { run, calls, inspection };
 }
@@ -54,7 +61,7 @@ const summary = ({ checks }: Inspection) =>
   checks.map(({ name, error }) => [name, error?.id ?? null]);
 
 Deno.test(
-  'checkCommit records each check of a clean, published commit, and what it found',
+  'Deploys.CheckCommit records each check of a clean, published commit, and what it found',
   async () => {
     const { run, inspection, calls } = checking({}, { fetching: true });
 
@@ -72,30 +79,33 @@ Deno.test(
   },
 );
 
-Deno.test('checkCommit stops at a dirty tree when asked to, and goes on otherwise', async () => {
-  const dirty = { status: succeed([' M a.txt']) };
-  const stopping = checking(dirty, { fetching: true });
+Deno.test(
+  'Deploys.CheckCommit stops at a dirty tree when asked to, and goes on otherwise',
+  async () => {
+    const dirty = { status: succeed([' M a.txt']) };
+    const stopping = checking(dirty, { fetching: true });
 
-  await stopping.run();
+    await stopping.run();
 
-  assertEquals(summary(stopping.inspection), [['working tree is clean', 'deploy_tree_dirty']]);
-  assertEquals(stopping.inspection.changes, [' M a.txt']);
-  assertEquals(stopping.inspection.commit, null);
+    assertEquals(summary(stopping.inspection), [['working tree is clean', 'deploy_tree_dirty']]);
+    assertEquals(stopping.inspection.changes, [' M a.txt']);
+    assertEquals(stopping.inspection.commit, null);
 
-  const planning = checking(dirty);
+    const planning = checking(dirty);
 
-  await planning.run();
+    await planning.run();
 
-  assertEquals(
-    summary(planning.inspection).map(([name]) => name),
-    ['working tree is clean', 'ref resolves to a commit', 'commit is on origin'],
-  );
+    assertEquals(
+      summary(planning.inspection).map(([name]) => name),
+      ['working tree is clean', 'ref resolves to a commit', 'commit is on origin'],
+    );
 
-  assertEquals(planning.inspection.commit, commit);
-});
+    assertEquals(planning.inspection.commit, commit);
+  },
+);
 
 Deno.test(
-  'checkCommit says what a local tag alone could not confirm, and ignores deploy tags',
+  'Deploys.CheckCommit says what a local tag alone could not confirm, and ignores deploy tags',
   async () => {
     const tagged = checking({
       onOrigin: succeed(false),
@@ -124,34 +134,37 @@ Deno.test(
   },
 );
 
-Deno.test('checkCommit asks origin what its tags reach, leaving out deploy tags', async () => {
-  const asked: unknown[][] = [];
+Deno.test(
+  'Deploys.CheckCommit asks origin what its tags reach, leaving out deploy tags',
+  async () => {
+    const asked: unknown[][] = [];
 
-  const { run, inspection } = checking(
-    {
-      onOrigin: succeed(false),
-      originTags: succeed(
-        new Map([
-          ['v1.0', 'aaa111'],
-          ['deploy/production/20261031T050817Z-succeeded', 'bbb222'],
-        ]),
-      ),
-      reachableFrom: (...args: unknown[]) => {
-        asked.push(args);
+    const { run, inspection } = checking(
+      {
+        onOrigin: succeed(false),
+        originTags: succeed(
+          new Map([
+            ['v1.0', 'aaa111'],
+            ['deploy/production/20261031T050817Z-succeeded', 'bbb222'],
+          ]),
+        ),
+        reachableFrom: (...args: unknown[]) => {
+          asked.push(args);
 
-        return succeed(true);
+          return succeed(true);
+        },
       },
-    },
-    { fetching: true },
-  );
+      { fetching: true },
+    );
 
-  await run();
+    await run();
 
-  assertEquals(asked, [['/repository', commit, ['aaa111']]]);
-  assertEquals(summary(inspection).at(-1), ['commit is on origin', null]);
-});
+    assertEquals(asked, [['/repository', commit, ['aaa111']]]);
+    assertEquals(summary(inspection).at(-1), ['commit is on origin', null]);
+  },
+);
 
-Deno.test('checkCommit refuses a tag that points elsewhere on origin', async () => {
+Deno.test('Deploys.CheckCommit refuses a tag that points elsewhere on origin', async () => {
   const { run, inspection } = checking(
     {
       refExists: (_root, ref) => succeed(ref === 'refs/tags/main'),
@@ -165,7 +178,7 @@ Deno.test('checkCommit refuses a tag that points elsewhere on origin', async () 
   assertEquals(summary(inspection).at(-1), ['tag is the same on origin', 'deploy_tag_differs']);
 });
 
-Deno.test('checkCommit checks the folder and the script at the commit', async () => {
+Deno.test('Deploys.CheckCommit checks the folder and the script at the commit', async () => {
   const absent = checking(
     { folderExists: succeed(false) },
     { folder: 'sub', script: './deploy.sh' },
@@ -203,3 +216,23 @@ Deno.test('checkCommit checks the folder and the script at the commit', async ()
     ['script is executable at the commit', null],
   ]);
 });
+
+Deno.test(
+  'Deploys.CheckCommit logs its start and end, and a Git that cannot answer passes through',
+  async () => {
+    const answered = checking();
+    const { trace, events } = tracing();
+
+    await runWithTrace(trace, answered.run);
+
+    assertEquals(events, ['Deploys.CheckCommit started', 'Deploys.CheckCommit completed']);
+
+    const silent = checking({ status: fail('git_failed') });
+    const refused = tracing();
+    const rejection = await assertRejects(() => runWithTrace(refused.trace, silent.run), Rejection);
+
+    assertEquals(rejection.errors, [{ id: 'git_failed' }]);
+    assertEquals(refused.events, ['Deploys.CheckCommit started', 'Deploys.CheckCommit rejected']);
+    assertEquals(silent.inspection.checks, []);
+  },
+);

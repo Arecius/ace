@@ -1,8 +1,14 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { listingScript, readBoth, runHelper } from '@/volumes/helper.ts';
+import {
+  createOverlayVolume,
+  createVolume,
+  type Docker,
+  removeVolumes,
+  runHelperContainer,
+} from '@/infrastructure/docker.ts';
+import { readBoth } from '@/volumes/lib/readBoth.ts';
+import { listingScript } from '@/volumes/lib/scripts.ts';
 import { baseLabel, roleLabel, upperLabel } from '@/volumes/operations/seed.ts';
-import { createOverlay, createVolume, removeVolumes } from '@/volumes/overlaySupport.ts';
 
 type LayerInput = {
   docker: Docker;
@@ -33,7 +39,7 @@ async function process(input: LayerInput): Promise<void> {
   const { docker, composeProject, key, target, base, image } = input;
   const upper = `${composeProject}_${key}_seedupper`;
 
-  await createVolume({ docker }, upper, [
+  await createVolume(docker, upper, [
     '--label',
     `com.docker.compose.project=${composeProject}`,
     '--label',
@@ -43,13 +49,13 @@ async function process(input: LayerInput): Promise<void> {
   ]);
 
   try {
-    await runHelper(docker, {
+    await runHelperContainer(docker, {
       image,
       mounts: [`${base}:/b:ro`, `${upper}:/u`],
       script: upperScript,
     });
 
-    await createOverlay({ docker }, target, base, upper, {
+    await createOverlayVolume(docker, target, base, upper, {
       'com.docker.compose.project': composeProject,
       'com.docker.compose.volume': key,
       [upperLabel]: upper,
@@ -64,12 +70,12 @@ async function process(input: LayerInput): Promise<void> {
       reject('volume_copy_mismatch');
     }
   } catch (error) {
-    await removeVolumes({ docker }, [target, upper]);
+    await removeVolumes(docker, [target, upper]);
 
     throw error;
   }
 }
 
 function listing(docker: Docker, image: string, volume: string): Promise<string> {
-  return runHelper(docker, { image, mounts: [`${volume}:/v:ro`], script: listingScript });
+  return runHelperContainer(docker, { image, mounts: [`${volume}:/v:ro`], script: listingScript });
 }

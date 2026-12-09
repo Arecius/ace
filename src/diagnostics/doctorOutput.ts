@@ -29,14 +29,6 @@ export type DoctorOutput = {
       volumes: string[];
       deleteDataCommand: string | null;
     }[];
-    // Always empty: a stack with no container has an unknown owner and is in `ownerUnknown`. Kept
-    // so a script reading the key still finds it.
-    leftoverVolumes: {
-      composeProject: string;
-      volumes: string[];
-      deleteDataCommand: string;
-      note: string;
-    }[];
     // Stacks of this project's name shape with no container and not a workspace of this checkout:
     // nothing on them says whose they are. `measured` is the newest creation time among their
     // volumes and networks (a Docker record); Ace cannot tell they are unused or that they are
