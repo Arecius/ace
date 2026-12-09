@@ -1,5 +1,5 @@
 import { basename, resolve } from '@std/path';
-import { localSetting } from '@/infrastructure/gitConfig.ts';
+import { localSetting } from '@/git/gitConfig.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 

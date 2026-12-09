@@ -1,4 +1,4 @@
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
 
 // The top of the checkout a deploy works on, or null when there is none. A declared repository is

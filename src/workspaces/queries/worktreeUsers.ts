@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/infrastructure/docker.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';

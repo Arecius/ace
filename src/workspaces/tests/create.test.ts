@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/lib/client.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Create } from '@/workspaces/operations/create.ts';

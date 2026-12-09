@@ -6,10 +6,10 @@ import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
-} from './process.ts';
+} from '@/infrastructure/process.ts';
 
-import { rejectWithOutput } from './rejection.ts';
-import { cleanupMounts } from './rootCleanup.ts';
+import { rejectWithOutput } from '@/infrastructure/rejection.ts';
+import { cleanupMounts } from '@/infrastructure/rootCleanup.ts';
 
 export type GitRepository = {
   primaryPath: string;

@@ -3,7 +3,7 @@ import { operation, reject, Rejection } from '@/core/operation.ts';
 import { originRejection, sourceFolder } from '@/deploys/lib/checks.ts';
 import { checkoutOf } from '@/deploys/queries/checkoutOf.ts';
 import { type DeployResult, parseDeployTag, pushTagCommand } from '@/deploys/lib/tags.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type ListInput = { git: Git; context: ResolveOutput; environment?: string };

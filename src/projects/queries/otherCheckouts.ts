@@ -12,7 +12,7 @@ import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { checkoutsBehind, recordedWorktrees } from '@/infrastructure/worktreeLinks.ts';
+import { checkoutsBehind, recordedWorktrees } from '@/git/worktreeLinks.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 

@@ -1,7 +1,7 @@
 import { recordChange } from '@/core/changes.ts';
 import { join, resolve } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import { canonical, containedPath, isFile, lstat } from '@/infrastructure/paths.ts';
 import type { NoticeSink } from '@/core/notice.ts';

@@ -1,4 +1,4 @@
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 
 // The files a commit does not hold; all of them when there is no commit.
 export async function notInCommit(input: {

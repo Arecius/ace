@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/lib/client.ts';
 import {
   createProcessRunner,
   type ProcessOutcome,

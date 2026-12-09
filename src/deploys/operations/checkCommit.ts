@@ -8,7 +8,7 @@ import {
 } from '@/deploys/lib/checks.ts';
 import { resolveRef } from '@/deploys/queries/resolveRef.ts';
 import { isDeployTag } from '@/deploys/lib/tags.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 
 // `note` is what a passing check could not settle.
 export type Check = { name: string; error: RejectionError | null; note?: string };

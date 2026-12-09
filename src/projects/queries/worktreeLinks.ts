@@ -1,5 +1,5 @@
 import { basename, dirname, join, resolve } from '@std/path';
-import { ownWorktree } from '@/infrastructure/worktreeLinks.ts';
+import { ownWorktree } from '@/git/worktreeLinks.ts';
 import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import type { Manifest } from '@/projects/schemas.ts';

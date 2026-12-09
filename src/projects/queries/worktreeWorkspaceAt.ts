@@ -2,7 +2,7 @@
 // needed: the name is the folder's, the main checkout is the one Git links it to.
 import { basename, dirname, join, relative, resolve } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
-import { checkoutsBehind } from '@/infrastructure/worktreeLinks.ts';
+import { checkoutsBehind } from '@/git/worktreeLinks.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';

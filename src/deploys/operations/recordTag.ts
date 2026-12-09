@@ -2,7 +2,7 @@ import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, Rejection } from '@/core/operation.ts';
 import { pushTagCommand } from '@/deploys/lib/tags.ts';
-import { type Git, tagTimeoutMs } from '@/infrastructure/git.ts';
+import { type Git, tagTimeoutMs } from '@/git/lib/client.ts';
 
 type RecordTagInput = {
   // Built on a signal of its own: the tag is still pushed after the deploy was cancelled.

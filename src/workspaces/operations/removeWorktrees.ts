@@ -1,5 +1,5 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
 import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';

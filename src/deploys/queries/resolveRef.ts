@@ -1,4 +1,4 @@
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 
 // `tag` is the tag's plain name, when the ref named a tag.
 type ResolvedRef = { commit: string | null; error: string | null; tag?: string };

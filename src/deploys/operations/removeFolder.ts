@@ -1,6 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import { type ProcessRunner, repairWorktreePermissions } from '@/infrastructure/process.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';

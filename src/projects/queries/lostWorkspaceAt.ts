@@ -1,6 +1,6 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import { exists } from '@/infrastructure/paths.ts';
-import { isLinkedWorktree } from '@/infrastructure/worktreeLinks.ts';
+import { isLinkedWorktree } from '@/git/worktreeLinks.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';

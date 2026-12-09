@@ -1,6 +1,6 @@
 import { dirname, join } from '@std/path';
 import { type OperationResult, Rejection, succeed } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/lib/client.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { contextOf } from '@/stacks/tests/fakes.ts';
 
