@@ -1,6 +1,6 @@
 import { join } from '@std/path';
 import { operation, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import type { Docker } from '@/docker/lib/client.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';

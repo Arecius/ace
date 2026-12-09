@@ -1,6 +1,6 @@
 // Whether containers were made from the definition Compose would run now, by the hash Compose
 // labels each container with.
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 import { inspectedLabels } from '@/stacks/lib/runningServices.ts';
 
 // What `compose config --hash` prints, a service and its hash a line; null for anything else.

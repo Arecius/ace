@@ -1,6 +1,6 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { createDocker } from '@/infrastructure/docker.ts';
+import { createDocker } from '@/docker/lib/client.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { testRoot } from './helpers/testRoot.ts';

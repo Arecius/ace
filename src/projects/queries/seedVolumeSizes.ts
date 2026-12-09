@@ -1,4 +1,4 @@
-import { type Docker, volumeSizes } from '@/infrastructure/docker.ts';
+import { type Docker, volumeSizes } from '@/docker/lib/client.ts';
 import type { InitVolume } from '@/projects/operations/planInit.ts';
 
 export type SizedVolume = { name: string; size: string | null };

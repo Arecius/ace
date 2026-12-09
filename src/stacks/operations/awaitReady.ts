@@ -1,6 +1,6 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { DockerInspection, Readiness } from '@/infrastructure/docker.ts';
+import type { ComposeModel } from '@/docker/lib/composeModel.ts';
+import type { DockerInspection, Readiness } from '@/docker/lib/client.ts';
 import { containerOfService, oneShotServices } from '@/stacks/lib/runningServices.ts';
 
 export type ServiceReadiness = {

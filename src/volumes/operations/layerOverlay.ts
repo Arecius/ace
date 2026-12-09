@@ -5,7 +5,7 @@ import {
   type Docker,
   removeVolumes,
   runHelperContainer,
-} from '@/infrastructure/docker.ts';
+} from '@/docker/lib/client.ts';
 import { readBoth } from '@/volumes/lib/readBoth.ts';
 import { listingScript } from '@/volumes/lib/scripts.ts';
 import { baseLabel, roleLabel, upperLabel } from '@/volumes/operations/seed.ts';

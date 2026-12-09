@@ -1,4 +1,4 @@
-import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';

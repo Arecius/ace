@@ -1,4 +1,4 @@
-import type { Docker, Inspection } from '@/infrastructure/docker.ts';
+import type { Docker, Inspection } from '@/docker/lib/client.ts';
 import { fakeDocker } from '@/stacks/tests/fakes.ts';
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };

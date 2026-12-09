@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { operation, rejectTool } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand } from '@/docker/lib/client.ts';
 import { type Compose, tryCompose } from '@/stacks/compose.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';

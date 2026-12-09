@@ -1,5 +1,5 @@
 import type { Trace } from '@/core/trace.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import {
   firstEntryScript,
   listingScript,

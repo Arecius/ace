@@ -1,11 +1,11 @@
 import { assertEquals } from '@std/assert';
 import { fail, Rejection } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import type { Trace } from '@/core/trace.ts';
 import { copyScript, firstEntryScript, listingScript, sizeScript } from '@/volumes/lib/scripts.ts';
 import { Import } from '@/volumes/operations/import.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';

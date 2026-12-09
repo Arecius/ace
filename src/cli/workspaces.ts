@@ -1,6 +1,6 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createDocker, createDockerInspection } from '@/docker/lib/client.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';

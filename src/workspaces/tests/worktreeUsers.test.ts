@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { dirname, join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 import { createGit } from '@/infrastructure/git.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';

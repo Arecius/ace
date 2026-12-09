@@ -1,7 +1,7 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { ComposeInvocation } from '@/docker/lib/compose.ts';
+import type { DockerInspection } from '@/docker/lib/client.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import {
   type Debugger,

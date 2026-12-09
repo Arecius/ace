@@ -1,5 +1,5 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { engineCapacity } from '@/infrastructure/docker.ts';
+import { engineCapacity } from '@/docker/lib/client.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import type { SlotAmount } from '@/slots/pool.ts';
 import { readHeld } from '@/slots/queries/held.ts';

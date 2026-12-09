@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 import { attachesTerminal, reachesDebugPort } from '@/stacks/lib/debuggers.ts';
 import { DebugAttach } from '@/stacks/operations/debugAttach.ts';
 import { DebugFetch } from '@/stacks/operations/debugFetch.ts';

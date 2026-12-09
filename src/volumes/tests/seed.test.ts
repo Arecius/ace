@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects, assertStringIncludes } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import {
   copyScript,

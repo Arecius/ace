@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { copyScript } from '@/volumes/lib/scripts.ts';
 import { Import } from '@/volumes/operations/import.ts';
 import { runWithTrace } from '@/core/trace.ts';

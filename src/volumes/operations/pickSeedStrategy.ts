@@ -6,7 +6,7 @@ import {
   removeVolumes,
   runHelperContainer,
   tryCommand,
-} from '@/infrastructure/docker.ts';
+} from '@/docker/lib/client.ts';
 import { reflinkProbeScript } from '@/volumes/lib/scripts.ts';
 import { upperScript } from '@/volumes/operations/layerOverlay.ts';
 import type { SeedStrategy } from '@/volumes/operations/seed.ts';

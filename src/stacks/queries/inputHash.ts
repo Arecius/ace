@@ -1,5 +1,5 @@
 import { join, relative, resolve } from '@std/path';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
+import type { ComposeModel } from '@/docker/lib/composeModel.ts';
 import {
   canonical,
   hashLength,

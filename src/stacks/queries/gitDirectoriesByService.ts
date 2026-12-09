@@ -1,6 +1,6 @@
 import { join, resolve } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
+import type { ComposeModel } from '@/docker/lib/composeModel.ts';
 import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import type { Manifest } from '@/projects/schemas.ts';

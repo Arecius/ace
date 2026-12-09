@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { operation, reject } from '@/core/operation.ts';
-import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type ResolvePortsInput = {

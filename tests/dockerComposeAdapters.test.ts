@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { fail, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createDocker, createDockerInspection } from '@/docker/lib/client.ts';
 import {
   DockerReadCaptureBytes,
   type ProcessOutcome,
@@ -11,7 +11,7 @@ import {
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 import type { Project } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { testRoot } from './helpers/testRoot.ts';

@@ -4,7 +4,7 @@ import { basename } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { renderHuman } from '@/cli/human.ts';
 import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, engineCapacity } from '@/infrastructure/docker.ts';
+import { createDocker, engineCapacity } from '@/docker/lib/client.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
@@ -15,7 +15,7 @@ import {
   shardLimitFile,
   shardLimitOverride,
 } from '@/tasks/lib/shardLimitOverride.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';

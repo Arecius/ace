@@ -1,6 +1,6 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, type EngineCapacity, engineCapacity } from '@/infrastructure/docker.ts';
+import { type Docker, type EngineCapacity, engineCapacity } from '@/docker/lib/client.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import { Acquire } from '@/slots/operations/acquire.ts';
 import type { SlotOwner } from '@/slots/pool.ts';

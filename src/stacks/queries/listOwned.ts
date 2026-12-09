@@ -1,5 +1,5 @@
 import { Rejection } from '@/core/operation.ts';
-import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 

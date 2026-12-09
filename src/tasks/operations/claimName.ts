@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand, tryInspect } from '@/docker/lib/client.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { claimObservationMs, claimPauseMs } from '@/tasks/lib/nameClaim.ts';
 import { pause, removing } from '@/tasks/lib/removal.ts';

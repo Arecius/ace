@@ -2,7 +2,7 @@ import { Rejection } from '@/core/operation.ts';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import { ownerOfStack, type Owners } from '@/diagnostics/lib/stacks.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection } from '@/docker/lib/client.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
 

@@ -1,5 +1,5 @@
 import { operation, reject, type RejectionError, rejectTool } from '@/core/operation.ts';
-import { type Docker, type DockerInspection, runHelperContainer } from '@/infrastructure/docker.ts';
+import { type Docker, type DockerInspection, runHelperContainer } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import {
   copyDeadlineMs,
@@ -7,7 +7,7 @@ import {
   listingScript,
   sizeScript,
 } from '@/volumes/lib/scripts.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { type ComposeModel } from '@/docker/lib/composeModel.ts';
 
 export type PlanInput = {
   docker: Docker;

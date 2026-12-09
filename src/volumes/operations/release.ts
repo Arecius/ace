@@ -1,6 +1,6 @@
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import type { Docker } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { baseLabel, checkoutLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
 import type { Ownership, Snapshot } from '@/volumes/queries/snapshotOwners.ts';

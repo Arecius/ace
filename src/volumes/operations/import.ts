@@ -1,5 +1,5 @@
 import { operation, Rejection, rejectWith } from '@/core/operation.ts';
-import { tryCommand } from '@/infrastructure/docker.ts';
+import { tryCommand } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { Copy } from '@/volumes/operations/copy.ts';
 import { Plan, type ImportPlan, type PlanInput } from '@/volumes/operations/plan.ts';

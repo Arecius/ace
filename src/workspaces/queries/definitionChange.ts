@@ -1,6 +1,6 @@
 // What an `up` with nothing to start says about a stack whose definition changed since.
 import { Rejection } from '@/core/operation.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection } from '@/docker/lib/client.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import { type Compose, tryCompose } from '@/stacks/compose.ts';
 import { changedServices, parseHashes } from '@/workspaces/lib/configHashes.ts';
