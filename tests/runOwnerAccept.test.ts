@@ -178,7 +178,8 @@ function failedAccept(code: string): Promise<never> {
   return Promise.reject(Object.assign(new Error(`accept failed (${code})`), { code }));
 }
 
-cleanTest('an accept that keeps failing stops the loop once, without spinning', async () => {
+cleanTest('an accept that keeps failing is told once and the loop goes on', async () => {
+  const closing = new AbortController();
   const reached: number[] = [];
   let accepts = 0;
 
@@ -187,16 +188,20 @@ cleanTest('an accept that keeps failing stops the loop once, without spinning', 
       accept: () => {
         accepts += 1;
 
+        if (accepts === 8) {
+          closing.abort();
+        }
+
         return failedAccept('EMFILE');
       },
     },
-    closing: new AbortController().signal,
+    closing: closing.signal,
     handle: () => {},
     limit: { failures: 5, reached: (failures) => reached.push(failures) },
   });
 
   assertEquals(reached, [5]);
-  assertEquals(accepts, 5);
+  assertEquals(accepts, 8);
 });
 
 cleanTest('peers that left before their accept never count toward the limit', async () => {

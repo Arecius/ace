@@ -38,7 +38,7 @@ type RunRegistration = {
   project: string;
   task: string;
   cancel: () => void;
-  // Where the run says its owner stopped answering; the run itself goes on.
+  // Where the run says its owner has trouble answering; the run itself goes on.
   notice?: NoticeSink;
 };
 type LiveRun = { path: string; task: string };
@@ -126,8 +126,7 @@ async function writeRunRecord(
   }
 }
 
-// Failures of the listener in a row after which the owner stops accepting and says so once; the
-// run goes on.
+// Failures of the listener in a row after which the owner says so once; it keeps accepting.
 const acceptFailureLimit = 10;
 
 function acceptConnections(

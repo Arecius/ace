@@ -137,13 +137,13 @@ type AcceptLoop<Connection> = {
   // Aborted by whoever closes the listener: the failed accept that follows ends the loop quietly.
   closing: AbortSignal;
   handle: (connection: Connection) => void;
-  // With it, this many failures of the listener in a row stop the loop and are told once; without
-  // it, the loop goes on at its slowest pace.
+  // Told once when this many accepts in a row have failed. The loop goes on all the same: a
+  // listener that stops accepting refuses once its queue fills, and a refusal reads as a dead owner.
   limit?: { failures: number; reached: (failures: number) => void };
 };
 
 // Hands every accepted connection to `handle` until the listener is closed. A failed accept never
-// ends the loop by itself: only the owner closing the listener, or the optional limit, does. A
+// ends the loop: only the owner closing the listener does. A
 // failure of the listener itself (out of file descriptors) makes the next accept wait longer each
 // time, up to a second, so it never spins.
 export async function acceptEach<Connection>(loop: AcceptLoop<Connection>): Promise<void> {
@@ -164,10 +164,8 @@ export async function acceptEach<Connection>(loop: AcceptLoop<Connection>): Prom
       if (!peerLeft(error)) {
         failures += 1;
 
-        if (limit && failures >= limit.failures) {
+        if (failures === limit?.failures) {
           limit.reached(failures);
-
-          return;
         }
 
         await pause(Math.min(2 ** failures, 1000), closing);
