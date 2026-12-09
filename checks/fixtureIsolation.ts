@@ -1,7 +1,7 @@
 import { assert, assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
-import { checkIsolation } from '@/stacks/lib/isolation.ts';
+import { isolationOf } from '@/stacks/queries/isolationOf.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { Load } from '@/projects/operations/load.ts';
@@ -124,7 +124,7 @@ Deno.test('every fixture with a manifest passes the isolation check', async () =
     };
 
     assertEquals(
-      await checkIsolation({
+      await isolationOf({
         manifest,
         projectRoot: root,
         composeProject,

@@ -8,8 +8,6 @@ import {
   resolveEndpoints,
   type ResolvedEndpointInfo,
 } from '@/stacks/lib/endpointUrls.ts';
-import { dirname } from '@std/path';
-import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import {
   describeVariant,
   noVariant,
@@ -17,7 +15,6 @@ import {
   sameVariant,
   savedVariant,
   type StackVariant,
-  variantActive,
   variantFile,
   variantVariables,
 } from '@/stacks/lib/variants.ts';
@@ -178,36 +175,4 @@ async function readVariant(
   }
 
   return savedVariant(text, composeProject);
-}
-
-// What `writeVariant` needs to say which stack runs which variant.
-type VariantSave = { workspaceRoot: string; composeProject: string; variant: StackVariant };
-
-// Saves the variant the stack is rendered with; a stack without one leaves no file. A file that
-// already says the same is not written again, so its time keeps saying when the variant changed.
-// It mirrors the read above; the Compose preparation calls it.
-export async function writeVariant(save: VariantSave): Promise<void> {
-  const { workspaceRoot, composeProject, variant } = save;
-  const file = variantFile(workspaceRoot);
-
-  if (!variantActive(variant)) {
-    await Deno.remove(file).catch(missingAsNull);
-
-    return;
-  }
-
-  const text = `${JSON.stringify(
-    { stack: composeProject, variant: variant.name, set: variant.set },
-    null,
-    2,
-  )}\n`;
-
-  const saved = await Deno.readTextFile(file).catch(missingAsNull);
-
-  if (saved === text) {
-    return;
-  }
-
-  await Deno.mkdir(dirname(file), { recursive: true });
-  await Deno.writeTextFile(file, text);
 }
