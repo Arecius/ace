@@ -1,7 +1,7 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/docker/docker.ts';
+import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Import } from '@/volumes/operations/import.ts';
@@ -50,7 +50,7 @@ export async function importVolumes(command: VolumeCommand): Promise<OperationRe
   }
 
   const compose = createCompose({ runner, signal });
-  const prepared = await attempt(trace, () => compose.prepare({ context }));
+  const prepared = await attempt(trace, () => Prepare.execute({ compose, context }));
 
   if (!prepared.success) {
     return prepared;

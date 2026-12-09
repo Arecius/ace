@@ -3,18 +3,14 @@ import { parse } from '@std/yaml';
 import { basename } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { renderHuman } from '@/cli/human.ts';
-import { createCompose } from '@/stacks/compose.ts';
+import { createCompose, ComposeSchema } from '@/docker/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { writeTempFile } from '@/infrastructure/tempFiles.ts';
-import {
-  shardLimitArguments,
-  shardLimitFile,
-  shardLimitOverride,
-} from '@/tasks/lib/shardLimitOverride.ts';
-import { ComposeSchema } from '@/docker/docker.ts';
+import { shardLimitFile, shardLimitOverride } from '@/tasks/lib/shardLimitOverride.ts';
+import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';
@@ -409,22 +405,21 @@ Deno.test('a shard run passes its override file to Compose and removes it after'
     });
 
     const invocation = {
-      prefix: ['compose', '-f', '/p/compose.yaml', '--project-name', 'ace-shop'],
+      files: ['/p/compose.yaml'],
+      projectName: 'ace-shop',
       environment: {},
       directory: '/p',
     };
 
     await resultOf(() =>
-      compose.command({
-        invocation: {
-          ...invocation,
-          prefix: [...invocation.prefix, ...shardLimitArguments(limits.path)],
-        },
+      ComposePassthrough.execute({
+        compose,
+        invocation: { ...invocation, trailingFiles: [limits.path] },
         argv: ['run', '--rm', 'app'],
       }),
     );
 
-    assertEquals(shardLimitArguments(limits.path), ['-f', limits.path]);
+    assertEquals(requests[0].argv.slice(5, 7), ['-f', limits.path]);
     assert(basename(limits.path).startsWith('shard-limits-'));
     assert(limits.path.endsWith('.yaml'));
     assert(limits.path.startsWith(directory));

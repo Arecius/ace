@@ -1,5 +1,6 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { Compose } from '@/docker/docker.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -28,7 +29,7 @@ export const Plan = operation({
 async function validate(input: PlanInput) {
   const { compose, context, task, forwarded } = input;
 
-  const { model } = await compose.prepare({ context });
+  const { model } = await Prepare.execute({ compose, context });
 
   return planTask(context.manifest, model, task, forwarded);
 }

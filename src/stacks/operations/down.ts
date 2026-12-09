@@ -1,10 +1,17 @@
+import { ComposeDown } from '@/docker/operations/composeDown.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { ListImageIds } from '@/docker/operations/listImageIds.ts';
 import { RemoveImages } from '@/docker/operations/removeImages.ts';
 import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection, ComposeModel, ComposeInvocation } from '@/docker/docker.ts';
+import type {
+  Compose,
+  Docker,
+  DockerInspection,
+  ComposeModel,
+  ComposeInvocation,
+} from '@/docker/docker.ts';
 import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { admissionLock } from '@/runs/lib/admission.ts';
@@ -45,7 +52,6 @@ type DownOutput = {
 };
 
 // Down removes containers and networks; volumes only on request, and never external ones.
-const downArguments = ['down', '--remove-orphans'];
 
 /**
  * Stacks.Down: removes the stack's containers and networks, and on request its own volumes and
@@ -83,7 +89,7 @@ async function process(input: DownInput): Promise<DownOutput> {
 // routes never touches the proxy.
 async function takeDown(input: DownInput): Promise<DownOutput> {
   const { docker, inspection, context } = input;
-  const invocation = await input.compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose: input.compose, context });
 
   await endTaskRuns(docker, context, input.force);
 
@@ -170,11 +176,7 @@ async function composeDown(input: DownInput, invocation: ComposeInvocation) {
 }
 
 function runComposeDown({ compose, volumes }: DownInput, invocation: ComposeInvocation) {
-  return compose.command({
-    invocation,
-    argv: volumes ? [...downArguments, '--volumes'] : downArguments,
-    steps: true,
-  });
+  return ComposeDown.execute({ compose, invocation, volumes });
 }
 
 // Refuses while a task run is live, or with `force` cancels it; then removes what dead runs left.

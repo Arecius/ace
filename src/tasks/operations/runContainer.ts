@@ -1,11 +1,10 @@
+import { ComposeRun } from '@/docker/operations/composeRun.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import type { Docker } from '@/docker/docker.ts';
+import type { Docker, Compose } from '@/docker/docker.ts';
 import { type ContainerLook, InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { generateOperationLabels } from '@/runs/lib/labels.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import { environmentArguments } from '@/tasks/lib/environment.ts';
 import { claimPauseMs } from '@/tasks/lib/nameClaim.ts';
 import { pause } from '@/tasks/lib/removal.ts';
 import { cleanupDeadline, renamed } from '@/tasks/lib/runState.ts';
@@ -62,27 +61,14 @@ async function process(input: RunContainerInput): Promise<void> {
   const { compose, docker, cleanup, names, notes, owner, operationLabel, composeProject } = input;
   const { invocation, step: task, environment, timeoutMs, linePrefix, until } = input;
 
-  const labelArguments = Object.entries({
+  const labels = {
     ...generateOperationLabels(operationLabel),
     'dev.ace.owner': owner,
     'dev.ace.task': input.task,
-  }).flatMap(([key, value]) => ['--label', `${key}=${value}`]);
+  };
 
   names.next += 1;
   const name = `${composeProject}-${task.service}-${operationLabel}-${names.next}`;
-
-  const argv = [
-    'run',
-    '--rm',
-    '--no-deps',
-    ...(task.interactive ? [] : ['-T']),
-    ...environmentArguments(environment),
-    ...labelArguments,
-    '--name',
-    name,
-    task.service,
-    ...task.argv,
-  ];
 
   cleanup.deadlines.delete(operationLabel);
   const watch = docker.watchCreates(composeProject, operationLabel, name);
@@ -119,28 +105,21 @@ async function process(input: RunContainerInput): Promise<void> {
     let refusal: Rejection | null = null;
 
     try {
-      result = await compose.command(
-        task.interactive
-          ? {
-              invocation,
-              argv,
-              stdin: 'inherit',
-              output: 'inherit',
-              timeoutMs: null,
-              beforeInterrupt,
-              onInterrupt,
-            }
-          : {
-              invocation,
-              argv,
-              stream: true,
-              timeoutMs,
-              linePrefix,
-              until,
-              beforeInterrupt,
-              onInterrupt,
-            },
-      );
+      result = await ComposeRun.execute({
+        compose,
+        invocation,
+        command: task.argv,
+        service: task.service,
+        interactive: task.interactive,
+        labels,
+        container: name,
+        environment,
+        timeoutMs,
+        linePrefix,
+        until,
+        beforeInterrupt,
+        onInterrupt,
+      });
     } catch (error) {
       if (!(error instanceof Rejection)) {
         throw error;

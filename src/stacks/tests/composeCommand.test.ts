@@ -18,7 +18,16 @@ Deno.test('Stacks.Compose hands the arguments to Compose as they are', async () 
   );
 
   assertEquals(commands, [['ps', '--all']]);
-  assertEquals(events, ['Stacks.Compose started', 'Stacks.Compose completed']);
+  assertEquals(events, [
+    'Stacks.Compose started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Docker.ComposePassthrough started',
+    'Docker.ComposePassthrough completed',
+    'Stacks.Compose completed',
+  ]);
 });
 
 Deno.test('Stacks.Compose rejects with the exit code of a command that failed', async () => {
@@ -43,5 +52,14 @@ Deno.test('Stacks.Compose rejects with the exit code of a command that failed', 
     tool: 'docker compose',
   });
 
-  assertEquals(events, ['Stacks.Compose started', 'Stacks.Compose rejected']);
+  assertEquals(events, [
+    'Stacks.Compose started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Docker.ComposePassthrough started',
+    'Docker.ComposePassthrough completed',
+    'Stacks.Compose rejected',
+  ]);
 });

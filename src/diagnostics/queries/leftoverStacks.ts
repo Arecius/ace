@@ -1,3 +1,4 @@
+import { FetchComposeDownCommand } from '@/docker/operations/fetchComposeDownCommand.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
@@ -32,7 +33,7 @@ export async function leftoverStacks(
       orphans.push({
         composeProject,
         containers: ranFrom.length,
-        command: `docker compose --project-name ${composeProject} down --remove-orphans`,
+        command: await FetchComposeDownCommand.execute({ project: composeProject }),
         volumes,
         deleteDataCommand: volumes.length ? `docker volume rm ${volumes.join(' ')}` : null,
       });

@@ -1,9 +1,9 @@
+import { FetchComposeServiceHashes } from '@/docker/operations/fetchComposeServiceHashes.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 // What an `up` with nothing to start says about a stack whose definition changed since.
 import { Rejection } from '@/core/operation.ts';
-import type { DockerInspection } from '@/docker/docker.ts';
-import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
-import { type Compose, tryCompose } from '@/stacks/compose.ts';
-import { changedServices, parseHashes } from '@/workspaces/lib/configHashes.ts';
+import type { DockerInspection, Compose } from '@/docker/docker.ts';
+import { changedServices } from '@/workspaces/lib/configHashes.ts';
 import { selectRoots } from '@/stacks/lib/upPlanning.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { plan } from '@/stacks/lib/plan.ts';
@@ -37,20 +37,21 @@ export async function definitionChange(
 
 async function differing({ compose, inspection, context, services }: Asked): Promise<string[]> {
   try {
-    const invocation = await compose.prepare({ context, saveVariant: false });
+    const invocation = await Prepare.execute({ compose, context, saveVariant: false });
     const { runtime } = plan(context.manifest, invocation.model, selectRoots(context, services));
 
-    const answered = await tryCompose(compose, {
+    const answered = await FetchComposeServiceHashes.execute({
+      compose,
       invocation,
-      argv: ['config', '--hash', runtime.join(',')],
-      captureBytes: DockerReadCaptureBytes,
+      services: runtime,
+      bestEffort: true,
     });
 
-    if (!answered || !processSucceeded(answered) || answered.truncated) {
+    if (!answered) {
       return [];
     }
 
-    const expected = parseHashes(answered.stdout);
+    const { hashes: expected } = answered;
     const owned = await listOwned(inspection, context);
 
     return expected && owned ? changedServices(expected, owned) : [];

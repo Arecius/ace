@@ -18,9 +18,3 @@ export function resolveTaskEnvironment({
 
   return { effective: { ...service, ...overrides }, overrides };
 }
-
-// `-e KEY=VALUE` pairs for `compose run` and `compose exec`: the values travel on the command line,
-// never through a generated file.
-export function environmentArguments(environment: Environment): string[] {
-  return Object.entries(environment).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
-}

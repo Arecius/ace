@@ -1,7 +1,8 @@
+import { ComposeLogs } from '@/docker/operations/composeLogs.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import type { ComposeInvocation } from '@/docker/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { ComposeInvocation, Compose } from '@/docker/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type LogsInput = {
@@ -38,7 +39,7 @@ async function validate({ compose, context, service, tail }: LogsInput): Promise
     return reject('arguments_invalid');
   }
 
-  const invocation = await compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose, context });
 
   if (service && !invocation.model.services[service]) {
     return reject('service_unknown');
@@ -50,18 +51,12 @@ async function validate({ compose, context, service, tail }: LogsInput): Promise
 async function process(input: LogsInput, { invocation }: ValidatedLogs) {
   const { compose, service, follow, tail } = input;
 
-  const argv = [
-    'logs',
-    ...(follow ? ['--follow'] : []),
-    '--tail',
-    String(tail),
-    ...(service ? [service] : []),
-  ];
-
-  const result = await compose.command({
+  const result = await ComposeLogs.execute({
+    compose,
     invocation,
-    argv,
-    stream: true,
+    service,
+    follow,
+    tail,
     timeoutMs: follow ? followTimeoutMs : finiteTimeoutMs,
   });
 

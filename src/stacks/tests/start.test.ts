@@ -16,7 +16,16 @@ Deno.test('Stacks.Start runs compose up attached for the named services', async 
   );
 
   assertEquals(commands, [['up', 'db']]);
-  assertEquals(events, ['Stacks.Start started', 'Stacks.Start completed']);
+  assertEquals(events, [
+    'Stacks.Start started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Docker.ComposeUp started',
+    'Docker.ComposeUp completed',
+    'Stacks.Start completed',
+  ]);
 });
 
 Deno.test('Stacks.Start rejects an unknown service before Compose runs', async () => {
@@ -30,7 +39,14 @@ Deno.test('Stacks.Start rejects an unknown service before Compose runs', async (
 
   assertEquals(rejection.errors, [{ id: 'service_unknown' }]);
   assertEquals(commands, []);
-  assertEquals(events, ['Stacks.Start started', 'Stacks.Start rejected']);
+  assertEquals(events, [
+    'Stacks.Start started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Stacks.Start rejected',
+  ]);
 });
 
 Deno.test('Stacks.Start rejects with what Compose said when it ends with an error', async () => {

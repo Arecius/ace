@@ -1,6 +1,6 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/docker/docker.ts';
+import type { Compose, Docker, DockerInspection } from '@/docker/docker.ts';
 import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
 import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
@@ -128,7 +128,7 @@ async function validate(input: RunInput) {
   refuseInput(input);
 
   const { compose, context, task, forwarded } = input;
-  const invocation = await compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose, context });
 
   return { invocation, planned: planTask(context.manifest, invocation.model, task, forwarded) };
 }

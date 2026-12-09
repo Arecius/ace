@@ -26,7 +26,16 @@ const ports = [
 ];
 
 const debugVariant = { name: 'debug', set: {} };
-const terminalModel = modelOf({ web: { tty: true, stdin_open: true }, api: {}, worker: {} });
+
+const terminalModel = modelOf({
+  web: {
+    tty: true,
+    stdin_open: true,
+    ports: [{ target: 80, published: '8080', host_ip: '127.0.0.1' }],
+  },
+  api: { ports: [{ target: 9229, published: '9300', host_ip: '127.0.0.1' }] },
+  worker: {},
+});
 
 // A task container of the service, which is not the service itself.
 function taskContainer(service: string): Inspection {
@@ -187,7 +196,12 @@ Deno.test('Debug.Attach hands the terminal to the container of the service', asy
   assertEquals(notices, [{ id: 'debug_attaching', service: 'web', address: null }]);
 
   // A service that runs several containers, and declares a port too; it ended while attached.
-  const third = fakeCompose({ model: modelOf({ worker: { tty: true, stdin_open: true } }) });
+  const third = fakeCompose({
+    model: modelOf({
+      ...terminalModel.services,
+      worker: { tty: true, stdin_open: true },
+    }),
+  });
 
   const ended = await DebugAttach.execute({
     compose: third.compose,
@@ -250,10 +264,18 @@ Deno.test('Debug.Attach refuses before Compose attaches to anything', async () =
   });
 
   // Declared in ace.yaml, but the Compose service has only half a terminal.
-  assertEquals(await attach('web', ['web'], { model: modelOf({ web: { tty: true } }) }), {
-    errors: [{ id: 'debug_terminal_missing', service: 'web' }],
-    commands: [],
-  });
+  assertEquals(
+    await attach('web', ['web'], {
+      model: modelOf({
+        ...terminalModel.services,
+        web: { ...terminalModel.services.web, stdin_open: false },
+      }),
+    }),
+    {
+      errors: [{ id: 'debug_terminal_missing', service: 'web' }],
+      commands: [],
+    },
+  );
 });
 
 Deno.test(

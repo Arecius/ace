@@ -17,7 +17,12 @@ import { RunStep } from '@/tasks/operations/runStep.ts';
 import { stepDocker } from '@/tasks/tests/stepFakes.ts';
 
 const model = modelOf({ web: { image: 'web' } });
-const invocation = { model, prefix: ['compose'], environment: {} } as unknown as ComposeInvocation;
+
+const invocation = {
+  model,
+  directory: '/work/shop',
+  environment: {},
+} as unknown as ComposeInvocation;
 
 const tasks = {
   migrate: { service: 'web', mode: 'exec', argv: ['bin/migrate'], environment: { A: '1' } },
@@ -82,6 +87,8 @@ Deno.test(
       'Tasks.Exec started',
       'Docker.ListContainersByLabel started',
       'Docker.ListContainersByLabel completed',
+      'Docker.ComposeExec started',
+      'Docker.ComposeExec completed',
       'Tasks.Exec completed',
       'Tasks.RunStep completed',
     ]);
@@ -196,6 +203,8 @@ Deno.test(
 
     assertEquals(events, [
       'Tasks.RunContainer started',
+      'Docker.ComposeRun started',
+      'Docker.ComposeRun completed',
       'Tasks.RemoveOwnedContainers started',
       'Docker.ListContainerIdsByLabel started',
       'Docker.ListContainerIdsByLabel completed',

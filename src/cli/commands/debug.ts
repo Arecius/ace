@@ -1,6 +1,5 @@
 import { attempt } from '@/cli/attempt.ts';
-import { createDocker, createDockerInspection } from '@/docker/docker.ts';
-import { createCompose } from '@/stacks/compose.ts';
+import { createDocker, createDockerInspection, createCompose } from '@/docker/docker.ts';
 import { attachesTerminal, reachesDebugPort } from '@/stacks/lib/debuggers.ts';
 import { DebugAttach } from '@/stacks/operations/debugAttach.ts';
 import { DebugFetch, type Reaches } from '@/stacks/operations/debugFetch.ts';

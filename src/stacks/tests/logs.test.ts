@@ -24,7 +24,16 @@ Deno.test(
       },
     );
 
-    assertEquals(events, ['Stacks.Logs started', 'Stacks.Logs completed']);
+    assertEquals(events, [
+      'Stacks.Logs started',
+      'Stacks.Prepare started',
+      'Docker.FetchComposeModel started',
+      'Docker.FetchComposeModel completed',
+      'Stacks.Prepare completed',
+      'Docker.ComposeLogs started',
+      'Docker.ComposeLogs completed',
+      'Stacks.Logs completed',
+    ]);
 
     await Logs.execute({ compose, context, service: null, follow: true, tail: 0 });
 

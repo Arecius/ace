@@ -29,7 +29,7 @@ function launching({
     compose,
     inspection: fakeInspection(containers),
     context,
-    prepared: { model } as unknown as ComposeInvocation,
+    prepared: { model, directory: '/work/shop', environment: {} } as unknown as ComposeInvocation,
     roots: ['web'],
     runtime: ['web'],
     conflictRetryMs: 0,
@@ -49,7 +49,12 @@ Deno.test(
     await runWithTrace(stack.trace, () => Launch.execute(stack.input));
 
     assertEquals(stack.commands, [['up', '-d', 'web']]);
-    assertEquals(stack.events, ['Stacks.Launch started', 'Stacks.Launch completed']);
+    assertEquals(stack.events, [
+      'Stacks.Launch started',
+      'Docker.ComposeUp started',
+      'Docker.ComposeUp completed',
+      'Stacks.Launch completed',
+    ]);
   },
 );
 
@@ -69,7 +74,12 @@ Deno.test(
     });
 
     assertEquals(stack.commands, [['up', '-d', 'web']]);
-    assertEquals(stack.events, ['Stacks.Launch started', 'Stacks.Launch rejected']);
+    assertEquals(stack.events, [
+      'Stacks.Launch started',
+      'Docker.ComposeUp started',
+      'Docker.ComposeUp completed',
+      'Stacks.Launch rejected',
+    ]);
   },
 );
 
@@ -87,8 +97,12 @@ Deno.test(
 
     assertEquals(stack.events, [
       'Stacks.Launch started',
+      'Docker.ComposeUp started',
+      'Docker.ComposeUp completed',
       'Docker.ListContainersByLabel started',
       'Docker.ListContainersByLabel completed',
+      'Docker.ComposeUp started',
+      'Docker.ComposeUp completed',
       'Stacks.Launch completed',
     ]);
   },

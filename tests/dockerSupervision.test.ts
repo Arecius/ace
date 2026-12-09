@@ -1,7 +1,12 @@
+import { ComposeDown } from '@/docker/operations/composeDown.ts';
+import { ComposeExec } from '@/docker/operations/composeExec.ts';
+import { ComposeLogs } from '@/docker/operations/composeLogs.ts';
+import { ComposeRun } from '@/docker/operations/composeRun.ts';
+import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker } from '@/docker/docker.ts';
+import { createCompose, createDocker } from '@/docker/docker.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
@@ -344,14 +349,18 @@ Deno.test(
     await resultOf(() => docker.command(['info']));
     await resultOf(() => docker.command(['rm', '--force', 'app']));
 
-    for (const verb of ['config', 'up', 'down', 'run', 'exec', 'logs']) {
-      await resultOf(() =>
-        compose.command({
-          invocation: { prefix: ['compose'], environment: {}, directory: Deno.cwd() },
-          argv: [verb],
-        }),
-      );
-    }
+    const invocation = { environment: {}, directory: Deno.cwd() };
+    const input = { compose, invocation };
+    const step = { ...input, service: 'web', command: ['true'], environment: {}, timeoutMs: 1000 };
+
+    await resultOf(() => FetchComposeModel.execute(input));
+    await resultOf(() => ComposeUp.execute({ ...input, services: [], detached: true }));
+    await resultOf(() => ComposeDown.execute(input));
+    await resultOf(() => ComposeRun.execute({ ...step, labels: {}, container: 'step' }));
+    await resultOf(() => ComposeExec.execute(step));
+    await resultOf(() =>
+      ComposeLogs.execute({ ...input, follow: false, tail: 12, timeoutMs: 1000 }),
+    );
 
     assert(stack.requests.length >= 8);
 
@@ -584,7 +593,10 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
     await Deno.writeTextFile(
       ownerFile,
       `import { createCompose } from ${JSON.stringify(
-        new URL('../src/stacks/compose.ts', import.meta.url).href,
+        new URL('../src/docker/docker.ts', import.meta.url).href,
+      )};
+      import { ComposeUp } from ${JSON.stringify(
+        new URL('../src/docker/operations/composeUp.ts', import.meta.url).href,
       )};
       import { createProcessRunner } from ${JSON.stringify(
         new URL('../src/infrastructure/process.ts', import.meta.url).href,
@@ -593,8 +605,8 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
       setTimeout(() => Deno.exit(12), 5000);
       const controller = new AbortController();
       if (Deno.env.get('INPUT_MODE') === 'abort') setTimeout(() => controller.abort(), 1);
-      const compose = createCompose({ runner: createProcessRunner(), signal: controller.signal, trace: { invocationId: 'app', report: {}, emit() {} } });
-      const result = await resultOf(() => compose.command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['up', 'web'], stdin: 'inherit', timeoutMs: null }));
+      const compose = createCompose({ runner: createProcessRunner({ sink: { write: () => Promise.resolve() } }), signal: controller.signal });
+      const result = await resultOf(() => ComposeUp.execute({ compose, invocation: { environment: Deno.env.toObject(), directory: Deno.cwd() }, services: ['web'], detached: false }));
       console.log(JSON.stringify(result));
       Deno.exit(0);`,
     );

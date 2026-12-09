@@ -11,7 +11,7 @@ import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 import { RunStep, type RunStepInput, type StepScope } from '@/tasks/operations/runStep.ts';
 import { writeTempFile } from '@/infrastructure/tempFiles.ts';
-import { shardLimitArguments, shardLimitFile } from '@/tasks/lib/shardLimitOverride.ts';
+import { shardLimitFile } from '@/tasks/lib/shardLimitOverride.ts';
 import type { ShardResult } from '@/tasks/shards.ts';
 
 // What one shard takes from its run: the same for every shard of the run.
@@ -168,7 +168,7 @@ async function process({ plan, shard }: RunShardInput): Promise<ShardResult> {
         try {
           const limited = {
             ...shardInvocation,
-            prefix: [...invocation.prefix, ...shardLimitArguments(limits.path)],
+            trailingFiles: [...(shardInvocation.trailingFiles ?? []), limits.path],
           };
 
           ran = ranOut(

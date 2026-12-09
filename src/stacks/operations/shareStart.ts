@@ -1,3 +1,4 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { pause } from '@/infrastructure/localSockets.ts';
 import { RunContainer } from '@/docker/operations/runContainer.ts';
 import { FetchContainerLogs } from '@/docker/operations/fetchContainerLogs.ts';
@@ -5,10 +6,9 @@ import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { ComposeModel, Docker, DockerInspection } from '@/docker/docker.ts';
+import type { ComposeModel, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import type { Cloudflared } from '@/infrastructure/cloudflared.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
-import type { Compose } from '@/stacks/compose.ts';
 import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import { routedNetworkKey } from '@/stacks/lib/proxyMounts.ts';
@@ -164,7 +164,7 @@ async function validate(input: ShareStartInput): Promise<PlannedShare[]> {
     return reject('share_hostname_one_endpoint');
   }
 
-  const { model } = await compose.prepare({ context });
+  const { model } = await Prepare.execute({ compose, context });
 
   const owned = await ListContainersByLabel.execute({
     inspection,

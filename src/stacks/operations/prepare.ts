@@ -1,6 +1,7 @@
+import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
 import { dirname, resolve } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
-import type { ComposeInvocation, ComposeModel } from '@/docker/docker.ts';
+import type { Compose, ComposeInvocation, ComposeModel, ComposeTarget } from '@/docker/docker.ts';
 import { hostEnvironment } from '@/infrastructure/process.ts';
 import { gitMountsFile, gitMountsOverride } from '@/stacks/lib/gitMounts.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
@@ -10,18 +11,15 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { gitDirectoriesByService } from '@/stacks/queries/gitDirectoriesByService.ts';
 import { isolationOf } from '@/stacks/queries/isolationOf.ts';
 
-type Invocation = Omit<ComposeInvocation, 'model'>;
-
 type PrepareInput = {
-  // Compose's own rendering of the model, which refuses what Compose cannot read.
-  normalize: (invocation: Invocation) => Promise<ComposeModel>;
+  compose: Compose;
   context: DerivedContext;
   // False for a look at the model that goes before the stack is brought up, which must not
   // leave a variant that was never started.
   saveVariant?: boolean;
 };
 
-type Loaded = { invocation: Invocation; model: ComposeModel };
+type Loaded = { invocation: ComposeTarget & { files: string[] }; model: ComposeModel };
 
 /**
  * Stacks.Prepare: the Compose invocation of the workspace's stack, from ace.yaml and the derived
@@ -47,7 +45,7 @@ export const Prepare = operation({
   process,
 });
 
-async function validate({ normalize, context }: PrepareInput): Promise<Loaded> {
+async function validate({ compose, context }: PrepareInput): Promise<Loaded> {
   const { project } = context;
 
   // A workspace made before its definition was complete (or edited since) must say which file
@@ -58,13 +56,19 @@ async function validate({ normalize, context }: PrepareInput): Promise<Loaded> {
     return reject({ id: 'definition_missing', file: missing });
   }
 
+  const { files, environmentFiles, profiles } = context.manifest.compose;
+
   const invocation = {
-    prefix: composePrefix(context),
-    environment: { ...hostEnvironment(), ...context.environment },
+    files: files.map((file) => resolve(project.directory, file)),
+    environmentFiles: environmentFiles.map((file) => resolve(project.directory, file)),
+    profiles,
+    projectName: context.composeProject,
+    projectDirectory: project.root,
     directory: project.root,
+    environment: { ...hostEnvironment(), ...context.environment },
   };
 
-  const model = await normalize(invocation);
+  const model = await FetchComposeModel.execute({ compose, invocation });
 
   const errors = await isolationOf({
     manifest: context.manifest,
@@ -85,45 +89,23 @@ async function process(input: PrepareInput, loaded: Loaded): Promise<ComposeInvo
   const { context, saveVariant = true } = input;
   const { invocation, model } = loaded;
 
-  addFile(invocation.prefix, await writeGitMounts(context, model));
+  const gitMounts = await writeGitMounts(context, model);
+  let proxyMounts: string | null = null;
 
   // Every later command renders the stack with the variant it was brought up with, and with its
   // routed endpoints' alias and route label; a look at the model leaves neither behind.
   if (saveVariant) {
-    addFile(invocation.prefix, await writeProxyMounts(context, model));
+    proxyMounts = await writeProxyMounts(context, model);
     await writeVariant(context);
   }
 
-  return { ...invocation, model };
-}
+  const files = [
+    ...invocation.files,
+    ...(gitMounts ? [gitMounts] : []),
+    ...(proxyMounts ? [proxyMounts] : []),
+  ];
 
-// The arguments Compose takes before its command: the project's files, env files and profiles.
-function composePrefix(context: DerivedContext): string[] {
-  const { project, manifest, composeProject } = context;
-  const prefix = ['compose'];
-
-  for (const file of manifest.compose.files) {
-    prefix.push('-f', resolve(project.directory, file));
-  }
-
-  for (const file of manifest.compose.environmentFiles) {
-    prefix.push('--env-file', resolve(project.directory, file));
-  }
-
-  prefix.push('--project-directory', project.root, '--project-name', composeProject);
-
-  for (const profile of manifest.compose.profiles) {
-    prefix.push('--profile', profile);
-  }
-
-  return prefix;
-}
-
-// An override file goes after the last Compose file, so it applies after them.
-function addFile(prefix: string[], file: string | null): void {
-  if (file) {
-    prefix.splice(prefix.lastIndexOf('-f') + 2, 0, '-f', file);
-  }
+  return { ...invocation, files, model };
 }
 
 // Worktrees need their common Git directory; any checkout may also use external objects. Writes

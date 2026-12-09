@@ -9,7 +9,7 @@ import { Exec } from '@/tasks/operations/exec.ts';
 import { RunContainer } from '@/tasks/operations/runContainer.ts';
 import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
 import { writeTempFile } from '@/infrastructure/tempFiles.ts';
-import { shardLimitArguments, shardLimitFile } from '@/tasks/lib/shardLimitOverride.ts';
+import { shardLimitFile } from '@/tasks/lib/shardLimitOverride.ts';
 
 // What every step of one run shares.
 export type StepScope = {
@@ -141,7 +141,7 @@ async function process(input: RunStepInput, environment: Record<string, string>)
 
     const limited = {
       ...invocation,
-      prefix: [...invocation.prefix, ...shardLimitArguments(limits.path)],
+      trailingFiles: [...(invocation.trailingFiles ?? []), limits.path],
     };
 
     return await RunContainer.execute(containerOf(input, limited, variables, timeoutMs));

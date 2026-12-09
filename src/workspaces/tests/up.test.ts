@@ -4,7 +4,6 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
-import type { Compose } from '@/stacks/compose.ts';
 import {
   container,
   fakeCompose,
@@ -14,7 +13,6 @@ import {
   tracing,
 } from '@/stacks/tests/fakes.ts';
 import { sizeScript } from '@/volumes/lib/scripts.ts';
-import { variantFile } from '@/stacks/lib/variants.ts';
 import { type Reached, Up } from '@/workspaces/operations/up.ts';
 import { fakeRunner, withProject } from '@/workspaces/tests/fakes.ts';
 
@@ -28,10 +26,14 @@ const startup = [
 
 const seeding = ['resources: { volumes: { pgdata: { seed: default } } }'];
 
-const seededModel = modelOf(
-  { web: {}, db: { image: 'postgres:18', volumes: [{ type: 'volume', source: 'pgdata' }] } },
-  { pgdata: { name: 'feature_pgdata' } },
-);
+const seededModel = (project: string) =>
+  modelOf(
+    {
+      web: {},
+      db: { image: 'postgres:18', volumes: [{ type: 'volume', source: 'pgdata', target: '/db' }] },
+    },
+    { pgdata: { name: `${project}_pgdata` } },
+  );
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };
 
@@ -44,16 +46,13 @@ function upping(
     model = modelOf({ web: {} }),
     refusal = null,
     failing = null,
-    savesVariant = false,
     docker: dockerAnswers = {},
   }: {
     before?: Inspection[];
-    model?: ReturnType<typeof modelOf>;
+    model?: NonNullable<Parameters<typeof fakeCompose>[0]>['model'];
     refusal?: string | null;
     // The word of a Compose command that exits with 2.
     failing?: string | null;
-    // As the real Compose does: preparing saves the variant the stack is rendered with.
-    savesVariant?: boolean;
     docker?: Parameters<typeof fakeDocker>[0];
   } = {},
 ) {
@@ -89,7 +88,7 @@ function upping(
     located: (reached: Reached) => located.push(reached),
     docker,
     lastingDocker: docker,
-    compose: savesVariant ? savingVariant(compose) : compose,
+    compose,
     inspection: fakeInspection(containers),
   };
 
@@ -122,22 +121,6 @@ function upping(
   };
 }
 
-// Saves the variant as Stacks.Prepare does for a stack it brings up.
-function savingVariant(compose: Compose): Compose {
-  return {
-    ...compose,
-    prepare: async ({ context }) => {
-      const { workspaceRoot, composeProject, variant } = context;
-      const saved = { stack: composeProject, variant: variant.name, set: variant.set };
-
-      await Deno.mkdir(join(workspaceRoot, '.ace'), { recursive: true });
-      await Deno.writeTextFile(variantFile(workspaceRoot), `${JSON.stringify(saved, null, 2)}\n`);
-
-      return compose.prepare({ context });
-    },
-  };
-}
-
 // A Docker where the workspace `default` has the volume `pgdata`, held by its running service.
 function runningSource() {
   const stops: string[][] = [];
@@ -145,7 +128,7 @@ function runningSource() {
 
   const docker: Parameters<typeof fakeDocker>[0] = {
     inspect: (kind, name) => {
-      if (kind !== 'volume' || name === 'feature_pgdata' || !name.endsWith('_pgdata')) {
+      if (kind !== 'volume' || name.includes('-feature-') || !name.endsWith('_pgdata')) {
         return null;
       }
 
@@ -252,11 +235,17 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Workspaces.SeedVolumes started',
         'Workspaces.SeedVolumes completed',
         'Stacks.Up started',
+        'Stacks.Prepare started',
+        'Docker.FetchComposeModel started',
+        'Docker.FetchComposeModel completed',
+        'Stacks.Prepare completed',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
         'Docker.InspectContainer started',
         'Docker.InspectContainer completed',
         'Stacks.Launch started',
+        'Docker.ComposeUp started',
+        'Docker.ComposeUp completed',
         'Stacks.Launch completed',
         'Stacks.AwaitReady started',
         'Docker.ListContainersByLabel started',
@@ -267,6 +256,10 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Stacks.Up completed',
         'Workspaces.RunStartupTasks started',
         'Tasks.Run started',
+        'Stacks.Prepare started',
+        'Docker.FetchComposeModel started',
+        'Docker.FetchComposeModel completed',
+        'Stacks.Prepare completed',
         'Runs.Open started',
         'Runs.Open completed',
         'Runs.RemoveStandins started',
@@ -283,10 +276,16 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Tasks.Exec started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
+        'Docker.ComposeExec started',
+        'Docker.ComposeExec completed',
         'Tasks.Exec completed',
         'Tasks.RunStep completed',
         'Tasks.Run completed',
         'Tasks.Run started',
+        'Stacks.Prepare started',
+        'Docker.FetchComposeModel started',
+        'Docker.FetchComposeModel completed',
+        'Stacks.Prepare completed',
         'Runs.Open started',
         'Runs.Open completed',
         'Runs.RemoveStandins started',
@@ -303,6 +302,8 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Tasks.Exec started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
+        'Docker.ComposeExec started',
+        'Docker.ComposeExec completed',
         'Tasks.Exec completed',
         'Tasks.RunStep completed',
         'Tasks.Run completed',
@@ -310,7 +311,7 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Workspaces.Up completed',
       ]);
     },
-    { manifest: startup, prefix: 'up-' },
+    { manifest: startup, prefix: 'up-', composeFiles: true },
   ),
 );
 
@@ -355,7 +356,7 @@ Deno.test('Workspaces.Up creates the named workspace that does not exist yet', (
       // A workspace made now has no stack to find running.
       assertEquals(events.includes('Stacks.UpCheck started'), false);
     },
-    { prefix: 'up-' },
+    { prefix: 'up-', composeFiles: true },
   ),
 );
 
@@ -378,7 +379,7 @@ Deno.test('Workspaces.Up rejects creation-only options on a workspace that exist
       assertEquals(located(), [['feature', false]]);
       assertEquals(events.slice(-1), ['Workspaces.Up rejected']);
     },
-    { prefix: 'up-' },
+    { prefix: 'up-', composeFiles: true },
   ),
 );
 
@@ -415,16 +416,26 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
         'Stacks.UpCheck started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
+        'Stacks.Prepare started',
+        'Docker.FetchComposeModel started',
+        'Docker.FetchComposeModel completed',
+        'Stacks.Prepare completed',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
         'Stacks.UpCheck rejected',
         'Workspaces.PrepareUp completed',
+        'Stacks.Prepare started',
+        'Docker.FetchComposeModel started',
+        'Docker.FetchComposeModel completed',
+        'Stacks.Prepare completed',
+        'Docker.FetchComposeServiceHashes started',
+        'Docker.FetchComposeServiceHashes completed',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
         'Workspaces.Up completed',
       ]);
     },
-    { prefix: 'up-' },
+    { prefix: 'up-', composeFiles: true },
   ),
 );
 
@@ -463,7 +474,7 @@ Deno.test('Workspaces.Up stops at the first startup task that fails and names it
       assertEquals('completed' in trace.report, false);
       assertEquals('halted' in trace.report, false);
     },
-    { manifest: startup, prefix: 'up-' },
+    { manifest: startup, prefix: 'up-', composeFiles: true },
   ),
 );
 
@@ -516,7 +527,7 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
           earlier,
           {
             key: 'pgdata',
-            target: 'feature_pgdata',
+            target: `${seeded.reached().context.composeProject}_pgdata`,
             from: 'default',
             source,
             strategy: 'copy',
@@ -542,6 +553,10 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
         [
           'Workspaces.Up started',
           'Workspaces.SeedVolumes started',
+          'Stacks.Prepare started',
+          'Docker.FetchComposeModel started',
+          'Docker.FetchComposeModel completed',
+          'Stacks.Prepare completed',
           'Stacks.Derive started',
           'Git.ListCheckoutsBehind started',
           'Git.ListCheckoutsBehind completed',
@@ -596,6 +611,10 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
           'Volumes.Seed completed',
           'Workspaces.SeedVolumes completed',
           'Stacks.Up started',
+          'Stacks.Prepare started',
+          'Docker.FetchComposeModel started',
+          'Docker.FetchComposeModel completed',
+          'Stacks.Prepare completed',
           'Docker.ListContainersByLabel started',
           'Docker.ListContainersByLabel completed',
           'Docker.InspectContainer started',
@@ -603,6 +622,8 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
           'Docker.InspectVolume started',
           'Docker.InspectVolume completed',
           'Stacks.Launch started',
+          'Docker.ComposeUp started',
+          'Docker.ComposeUp completed',
           'Stacks.Launch completed',
           'Stacks.AwaitReady started',
           'Docker.ListContainersByLabel started',
@@ -615,7 +636,7 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
         ],
       );
     },
-    { manifest: seeding, prefix: 'up-' },
+    { manifest: seeding, prefix: 'up-', composeFiles: true },
   ),
 );
 
@@ -627,7 +648,6 @@ Deno.test('Workspaces.Up resumed still changes the variant of a stack that runs'
       const stack = upping(primary, {
         model: seededModel,
         before: [container('web')],
-        savesVariant: true,
         docker,
       });
 
@@ -651,6 +671,7 @@ Deno.test('Workspaces.Up resumed still changes the variant of a stack that runs'
     },
     {
       manifest: [...seeding, 'variants: { online: { variables: { SHOP_OFFLINE: "false" } } }'],
+      composeFiles: true,
       prefix: 'up-',
     },
   ),
@@ -696,6 +717,7 @@ Deno.test('Workspaces.Up resumed keeps what the first call set up in the report'
         'repositories:',
         '  api: { path: api, environmentFiles: [{ source: .env.example, destination: .env }] }',
       ],
+      composeFiles: true,
       prefix: 'up-',
     },
   ),
@@ -715,6 +737,6 @@ Deno.test('Workspaces.Up passes on what the operations it calls refuse', () =>
       assertEquals(rejection.errors, [{ id: 'variant_unknown' }]);
       assertEquals(unknown.located(), []);
     },
-    { prefix: 'up-' },
+    { prefix: 'up-', composeFiles: true },
   ),
 );

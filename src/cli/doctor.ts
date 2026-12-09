@@ -1,7 +1,6 @@
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/docker/docker.ts';
+import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Doctor, type DoctorOutput } from '@/diagnostics/operations/doctor.ts';
