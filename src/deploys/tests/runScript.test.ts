@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { fail, failWithDetails, Rejection } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { pushTagCommand } from '@/deploys/lib/tags.ts';
@@ -119,9 +119,11 @@ Deno.test('Deploys.RunScript records the tag the environment asks for, in the ou
 
     assertEquals((await pushed.run('pushed')).tag, 'deploy/pushed/20261031T050817Z-succeeded');
     assertEquals(pushed.calls, ['pushTag']);
-    assertEquals(pushed.events.slice(1, 5), [
+    assertEquals(pushed.events.slice(1, 7), [
       'Deploys.RecordTag started',
       'Ace change',
+      'Git.PushTag started',
+      'Git.PushTag completed',
       'Ace change',
       'Deploys.RecordTag completed',
     ]);
@@ -196,9 +198,13 @@ Deno.test('Deploys.RunScript starts nothing when the deploy was cancelled before
 
 Deno.test('Deploys.RunScript adds a tag that could not be recorded to the outcome', () =>
   withProject(deploy, {}, async ({ root, context }) => {
-    const refusal = failWithDetails('git_failed', { stderr: 'remote hung up', exitCode: 128 });
+    const refusal = { exitCode: 128, stderr: 'remote hung up' };
     const tag = 'deploy/pushed/20261031T050817Z-succeeded';
-    const unpushed = running(context, root, { answers: { pushTag: refusal } });
+
+    const unpushed = running(context, root, {
+      answers: { git: [{ argv: ['push'], outcome: refusal }] },
+    });
+
     const pushRefused = await assertRejects(() => unpushed.run('pushed'), Rejection);
 
     assertEquals(pushRefused.errors, [{ id: 'deploy_tag_push_failed' }]);
@@ -214,7 +220,12 @@ Deno.test('Deploys.RunScript adds a tag that could not be recorded to the outcom
     assertEquals(unpushed.notices, [{ id: 'deploy_tag_pushing', tag }]);
 
     const abandoned = running(context, root, {
-      answers: { pushTag: fail('operation_timeout'), recordPendingTag: fail('git_failed') },
+      answers: {
+        git: [
+          { argv: ['push'], outcome: { timedOut: true, exitCode: null } },
+          { argv: ['update-ref'], outcome: { exitCode: 128, stderr: 'locked' } },
+        ],
+      },
       outcome: { exitCode: 3 },
     });
 
@@ -223,7 +234,10 @@ Deno.test('Deploys.RunScript adds a tag that could not be recorded to the outcom
     assertEquals(both.errors, [{ id: 'deploy_failed' }, { id: 'deploy_tag_push_failed' }]);
     assertEquals(both.details, { stderr: '', exitCode: 3, truncated: false });
 
-    const unkept = running(context, root, { answers: { createLocalTag: refusal } });
+    const unkept = running(context, root, {
+      answers: { git: [{ argv: ['tag'], outcome: refusal }] },
+    });
+
     const tagRefused = await assertRejects(() => unkept.run('kept'), Rejection);
 
     assertEquals(tagRefused.errors, [{ id: 'deploy_tag_failed' }]);
@@ -241,9 +255,14 @@ Deno.test(
     withProject(deploy, {}, async ({ root, context }) => {
       const broken = running(context, root, {
         answers: {
-          pushTag: () => {
-            throw new TypeError('a defect');
-          },
+          git: [
+            {
+              argv: ['push'],
+              outcome: () => {
+                throw new TypeError('a defect');
+              },
+            },
+          ],
         },
       });
 

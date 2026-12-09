@@ -15,12 +15,32 @@ function stamp(date: Date): string {
   return date.toISOString().replace(/[-:]|\.\d{3}/g, '');
 }
 
+export const deployTagPrefix = 'deploy/';
+
+export const deployTagPattern = 'deploy/*';
+
+// A push of a deploy tag or a read of them must not hold the command up for long, but an SSH agent
+// may wait for the user to approve the key first.
+export const deployTagTimeoutMs = 120000;
+
+const pendingTagPrefix = 'refs/ace/pending/';
+
+export const pendingDeployTagPrefix = `${pendingTagPrefix}${deployTagPrefix}`;
+
+export function pendingTagRef(tag: string): string {
+  return `${pendingTagPrefix}${tag}`;
+}
+
+export function pendingTagName(ref: string): string {
+  return ref.slice(pendingTagPrefix.length);
+}
+
 export function tagPrefix(environment: string): string {
-  return `deploy/${environment}/`;
+  return `${deployTagPrefix}${environment}/`;
 }
 
 export function isDeployTag(name: string): boolean {
-  return name.startsWith('deploy/');
+  return name.startsWith(deployTagPrefix);
 }
 
 export function deployTagName(environment: string, started: Date, result: DeployResult): string {

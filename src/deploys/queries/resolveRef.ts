@@ -1,5 +1,8 @@
 import type { Git } from '@/git/lib/client.ts';
+import { FetchBranchOnOrigin } from '@/git/operations/fetchBranchOnOrigin.ts';
 import { FetchCommit } from '@/git/operations/fetchCommit.ts';
+import { FetchRefExists } from '@/git/operations/fetchRefExists.ts';
+import { FetchRefFormatValid } from '@/git/operations/fetchRefFormatValid.ts';
 
 // `tag` is the tag's plain name, when the ref named a tag.
 type ResolvedRef = { commit: string | null; error: string | null; tag?: string };
@@ -19,15 +22,15 @@ export async function resolveRef(input: {
   }
 
   // Revision syntax such as `HEAD~1` is no name: like a sha, it means a commit.
-  if (!(await git.refFormatValid(root, ref))) {
+  if (!(await FetchRefFormatValid.execute({ git, path: root, ref }))) {
     return resolveCommit(git, root, ref);
   }
 
   const branch = ref.replace(/^(refs\/)?heads\//, '');
   const tagName = ref.replace(/^(refs\/)?tags\//, '');
-  const tag = await git.refExists(root, `refs/tags/${tagName}`);
-  const local = await git.refExists(root, `refs/heads/${branch}`);
-  const remote = await git.branchOnOrigin(root, branch);
+  const tag = await FetchRefExists.execute({ git, path: root, ref: `refs/tags/${tagName}` });
+  const local = await FetchRefExists.execute({ git, path: root, ref: `refs/heads/${branch}` });
+  const remote = await FetchBranchOnOrigin.execute({ git, path: root, branch });
 
   if (tag && (local || remote)) {
     return refused('deploy_ref_ambiguous');

@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { Rejection, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { Validate } from '@/deploys/operations/validate.ts';
 import { commit, fakeGit, withProject } from '@/deploys/tests/fakes.ts';
@@ -69,8 +69,24 @@ Deno.test('Deploys.Validate gives what the checks found, with fetching or withou
       'Deploys.CheckCommit started',
       'Git.FetchStatus started',
       'Git.FetchStatus completed',
+      'Git.FetchOrigin started',
+      'Git.FetchOrigin completed',
+      'Git.ListOriginTags started',
+      'Git.ListOriginTags completed',
+      'Git.FetchRefFormatValid started',
+      'Git.FetchRefFormatValid completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchBranchOnOrigin started',
+      'Git.FetchBranchOnOrigin completed',
       'Git.FetchCommit started',
       'Git.FetchCommit completed',
+      'Git.FetchCommitOnOrigin started',
+      'Git.FetchCommitOnOrigin completed',
+      'Git.FetchDescription started',
+      'Git.FetchDescription completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
     ]);
@@ -87,8 +103,10 @@ Deno.test(
   () =>
     withProject(deploy, files, async ({ root, context }) => {
       const { validate, calls, events } = validating(context, root, {
-        git: [{ argv: ['status'], outcome: { stdout: ' M a.txt\0' } }],
-        onOrigin: succeed(false),
+        git: [
+          { argv: ['status'], outcome: { stdout: ' M a.txt\0' } },
+          { argv: ['for-each-ref', '--count=1'], outcome: { stdout: '' } },
+        ],
       });
 
       const rejection = await assertRejects(() => validate(true), Rejection);
@@ -120,8 +138,10 @@ Deno.test(
 Deno.test('Deploys.Validate without fetching gives every failed check instead of raising', () =>
   withProject(deploy, files, async ({ root, context }) => {
     const { validate, events } = validating(context, root, {
-      git: [{ argv: ['status'], outcome: { stdout: ' M a.txt\0' } }],
-      onOrigin: succeed(false),
+      git: [
+        { argv: ['status'], outcome: { stdout: ' M a.txt\0' } },
+        { argv: ['for-each-ref', '--count=1'], outcome: { stdout: '' } },
+      ],
     });
 
     const found = await validate(false);
@@ -140,8 +160,22 @@ Deno.test('Deploys.Validate without fetching gives every failed check instead of
       'Deploys.CheckCommit started',
       'Git.FetchStatus started',
       'Git.FetchStatus completed',
+      'Git.FetchRefFormatValid started',
+      'Git.FetchRefFormatValid completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchBranchOnOrigin started',
+      'Git.FetchBranchOnOrigin completed',
       'Git.FetchCommit started',
       'Git.FetchCommit completed',
+      'Git.FetchCommitOnOrigin started',
+      'Git.FetchCommitOnOrigin completed',
+      'Git.ListLocalTagsHolding started',
+      'Git.ListLocalTagsHolding completed',
+      'Git.FetchDescription started',
+      'Git.FetchDescription completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
     ]);

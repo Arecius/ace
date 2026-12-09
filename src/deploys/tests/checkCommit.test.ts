@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { Rejection, rejectionError, succeed } from '@/core/operation.ts';
+import { Rejection, rejectionError } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { type Definition, type Recorder } from '@/deploys/lib/checks.ts';
 import { CheckCommit, type Inspection } from '@/deploys/operations/checkCommit.ts';
@@ -19,7 +19,7 @@ function checking(
     script,
   }: { fetching?: boolean; folder?: string; script?: string } = {},
 ) {
-  const { git, calls } = fakeGit('/repository', answers);
+  const { git, calls, requests } = fakeGit('/repository', answers);
 
   const inspection: Inspection = {
     checks: [],
@@ -54,7 +54,7 @@ function checking(
       stopped,
     });
 
-  return { run, calls, inspection };
+  return { run, calls, requests, inspection };
 }
 
 const summary = ({ checks }: Inspection) =>
@@ -108,8 +108,13 @@ Deno.test(
   'Deploys.CheckCommit says what a local tag alone could not confirm, and ignores deploy tags',
   async () => {
     const tagged = checking({
-      onOrigin: succeed(false),
-      localTagsHolding: succeed(['v1.0', 'deploy/production/20261031T050817Z-succeeded']),
+      git: [
+        { argv: ['for-each-ref', '--count=1'], outcome: { stdout: '' } },
+        {
+          argv: ['for-each-ref', 'refs/tags/'],
+          outcome: { stdout: 'v1.0\ndeploy/production/20261031T050817Z-succeeded\n' },
+        },
+      ],
     });
 
     await tagged.run();
@@ -121,8 +126,13 @@ Deno.test(
     });
 
     const deployed = checking({
-      onOrigin: succeed(false),
-      localTagsHolding: succeed(['deploy/production/20261031T050817Z-succeeded']),
+      git: [
+        { argv: ['for-each-ref', '--count=1'], outcome: { stdout: '' } },
+        {
+          argv: ['for-each-ref', 'refs/tags/'],
+          outcome: { stdout: 'deploy/production/20261031T050817Z-succeeded\n' },
+        },
+      ],
     });
 
     await deployed.run();
@@ -137,29 +147,32 @@ Deno.test(
 Deno.test(
   'Deploys.CheckCommit asks origin what its tags reach, leaving out deploy tags',
   async () => {
-    const asked: unknown[][] = [];
-
-    const { run, inspection } = checking(
+    const { run, inspection, requests } = checking(
       {
-        onOrigin: succeed(false),
-        originTags: succeed(
-          new Map([
-            ['v1.0', 'aaa111'],
-            ['deploy/production/20261031T050817Z-succeeded', 'bbb222'],
-          ]),
-        ),
-        reachableFrom: (...args: unknown[]) => {
-          asked.push(args);
-
-          return succeed(true);
-        },
+        git: [
+          { argv: ['for-each-ref', '--count=1'], outcome: { stdout: '' } },
+          {
+            argv: ['ls-remote', '--tags', 'origin'],
+            outcome: {
+              stdout: [
+                'aaa111\trefs/tags/v1.0',
+                'bbb222\trefs/tags/deploy/production/20261031T050817Z-succeeded',
+              ].join('\n'),
+            },
+          },
+          { argv: ['rev-list'], outcome: { stdout: '0\n' } },
+        ],
       },
       { fetching: true },
     );
 
     await run();
 
-    assertEquals(asked, [['/repository', commit, ['aaa111']]]);
+    assertEquals(
+      requests.filter((argv) => argv.includes('rev-list')),
+      [['-C', '/repository', 'rev-list', '--count', '--ignore-missing', commit, '--not', 'aaa111']],
+    );
+
     assertEquals(summary(inspection).at(-1), ['commit is on origin', null]);
   },
 );
@@ -167,8 +180,13 @@ Deno.test(
 Deno.test('Deploys.CheckCommit refuses a tag that points elsewhere on origin', async () => {
   const { run, inspection } = checking(
     {
-      refExists: (_root, ref) => succeed(ref === 'refs/tags/main'),
-      originTags: succeed(new Map([['main', 'def456']])),
+      git: [
+        { argv: ['show-ref', 'refs/tags/main'], outcome: { exitCode: 0 } },
+        {
+          argv: ['ls-remote', '--tags', 'origin'],
+          outcome: { stdout: 'def456\trefs/tags/main\n' },
+        },
+      ],
     },
     { fetching: true },
   );
@@ -242,8 +260,20 @@ Deno.test(
       'Deploys.CheckCommit started',
       'Git.FetchStatus started',
       'Git.FetchStatus completed',
+      'Git.FetchRefFormatValid started',
+      'Git.FetchRefFormatValid completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchBranchOnOrigin started',
+      'Git.FetchBranchOnOrigin completed',
       'Git.FetchCommit started',
       'Git.FetchCommit completed',
+      'Git.FetchCommitOnOrigin started',
+      'Git.FetchCommitOnOrigin completed',
+      'Git.FetchDescription started',
+      'Git.FetchDescription completed',
       'Deploys.CheckCommit completed',
     ]);
 

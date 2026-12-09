@@ -1,8 +1,11 @@
 import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, Rejection } from '@/core/operation.ts';
-import { pushTagCommand } from '@/deploys/lib/tags.ts';
-import { type Git, tagTimeoutMs } from '@/git/lib/client.ts';
+import { deployTagTimeoutMs, pendingTagRef, pushTagCommand } from '@/deploys/lib/tags.ts';
+import type { Git } from '@/git/lib/client.ts';
+import { CreateTag } from '@/git/operations/createTag.ts';
+import { PushTag } from '@/git/operations/pushTag.ts';
+import { UpdateRef } from '@/git/operations/updateRef.ts';
 
 type RecordTagInput = {
   // Built on a signal of its own: the tag is still pushed after the deploy was cancelled.
@@ -54,7 +57,7 @@ async function process(input: RecordTagInput): Promise<void> {
 
 async function keepLocally(git: Git, { repository, commit, tag }: Tagged): Promise<void> {
   try {
-    await git.createLocalTag(repository, tag, commit);
+    await CreateTag.execute({ git, path: repository, tag, commit });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;
@@ -71,13 +74,20 @@ async function pushTag(tagGit: Git, cleanupGit: Git, tagged: Tagged): Promise<vo
 
   const pushStops: Record<string, string> = {
     operation_cancelled: 'The push was abandoned at the second cancel.',
-    operation_timeout: `The push hit its deadline of ${tagTimeoutMs / 1000} seconds.`,
+    operation_timeout: `The push hit its deadline of ${deployTagTimeoutMs / 1000} seconds.`,
   };
 
   const push = recordChange('tagPushes', { tag, commit, pushed: false });
 
   try {
-    await tagGit.pushTag(repository, commit, tag);
+    await PushTag.execute({
+      git: tagGit,
+      path: repository,
+      commit,
+      tag,
+      timeoutMs: deployTagTimeoutMs,
+    });
+
     updateChange('tagPushes', push, { pushed: true });
   } catch (error) {
     if (!(error instanceof Rejection)) {
@@ -103,7 +113,7 @@ async function pushTag(tagGit: Git, cleanupGit: Git, tagged: Tagged): Promise<vo
 
 async function keptInCheckout(git: Git, { repository, commit, tag }: Tagged): Promise<boolean> {
   try {
-    await git.recordPendingTag(repository, tag, commit);
+    await UpdateRef.execute({ git, path: repository, ref: pendingTagRef(tag), commit });
 
     return true;
   } catch (error) {

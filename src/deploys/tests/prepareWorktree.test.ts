@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { dirname, join } from '@std/path';
-import { fail, failWithDetails, Rejection } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { PrepareWorktree } from '@/deploys/operations/prepareWorktree.ts';
 import { commit, fakeGit, fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
@@ -16,7 +16,7 @@ function preparing(
     outcome = {},
   }: { answers?: Answers; outcome?: Parameters<typeof fakeRunner>[0] } = {},
 ) {
-  const { git, calls } = fakeGit(root, answers);
+  const { git, calls, requests: gitRequests } = fakeGit(root, answers);
   const { runner, requests } = fakeRunner(outcome);
   const { trace, events } = tracing();
   const worktree = join(root, 'invocation-1');
@@ -35,32 +35,29 @@ function preparing(
       }),
     );
 
-  return { prepare, calls, requests, events, worktree };
+  return { prepare, calls, gitRequests, requests, events, worktree };
 }
 
 Deno.test(
   'Deploys.PrepareWorktree makes the worktree of the commit and starts nothing for a program on PATH',
   () =>
     withProject({}, {}, async ({ root }) => {
-      const made: string[][] = [];
-
-      const { prepare, calls, requests, events, worktree } = preparing(root, ['deploy-it'], {
-        answers: {
-          detachedWorktree: (...args) => {
-            made.push(args);
-
-            return { success: true, data: undefined, errors: [] };
-          },
-        },
-      });
+      const { prepare, calls, gitRequests, requests, events, worktree } = preparing(root, [
+        'deploy-it',
+      ]);
 
       await prepare();
 
-      assertEquals(made, [['/repository', worktree, commit]]);
+      assertEquals(gitRequests, [
+        ['-C', '/repository', 'worktree', 'add', '--detach', worktree, commit],
+      ]);
+
       assertEquals(calls, ['detachedWorktree']);
       assertEquals(requests, []);
       assertEquals(events, [
         'Deploys.PrepareWorktree started',
+        'Git.AddDetachedWorktree started',
+        'Git.AddDetachedWorktree completed',
         'Deploys.PrepareWorktree completed',
       ]);
     }),
@@ -115,11 +112,7 @@ Deno.test(
     withProject({}, {}, async ({ root }) => {
       const unmade = preparing(root, ['deploy-it'], {
         answers: {
-          detachedWorktree: failWithDetails(
-            'git_failed',
-            { stderr: 'locked', exitCode: 128 },
-            'git',
-          ),
+          git: [{ argv: ['worktree', 'add'], outcome: { exitCode: 128, stderr: 'locked' } }],
         },
       });
 
@@ -135,7 +128,9 @@ Deno.test(
       });
 
       const stopped = preparing(root, ['deploy-it'], {
-        answers: { detachedWorktree: fail('operation_cancelled') },
+        answers: {
+          git: [{ argv: ['worktree', 'add'], outcome: { cancelled: true, exitCode: null } }],
+        },
       });
 
       assertEquals((await assertRejects(() => stopped.prepare(), Rejection)).errors, [

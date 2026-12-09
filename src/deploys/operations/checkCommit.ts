@@ -7,11 +7,17 @@ import {
   refusalWith,
 } from '@/deploys/lib/checks.ts';
 import { resolveRef } from '@/deploys/queries/resolveRef.ts';
-import { isDeployTag } from '@/deploys/lib/tags.ts';
+import { deployTagPattern, isDeployTag } from '@/deploys/lib/tags.ts';
 import type { Git } from '@/git/lib/client.ts';
+import { FetchCommitOnOrigin } from '@/git/operations/fetchCommitOnOrigin.ts';
+import { FetchCommitReachable } from '@/git/operations/fetchCommitReachable.ts';
+import { FetchDescription } from '@/git/operations/fetchDescription.ts';
 import { FetchFileMode } from '@/git/operations/fetchFileMode.ts';
 import { FetchFolderExists } from '@/git/operations/fetchFolderExists.ts';
+import { FetchOrigin } from '@/git/operations/fetchOrigin.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
+import { ListLocalTagsHolding } from '@/git/operations/listLocalTagsHolding.ts';
+import { ListOriginTags } from '@/git/operations/listOriginTags.ts';
 
 // `note` is what a passing check could not settle.
 export type Check = { name: string; error: RejectionError | null; note?: string };
@@ -119,7 +125,13 @@ async function process(checks: CheckCommitInput): Promise<void> {
     return;
   }
 
-  inspection.version = await git.describe(root, commit);
+  inspection.version = await FetchDescription.execute({
+    git,
+    path: root,
+    commit,
+    exclude: [deployTagPattern],
+  });
+
   inspection.commit = commit;
 
   if (definition) {
@@ -170,9 +182,9 @@ async function readOrigin(
   record: Recorder,
 ): Promise<Map<string, string> | null> {
   try {
-    await git.fetchOrigin(root);
+    await FetchOrigin.execute({ git, path: root });
 
-    const read = await git.originTags(root);
+    const read = await ListOriginTags.execute({ git, path: root });
 
     record('origin was fetched', null);
 
@@ -202,10 +214,10 @@ async function publishedByTag(
   if (originTags) {
     const commits = [...originTags].flatMap(nonDeployCommit);
 
-    return git.reachableFrom(root, commit, commits);
+    return FetchCommitReachable.execute({ git, path: root, commit, commits });
   }
 
-  const held = await git.localTagsHolding(root, commit);
+  const held = await ListLocalTagsHolding.execute({ git, path: root, commit });
 
   return held.some(isNotDeployTag);
 }
@@ -222,7 +234,7 @@ async function checkPublished(
 
   const name = 'commit is on origin';
 
-  if (await git.onOrigin(root, commit)) {
+  if (await FetchCommitOnOrigin.execute({ git, path: root, commit })) {
     record(name, null);
 
     return;

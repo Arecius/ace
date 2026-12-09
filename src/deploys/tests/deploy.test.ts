@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { basename, dirname } from '@std/path';
-import { fail, failWithDetails, Rejection, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { Deploy } from '@/deploys/operations/deploy.ts';
@@ -118,11 +118,29 @@ Deno.test('Deploys.Run runs the script in a worktree of the commit, then removes
       'Deploys.CheckCommit started',
       'Git.FetchStatus started',
       'Git.FetchStatus completed',
+      'Git.FetchOrigin started',
+      'Git.FetchOrigin completed',
+      'Git.ListOriginTags started',
+      'Git.ListOriginTags completed',
+      'Git.FetchRefFormatValid started',
+      'Git.FetchRefFormatValid completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchRefExists started',
+      'Git.FetchRefExists completed',
+      'Git.FetchBranchOnOrigin started',
+      'Git.FetchBranchOnOrigin completed',
       'Git.FetchCommit started',
       'Git.FetchCommit completed',
+      'Git.FetchCommitOnOrigin started',
+      'Git.FetchCommitOnOrigin completed',
+      'Git.FetchDescription started',
+      'Git.FetchDescription completed',
       'Deploys.CheckCommit completed',
       'Deploys.Validate completed',
       'Deploys.PrepareWorktree started',
+      'Git.AddDetachedWorktree started',
+      'Git.AddDetachedWorktree completed',
       'Deploys.PrepareWorktree completed',
       'Deploys.RunScript started',
       'Deploys.RunScript completed',
@@ -159,7 +177,11 @@ Deno.test('Deploys.Run records the outcome as a tag: pushed, or kept in the chec
 Deno.test('Deploys.Run stops at the first check that fails, and starts nothing', () =>
   withProject(deploy, {}, async ({ root, context }) => {
     const reads = (...names: string[]) =>
-      names.flatMap((name) => [`Git.${name} started`, `Git.${name} completed`]);
+      names.flatMap((name) => {
+        const [op, outcome = 'completed'] = name.split(':');
+
+        return [`Git.${op} started`, `Git.${op} ${outcome}`];
+      });
 
     // The checkout's top, then Deploys.CheckCommit with the Git reads it made and how it ended.
     const checked = (end: 'completed' | 'rejected', ...names: string[]) => [
@@ -169,12 +191,23 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       `Deploys.CheckCommit ${end}`,
     ];
 
+    const originAndRef = [
+      'FetchStatus',
+      'FetchOrigin',
+      'ListOriginTags',
+      'FetchRefFormatValid',
+      'FetchRefExists',
+      'FetchRefExists',
+      'FetchBranchOnOrigin',
+      'FetchCommit',
+    ];
+
     // `between`: what Deploys.Validate logged before it rejected.
     const refusalOf = async (
       answers: Answers,
       environment = 'production',
       ref = 'main',
-      between = checked('completed', 'FetchStatus', 'FetchCommit'),
+      between = checked('completed', ...originAndRef),
     ) => {
       const refused = deploying(context, root, { answers });
       const rejection = await assertRejects(() => refused.run(environment, ref), Rejection);
@@ -231,10 +264,10 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
     assertEquals(dirty.details, { stderr: ' M a.txt\n?? b.txt', exitCode: null, truncated: false });
 
     const unfetched = await refusalOf(
-      { fetchOrigin: failWithDetails('git_failed', { stderr: 'no route', exitCode: 128 }, 'git') },
+      { git: [{ argv: ['fetch'], outcome: { exitCode: 128, stderr: 'no route' } }] },
       'production',
       'main',
-      checked('completed', 'FetchStatus'),
+      checked('completed', 'FetchStatus', 'FetchOrigin:rejected'),
     );
 
     assertEquals(unfetched.errors, [{ id: 'deploy_fetch_failed' }]);
@@ -247,16 +280,23 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
     });
 
     const silent = await refusalOf(
-      { originTags: fail('operation_timeout') },
+      { git: [{ argv: ['ls-remote'], outcome: { timedOut: true, exitCode: null } }] },
       'production',
       'main',
-      checked('completed', 'FetchStatus'),
+      checked('completed', 'FetchStatus', 'FetchOrigin', 'ListOriginTags:rejected'),
     );
 
     assertEquals(silent.errors, [{ id: 'deploy_fetch_failed' }]);
     assertEquals(silent.details?.stderr, 'Origin did not answer within the deadline.');
     assertEquals(
-      (await refusalOf({}, 'production', '-x', checked('completed', 'FetchStatus'))).errors,
+      (
+        await refusalOf(
+          {},
+          'production',
+          '-x',
+          checked('completed', 'FetchStatus', 'FetchOrigin', 'ListOriginTags'),
+        )
+      ).errors,
       [{ id: 'deploy_ref_invalid' }],
     );
 
@@ -267,13 +307,23 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
     );
 
     const moved = await refusalOf({
-      refExists: (_root, ref) => succeed(ref === 'refs/tags/main'),
-      originTags: succeed(new Map([['main', 'def456']])),
+      git: [
+        { argv: ['show-ref', 'refs/tags/main'], outcome: { exitCode: 0 } },
+        {
+          argv: ['ls-remote', '--tags', 'origin'],
+          outcome: { stdout: 'def456\trefs/tags/main\n' },
+        },
+      ],
     });
 
     assertEquals(moved.errors, [{ id: 'deploy_tag_differs' }]);
 
-    const unpublished = await refusalOf({ onOrigin: succeed(false) });
+    const unpublished = await refusalOf(
+      { git: [{ argv: ['for-each-ref', '--count=1'], outcome: { stdout: '' } }] },
+      'production',
+      'main',
+      checked('completed', ...originAndRef, 'FetchCommitOnOrigin', 'FetchCommitReachable'),
+    );
 
     assertEquals(unpublished.errors, [{ id: 'deploy_commit_unpublished' }]);
 
@@ -287,7 +337,13 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
       },
       'scripted',
       'main',
-      checked('completed', 'FetchStatus', 'FetchCommit', 'FetchFolderExists'),
+      checked(
+        'completed',
+        ...originAndRef,
+        'FetchCommitOnOrigin',
+        'FetchDescription',
+        'FetchFolderExists',
+      ),
     );
 
     assertEquals(below.errors, [{ id: 'deploy_folder_missing', folder: basename(root) }]);
@@ -298,16 +354,31 @@ Deno.test('Deploys.Run stops at the first check that fails, and starts nothing',
           { git: [{ argv: ['ls-tree', 'deploy.sh'], outcome: { stdout: '' } }] },
           'scripted',
           'main',
-          checked('completed', 'FetchStatus', 'FetchCommit', 'FetchFileMode'),
+          checked(
+            'completed',
+            ...originAndRef,
+            'FetchCommitOnOrigin',
+            'FetchDescription',
+            'FetchFileMode',
+          ),
         )
       ).errors,
       [{ id: 'deploy_script_missing', script: 'deploy.sh' }],
     );
 
-    const cancelled = { fetchOrigin: fail('operation_cancelled') };
+    const cancelled = {
+      git: [{ argv: ['fetch'], outcome: { cancelled: true, exitCode: null } }],
+    };
 
     assertEquals(
-      (await refusalOf(cancelled, 'production', 'main', checked('rejected', 'FetchStatus'))).errors,
+      (
+        await refusalOf(
+          cancelled,
+          'production',
+          'main',
+          checked('rejected', 'FetchStatus', 'FetchOrigin:rejected'),
+        )
+      ).errors,
       [{ id: 'operation_cancelled' }],
     );
   }),
@@ -368,7 +439,7 @@ Deno.test('Deploys.Run rejects when the worktree cannot be made or the folder ru
   withProject(deploy, {}, async ({ root, context }) => {
     const unmade = deploying(context, root, {
       answers: {
-        detachedWorktree: failWithDetails('git_failed', { stderr: 'locked', exitCode: 128 }, 'git'),
+        git: [{ argv: ['worktree', 'add'], outcome: { exitCode: 128, stderr: 'locked' } }],
       },
     });
 
@@ -386,7 +457,9 @@ Deno.test('Deploys.Run rejects when the worktree cannot be made or the folder ru
     assertEquals(unmade.requests, []);
 
     const stopped = deploying(context, root, {
-      answers: { detachedWorktree: fail('operation_cancelled') },
+      answers: {
+        git: [{ argv: ['worktree', 'add'], outcome: { cancelled: true, exitCode: null } }],
+      },
     });
 
     assertEquals((await assertRejects(() => stopped.run(), Rejection)).errors, [
@@ -424,9 +497,14 @@ Deno.test('Deploys.Run leaves no temporary folder behind when preparing it hits 
 
     const broken = deploying(context, root, {
       answers: {
-        detachedWorktree: () => {
-          throw new TypeError('a defect');
-        },
+        git: [
+          {
+            argv: ['worktree', 'add'],
+            outcome: () => {
+              throw new TypeError('a defect');
+            },
+          },
+        ],
       },
     });
 
@@ -439,8 +517,12 @@ Deno.test('Deploys.Run leaves no temporary folder behind when preparing it hits 
 
 Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', () =>
   withProject(deploy, {}, async ({ root, context }) => {
-    const refusal = failWithDetails('git_failed', { stderr: 'remote hung up', exitCode: 128 });
-    const unpushed = deploying(context, root, { answers: { pushTag: refusal } });
+    const refusal = { exitCode: 128, stderr: 'remote hung up' };
+
+    const unpushed = deploying(context, root, {
+      answers: { git: [{ argv: ['push'], outcome: refusal }] },
+    });
+
     const tag = 'deploy/pushed/20261031T050817Z-succeeded';
 
     const pushRefused = await assertRejects(() => unpushed.run('pushed'), Rejection);
@@ -463,7 +545,12 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
     ]);
 
     const abandoned = deploying(context, root, {
-      answers: { pushTag: fail('operation_timeout'), recordPendingTag: fail('git_failed') },
+      answers: {
+        git: [
+          { argv: ['push'], outcome: { timedOut: true, exitCode: null } },
+          { argv: ['update-ref'], outcome: { exitCode: 128, stderr: 'locked' } },
+        ],
+      },
       outcome: { exitCode: 3 },
     });
 
@@ -480,7 +567,9 @@ Deno.test('Deploys.Run adds a tag that could not be recorded to the outcome', ()
       [false, 'The push hit its deadline of 120 seconds.'],
     );
 
-    const unkept = deploying(context, root, { answers: { createLocalTag: refusal } });
+    const unkept = deploying(context, root, {
+      answers: { git: [{ argv: ['tag'], outcome: refusal }] },
+    });
 
     const tagRefused = await assertRejects(() => unkept.run('kept'), Rejection);
 
