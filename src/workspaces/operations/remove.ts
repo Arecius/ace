@@ -267,11 +267,13 @@ async function keptBy(
       return null;
     }
 
+    const top = checkoutAnchor(manifest, primaryRoot, projectPath);
+
     const users = await worktreeUsers({
-      top: checkoutAnchor(manifest, primaryRoot, projectPath),
+      top,
       worktreeRoot,
       workspace: workspaceName,
-      projectPath,
+      projectPath: relative(top, primaryRoot),
       git,
       inspection,
     });

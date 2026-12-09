@@ -206,6 +206,8 @@ const messages: Record<string, string> = {
     '{error.folder} of this repository is also project {error.project}. Give one of them another id in its ace.yaml.',
   workspace_project_folder_missing:
     "Branch {error.branch} has no {error.folder}, where this project's ace.yaml is. Commit the project to that branch, or pick another branch with --branch.",
+  'workspace_project_folder_missing:detached':
+    "The worktree at {error.worktree} is on no branch (commit {error.commit}) and has no {error.folder}, where this project's ace.yaml is. Check out a branch that has the project in that worktree, or pick another workspace name.",
   manifest_exists:
     'This folder already has an ace.yaml, and ace init never overwrites it. Edit it, or remove it and run ace init again.',
   compose_file_not_found:

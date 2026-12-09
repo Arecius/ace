@@ -177,6 +177,42 @@ Deno.test('worktreeUsers asks Docker for containers, networks and volumes', () =
   }),
 );
 
+// The ace.yaml of `project` in both checkouts, with its Compose project directory at `directory`.
+async function runFrom(folders: { top: string; worktreeRoot: string }, project: string) {
+  for (const checkout of [folders.top, folders.worktreeRoot]) {
+    await write(
+      join(checkout, project, 'ace.yaml'),
+      manifest(project).replace(
+        'compose: { files: [compose.yaml] }',
+        'compose: { files: [compose.yaml], projectDirectory: .. }',
+      ),
+    );
+  }
+}
+
+Deno.test('worktreeUsers names another project after the folder its stack runs from', () =>
+  withRepository(async (folders) => {
+    await runFrom(folders, 'web');
+    const fromTop = await stackOf(folders.worktreeRoot, 'web', '.');
+    const fromFolder = await stackOf(folders.worktreeRoot, 'web');
+
+    assertEquals(await reading(folders, { container: [of(fromTop)] }).users(), [
+      { ...web, composeProject: fromTop },
+    ]);
+
+    assertEquals(await reading(folders, { container: [of(fromFolder)] }).users(), []);
+  }),
+);
+
+Deno.test('worktreeUsers leaves out this project whatever folder its stack runs from', () =>
+  withRepository(async (folders) => {
+    await runFrom(folders, 'api');
+    const own = await stackOf(folders.worktreeRoot, 'api', '.');
+
+    assertEquals(await reading(folders, { container: [of(own)] }).users(), []);
+  }),
+);
+
 Deno.test('worktreeUsers reads the ace.yaml files of the worktree and of the main checkout', () =>
   withRepository(async (folders) => {
     const { top, worktreeRoot } = folders;

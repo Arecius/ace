@@ -205,8 +205,10 @@ export const notices: Record<string, Line> = {
   workspace_files_added: (notice) =>
     `Added to workspace ${notice.workspace}: ${(notice.files as string[]).join(', ')}`,
   workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
-  workspace_worktree_shared:
-    'Workspace {notice.workspace} uses the worktree at {notice.folder}, already there for this repository on branch {notice.branch}.',
+  workspace_worktree_shared: (notice) =>
+    notice.branch
+      ? `Workspace ${notice.workspace} uses the worktree at ${notice.folder}, already there for this repository on branch ${notice.branch}.`
+      : `Workspace ${notice.workspace} uses the worktree at ${notice.folder}, already there for this repository, on no branch${notice.commit ? ` (commit ${(notice.commit as string).slice(0, 12)})` : ''}.`,
   workspace_worktree_kept: (notice) => {
     const projects = (notice.projects as string[]).join(', ');
     const failure = notice.failure ? ` (${notice.failure})` : '';

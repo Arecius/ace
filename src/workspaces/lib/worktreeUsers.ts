@@ -17,6 +17,8 @@ export type RepositoryProject = {
   projectId: string | null;
   // The folder of its ace.yaml below the top of the repository; `.` at the top.
   projectPath: string;
+  // Its Compose project directory from that folder, where its stacks run and are named after.
+  composeDirectory?: string;
 };
 
 // A project whose ace.yaml cannot be read has no id: Ace cannot tell whether it uses the worktree.
@@ -27,7 +29,7 @@ export type WorktreeUser =
 type Workspace = {
   worktreeRoot: string;
   workspace: string;
-  // This project's own path below the top, which is never one of the others.
+  // The folder of this project's ace.yaml below the top, which is never one of the others.
   projectPath: string;
 };
 
@@ -104,12 +106,16 @@ async function userAt(
   workspace: string,
   stacks: Set<string>,
 ): Promise<WorktreeUser | null> {
-  const named = copies.flatMap(({ projectId, projectPath }) =>
-    projectId === null ? [] : [{ projectId, projectPath }],
+  const named = copies.flatMap(({ projectId, projectPath, composeDirectory = '.' }) =>
+    projectId === null ? [] : [{ projectId, projectPath, composeDirectory }],
   );
 
-  for (const { projectId, projectPath } of named) {
-    const composeProject = await composeProjectName({ project: projectId, workspace, folder });
+  for (const { projectId, projectPath, composeDirectory } of named) {
+    const composeProject = await composeProjectName({
+      project: projectId,
+      workspace,
+      folder: resolve(folder, composeDirectory),
+    });
 
     if (stacks.has(composeProject)) {
       return { projectId, projectPath, composeProject };
@@ -139,15 +145,15 @@ async function repositoryProjects(
   const projects: RepositoryProject[] = [];
 
   for (const projectPath of paths) {
-    const ids = new Set<string | null | undefined>();
+    const seen = new Set<string>();
 
     for (const checkout of checkouts) {
-      ids.add(await projectIdIn(join(checkout, projectPath)));
-    }
+      const read = await projectIn(join(checkout, projectPath));
+      const key = JSON.stringify(read);
 
-    for (const projectId of ids) {
-      if (projectId !== undefined) {
-        projects.push({ projectId, projectPath });
+      if (read !== undefined && !seen.has(key)) {
+        seen.add(key);
+        projects.push({ ...read, projectPath });
       }
     }
   }
@@ -163,8 +169,11 @@ async function projectPaths(git: Pick<Git, 'filesNamed'>, checkout: string): Pro
   return files.filter((path) => basename(path) === 'ace.yaml').map((path) => dirname(path));
 }
 
-// The id the folder's ace.yaml names; undefined when there is none, null when it cannot be read.
-async function projectIdIn(folder: string): Promise<string | null | undefined> {
+// The id the folder's ace.yaml names, with its Compose project directory when it is not the
+// folder; undefined when there is none, a null id when it cannot be read.
+async function projectIn(
+  folder: string,
+): Promise<{ projectId: string | null; composeDirectory?: string } | undefined> {
   let text: string;
 
   try {
@@ -175,7 +184,7 @@ async function projectIdIn(folder: string): Promise<string | null | undefined> {
     }
 
     if (isSystemError(error)) {
-      return null;
+      return { projectId: null };
     }
 
     throw error;
@@ -184,10 +193,18 @@ async function projectIdIn(folder: string): Promise<string | null | undefined> {
   try {
     const parsed = ManifestSchema.safeParse(parse(text));
 
-    return parsed.success ? parsed.data.project.id : null;
+    if (!parsed.success) {
+      return { projectId: null };
+    }
+
+    const { project, compose } = parsed.data;
+
+    return compose.projectDirectory === '.'
+      ? { projectId: project.id }
+      : { projectId: project.id, composeDirectory: compose.projectDirectory };
   } catch (error) {
     if (error instanceof SyntaxError) {
-      return null;
+      return { projectId: null };
     }
 
     throw error;

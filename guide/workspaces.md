@@ -139,7 +139,8 @@ acme-workspaces/fix/          ace up -w fix from api, then from web: one worktre
 The first project to run `ace up -w fix` makes the worktree, on its branch. The others take it as
 it is: they add only their own `.ace/` folder, environment-file copies and links, and say
 `Workspace fix uses the worktree at …, already there for this repository on branch ace/fix.`
-(`report.worktreeShared` in `--json`, with `folder` and `branch`). A `--branch` or a
+(`report.worktreeShared` in `--json`, with `folder` and `branch`; a worktree on no branch is
+said to be `on no branch (commit …)`, with `branch: null` and its `commit`). A `--branch` or a
 `workspaces.branchPrefix` that asks for another branch switches nothing. When that branch lacks the
 project's folder, the workspace is refused with `workspace_project_folder_missing` before anything
 is written. `ace workspace list` shows a worktree another project made as soon as it holds this
