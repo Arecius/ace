@@ -5,6 +5,7 @@ import { ensurePoolDir, askOwner, type SlotOwner, socketPathTooLong } from '@/sl
 import {
   answerConnections,
   fitsSocketPath,
+  isListening,
   pause,
   withFileMutex,
 } from '@/infrastructure/localSockets.ts';
@@ -21,12 +22,14 @@ type HoldBuildsInput = {
   owner: SlotOwner;
 };
 
-type Attempt = { listener: Deno.UnixListener } | { other: SlotOwner | null };
+type Attempt = { listener: Deno.UnixListener; socket: number | null } | { other: SlotOwner | null };
 
 /**
  * Stacks.HoldBuilds: waits until no other process builds these hashes, then holds them all, so a
  * copy that waited can reuse what the other built. A hash is held by a socket that answers who
  * builds it, bound under a short-lived mutex so two processes never both take a stale one's place.
+ * A holder is stale only when its socket is gone or refuses through every retry: one that is slow
+ * to answer is alive, however long it takes, and is waited for until the run is cancelled.
  *
  * @returns What releases every hash held; hold it until the builds are done.
  * @error `slot_pool_unusable`: the folder of the build locks cannot be used.
@@ -87,16 +90,17 @@ async function holdBuild(
     return reject(socketPathTooLong);
   }
 
+  const mutex = join(dir, 'builds.lock');
   let told = false;
 
   while (!signal?.aborted) {
-    const attempt = await withFileMutex<Attempt>(join(dir, 'builds.lock'), () => claimOrAsk(path));
+    const attempt = await withFileMutex<Attempt>(mutex, () => claimOrAsk(path));
 
     if ('listener' in attempt) {
       return answerConnections(
         attempt.listener,
         `${JSON.stringify({ owner, pid: Deno.pid })}\n`,
-        () => Deno.remove(path).catch(() => {}),
+        () => withFileMutex(mutex, () => removeOwnSocket(path, attempt.socket)).catch(() => {}),
       );
     }
 
@@ -111,15 +115,28 @@ async function holdBuild(
   return reject('operation_cancelled');
 }
 
-// Takes the lock's place when nobody answers at its socket; otherwise says who builds the hash.
+// Takes the lock's place when its socket is gone or refuses for good; otherwise says who builds the
+// hash, or null when the holder is too busy to say.
 async function claimOrAsk(path: string): Promise<Attempt> {
-  const other = await askOwner(path);
-
-  if (other.pid !== null) {
-    return { other: other.owner };
+  if (await isListening(path)) {
+    return { other: (await askOwner(path)).owner };
   }
 
   await Deno.remove(path).catch(() => {});
 
-  return { listener: Deno.listen({ transport: 'unix', path }) };
+  const listener = Deno.listen({ transport: 'unix', path });
+
+  return { listener, socket: await socketFile(path) };
+}
+
+async function socketFile(path: string): Promise<number | null> {
+  return (await Deno.lstat(path).catch(() => null))?.ino ?? null;
+}
+
+// A holder that refused for good while alive may have had its place taken; its release must not
+// remove the socket of the one that took it.
+async function removeOwnSocket(path: string, socket: number | null): Promise<void> {
+  if (socket !== null && (await socketFile(path)) === socket) {
+    await Deno.remove(path).catch(() => {});
+  }
 }

@@ -17,6 +17,7 @@ import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.t
 import {
   addNotes,
   endOf,
+  hostOf,
   newRunState,
   renamed,
   reporting,
@@ -145,7 +146,13 @@ async function process(
       state.notes.cleanupComplete = true;
 
       await withRunAdmission(context.composeProject, async () => {
-        state.owner = openRunOwner({ project: context.composeProject, task, cancel });
+        state.owner = openRunOwner({
+          project: context.composeProject,
+          task,
+          cancel,
+          notice: hostOf(state).notice,
+        });
+
         await state.owner;
       });
 

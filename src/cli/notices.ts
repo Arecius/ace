@@ -271,6 +271,8 @@ export const notices: Record<string, Line> = {
       notice.capacityMemoryBytes !== null,
     )}`,
   slot_acquired: '[{notice.task}] got a machine slot after {notice.seconds}s',
+  run_owner_not_accepting:
+    '[{notice.task}] could not answer other Ace commands {notice.failures} times in a row and keeps trying; the task goes on, but until it answers `ace down` may not be able to cancel it',
 
   init_compose_files_ignored:
     'Also found {notice.files}: Compose reads only the first default name, and so does ace.yaml. Add them to compose.files if they belong.',
