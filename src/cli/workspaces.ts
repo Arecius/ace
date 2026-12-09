@@ -8,8 +8,7 @@ import { Create } from '@/workspaces/operations/create.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
-import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
-import { brokenDefinitionLinks } from '@/projects/definitionLinks.ts';
+import { brokenLinks, hasBrokenLinks } from '@/workspaces/queries/brokenLinks.ts';
 import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
 import { Select } from '@/projects/operations/select.ts';
 import type { NoticeSink } from '@/core/notice.ts';
@@ -65,10 +64,8 @@ export async function repairWorkspaceLinks(
     return succeed(null);
   }
 
-  const links = await worktreeLinks(selected.data);
-  const definitions = await brokenDefinitionLinks(selected.data);
-
-  if (!definitions.length && !links.some(({ broken }) => broken)) {
+  // Nothing broken is nothing to repair, and no operation in the log of every command.
+  if (!hasBrokenLinks(await brokenLinks(selected.data))) {
     return succeed(null);
   }
 
