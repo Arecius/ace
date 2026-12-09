@@ -2,12 +2,14 @@ import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { withRunAdmission } from '@/runs/lib/admission.ts';
+import { admissionLock } from '@/runs/lib/admission.ts';
 import { Cancel } from '@/runs/operations/cancel.ts';
 import { Recover } from '@/runs/operations/recover.ts';
 import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
 import { liveRuns } from '@/runs/queries/liveRuns.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import { builtImageName } from '@/stacks/lib/buildNames.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import {
@@ -68,8 +70,10 @@ export const Down = operation({
   process,
 });
 
-function process(input: DownInput): Promise<DownOutput> {
-  return withRunAdmission(input.context.composeProject, () => takeDown(input));
+async function process(input: DownInput): Promise<DownOutput> {
+  const lock = await admissionLock(slotPoolDir(), input.context.composeProject);
+
+  return withFolderMutex(lock, () => takeDown(input));
 }
 
 // A stack that routes has the proxy leave its networks before Compose removes them, which Docker

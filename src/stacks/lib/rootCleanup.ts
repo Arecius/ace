@@ -7,9 +7,11 @@ import {
   runDocker,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
+import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
-import { withRunAdmission } from '@/runs/lib/admission.ts';
+import { admissionLock } from '@/runs/lib/admission.ts';
 import { Open, type RunOwner } from '@/runs/operations/open.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 
 // A known toolset, independent of service entrypoints, shells and users. Pull only on the
 // exceptional path; a cached digest works offline and a missing image fails closed.
@@ -84,7 +86,9 @@ export async function removeDisposableFolder({
   let owner: RunOwner;
 
   try {
-    owner = await withRunAdmission(project, () =>
+    const admission = await admissionLock(slotPoolDir(), project);
+
+    owner = await withFolderMutex(admission, () =>
       Open.execute({
         registration: {
           project,
