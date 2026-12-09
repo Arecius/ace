@@ -2,7 +2,9 @@ import { recordChange } from '@/core/changes.ts';
 import { join, relative, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
-import type { Git, GitRepository } from '@/git/git.ts';
+import type { Git } from '@/git/git.ts';
+import { AddWorktree, type GitRepository } from '@/git/operations/addWorktree.ts';
+import { ValidateVersion } from '@/git/operations/validateVersion.ts';
 import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import { canonical, containedPath, contains, lstat } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -160,7 +162,7 @@ async function validate(input: EnsureInput): Promise<Loaded> {
 
   // The folder is made before the first worktree, so Git is asked about before that.
   if (Object.keys(manifest.repositories).length) {
-    await input.git.requireSupported(input.context.projectRoot);
+    await ValidateVersion.execute({ git: input.git, path: input.context.projectRoot });
   }
 
   const located = await refusingSystemErrors(locate(asked));
@@ -497,7 +499,7 @@ async function addWorktree(
     // every worktree whose folder is gone.
     const recorded = await ListRecordedWorktrees.execute({ checkout: primaryPath });
 
-    added = await git.worktree({ primaryPath, workspacePath, branch, baseRef });
+    added = await AddWorktree.execute({ git, primaryPath, workspacePath, branch, baseRef });
     notice({ id: 'workspace_branch_checked_out', branch, folder: workspacePath });
     recordChange('branchesCheckedOut', { branch, folder: workspacePath });
     await sayForgotten(primaryPath, recorded, notice);

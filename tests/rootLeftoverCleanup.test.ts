@@ -613,6 +613,7 @@ Deno.test('nested bind mount blocks host deletion and Git worktree removal', asy
   const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
 
   const { createGit } = await import('@/git/git.ts');
+  const { RemoveWorktree } = await import('@/git/operations/removeWorktree.ts');
   const { base, project } = await createRepositoryProject('root-nested-mount');
   const folder = join(base, 'disposable');
   const source = join(base, 'outside');
@@ -645,10 +646,12 @@ Deno.test('nested bind mount blocks host deletion and Git worktree removal', asy
     );
 
     const removed = await resultOf(() =>
-      createGit({
-        runner,
-        signal: new AbortController().signal,
-      }).removeWorktree(project, folder, { force: true }),
+      RemoveWorktree.execute({
+        git: createGit({ runner, signal: new AbortController().signal }),
+        repository: project,
+        path: folder,
+        force: true,
+      }),
     );
 
     assertEquals(removed.success, false);

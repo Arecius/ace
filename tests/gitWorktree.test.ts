@@ -1,9 +1,11 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { createGit } from '@/git/git.ts';
+import { AddWorktree } from '@/git/operations/addWorktree.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
 import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
+import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
 import {
   createProcessRunner,
   type ProcessOutcome,
@@ -97,7 +99,8 @@ Deno.test('a cancelled remote-HEAD lookup stops with operation_cancelled', async
     );
 
     const result = await resultOf(async () =>
-      createGit({ runner, signal: new AbortController().signal }).worktree({
+      AddWorktree.execute({
+        git: createGit({ runner, signal: new AbortController().signal }),
         primaryPath: await Deno.realPath(primary),
         workspacePath: join(root, 'feature'),
         branch: 'feature',
@@ -125,7 +128,8 @@ Deno.test('ref probe failures other than absence stop with their own identifier'
       const { runner, calls } = injectingRunner(inject);
 
       return resultOf(() =>
-        createGit({ runner, signal: new AbortController().signal }).worktree({
+        AddWorktree.execute({
+          git: createGit({ runner, signal: new AbortController().signal }),
           primaryPath,
           workspacePath: join(root, 'feature'),
           branch: 'feature',
@@ -175,10 +179,8 @@ Deno.test('a genuinely absent remote HEAD without a base ref is base_ref_unresol
 
   try {
     const result = await resultOf(async () =>
-      createGit({
-        runner: createProcessRunner(),
-        signal: new AbortController().signal,
-      }).worktree({
+      AddWorktree.execute({
+        git: createGit({ runner: createProcessRunner(), signal: new AbortController().signal }),
         primaryPath: await Deno.realPath(primary),
         workspacePath: join(root, 'feature'),
         branch: 'feature',
@@ -194,7 +196,7 @@ Deno.test('a genuinely absent remote HEAD without a base ref is base_ref_unresol
 });
 
 Deno.test(
-  'Git.removeWorktree removes a clean worktree and refuses a dirty one without force',
+  'Git.RemoveWorktree removes a clean worktree and refuses a dirty one without force',
   async () => {
     const { root, primary } = await fixture();
     const clean = join(root, 'clean');
@@ -210,15 +212,22 @@ Deno.test(
         signal: new AbortController().signal,
       });
 
-      assertEquals(await resultOf(() => Git.removeWorktree(primary, clean)), {
-        success: true,
-        data: undefined,
-        errors: [],
-      });
+      assertEquals(
+        await resultOf(() =>
+          RemoveWorktree.execute({ git: Git, repository: primary, path: clean }),
+        ),
+        {
+          success: true,
+          data: undefined,
+          errors: [],
+        },
+      );
 
       assertEquals(await exists(clean), false);
 
-      const refused = await resultOf(() => Git.removeWorktree(primary, dirty));
+      const refused = await resultOf(() =>
+        RemoveWorktree.execute({ git: Git, repository: primary, path: dirty }),
+      );
 
       assertEquals(refused.errors, [{ id: 'git_failed' }]);
       assertEquals(!refused.success && refused.details?.tool, 'git');
@@ -231,16 +240,26 @@ Deno.test(
 
       assertEquals(await Deno.readTextFile(join(dirty, 'scratch.txt')), 'untracked\n');
 
-      assertEquals(await resultOf(() => Git.removeWorktree(primary, 'relative/path')), {
-        success: false,
-        errors: [{ id: 'repository_path_invalid' }],
-      });
+      assertEquals(
+        await resultOf(() =>
+          RemoveWorktree.execute({ git: Git, repository: primary, path: 'relative/path' }),
+        ),
+        {
+          success: false,
+          errors: [{ id: 'repository_path_invalid' }],
+        },
+      );
 
-      assertEquals(await resultOf(() => Git.removeWorktree(primary, dirty, { force: true })), {
-        success: true,
-        data: undefined,
-        errors: [],
-      });
+      assertEquals(
+        await resultOf(() =>
+          RemoveWorktree.execute({ git: Git, repository: primary, path: dirty, force: true }),
+        ),
+        {
+          success: true,
+          data: undefined,
+          errors: [],
+        },
+      );
 
       assertEquals(await exists(dirty), false);
 
@@ -345,7 +364,8 @@ Deno.test('an existing local branch gets a worktree without a configured base', 
     await git(primary, 'branch', 'existing');
 
     const created = await resultOf(async () =>
-      Git.worktree({
+      AddWorktree.execute({
+        git: Git,
         primaryPath: await Deno.realPath(primary),
         workspacePath,
         branch: 'existing',

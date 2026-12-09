@@ -11,15 +11,6 @@ import {
 import { rejectWithOutput } from '@/infrastructure/rejection.ts';
 import { cleanupMounts } from '@/infrastructure/rootCleanup.ts';
 
-export type GitRepository = {
-  primaryPath: string;
-  workspacePath: string;
-  branch: string;
-  baseCommit: string;
-  // The branch of this name that was already there; null when it was made from the base ref.
-  existing: 'branch' | 'origin_branch' | null;
-};
-
 export type GitDependencies = {
   runner: ProcessRunner;
   signal: AbortSignal;
@@ -34,7 +25,7 @@ export const tagTimeoutMs = 120000;
 
 // A refusal by git itself takes the caller's identifier and keeps git's own message; anything else
 // (a permission refusal, a spawn failure) keeps its own identifier.
-function refine(rejection: Rejection, error: string): Rejection {
+export function refine(rejection: Rejection, error: string): Rejection {
   return rejection.errors[0].id === 'git_failed'
     ? new Rejection([error], { fields: rejection.fields, details: rejection.details })
     : rejection;
@@ -45,18 +36,6 @@ export async function refined<T>(error: string, run: () => Promise<T>): Promise<
     return await run();
   } catch (thrown) {
     throw thrown instanceof Rejection ? refine(thrown, error) : thrown;
-  }
-}
-
-async function missingOrEmpty(path: string): Promise<boolean> {
-  try {
-    return (await Array.fromAsync(Deno.readDir(path))).length === 0;
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return true;
-    }
-
-    throw error;
   }
 }
 
@@ -86,13 +65,8 @@ export function createGit(deps: GitDependencies) {
   return {
     runner: deps.runner,
     signal: deps.signal,
-    // For an operation that changes something before it first uses a repository.
-    requireSupported: (path: string) => requireSupportedGit(deps, path),
-    worktree: (...args: Tail<Parameters<typeof worktree>>) => worktree(deps, ...args),
     removeWorktree: (...args: Tail<Parameters<typeof removeWorktree>>) =>
       removeWorktree(deps, ...args),
-    repairWorktree: (...args: Tail<Parameters<typeof repairWorktree>>) =>
-      repairWorktree(deps, ...args),
     fetchOrigin: (...args: Tail<Parameters<typeof fetchOrigin>>) => fetchOrigin(deps, ...args),
     originTags: (...args: Tail<Parameters<typeof originTags>>) => originTags(deps, ...args),
     originUrl: (...args: Tail<Parameters<typeof originUrl>>) => originUrl(deps, ...args),
@@ -221,154 +195,6 @@ export async function probe(
     : rejectTool('git', 'git_failed', outcome);
 }
 
-async function worktree(
-  deps: GitDependencies,
-  input: {
-    primaryPath: string;
-    workspacePath: string;
-    branch: string;
-    baseRef: string;
-  },
-): Promise<GitRepository> {
-  const { primaryPath, workspacePath, branch, baseRef } = input;
-
-  if (
-    !branch ||
-    branch.startsWith('-') ||
-    branch.includes('\0') ||
-    baseRef.startsWith('-') ||
-    baseRef.includes('\0')
-  ) {
-    reject('branch_invalid');
-  }
-
-  await refined(
-    'branch_invalid',
-    execute.bind(null, deps, primaryPath, ['check-ref-format', '--branch', branch]),
-  );
-
-  const topLevel = await execute(deps, primaryPath, [
-    '-C',
-    primaryPath,
-    'rev-parse',
-    '--show-toplevel',
-  ]);
-
-  if (topLevel !== primaryPath) {
-    reject('source_missing');
-  }
-
-  const localBranch = await probe(deps, primaryPath, [
-    '-C',
-    primaryPath,
-    'show-ref',
-    '--verify',
-    `refs/heads/${branch}`,
-  ]);
-
-  const remoteBranch = await probe(deps, primaryPath, [
-    '-C',
-    primaryPath,
-    'show-ref',
-    '--verify',
-    `refs/remotes/origin/${branch}`,
-  ]);
-
-  const localExists = localBranch !== null;
-  const remoteExists = remoteBranch !== null;
-  let selectedBase = baseRef;
-
-  if (!localExists && !remoteExists && !selectedBase) {
-    const remoteHead = await probe(deps, primaryPath, [
-      '-C',
-      primaryPath,
-      'symbolic-ref',
-      'refs/remotes/origin/HEAD',
-    ]);
-
-    if (remoteHead === null) {
-      reject('base_ref_unresolved');
-    }
-
-    selectedBase = remoteHead;
-  }
-
-  let baseTarget = selectedBase;
-  let existing: GitRepository['existing'] = null;
-
-  // The full ref names: a tag of the same name would win over the short one.
-  if (localExists) {
-    baseTarget = `refs/heads/${branch}`;
-    existing = 'branch';
-  } else if (remoteExists) {
-    baseTarget = `refs/remotes/origin/${branch}`;
-    existing = 'origin_branch';
-  }
-
-  const base = await refined(
-    'base_ref_unresolved',
-    execute.bind(null, deps, primaryPath, [
-      '-C',
-      primaryPath,
-      'rev-parse',
-      '--verify',
-      `${baseTarget}^{commit}`,
-    ]),
-  );
-
-  // A folder deleted by hand leaves its worktree registered, which makes Git refuse the path;
-  // pruning only forgets worktrees whose folder is gone.
-  if (await missingOrEmpty(workspacePath)) {
-    await execute(deps, primaryPath, ['-C', primaryPath, 'worktree', 'prune']);
-  }
-
-  let args = ['-C', primaryPath, 'worktree', 'add', '-b', branch, workspacePath, base];
-
-  if (localExists) {
-    args = ['-C', primaryPath, 'worktree', 'add', workspacePath, branch];
-  } else if (remoteExists) {
-    args = [
-      '-C',
-      primaryPath,
-      'worktree',
-      'add',
-      '--track',
-      '-b',
-      branch,
-      workspacePath,
-      `origin/${branch}`,
-    ];
-  }
-
-  try {
-    await execute(deps, primaryPath, args);
-  } catch (error) {
-    if (!(error instanceof Rejection)) {
-      throw error;
-    }
-
-    const stderr = error.details?.stderr ?? '';
-
-    if (/already exists/i.test(stderr)) {
-      throw refine(error, 'workspace_path_exists');
-    }
-
-    // Only a branch that is checked out in another worktree is `branch_in_use`; any other
-    // refusal stays Git's own `git_failed` with its message.
-    throw /already (checked out|used by worktree)/i.test(stderr)
-      ? refine(error, 'branch_in_use')
-      : error;
-  }
-
-  return {
-    primaryPath,
-    workspacePath,
-    branch,
-    baseCommit: base,
-    existing,
-  };
-}
-
 // The folders of every worktree registered to a repository, its own checkout included.
 export async function worktreeFolders(
   deps: GitDependencies,
@@ -393,23 +219,9 @@ export async function worktreeFolders(
     .map((field) => field.slice('worktree '.length));
 }
 
-// Rewrites Git's two links between a repository and a worktree after either one moved.
-async function repairWorktree(
-  deps: GitDependencies,
-  repository: string,
-  path: string,
-): Promise<void> {
-  await execute(deps, repository, ['-C', repository, 'worktree', 'repair', path]);
-}
-
-// Git refuses a worktree with modified or untracked files unless force is passed explicitly, and
-// a locked one unless it is passed twice.
-async function removeWorktree(
-  deps: GitDependencies,
-  repository: string,
-  path: string,
-  { force = false, locked = false }: { force?: boolean; locked?: boolean } = {},
-): Promise<void> {
+// Refuses a worktree removal Git must not be asked for: a path that is not absolute, or a folder
+// something is mounted inside.
+export async function requireRemovable(repository: string, path: string): Promise<void> {
   if (!isAbsolute(repository) || !isAbsolute(path)) {
     reject('repository_path_invalid');
   }
@@ -419,7 +231,16 @@ async function removeWorktree(
   if (mounts.length) {
     rejectWithOutput('permission_denied', { stderr: mounts.join('\n'), exitCode: null });
   }
+}
 
+// Git refuses a worktree with modified or untracked files unless force is passed explicitly, and
+// a locked one unless it is passed twice.
+export async function removeRegistered(
+  deps: GitDependencies,
+  repository: string,
+  path: string,
+  { force = false, locked = false }: RemovalOptions = {},
+): Promise<void> {
   try {
     await execute(deps, repository, [
       '-C',
@@ -449,6 +270,19 @@ async function removeWorktree(
 
     throw refusal;
   }
+}
+
+export type RemovalOptions = { force?: boolean; locked?: boolean };
+
+// For the deploys, which still go through the handle; `Git.RemoveWorktree` is the same two steps.
+async function removeWorktree(
+  deps: GitDependencies,
+  repository: string,
+  path: string,
+  options: RemovalOptions = {},
+): Promise<void> {
+  await requireRemovable(repository, path);
+  await removeRegistered(deps, repository, path, options);
 }
 
 // Whether the repository could be read and no longer lists this worktree.
