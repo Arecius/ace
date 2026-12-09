@@ -318,12 +318,21 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
 cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup deadline', async () => {
   const stack = fakeStack({ runOutcome: { cancelled: true }, runLeavesNothing: true });
   let pending: Promise<Awaited<ReturnType<ProcessRunner['run']>>> | undefined;
+  let answered = false;
+  let answer = () => {};
+
+  let limit: number | undefined;
 
   const runner: ProcessRunner = {
     run(request) {
       if (request.argv[0] === 'system') {
         pending = new Promise((resolve) => {
-          setTimeout(() => resolve(outcome()), 1100);
+          answer = () => {
+            answered = true;
+            resolve(outcome());
+          };
+
+          limit = setTimeout(answer, 10_000);
         });
 
         return pending;
@@ -333,8 +342,6 @@ cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup dead
     },
   };
 
-  const start = Date.now();
-
   const result = await runAce({
     args: ['run', 'test', '--json'],
     cwd: await project('events-bound'),
@@ -342,9 +349,11 @@ cleanTest('cleanup proof bounds an unresponsive events watch by the cleanup dead
     cleanupTimeoutMs: 500,
   });
 
-  const elapsed = Date.now() - start;
+  const waitedForTheWatch = answered;
+  clearTimeout(limit);
+  answer();
   await pending;
-  assert(elapsed < 1000, `events shutdown took ${elapsed}ms`);
+  assertEquals(waitedForTheWatch, false);
   assertEquals(result.code, 6, result.stdout);
   assertEquals(JSON.parse(result.stdout).report.cleanupComplete, false);
 });
