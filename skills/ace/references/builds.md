@@ -9,7 +9,9 @@ copy.
 
 - A warm `ace run` or `ace up` whose inputs did not change skips the build: `[build] reused the app
 image from an identical build (saved about 84s)`. A copy that needs a build another copy is making
-  waits for it (`[build] waiting for an identical build by <stack> to finish`) and reuses it.
+  waits for it (`[build] waiting for an identical build by <stack> to finish`) and reuses it. A copy
+  too busy to say who it is still counts as building (`[build] waiting for an identical build to
+  finish`); the wait ends when it finishes or exits, or with Ctrl-C.
 - A build holds `services.<name>.buildCpus` (default 2) from the machine's pool while it runs.
 - Files Git ignores are not inputs. When a build copies one, or an image looks stale, run
   `ace up --build`: it builds anyway, replaces the shared image and also works on a running stack.
