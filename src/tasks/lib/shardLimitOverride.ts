@@ -23,3 +23,18 @@ export function shardLimitOverride({ service, cpus, memoryBytes }: ShardLimits):
     },
   });
 }
+
+// The override file for one task or shard, written in a folder the caller owns. Compose reads the
+// file when the run starts, so it is removed once the run has ended.
+export function shardLimitFile(limits: ShardLimits): {
+  prefix: string;
+  suffix: string;
+  text: string;
+} {
+  return { prefix: 'shard-limits-', suffix: '.yaml', text: shardLimitOverride(limits) };
+}
+
+// The global Compose options that add the override, after the project's own files.
+export function shardLimitArguments(path: string): string[] {
+  return ['-f', path];
+}
