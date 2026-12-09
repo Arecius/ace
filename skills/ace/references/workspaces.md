@@ -43,6 +43,13 @@ ace workspace prune [--volumes] [-a] [-f]   # stacks of this project whose folde
   cannot tell): then the worktree stays, only this project's Docker objects, `.ace/` folder and
   environment file copies go, and the notice `workspace_worktree_kept` and `report.worktreeKept`
   (`folder`, `usedBy`) say so. Unsaved work in the shared worktree does not refuse that removal.
+  The project is placed by its `ace.yaml` folder, whatever `compose.projectDirectory` says; Compose
+  runs from that value applied to the folder in the worktree, and a value leading outside the
+  repository refuses `up -w` (`compose_directory_outside_repository`).
+  Folder workspaces such a project had before, in `../<project id>-workspaces` next to its own
+  folder, are not listed from the main checkout; `ace doctor` names them (`workspaces_old_folder`,
+  `project.oldWorkspaces` in `--json`). Use one from inside it; to remove it, `ace down` there and
+  delete its folder (`workspace remove` does not find it). Deleting is the user's call.
 - Projects of one repository (`acme/api`, `acme/web`) share a workspace's worktree: the first
   `up -w fix` makes it on its branch; the others take it as it is (`--branch` switches nothing),
   add only their own `.ace/` and copies, and say so (`workspace_worktree_shared`,

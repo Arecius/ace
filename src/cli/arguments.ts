@@ -138,6 +138,9 @@ const valueProblems: Record<string, string> = {
   format: '--format only takes json.',
 };
 
+// The options that may be given several times; of any other that takes a value, the last one wins.
+const repeatableOptions = ['services', 'branch', 'profile', 'set', 'map', 'seed'];
+
 function refuse(problem: string, command: unknown): ArgumentsRefusal {
   const words = Array.isArray(command) ? command.map(String) : [];
 
@@ -230,11 +233,12 @@ function recordUnknownOption(argument: string, unknownOptions: string[]): boolea
 }
 
 // The parser knows the options that take a value, so one of them is only unknown to it as `--name=`
-// with nothing after it.
+// or `-w=` with nothing after it.
 function unknownProblem(option: string): string {
-  const name = option.slice(2);
+  const long = option === '-w' ? '--workspace' : option;
+  const name = long.slice(2);
 
-  return option.startsWith('--') && Object.hasOwn(valueProblems, name)
+  return long.startsWith('--') && Object.hasOwn(valueProblems, name)
     ? valueProblems[name]
     : `Unknown option ${option}.`;
 }
@@ -246,7 +250,8 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
   const parsed = parseArgs(args, {
     // `_` keeps operands such as a `1.20` tag as text.
     string: [...valueOptions, 'format'],
-    collect: ['services', 'branch', 'profile', 'set', 'map', 'seed'],
+    // Every occurrence is kept, so a bare one is seen even when another one carries a value.
+    collect: Object.keys(valueProblems),
     boolean: [
       'version',
       'detach',
@@ -276,12 +281,25 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     unknown: (argument) => recordUnknownOption(argument, unknownOptions),
   });
 
-  const result = ArgumentsSchema.safeParse(parsed);
   const [unknownOption = null] = unknownOptions;
 
   if (unknownOption !== null) {
     return refuse(unknownProblem(unknownOption), parsed._);
   }
+
+  const occurrences = parsed as unknown as Record<string, string[]>;
+  // The parser reads an option given without a value as an empty one.
+  const bare = Object.keys(valueProblems).find((name) => occurrences[name].includes(''));
+
+  if (bare !== undefined) {
+    return refuse(valueProblems[bare], parsed._);
+  }
+
+  const singles = Object.keys(valueProblems)
+    .filter((name) => !repeatableOptions.includes(name))
+    .map((name) => [name, occurrences[name].at(-1)]);
+
+  const result = ArgumentsSchema.safeParse({ ...parsed, ...Object.fromEntries(singles) });
 
   if (!result.success) {
     const [issue] = result.error.issues;
@@ -396,12 +414,18 @@ export function parseArguments(given: string[]): Success<Arguments> | ArgumentsR
     return refuse(valueProblems.seed, _);
   }
 
+  const serviceNames = services.flatMap((value) => value.split(',')).filter(Boolean);
+
+  if (services.length && !serviceNames.length) {
+    return refuse(valueProblems.services, _);
+  }
+
   return succeed({
     command: canonicalCommand(_),
     forwarded,
     workspace,
     root,
-    services: services.flatMap((value) => value.split(',')).filter(Boolean),
+    services: serviceNames,
     branches,
     profiles: profile,
     variant,

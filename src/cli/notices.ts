@@ -54,6 +54,11 @@ export function shardHeader(
   return `${task}  ${plural(count, 'shard')} (${shardReason(count, choice, memoryBytes)})`;
 }
 
+// What `ace doctor` says of its finding `workspaces_old_folder`.
+export function oldWorkspacesLine(folder: string, workspaces: string[]): string {
+  return `Folder workspaces from before this project used worktrees are in ${folder}: ${workspaces.join(', ')}. Ace no longer lists them from here. Run ace from inside one to use it, or to remove it: ace down there, then delete its folder.`;
+}
+
 // The name of a run, and how many of its shards hold slots.
 function holderLabel(key: string, shards: number): string {
   const name = key.split('\0')[0];
@@ -200,8 +205,10 @@ export const notices: Record<string, Line> = {
   workspace_files_added: (notice) =>
     `Added to workspace ${notice.workspace}: ${(notice.files as string[]).join(', ')}`,
   workspace_branch_checked_out: 'Checked out branch {notice.branch} in {notice.folder}',
-  workspace_worktree_shared:
-    'Workspace {notice.workspace} uses the worktree at {notice.folder}, already there for this repository on branch {notice.branch}.',
+  workspace_worktree_shared: (notice) =>
+    notice.branch
+      ? `Workspace ${notice.workspace} uses the worktree at ${notice.folder}, already there for this repository on branch ${notice.branch}.`
+      : `Workspace ${notice.workspace} uses the worktree at ${notice.folder}, already there for this repository, on no branch${notice.commit ? ` (commit ${(notice.commit as string).slice(0, 12)})` : ''}.`,
   workspace_worktree_kept: (notice) => {
     const projects = (notice.projects as string[]).join(', ');
     const failure = notice.failure ? ` (${notice.failure})` : '';

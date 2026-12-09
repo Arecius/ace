@@ -65,3 +65,76 @@ Deno.test('the removed project selectors are unknown options', () => {
     );
   }
 });
+
+Deno.test('arguments meant for a task or a container are passed through unread', () => {
+  const cases: [string[], string[], string[]][] = [
+    [
+      ['run', 'test', '--', '--services', '--profile=', '-w'],
+      ['run', 'test'],
+      ['--services', '--profile=', '-w'],
+    ],
+    [
+      ['exec', 'web', '--', 'ls', '--profile', ''],
+      ['exec', 'web'],
+      ['ls', '--profile', ''],
+    ],
+    [
+      ['exec', 'web', 'ls', '--services'],
+      ['exec', 'web'],
+      ['ls', '--services'],
+    ],
+    [
+      ['exec', 'web', 'sh', '--tail=', '-w='],
+      ['exec', 'web'],
+      ['sh', '--tail=', '-w='],
+    ],
+    [['compose', 'logs', '--tail'], ['compose'], ['logs', '--tail']],
+    [
+      ['deploy', 'homelab', 'main', '--', '--set', '--root='],
+      ['deploy', 'homelab', 'main'],
+      ['--set', '--root='],
+    ],
+  ];
+
+  for (const [args, command, forwarded] of cases) {
+    const parsed = parseArguments(args);
+
+    assertEquals(parsed.success, true, JSON.stringify(args));
+
+    if (parsed.success) {
+      assertEquals(parsed.data.command, command, JSON.stringify(args));
+      assertEquals(parsed.data.forwarded, forwarded, JSON.stringify(args));
+    }
+  }
+});
+
+Deno.test('a value that is empty after = or starts with a dash is still a value', () => {
+  const parsed = parseArguments(['up', '--set', 'EMPTY=', '--set=FLAG=--json', '--root=-folder']);
+
+  assertEquals(parsed.success, true);
+
+  if (parsed.success) {
+    assertEquals(parsed.data.sets, { EMPTY: '', FLAG: '--json' });
+    assertEquals(parsed.data.root, '-folder');
+    assertEquals(parsed.data.json, false);
+  }
+});
+
+Deno.test('of an option that takes one value, the last one given wins', () => {
+  const parsed = parseArguments([
+    'logs',
+    '-w',
+    'red',
+    '--workspace',
+    'blue',
+    '--tail=1',
+    '--tail=2',
+  ]);
+
+  assertEquals(parsed.success, true);
+
+  if (parsed.success) {
+    assertEquals(parsed.data.workspace, 'blue');
+    assertEquals(parsed.data.tail, 2);
+  }
+});

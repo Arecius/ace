@@ -267,11 +267,13 @@ async function keptBy(
       return null;
     }
 
+    const top = checkoutAnchor(manifest, primaryRoot, projectPath);
+
     const users = await worktreeUsers({
-      top: checkoutAnchor(manifest, primaryRoot, projectPath),
+      top,
       worktreeRoot,
       workspace: workspaceName,
-      projectPath,
+      projectPath: relative(top, primaryRoot),
       git,
       inspection,
     });
@@ -342,10 +344,10 @@ async function ownSource(
   kept: Kept,
 ): Promise<Source> {
   const { git, discardSource } = input;
-  const { workspaceRoot, worktreeRoot, projectPath } = selected;
+  const { workspaceRoot, worktreeRoot } = selected;
   const { manifest, projectRoot } = main;
   const directory = await canonical(resolve(projectRoot, manifest.compose.projectDirectory));
-  const folder = join(worktreeRoot, projectPath);
+  const folder = resolve(workspaceRoot, manifest.compose.projectDirectory);
   const read = await environmentFilesRead({ manifest, projectRoot, directory });
   const present: string[] = [];
 

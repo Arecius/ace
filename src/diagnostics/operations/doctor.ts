@@ -21,6 +21,7 @@ import { snapshotOwners } from '@/projects/snapshotOwners.ts';
 import { unusedSnapshots } from '@/volumes/operations/release.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
 import { invalidMarkersIn } from '@/diagnostics/lib/invalidMarkers.ts';
+import { oldFolderWorkspaces } from '@/diagnostics/lib/oldFolderWorkspaces.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import {
   leftoverStacks,
@@ -133,6 +134,10 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
 
   const unknownSnapshots = seeds instanceof Rejection ? [] : seeds.unknown;
 
+  const oldWorkspaces = projectPath
+    ? await oldFolderWorkspaces({ project: manifest.project.id, projectRoot, root: others.root })
+    : undefined;
+
   return {
     ...refused,
     tools,
@@ -152,6 +157,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
           suggested: ownWorkspacesRoot(await gitConfigBase(manifest, projectRoot), others.root),
         },
       }),
+      ...(oldWorkspaces && { oldWorkspaces }),
       ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
       helpWarnings: await helpWarnings(selected),
       parallelTasks: parallelTasksOf(manifest.tasks),

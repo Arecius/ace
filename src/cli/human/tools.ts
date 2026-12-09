@@ -4,6 +4,7 @@ import type { RejectionError } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';
 import type { Style } from '@/cli/style.ts';
+import { oldWorkspacesLine } from '@/cli/notices.ts';
 import { describeParallel, errorText, list, table, type View } from '@/cli/human/shared.ts';
 import { unknownSnapshotLine } from './snapshots.ts';
 
@@ -31,6 +32,7 @@ type DoctorProject = {
   unknownSnapshots?: UnknownSnapshot[];
   invalidMarkers: { folder: string; error: RejectionError }[];
   sharedWorkspaces?: { folder: string; checkouts: string[]; suggested: string };
+  oldWorkspaces?: { folder: string; workspaces: string[] };
   workspacesRefusal?: RejectionError;
   helpWarnings: HelpWarning[];
   parallelTasks: { task: string; parallel: Parallel }[];
@@ -145,6 +147,10 @@ function sharedLines(shared: DoctorProject['sharedWorkspaces'], style: Style): s
   ];
 }
 
+function oldLines(old: DoctorProject['oldWorkspaces'], style: Style): string[] {
+  return old ? [style.pending(oldWorkspacesLine(old.folder, old.workspaces))] : [];
+}
+
 function projectLines(project: DoctorProject, style: Style): string[] {
   const manifest = project.manifest.valid
     ? style.good('valid')
@@ -168,6 +174,7 @@ function projectLines(project: DoctorProject, style: Style): string[] {
         `${style.bad('Bad workspace marker')} in ${marker.folder}: ${errorText(marker.error)}`,
     ),
     ...sharedLines(project.sharedWorkspaces, style),
+    ...oldLines(project.oldWorkspaces, style),
     ...project.helpWarnings.map((warning) => warningLine(warning, style)),
   ];
 }

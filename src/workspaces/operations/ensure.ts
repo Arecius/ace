@@ -1,9 +1,9 @@
 import { recordChange } from '@/core/changes.ts';
-import { join, resolve } from '@std/path';
+import { join, relative, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
 import type { Git, GitRepository } from '@/infrastructure/git.ts';
-import { canonical, containedPath } from '@/infrastructure/paths.ts';
+import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { foreignContents } from '@/workspaces/contents.ts';
@@ -66,8 +66,11 @@ type Repository = { key: string; primaryPath: string; workspacePath: string };
 // repository.
 type Located = { workspaceRoot: string; worktreeRoot: string; repositories: Repository[] };
 
-// The worktree another project of the repository already made for the workspace, and its branch.
-type Shared = { folder: string; branch: string };
+// The worktree another project of the repository already made for the workspace, and its branch;
+// on no branch, the commit it is on instead.
+type Shared =
+  | { folder: string; branch: string }
+  | { folder: string; branch: null; commit: string | null };
 
 // What the validation found: that, the manifest the workspace is made from and, when the workspace
 // takes a worktree another project of the repository made, that worktree.
@@ -109,10 +112,13 @@ type Lacking = { composeFiles: string[]; environmentFiles: string[] };
  * @error `repository_unknown`: a branch was given for a repository the project does not declare.
  * @error `workspace_git_required`: no repository is declared, `workspaces.mode` is not
  *   `directory` and the project is in no Git repository.
+ * @error `compose_directory_outside_repository`: the project is its own checkout and its Compose
+ *   project directory is outside the repository, which the worktree is a copy of.
  * @error `git_too_old` (`installed`, `minimum`): worktrees are to be made and Git is too old.
  * @error `workspace_project_folder_missing` (`branch`, `folder`): the commit the worktree of a
  *   project below the top of its repository would be made from, or the worktree another project of
- *   the repository already made, lacks the project's folder.
+ *   the repository already made, lacks the project's folder. Reason `detached` (`worktree`,
+ *   `commit`, `folder`): that worktree is on no branch.
  * @error `project_id_shared` (`project`, `folder`): another project of the repository, at `folder`
  *   below its top, has the same id; their stacks could not be told apart.
  * @error `git_failed`: the files of the project's own checkout could not be listed.
@@ -144,6 +150,10 @@ async function validate(input: EnsureInput): Promise<Loaded> {
 
   if (errors.length) {
     return reject(...errors);
+  }
+
+  if (usesOwnCheckout(manifest) && !(await refusingSystemErrors(composeInside(asked)))) {
+    return reject('compose_directory_outside_repository');
   }
 
   if (gitMissing) {
@@ -196,11 +206,6 @@ function withManifest(input: EnsureInput, manifest: Manifest): EnsureInput {
 async function workspaceManifest(input: EnsureInput): Promise<Chosen> {
   const { git, context } = input;
   const { projectRoot } = context;
-
-  const directory = await canonical(
-    resolve(projectRoot, context.manifest.compose.projectDirectory),
-  );
-
   const { manifest, projectPath } = await checkoutOf(context.manifest, projectRoot);
 
   const folderUnasked =
@@ -209,8 +214,17 @@ async function workspaceManifest(input: EnsureInput): Promise<Chosen> {
   return {
     manifest,
     projectPath,
-    gitMissing: folderUnasked && (await git.checkoutTop(directory)) === null,
+    gitMissing: folderUnasked && (await git.checkoutTop(projectRoot)) === null,
   };
+}
+
+// Whether the Compose project directory is in the repository the worktree is made of.
+async function composeInside(input: Placed): Promise<boolean> {
+  const { manifest, projectRoot } = input.context;
+  const top = await canonical(checkoutAnchor(manifest, projectRoot, input.projectPath));
+  const directory = await canonical(resolve(projectRoot, manifest.compose.projectDirectory));
+
+  return contains(top, directory);
 }
 
 // The other projects of the repository, from the ace.yaml files of the main checkout, refused when
@@ -266,7 +280,11 @@ async function sharedWorktree(input: {
     return null;
   }
 
-  return { folder: located.worktreeRoot, branch: existing.branch };
+  const folder = located.worktreeRoot;
+
+  return existing.branch
+    ? { folder, branch: existing.branch }
+    : { folder, branch: null, commit: existing.commit };
 }
 
 // The worktree is made from the branch when it exists, here or on origin, else from the commit the
@@ -302,9 +320,21 @@ async function refuseMissingFolder(input: Placed, located: Located): Promise<voi
     ? (await Deno.stat(located.workspaceRoot).catch(onSystemError(null)))?.isDirectory
     : commit && (await git.folderExists(top, commit, projectPath));
 
-  if (!present) {
-    reject({ id: 'workspace_project_folder_missing', branch, folder: projectPath });
+  if (present) {
+    return;
   }
+
+  if (existing && !branch) {
+    reject({
+      id: 'workspace_project_folder_missing',
+      reason: 'detached',
+      worktree: located.worktreeRoot,
+      commit: commit?.slice(0, 12) ?? null,
+      folder: projectPath,
+    });
+  }
+
+  reject({ id: 'workspace_project_folder_missing', branch, folder: projectPath });
 }
 
 // What the commit lacks. A missing ace.yaml is no refusal: the workspace then reads the main
@@ -314,6 +344,7 @@ async function lacking(input: Placed): Promise<Lacking> {
   const { git, context, projectPath } = input;
   const { manifest, projectRoot } = context;
   const directory = await canonical(resolve(projectRoot, manifest.compose.projectDirectory));
+  const top = await canonical(checkoutAnchor(manifest, projectRoot, projectPath));
   const { commit } = await sourceCommit(input);
 
   const composeFiles = insideCheckout(directory, projectRoot, manifest.compose.files);
@@ -322,7 +353,7 @@ async function lacking(input: Placed): Promise<Lacking> {
 
   return {
     composeFiles: await notInCommit({ git, directory, commit, files: composeFiles }),
-    environmentFiles: missing.map((file) => join(projectPath, file)),
+    environmentFiles: missing.map((file) => join(relative(top, directory), file)),
   };
 }
 

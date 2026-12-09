@@ -120,6 +120,22 @@ work, unless another project of the repository still uses it (see
 [A worktree two projects share](#a-worktree-two-projects-share)). A bind mount of any folder of the
 repository is accepted.
 
+The project is placed by the folder of its `ace.yaml`, whatever `compose.projectDirectory` says:
+`services/api` above, also when Compose runs from `services` (`projectDirectory: ..`) or from the
+top (`projectDirectory: ../..`). In the workspace `.ace/` goes in `services/api`, commands run from
+there or below, and Compose runs from `compose.projectDirectory` applied to that folder, inside the
+same worktree. The stack's name is taken from the `ace.yaml` folder too, in the main checkout as in
+a workspace. A project at the top whose Compose files are in a subfolder (`projectDirectory:
+docker`) is a project at the top: its workspaces are worktrees in `../<project id>-workspaces`. A
+`compose.projectDirectory` that leads outside the repository cannot be in a worktree, so `up -w` is
+refused with `compose_directory_outside_repository`: keep it inside, or use
+`workspaces.mode: directory`.
+
+Such a project used to get folder workspaces in `../<project id>-workspaces` next to its own folder.
+Those are not moved or deleted, and are no longer listed from the main checkout; `ace doctor` names
+them (`workspaces_old_folder`). Run Ace from inside one to use it. To remove it, run `ace down` there
+and delete its folder: `ace workspace remove` does not find it.
+
 Several projects of one repository share its workspaces folder, and a workspace's worktree:
 
 ```text
@@ -134,7 +150,8 @@ acme-workspaces/fix/          ace up -w fix from api, then from web: one worktre
 The first project to run `ace up -w fix` makes the worktree, on its branch. The others take it as
 it is: they add only their own `.ace/` folder, environment-file copies and links, and say
 `Workspace fix uses the worktree at …, already there for this repository on branch ace/fix.`
-(`report.worktreeShared` in `--json`, with `folder` and `branch`). A `--branch` or a
+(`report.worktreeShared` in `--json`, with `folder` and `branch`; a worktree on no branch is
+said to be `on no branch (commit …)`, with `branch: null` and its `commit`). A `--branch` or a
 `workspaces.branchPrefix` that asks for another branch switches nothing. When that branch lacks the
 project's folder, the workspace is refused with `workspace_project_folder_missing` before anything
 is written. `ace workspace list` shows a worktree another project made as soon as it holds this
@@ -278,7 +295,9 @@ The worktree at /code/acme-workspaces/fix stays: web still has a stack or data i
 ```
 
 Nothing is recorded: Ace finds the other `ace.yaml` files of the repository with Git and asks Docker
-for their stacks. When it cannot tell (an `ace.yaml` it cannot read, Git or Docker failing), the
+for their stacks. An `ace.yaml` inside a folder workspace (a folder with Ace's marker, such as an
+old one left inside the repository) is not another project of the repository: it neither counts as
+a user of the worktree nor makes `up -w` refuse a shared id. When it cannot tell (an `ace.yaml` it cannot read, Git or Docker failing), the
 worktree stays too, and the line says Ace could not tell. Unsaved work in the worktree does not stop
 the removal then, as no source is deleted; an environment file copy of `api` you edited does, unless
 you pass `--discard-source`. `--delete-data` and `--discard-source` act only on `api`'s own volumes
