@@ -6,7 +6,7 @@ import { createGit } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Trace } from '@/core/trace.ts';
-import { Down } from '@/stacks/operations/down.ts';
+import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
 import { Logs } from '@/stacks/operations/logs.ts';
@@ -130,14 +130,10 @@ export async function runStack(command: StackCommand): Promise<OperationResult<u
       }),
     );
 
-    // A missing persistent volume is a diagnostic of the report, beside the result that lists it.
     if (removed.success && removed.data.missingVolumes.length) {
       const { report } = trace;
 
-      report.diagnostics = removed.data.missingVolumes.map((volume) => ({
-        id: 'volume_missing',
-        volume,
-      }));
+      report.diagnostics = missingVolumeDiagnostics(removed.data.missingVolumes);
     }
 
     return removed;

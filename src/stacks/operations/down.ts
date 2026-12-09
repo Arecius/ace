@@ -240,6 +240,13 @@ async function removeBuiltImages(
   }
 }
 
+// A missing persistent volume as a diagnostic of the report, beside the result that lists it.
+export function missingVolumeDiagnostics(
+  missing: string[],
+): { id: 'volume_missing'; volume: string }[] {
+  return missing.map((volume) => ({ id: 'volume_missing', volume }));
+}
+
 // Every volume of the stack Compose would delete: those it declares that are not external.
 function ownVolumes({ composeProject }: DerivedContext, model: ComposeModel): string[] {
   return Object.entries(model.volumes)
