@@ -1,3 +1,7 @@
+import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { join } from '@std/path';
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
@@ -41,11 +45,13 @@ async function process(input: ProxyDownInput): Promise<ProxyDownOutput> {
 
 async function takeDown(input: ProxyDownInput, dir: string): Promise<ProxyDownOutput> {
   const { docker, volumes = false } = input;
-  const proxy = await docker.inspect('container', proxyContainer);
+  const proxy = (await InspectContainer.execute({ docker, id: proxyContainer })).inspection;
   let stopped = false;
 
   if (proxy) {
-    const removed = await docker.command(['rm', '--force', proxyContainer]);
+    const removed = (
+      await RemoveContainers.execute({ docker, ids: [proxyContainer], output: 'outcome' })
+    ).outcome;
 
     if (!processSucceeded(removed)) {
       rejectTool('docker', 'proxy_stop_failed', removed);
@@ -62,17 +68,17 @@ async function takeDown(input: ProxyDownInput, dir: string): Promise<ProxyDownOu
 }
 
 async function removeDataVolume(docker: Docker): Promise<boolean> {
-  const volume = await docker.inspect('volume', proxyDataVolume);
+  const volume = await InspectVolume.execute({ docker, name: proxyDataVolume });
 
   if (!volume) {
     return false;
   }
 
-  const removed = await docker.command(['volume', 'rm', proxyDataVolume]);
-
-  if (!processSucceeded(removed)) {
-    rejectTool('docker', 'proxy_stop_failed', removed);
-  }
+  await RemoveVolumes.execute({
+    docker,
+    names: [proxyDataVolume],
+    onRefusal: (outcome) => rejectTool('docker', 'proxy_stop_failed', outcome),
+  });
 
   return true;
 }

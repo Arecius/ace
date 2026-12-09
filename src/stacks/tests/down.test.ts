@@ -80,6 +80,8 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
     'Runs.RemoveStandins completed',
     'Runs.Recover started',
     'Runs.Recover completed',
+    'Docker.InspectVolume started',
+    'Docker.InspectVolume completed',
     'Stacks.Down completed',
   ]);
 

@@ -1,3 +1,6 @@
+import { ListImageIds } from '@/docker/operations/listImageIds.ts';
+import { RemoveImages } from '@/docker/operations/removeImages.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
@@ -208,7 +211,7 @@ async function presence(
   const absent: string[] = [];
 
   for (const name of names) {
-    ((await docker.inspect('volume', name)) ? present : absent).push(name);
+    ((await InspectVolume.execute({ docker, name })) ? present : absent).push(name);
   }
 
   return { present, absent };
@@ -226,14 +229,14 @@ async function removeBuiltImages(
   for (const tag of new Set(tags)) {
     // Inspect by tag; never remove an ID or use --force. Docker atomically refuses the last
     // tag of an image a container still uses, and preserves all its other tags.
-    const listed = await docker.command(['image', 'ls', '--quiet', tag]);
+    const listed = await ListImageIds.execute({ docker, selection: { reference: tag } });
 
-    if (!processSucceeded(listed)) {
-      rejectTool('docker', 'image_list_failed', listed);
+    if (!processSucceeded(listed.outcome)) {
+      rejectTool('docker', 'image_list_failed', listed.outcome);
     }
 
-    if (listed.stdout.trim()) {
-      const removedImage = await docker.command(['image', 'rm', tag]);
+    if (listed.ids.length) {
+      const removedImage = await RemoveImages.execute({ docker, ids: [tag], output: 'outcome' });
 
       if (!processSucceeded(removedImage)) {
         rejectTool('docker', 'image_remove_failed', removedImage);

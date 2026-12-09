@@ -1,3 +1,4 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
@@ -6,8 +7,9 @@ export function ownedContainers(
   inspection: DockerInspection,
   context: DerivedContext,
 ): Promise<Inspection[]> {
-  return inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  return ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 }

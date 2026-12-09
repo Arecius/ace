@@ -28,26 +28,40 @@ const model = (build: unknown) =>
 const cachePrune = [
   'Stacks.PruneBuildCache started',
   'Ace change',
+  'Docker.PruneBuildCache started',
+  'Docker.PruneBuildCache completed',
   'Ace change',
   'Stacks.PruneBuildCache completed',
 ];
 
-const imagePrune = ['Stacks.PruneBuildImages started', 'Stacks.PruneBuildImages completed'];
+const buildReads = ['Docker.FetchImageContent started', 'Docker.FetchImageContent completed'];
+
+const imagePrune = [
+  'Stacks.PruneBuildImages started',
+  'Docker.ListImageIds started',
+  'Docker.ListImageIds completed',
+  'Stacks.PruneBuildImages completed',
+];
 
 function assertBuildEvents(events: string[], before: string[], after: string[]): void {
   const maintenance = events.slice(before.length, events.length - after.length);
 
   assertEquals(events.slice(0, before.length), before);
   assertEquals(events.slice(events.length - after.length), after);
-  assertEquals(maintenance.length, cachePrune.length + imagePrune.length);
+  assertEquals(maintenance.length, cachePrune.length + imagePrune.length + buildReads.length);
   assertEquals(
-    maintenance.filter((event) => !event.startsWith('Stacks.PruneBuildImages')),
+    maintenance.filter((event) => /^(Stacks|Docker)\.PruneBuildCache |^Ace change$/.test(event)),
     cachePrune,
   );
 
   assertEquals(
-    maintenance.filter((event) => event.startsWith('Stacks.PruneBuildImages')),
+    maintenance.filter((event) => /^Stacks\.PruneBuildImages |^Docker\.ListImageIds /.test(event)),
     imagePrune,
+  );
+
+  assertEquals(
+    maintenance.filter((event) => event.startsWith('Docker.FetchImageContent ')),
+    buildReads,
   );
 }
 
@@ -136,6 +150,8 @@ Deno.test('Stacks.Build builds what no earlier build holds, and says so', () =>
       [
         'Stacks.Build started',
         'Stacks.ListBuilds started',
+        'Docker.ListImageTags started',
+        'Docker.ListImageTags completed',
         'Stacks.ListBuilds completed',
         'Stacks.HoldCpus started',
         'Docker.FetchEngineCapacity started',
@@ -224,6 +240,8 @@ Deno.test(
       assertEquals(refused.events, [
         'Stacks.Build started',
         'Stacks.ListBuilds started',
+        'Docker.ListImageTags started',
+        'Docker.ListImageTags completed',
         'Stacks.ListBuilds rejected',
         'Stacks.Build rejected',
       ]);
@@ -271,6 +289,8 @@ Deno.test('Stacks.Build passes on what the build rejects with', () =>
       [
         'Stacks.Build started',
         'Stacks.ListBuilds started',
+        'Docker.ListImageTags started',
+        'Docker.ListImageTags completed',
         'Stacks.ListBuilds completed',
         'Stacks.HoldCpus started',
         'Docker.FetchEngineCapacity started',

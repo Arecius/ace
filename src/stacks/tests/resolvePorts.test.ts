@@ -41,7 +41,12 @@ Deno.test(
       environment: { ACE_PORT_WEB: '24567' },
     });
 
-    assertEquals(events, ['Stacks.ResolvePorts started', 'Stacks.ResolvePorts completed']);
+    assertEquals(events, [
+      'Stacks.ResolvePorts started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Stacks.ResolvePorts completed',
+    ]);
   },
 );
 

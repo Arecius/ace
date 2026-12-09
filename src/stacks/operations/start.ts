@@ -1,3 +1,5 @@
+import { pause } from '@/infrastructure/localSockets.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { ComposeInvocation } from '@/docker/lib/compose.ts';
 import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
@@ -134,10 +136,11 @@ async function routedContainerRunning(
   composeProject: string,
 ): Promise<boolean> {
   try {
-    const containers = await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
-    );
+    const containers = await ListContainersByLabel.execute({
+      inspection,
+      label: 'com.docker.compose.project',
+      value: composeProject,
+    });
 
     return containers.some(
       (container) =>
@@ -147,25 +150,4 @@ async function routedContainerRunning(
   } catch {
     return false;
   }
-}
-
-// Waits, ending early and without leaving its timer behind when the signal aborts.
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-
-      return;
-    }
-
-    const timer = setTimeout(done, ms);
-
-    function done(): void {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    }
-
-    signal.addEventListener('abort', done, { once: true });
-  });
 }

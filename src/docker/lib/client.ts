@@ -519,78 +519,23 @@ export async function tryInspect(
   }
 }
 
-export type Readiness = { state: 'ready' | 'unverified' | 'exited'; exitCode: number | null };
-
-function classify(inspection: Inspection): {
-  running: boolean;
-  exitCode: number | null;
-  health: 'healthy' | 'unhealthy' | 'starting' | 'none';
-} {
-  const state = inspection.State;
-
-  return {
-    running: state?.Status === 'running',
-    exitCode: state?.ExitCode ?? null,
-    health: (state?.Health?.Status as 'healthy' | 'unhealthy' | 'starting' | undefined) ?? 'none',
-  };
-}
-
-type DelayState = {
-  signal: AbortSignal;
-  timer: ReturnType<typeof setTimeout>;
-  resolve: () => void;
-};
-
-function delay(ms: number, waitSignal: AbortSignal): Promise<void> {
-  if (ms <= 0 || waitSignal.aborted) {
-    return Promise.resolve();
-  }
-
-  return new Promise(startDelay.bind(null, ms, waitSignal));
-}
-
-function startDelay(ms: number, signal: AbortSignal, resolve: () => void): void {
-  const state: DelayState = { signal, timer: 0, resolve };
-  const onAbort = abortDelay.bind(null, state);
-  state.timer = setTimeout(finishDelay.bind(null, state, onAbort), ms);
-  signal.addEventListener('abort', onAbort, { once: true });
-}
-
-function abortDelay(state: DelayState): void {
-  clearTimeout(state.timer);
-  state.resolve();
-}
-
-function finishDelay(state: DelayState, onAbort: () => void): void {
-  state.signal.removeEventListener('abort', onAbort);
-  state.resolve();
-}
-
-/**
- * Read-only, label-based inspection and bounded readiness waiting, built on
- * top of {@link createDocker}'s `command`/`inspect` rather than duplicating
- * subprocess plumbing.
- */
 export function createDockerInspection(input: { docker: Docker; signal: AbortSignal }) {
   const { docker, signal } = input;
 
-  const deps = { docker, signal };
+  const deps = { docker };
 
   return {
+    docker,
+    signal,
     listByLabel: (...args: Tail<Parameters<typeof listByLabel>>) => listByLabel(deps, ...args),
-    waitForReady: (...args: Tail<Parameters<typeof waitForReady>>) => waitForReady(deps, ...args),
   };
 }
 
-type DockerInspectionDependencies = { docker: Docker; signal: AbortSignal };
-
 async function listByLabel(
-  deps: DockerInspectionDependencies,
+  { docker }: { docker: Docker },
   kind: 'container' | 'volume' | 'network' | 'image',
   label: string,
 ): Promise<Inspection[]> {
-  const { docker } = deps;
-
   const listArgv: Record<typeof kind, string[]> = {
     container: ['ps', '--all', '--quiet', '--filter', `label=${label}`],
     volume: ['volume', 'ls', '--quiet', '--filter', `label=${label}`],
@@ -625,67 +570,6 @@ async function listByLabel(
   }
 
   return inspections;
-}
-
-async function waitForReady(
-  deps: DockerInspectionDependencies,
-  input: {
-    containerId: string;
-    expectation: 'daemon' | 'oneshot';
-    timeoutMs?: number;
-    pollIntervalMs?: number;
-  },
-): Promise<Readiness> {
-  const { containerId, expectation, timeoutMs = 120000, pollIntervalMs = 500 } = input;
-
-  const { docker, signal } = deps;
-
-  const deadline = performance.now() + timeoutMs;
-
-  // eslint-disable-next-line no-constant-condition -- bounded by the deadline check below
-  while (true) {
-    if (signal.aborted) {
-      reject('operation_cancelled');
-    }
-
-    const inspected = await docker.inspect('container', containerId);
-
-    if (inspected) {
-      const status = classify(inspected);
-
-      if (status.health === 'healthy') {
-        return { state: 'ready', exitCode: status.exitCode };
-      }
-
-      if (status.health === 'unhealthy') {
-        reject('readiness_unhealthy');
-      }
-
-      if (status.health === 'none') {
-        if (expectation === 'oneshot' && !status.running) {
-          return status.exitCode === 0
-            ? { state: 'exited', exitCode: status.exitCode }
-            : reject('task_failed');
-        }
-
-        if (expectation === 'daemon' && status.running) {
-          return { state: 'unverified', exitCode: status.exitCode };
-        }
-      }
-    }
-
-    const remaining = deadline - performance.now();
-
-    if (remaining <= 0) {
-      reject('readiness_timeout');
-    }
-
-    await delay(Math.min(pollIntervalMs, remaining), signal);
-
-    if (performance.now() >= deadline) {
-      reject('readiness_timeout');
-    }
-  }
 }
 
 export type DockerInspection = ReturnType<typeof createDockerInspection>;

@@ -5,10 +5,11 @@ export type CachedBuilds = Map<string, { tag: string; seconds: number }>;
 
 // The builds a listing of the project's image tags holds. A build's tag is `<hash>-<seconds>s`;
 // any other tag is not one.
-export function parseCachedBuilds(tags: string): CachedBuilds {
+export function parseCachedBuilds(tags: Iterable<string>): CachedBuilds {
   const builds: CachedBuilds = new Map();
 
-  for (const name of tags.split('\n').map((line) => line.trim())) {
+  for (const tag of tags) {
+    const name = tag.trim();
     const match = /^([0-9a-f]+)-(\d+)s$/.exec(name);
 
     if (match && match[1].length === hashLength) {

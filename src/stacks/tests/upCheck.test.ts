@@ -27,7 +27,12 @@ Deno.test(
       }),
     );
 
-    assertEquals(events, ['Stacks.UpCheck started', 'Stacks.UpCheck completed']);
+    assertEquals(events, [
+      'Stacks.UpCheck started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Stacks.UpCheck completed',
+    ]);
 
     await UpCheck.execute({
       compose: fakeCompose({ model }).compose,
@@ -61,7 +66,14 @@ Deno.test('Stacks.UpCheck rejects when every service up would start already runs
     { id: 'stack_already_running', workspace: 'feature', services: 'migrate,web' },
   ]);
 
-  assertEquals(events, ['Stacks.UpCheck started', 'Stacks.UpCheck rejected']);
+  assertEquals(events, [
+    'Stacks.UpCheck started',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
+    'Stacks.UpCheck rejected',
+  ]);
 });
 
 Deno.test('Stacks.UpCheck leaves what it cannot answer for up to report', async () => {
@@ -86,8 +98,12 @@ Deno.test('Stacks.UpCheck leaves what it cannot answer for up to report', async 
 
   assertEquals(events, [
     'Stacks.UpCheck started',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
     'Stacks.UpCheck completed',
     'Stacks.UpCheck started',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
     'Stacks.UpCheck completed',
   ]);
 });

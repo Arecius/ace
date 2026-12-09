@@ -1,7 +1,8 @@
+import { PruneBuildCache as PruneDockerBuildCache } from '@/docker/operations/pruneBuildCache.ts';
 import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { stampUnlessYounger } from '@/infrastructure/stampFiles.ts';
 import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
@@ -57,11 +58,12 @@ async function process({ docker, dir, notice }: PruneBuildCacheInput): Promise<v
 
       const pruned = recordChange('buildCachePrunes', { unusedForHours: hours, finished: false });
 
-      const result = await tryCommand(
+      const result = await PruneDockerBuildCache.execute({
         docker,
-        ['builder', 'prune', '--filter', `until=${hours}h`, '-f'],
-        Date.now() + budgetMs,
-      );
+        unusedForHours: hours,
+        bestEffort: true,
+        deadline: Date.now() + budgetMs,
+      });
 
       if (!result || !processSucceeded(result)) {
         notice({ id: 'build_cache_prune_unfinished' });

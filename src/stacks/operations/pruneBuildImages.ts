@@ -1,7 +1,10 @@
+import { FetchImageTagTimes } from '@/docker/operations/fetchImageTagTimes.ts';
+import { ListImageIds } from '@/docker/operations/listImageIds.ts';
+import { RemoveImages } from '@/docker/operations/removeImages.ts';
 import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { stampUnlessYounger } from '@/infrastructure/stampFiles.ts';
 import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
@@ -30,12 +33,6 @@ const budgetMs = 30000;
 const batchSize = 100;
 // This many new images of one service inside the setting's hours is said.
 const churnBuilds = 10;
-
-const lines = (text: string) =>
-  text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
 
 /**
  * Stacks.PruneBuildImages: removes the build tags of the project's builds unused for longer than
@@ -117,23 +114,13 @@ function settingHours(notice: NoticeSink): number | null {
   return hours;
 }
 
-type Build = { tags: string[]; tagged: number; created: number; service: string };
-
-function parseBuild(line: string): Build {
-  const [, tagsJson, taggedJson, created, labelsJson] = line.split('\t');
-  const labels = (JSON.parse(labelsJson ?? 'null') ?? {}) as Record<string, string>;
-
-  return {
-    tags: (JSON.parse(tagsJson) ?? []) as string[],
-    tagged: Date.parse(JSON.parse(taggedJson)),
-    created: Date.parse(created),
-    service: labels['com.docker.compose.service'] ?? '',
-  };
-}
-
 // Only build tags name it and it was last tagged before `before`. Docker reports year 1 for an
 // image it has no tag time for: its last use is unknown.
-const unused = ({ tags, tagged }: Build, repository: string, before: number) =>
+const unused = (
+  { tags, tagged }: { tags: string[]; tagged: number },
+  repository: string,
+  before: number,
+) =>
   tags.length > 0 &&
   tags.every((tag) => tag.startsWith(`${repository}:`)) &&
   tagged > 0 &&
@@ -149,43 +136,38 @@ async function removeUnused(
 ): Promise<{ removed: number; finished: boolean; recent: Map<string, number> }> {
   const deadline = Date.now() + budgetMs;
 
-  const listed = await tryCommand(
+  const listed = await ListImageIds.execute({
     docker,
-    ['image', 'ls', '--no-trunc', '--format', '{{.ID}}\t{{.Tag}}', repository],
+    selection: { repository },
+    bestEffort: true,
     deadline,
-  );
+  });
 
-  if (!listed || !processSucceeded(listed)) {
+  if (!listed || !processSucceeded(listed.outcome)) {
     return { removed: 0, finished: false, recent: new Map() };
   }
 
-  const ids = [...new Set(lines(listed.stdout).map((line) => line.split('\t')[0]))];
+  const ids = [...new Set(listed.ids)];
   // How many images each service got since `before`: an image made again and again changes with
   // the files it copies.
   const recent = new Map<string, number>();
   let removed = 0;
 
   for (let index = 0; index < ids.length; index += batchSize) {
-    const inspected = await tryCommand(
+    const builds = await FetchImageTagTimes.execute({
       docker,
-      [
-        'image',
-        'inspect',
-        '--format',
-        '{{.Id}}\t{{json .RepoTags}}\t{{json .Metadata.LastTagTime}}\t{{.Created}}\t{{json (index .Config "Labels")}}',
-        ...ids.slice(index, index + batchSize),
-      ],
+      ids: ids.slice(index, index + batchSize),
+      bestEffort: true,
       deadline,
-    );
+    });
 
-    if (!inspected) {
+    if (!builds) {
       return { removed, finished: false, recent };
     }
 
-    // A batch with an image another process just removed fails whole; the next run reads it again.
-    const builds = processSucceeded(inspected) ? lines(inspected.stdout).map(parseBuild) : [];
+    for (const { labels, created } of builds) {
+      const service = labels['com.docker.compose.service'] ?? '';
 
-    for (const { service, created } of builds) {
       if (service && created >= before) {
         recent.set(service, (recent.get(service) ?? 0) + 1);
       }
@@ -193,7 +175,13 @@ async function removeUnused(
 
     for (const { tags } of builds.filter((build) => unused(build, repository, before))) {
       // Without --force Docker refuses an image a container uses, running or stopped.
-      const untagged = await tryCommand(docker, ['image', 'rm', ...tags], deadline);
+      const untagged = await RemoveImages.execute({
+        docker,
+        ids: tags,
+        output: 'outcome',
+        bestEffort: true,
+        deadline,
+      });
 
       if (!untagged) {
         return { removed, finished: false, recent };

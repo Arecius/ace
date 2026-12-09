@@ -1,3 +1,4 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
@@ -55,10 +56,11 @@ export const Status = operation({
 
 async function process({ inspection, context, docker }: StatusInput): Promise<StatusOutput> {
   // A container belongs to the workspace when its Compose project label is the derived name.
-  const owned = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const owned = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   const names = [...new Set([...context.manifest.defaults.services, ...observedServices(owned)])];
   const services = names.map((service) => statusOf(service, owned));

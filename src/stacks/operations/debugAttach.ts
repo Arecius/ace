@@ -1,3 +1,4 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { ComposeInvocation } from '@/docker/lib/compose.ts';
@@ -54,10 +55,11 @@ async function validate(input: DebugAttachInput): Promise<ValidatedAttach> {
     return reject({ id: 'debug_terminal_undeclared', service });
   }
 
-  const containers = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const containers = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   const found = readyDebugger({ context, service, containers });
 
@@ -95,10 +97,11 @@ async function process(input: DebugAttachInput, loaded: ValidatedAttach) {
     timeoutMs: null,
   });
 
-  const containers = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const containers = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   return { service, running: serviceRunning(containers, service) };
 }

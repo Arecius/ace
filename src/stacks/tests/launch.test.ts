@@ -85,7 +85,12 @@ Deno.test(
       ['up', '-d', 'web'],
     ]);
 
-    assertEquals(stack.events, ['Stacks.Launch started', 'Stacks.Launch completed']);
+    assertEquals(stack.events, [
+      'Stacks.Launch started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Stacks.Launch completed',
+    ]);
   },
 );
 

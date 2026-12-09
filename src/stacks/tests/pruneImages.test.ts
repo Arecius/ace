@@ -69,7 +69,18 @@ Deno.test(
     );
 
     assertEquals(applying.calls.at(-1), ['image', 'rm', 'ace-build-shop:abc-3s']);
-    assertEquals(events, ['Stacks.PruneImages started', 'Stacks.PruneImages completed']);
+    assertEquals(events, [
+      'Stacks.PruneImages started',
+      'Docker.ListImageIds started',
+      'Docker.ListImageIds completed',
+      'Docker.ListContainerIds started',
+      'Docker.ListContainerIds completed',
+      'Docker.FetchImageSizes started',
+      'Docker.FetchImageSizes completed',
+      'Docker.RemoveImages started',
+      'Docker.RemoveImages completed',
+      'Stacks.PruneImages completed',
+    ]);
 
     const dry = images();
 
@@ -99,7 +110,12 @@ Deno.test('Stacks.PruneImages rejects when Docker cannot list the images', async
 
   assertEquals(rejection.errors, [{ id: 'image_list_failed' }]);
   assertEquals(calls.length, 1);
-  assertEquals(events, ['Stacks.PruneImages started', 'Stacks.PruneImages rejected']);
+  assertEquals(events, [
+    'Stacks.PruneImages started',
+    'Docker.ListImageIds started',
+    'Docker.ListImageIds completed',
+    'Stacks.PruneImages rejected',
+  ]);
 });
 
 Deno.test('Stacks.PruneImages rejects when Docker refuses to remove an image', async () => {
@@ -111,4 +127,27 @@ Deno.test('Stacks.PruneImages rejects when Docker refuses to remove an image', a
   );
 
   assertEquals(rejection.errors, [{ id: 'image_remove_failed' }]);
+});
+
+Deno.test('Stacks.PruneImages keeps removals made before a malformed description', async () => {
+  const { docker, calls } = fakeDocker({
+    answer: ([resource, action]) => {
+      if (resource === 'image' && action === 'ls') {
+        return { stdout: 'sha256:build\nsha256:broken\n' };
+      }
+
+      if (resource === 'image' && action === 'inspect') {
+        return {
+          stdout:
+            'sha256:build\t100\t["ace-build-shop:abc-3s"]\t{}\nsha256:broken\t100\tbroken\t{}',
+        };
+      }
+
+      return undefined;
+    },
+  });
+
+  await assertRejects(() => PruneImages.execute({ docker, ...request }), SyntaxError);
+
+  assertEquals(calls.at(-1), ['image', 'rm', 'ace-build-shop:abc-3s']);
 });
