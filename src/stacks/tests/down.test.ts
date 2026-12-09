@@ -76,9 +76,15 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
   assertEquals(stack.trace.report, {});
   assertEquals(stack.events, [
     'Stacks.Down started',
+    'Docker.ListContainerIdsByLabel started',
+    'Docker.ListContainerIdsByLabel completed',
     'Runs.RemoveStandins started',
+    'Docker.ListContainerIdsByLabel started',
+    'Docker.ListContainerIdsByLabel completed',
     'Runs.RemoveStandins completed',
     'Runs.Recover started',
+    'Docker.ListContainerIdsByLabel started',
+    'Docker.ListContainerIdsByLabel completed',
     'Runs.Recover completed',
     'Stacks.Down completed',
   ]);
@@ -161,7 +167,14 @@ Deno.test(
 
     assertEquals(running.errors, [{ id: 'stack_task_running', task: 'test' }]);
     assertEquals(stack.commands, []);
-    assertEquals(stack.events, ['Stacks.Down started', 'Stacks.Down rejected']);
+    assertEquals(stack.events, [
+      'Stacks.Down started',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.ListContainerIdsByLabel completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
+      'Stacks.Down rejected',
+    ]);
 
     const forced = downing(live);
 

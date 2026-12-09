@@ -1,6 +1,8 @@
-import { z } from 'zod';
 import { operation, rejectTool } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { FetchContainerStates } from '@/docker/operations/fetchContainerStates.ts';
+import { FetchImageIds } from '@/docker/operations/fetchImageIds.ts';
+import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
 import { type Compose, tryCompose } from '@/stacks/compose.ts';
 import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -104,16 +106,12 @@ async function prerequisitesCurrent(
         argv: ['config', '--hash', services.join(',')],
         captureBytes: DockerReadCaptureBytes,
       }),
-      tryCommand(docker, [
-        'ps',
-        '--all',
-        '--quiet',
-        '--filter',
-        `label=com.docker.compose.project=${composeProject}`,
-        '--filter',
-        'label=com.docker.compose.oneoff=False',
-      ]),
-      tryCommand(docker, ['image', 'inspect', '--format', '{{json .Id}}', ...(images as string[])]),
+      ListContainerIdsByLabel.execute({
+        docker,
+        labels: [`com.docker.compose.project=${composeProject}`, 'com.docker.compose.oneoff=False'],
+        bestEffort: true,
+      }),
+      FetchImageIds.execute({ docker, images: images as string[], bestEffort: true }),
     ]);
 
     const [hashProbe, listProbe, imageProbe] = probes;
@@ -127,8 +125,8 @@ async function prerequisitesCurrent(
     }
 
     const hashes = hashProbe.value;
-    const listed = listProbe.value;
-    const resolved = imageProbe.value;
+    const ids = listProbe.value;
+    const imageIds = imageProbe.value;
 
     if (!hashes || !processSucceeded(hashes) || hashes.truncated) {
       return false;
@@ -150,61 +148,17 @@ async function prerequisitesCurrent(
       return false;
     }
 
-    if (!listed || !processSucceeded(listed)) {
+    if (!ids?.length) {
       return false;
     }
 
-    const ids = listed.stdout.trim().split(/\s+/).filter(Boolean);
+    const currentContainers = await FetchContainerStates.execute({ docker, ids, bestEffort: true });
 
-    if (!ids.length) {
+    if (!currentContainers || currentContainers.length !== ids.length) {
       return false;
     }
 
-    // Keep output bounded even when a container has a large environment.
-    const template =
-      '{"image":{{json .Image}},"labels":{{json .Config.Labels}},' +
-      '"status":{{json .State.Status}},"healthcheck":{{json .Config.Healthcheck}},' +
-      '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}}}';
-
-    const inspected = await tryCommand(docker, [
-      'container',
-      'inspect',
-      '--format',
-      template,
-      ...ids,
-    ]);
-
-    if (!inspected || !processSucceeded(inspected)) {
-      return false;
-    }
-
-    const schema = z.object({
-      image: z.string().min(1),
-      labels: z.record(z.string(), z.string()),
-      status: z.string(),
-      healthcheck: z.object({ Test: z.array(z.string()).optional() }).nullable(),
-      health: z.string().nullable(),
-    });
-
-    const currentContainers = inspected.stdout
-      .trim()
-      .split('\n')
-      .map((line) => schema.parse(JSON.parse(line)));
-
-    if (currentContainers.length !== ids.length) {
-      return false;
-    }
-
-    if (!resolved || !processSucceeded(resolved)) {
-      return false;
-    }
-
-    const imageIds = resolved.stdout
-      .trim()
-      .split('\n')
-      .map((line) => z.string().min(1).parse(JSON.parse(line)));
-
-    if (imageIds.length !== images.length) {
+    if (!imageIds || imageIds.length !== images.length) {
       return false;
     }
 
@@ -221,8 +175,7 @@ async function prerequisitesCurrent(
             container.labels['com.docker.compose.oneoff'] === 'False' &&
             container.status === 'running' &&
             (container.health === 'healthy' ||
-              (container.health === null &&
-                (container.healthcheck === null || container.healthcheck.Test?.[0] === 'NONE'))) &&
+              (container.health === null && !container.healthcheck)) &&
             container.image ===
               imageIds[images.indexOf(invocation.model.services[service].image)] &&
             container.labels['com.docker.compose.config-hash'] === expected.get(service),

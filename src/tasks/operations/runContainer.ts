@@ -1,11 +1,13 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, tryCommand, tryInspect } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { generateOperationLabels } from '@/runs/lib/labels.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import { claimPauseMs } from '@/tasks/lib/nameClaim.ts';
-import { pause, removing } from '@/tasks/lib/removal.ts';
+import { pause } from '@/tasks/lib/removal.ts';
 import { cleanupDeadline, renamed } from '@/tasks/lib/runState.ts';
 import type { CleanupClock, Invocation, PlannedTask, RunNotes, StepEnd } from '@/tasks/runState.ts';
 import { ClaimName } from '@/tasks/operations/claimName.ts';
@@ -319,7 +321,12 @@ async function proveGone({
       let removed = false;
 
       while (Date.now() < deadline) {
-        const looked = await tryInspect(docker, 'container', watch.id, deadline);
+        const looked = await InspectContainer.execute({
+          docker,
+          id: watch.id,
+          deadline,
+          bestEffort: true,
+        });
 
         if (!looked) {
           break;
@@ -343,18 +350,19 @@ async function proveGone({
           break;
         }
 
-        const removal = await tryCommand(docker, ['rm', '--force', watch.id], deadline);
+        const [removal] = await RemoveContainers.execute({
+          docker,
+          ids: [watch.id],
+          deadline,
+          bestEffort: true,
+        });
 
-        if (!removal) {
-          break;
-        }
-
-        if (processSucceeded(removal)) {
+        if (removal === 'removed') {
           removed = true;
           break;
         }
 
-        if (!removing.test(removal.stderr)) {
+        if (removal === 'refused') {
           break;
         }
 

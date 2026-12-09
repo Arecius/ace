@@ -3,7 +3,14 @@ import { operation, Rejection } from '@/core/operation.ts';
 import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
-import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import { FetchComposeVersion } from '@/docker/operations/fetchComposeVersion.ts';
+import { FetchVersion } from '@/docker/operations/fetchVersion.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import {
+  type ProcessOutcome,
+  processSucceeded,
+  type ProcessRunner,
+} from '@/infrastructure/process.ts';
 import { helpWarnings } from '@/deploys/queries/helpWarnings.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
@@ -93,7 +100,10 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
 
   // Stacks whose working directory is a folder under the workspaces root that holds no workspace
   // any more. Compose records the directory on every container it starts.
-  const containers = await refusalOr(inspection.listByLabel('container', workingDirectoryLabel));
+  const containers = await refusalOr(
+    ListContainersByLabel.execute({ inspection, label: workingDirectoryLabel }),
+  );
+
   const held = await refusalOr(listHeldFolders({ manifest, projectRoot }));
 
   const owners: Owners = {
@@ -164,8 +174,8 @@ async function checkTools(input: DoctorInput): Promise<DoctorOutput['tools']> {
   const { docker, runner, signal, directory } = input;
 
   return {
-    docker: await tool(docker.command(['version', '--format', '{{.Server.Version}}'])),
-    compose: await tool(docker.command(['compose', 'version', '--short'])),
+    docker: await tool(FetchVersion.execute({ docker })),
+    compose: await tool(FetchComposeVersion.execute({ docker })),
     git: withGitFinding(
       await tool(
         runner.run({
@@ -204,7 +214,7 @@ function withGitFinding(git: DoctorOutput['tools']['docker']): DoctorOutput['too
   return { ...git, finding: { id: 'git_too_old', installed, minimum, unavailable } };
 }
 
-async function tool(work: ReturnType<Docker['command']>): Promise<DoctorOutput['tools']['docker']> {
+async function tool(work: Promise<ProcessOutcome>): Promise<DoctorOutput['tools']['docker']> {
   let outcome;
 
   try {

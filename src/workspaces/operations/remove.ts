@@ -2,19 +2,25 @@ import { decodeShares } from '@/stacks/lib/shareConfig.ts';
 import { sayShareRemoved } from '@/stacks/operations/shareStop.ts';
 import { join, relative, resolve } from '@std/path';
 import { announce, recordChange } from '@/core/changes.ts';
-import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import { foreignContents } from '@/workspaces/queries/contents.ts';
 import { sameBytes } from '@/infrastructure/fileCopies.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
+import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
+import { RemoveNetworks } from '@/docker/operations/removeNetworks.ts';
+import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import type { Git } from '@/git/lib/client.ts';
 import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
 import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
-import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -148,14 +154,14 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   const selected = await Select.execute({ directory, workspace: name });
   const { manifest, worktreeRoot, composeProject } = selected;
   const primaryRoot = project.projectRoot;
-  const label = `${composeProjectLabel}=${composeProject}`;
+  const label = { label: composeProjectLabel, value: composeProject };
 
   // The folder must be a workspace folder next to the project, never the project itself.
   if (worktreeRoot === primaryRoot || contains(worktreeRoot, primaryRoot)) {
     return reject('workspace_root_invalid');
   }
 
-  const volumes = await inspection.listByLabel('volume', label);
+  const volumes = await ListVolumesByLabel.execute({ inspection, ...label });
 
   if (holdsData(manifest, volumes) && !deleteData) {
     return reject('data_deletion_not_authorized');
@@ -167,8 +173,8 @@ async function validate(input: RemoveInput): Promise<Loaded> {
     ? await ownSource(input, selected, project, kept)
     : await wholeSource(input, selected, primaryRoot);
 
-  const containers = await inspection.listByLabel('container', label);
-  const networks = await inspection.listByLabel('network', label);
+  const containers = await ListContainersByLabel.execute({ inspection, ...label });
+  const networks = await ListNetworksByLabel.execute({ inspection, ...label });
 
   const hadProxyRoutes = containers.some((container) =>
     Boolean(container.Config?.Labels?.[proxyRouteLabel]),
@@ -505,17 +511,13 @@ async function removeObjects(
   ids: string[],
   gone: (id: string) => void,
 ): Promise<void> {
-  const argv = {
-    container: ['rm', '--force'],
-    network: ['network', 'rm'],
-    volume: ['volume', 'rm'],
-  }[kind];
-
   for (const id of ids) {
-    const removed = await docker.command([...argv, id]);
-
-    if (!processSucceeded(removed)) {
-      rejectTool('docker', 'docker_remove_failed', removed);
+    if (kind === 'container') {
+      await RemoveContainers.execute({ docker, ids: [id], strict: true });
+    } else if (kind === 'network') {
+      await RemoveNetworks.execute({ docker, ids: [id], strict: true });
+    } else {
+      await RemoveVolumes.execute({ docker, names: [id], strict: true });
     }
 
     gone(id);

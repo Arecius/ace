@@ -1,8 +1,9 @@
 import { operation, rejectWith } from '@/core/operation.ts';
-import { outputLines } from '@/core/outputLines.ts';
-import { type Docker, tryCommand, tryInspect } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
-import { operationContainersArgv } from '@/runs/lib/labels.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
+import { operationContainerLabels } from '@/runs/lib/labels.ts';
 import { recordFile } from '@/runs/lib/records.ts';
 import { deadOwner } from '@/runs/queries/deadOwner.ts';
 
@@ -30,14 +31,21 @@ export const Recover = operation({
 
 async function process({ docker, project, earlier }: RecoverInput): Promise<void> {
   const deadline = Date.now() + 20000;
-  const listed = await tryCommand(docker, operationContainersArgv(project), deadline);
+
+  const ids = await ListContainerIdsByLabel.execute({
+    docker,
+    labels: operationContainerLabels(project),
+    deadline,
+    bestEffort: true,
+  });
+
   const pending: string[] = [];
   const owners = new Set<string>();
 
-  if (!listed || !processSucceeded(listed)) {
+  if (!ids) {
     pending.push(project);
   } else {
-    for (const id of outputLines(listed.stdout)) {
+    for (const id of ids) {
       const recovered = await recoverOne(docker, project, id, deadline);
 
       if (recovered.incomplete) {
@@ -72,7 +80,7 @@ async function recoverOne(
   id: string,
   deadline: number,
 ): Promise<Recovered> {
-  const inspected = await tryInspect(docker, 'container', id, deadline);
+  const inspected = await InspectContainer.execute({ docker, id, deadline, bestEffort: true });
 
   if (!inspected) {
     return unfinished(id);
@@ -95,7 +103,13 @@ async function recoverOne(
 
   // Re-inspect the immutable ID immediately before removal, just as the run's final sweep does.
   const containerId = container.Id;
-  const verified = await tryInspect(docker, 'container', containerId, deadline);
+
+  const verified = await InspectContainer.execute({
+    docker,
+    id: containerId,
+    deadline,
+    bestEffort: true,
+  });
 
   if (!verified) {
     return unfinished(container.Id);
@@ -119,9 +133,14 @@ async function recoverOne(
 
   const currentId = current.Id;
 
-  const removed = await tryCommand(docker, ['rm', '--force', currentId], deadline);
+  const [removed] = await RemoveContainers.execute({
+    docker,
+    ids: [currentId],
+    deadline,
+    bestEffort: true,
+  });
 
-  if (!removed || !processSucceeded(removed)) {
+  if (removed !== 'removed') {
     return unfinished(current.Name ?? current.Id);
   }
 

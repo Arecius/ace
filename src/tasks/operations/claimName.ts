@@ -1,8 +1,10 @@
 import { operation } from '@/core/operation.ts';
-import { type Docker, tryCommand, tryInspect } from '@/docker/lib/client.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { type ContainerCreation, CreateContainer } from '@/docker/operations/createContainer.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { claimObservationMs, claimPauseMs } from '@/tasks/lib/nameClaim.ts';
-import { pause, removing } from '@/tasks/lib/removal.ts';
+import { pause } from '@/tasks/lib/removal.ts';
 import type { RunNotes } from '@/tasks/runState.ts';
 
 type ClaimNameInput = {
@@ -56,35 +58,28 @@ async function tryClaim(input: ClaimNameInput): Promise<'held' | 'again' | 'refu
   let freed = true;
   let creationFailed = false;
   let createdSuccessfully = false;
-  let created: ProcessOutcome | null | undefined;
+  let created: ContainerCreation | undefined;
 
   try {
-    created = await tryCommand(
+    created = await CreateContainer.execute({
       docker,
-      [
-        'create',
-        '--name',
-        name,
-        '--label',
+      name,
+      labels: [
         `com.docker.compose.project=${composeProject}`,
-        '--label',
         `dev.ace.operation=${operationLabel}`,
-        '--label',
         'dev.ace.standin=true',
-        '--network',
-        'none',
-        '--pull',
-        'never',
-        image,
-        // Never run, but an image with no command of its own refuses a container without one.
-        'true',
       ],
+      network: 'none',
+      image,
+      // Never run, but an image with no command of its own refuses a container without one.
+      command: ['true'],
       deadline,
-    );
+      bestEffort: true,
+    });
 
-    if (created && processSucceeded(created)) {
+    if (created.created) {
       createdSuccessfully = true;
-      createdId = created.stdout.trim() || undefined;
+      createdId = created.id ?? undefined;
       held = Boolean(createdId);
       await pause(Math.max(0, Math.min(claimObservationMs, deadline - Date.now())));
     }
@@ -95,7 +90,12 @@ async function tryClaim(input: ClaimNameInput): Promise<'held' | 'again' | 'refu
     // Once an ID is known, even an unrelated replacement under the name cannot be removed.
     if (createdSuccessfully || creationFailed) {
       try {
-        const looked = await tryInspect(docker, 'container', createdId ?? name, deadline);
+        const looked = await InspectContainer.execute({
+          docker,
+          id: createdId ?? name,
+          deadline,
+          bestEffort: true,
+        });
 
         if (!looked) {
           freed = false;
@@ -113,9 +113,14 @@ async function tryClaim(input: ClaimNameInput): Promise<'held' | 'again' | 'refu
           ) {
             freed = false;
           } else {
-            const removed = await tryCommand(docker, ['rm', '--force', inspected.Id], deadline);
+            const [removed] = await RemoveContainers.execute({
+              docker,
+              ids: [inspected.Id],
+              deadline,
+              bestEffort: true,
+            });
 
-            freed = removed !== null && processSucceeded(removed);
+            freed = removed === 'removed';
           }
         }
       } catch {
@@ -137,17 +142,17 @@ async function tryClaim(input: ClaimNameInput): Promise<'held' | 'again' | 'refu
   }
 
   // Not pulled yet, or gone: the step's container cannot be told apart from one still coming.
-  if (/no such image/i.test(created.stderr)) {
+  if (!created.created && created.refusal === 'image_missing') {
     await pause(Math.max(0, Math.min(claimPauseMs, deadline - Date.now())));
 
     return 'again';
   }
 
-  if (!/already in use/i.test(created.stderr)) {
+  if (created.created || created.refusal !== 'name_taken') {
     return 'refused';
   }
 
-  const looked = await tryInspect(docker, 'container', name, deadline);
+  const looked = await InspectContainer.execute({ docker, id: name, deadline, bestEffort: true });
 
   if (!looked) {
     return 'refused';
@@ -182,17 +187,18 @@ async function tryClaim(input: ClaimNameInput): Promise<'held' | 'again' | 'refu
     return 'refused';
   }
 
-  const removal = await tryCommand(docker, ['rm', '--force', inspected.Id], deadline);
+  const [removal] = await RemoveContainers.execute({
+    docker,
+    ids: [inspected.Id],
+    deadline,
+    bestEffort: true,
+  });
 
-  if (!removal) {
+  if (removal === 'refused') {
     return 'refused';
   }
 
-  if (!processSucceeded(removal)) {
-    if (!removing.test(removal.stderr)) {
-      return 'refused';
-    }
-
+  if (removal === 'removing') {
     await pause(Math.max(0, Math.min(claimPauseMs, deadline - Date.now())));
 
     return 'again';

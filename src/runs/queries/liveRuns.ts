@@ -1,9 +1,9 @@
 import { join } from '@std/path';
-import { reject, rejectTool } from '@/core/operation.ts';
-import { outputLines } from '@/core/outputLines.ts';
+import { reject } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
-import { operationContainersArgv } from '@/runs/lib/labels.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
+import { operationContainerLabels } from '@/runs/lib/labels.ts';
 import { recordName } from '@/runs/lib/records.ts';
 import { deadOwner } from '@/runs/queries/deadOwner.ts';
 import { slotPoolDir } from '@/slots/queries/poolDir.ts';
@@ -90,16 +90,18 @@ async function readRunRecord(folder: string, project: string, name: string): Pro
 // The runs whose containers Docker still has, found by their labels.
 async function containerRuns(docker: Docker, project: string): Promise<LiveRun[]> {
   const deadline = Date.now() + 20000;
-  const listed = await docker.command(operationContainersArgv(project), deadline);
 
-  if (!processSucceeded(listed)) {
-    return rejectTool('docker', 'docker_inspect_failed', listed);
-  }
+  const ids = await ListContainerIdsByLabel.execute({
+    docker,
+    labels: operationContainerLabels(project),
+    deadline,
+  });
 
   const runs: LiveRun[] = [];
 
-  for (const id of outputLines(listed.stdout)) {
-    const container = await docker.inspect('container', id, deadline);
+  for (const id of ids ?? []) {
+    const looked = await InspectContainer.execute({ docker, id, deadline });
+    const container = looked?.inspection;
     const labels = container?.Config?.Labels ?? {};
     const run = labels['dev.ace.operation'];
     const owner = labels['dev.ace.owner'];

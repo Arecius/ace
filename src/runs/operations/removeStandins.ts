@@ -1,7 +1,8 @@
 import { operation, rejectWith } from '@/core/operation.ts';
-import { outputLines } from '@/core/outputLines.ts';
-import { type Docker, tryCommand, tryInspect } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 
 type RemoveStandinsInput = {
   docker: Docker;
@@ -52,24 +53,17 @@ async function removeLabelled(
   const pending: string[] = [];
 
   try {
-    const listed = await tryCommand(
+    const ids = await ListContainerIdsByLabel.execute({
       docker,
-      [
-        'ps',
-        '--all',
-        '--quiet',
-        '--filter',
-        `label=com.docker.compose.project=${project}`,
-        '--filter',
-        'label=dev.ace.standin=true',
-      ],
+      labels: [`com.docker.compose.project=${project}`, 'dev.ace.standin=true'],
       deadline,
-    );
+      bestEffort: true,
+    });
 
-    if (!listed || !processSucceeded(listed)) {
+    if (!ids) {
       pending.push(labels);
     } else {
-      for (const id of outputLines(listed.stdout)) {
+      for (const id of ids) {
         const incomplete = await removeOne(docker, project, id, deadline);
 
         if (incomplete) {
@@ -91,7 +85,7 @@ async function removeOne(
   id: string,
   deadline: number,
 ): Promise<string | null> {
-  const inspected = await tryInspect(docker, 'container', id, deadline);
+  const inspected = await InspectContainer.execute({ docker, id, deadline, bestEffort: true });
 
   if (!inspected) {
     return id;
@@ -114,7 +108,12 @@ async function removeOne(
 
   const containerId = container.Id;
 
-  const removed = await tryCommand(docker, ['rm', '--force', containerId], deadline);
+  const [removed] = await RemoveContainers.execute({
+    docker,
+    ids: [containerId],
+    deadline,
+    bestEffort: true,
+  });
 
-  return removed && processSucceeded(removed) ? null : (container.Name ?? container.Id);
+  return removed === 'removed' ? null : (container.Name ?? container.Id);
 }

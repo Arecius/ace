@@ -64,7 +64,16 @@ Deno.test('Tasks.ClaimName holds the name with a stand-in and removes it', async
     ['rm', '--force', 'holder-1'],
   ]);
 
-  assertEquals(events, ['Tasks.ClaimName started', 'Tasks.ClaimName completed']);
+  assertEquals(events, [
+    'Tasks.ClaimName started',
+    'Docker.CreateContainer started',
+    'Docker.CreateContainer completed',
+    'Docker.InspectContainer started',
+    'Docker.InspectContainer completed',
+    'Docker.RemoveContainers started',
+    'Docker.RemoveContainers completed',
+    'Tasks.ClaimName completed',
+  ]);
 });
 
 Deno.test("Tasks.ClaimName does not hold a name another project's container has", async () => {

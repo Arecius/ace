@@ -3,6 +3,7 @@ import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import { ownerOfStack, type Owners } from '@/diagnostics/lib/stacks.ts';
 import type { DockerInspection } from '@/docker/lib/client.ts';
+import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
 
@@ -17,7 +18,11 @@ export async function leftoverStacks(
     if (ownerOfStack(composeProject, owners) === 'leftover') {
       // `down` leaves a stack's volumes; they are listed by the same Compose project label.
       const owned = await refusalOr(
-        inspection.listByLabel('volume', `com.docker.compose.project=${composeProject}`),
+        ListVolumesByLabel.execute({
+          inspection,
+          label: 'com.docker.compose.project',
+          value: composeProject,
+        }),
       );
 
       const volumes = (owned instanceof Rejection ? [] : owned).flatMap((volume) =>

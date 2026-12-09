@@ -2,6 +2,7 @@ import { operation, reject, Rejection } from '@/core/operation.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DockerInspection } from '@/docker/lib/client.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { type ComposeInvocation } from '@/docker/lib/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -55,10 +56,11 @@ async function validate(input: ExecInput): Promise<{ invocation: Invocation }> {
   const { inspection, service } = input;
   const { invocation, composeProject } = await prepared(input);
 
-  const listed = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${composeProject}`,
-  );
+  const listed = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: composeProject,
+  });
 
   const running = listed.some(
     (container) =>

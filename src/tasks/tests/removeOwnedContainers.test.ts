@@ -62,6 +62,14 @@ Deno.test(
 
     assertEquals(events, [
       'Tasks.RemoveOwnedContainers started',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.ListContainerIdsByLabel completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
+      'Docker.RemoveContainers started',
+      'Docker.RemoveContainers completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
       'Tasks.RemoveOwnedContainers completed',
     ]);
   },
@@ -128,10 +136,16 @@ Deno.test(
     assertEquals(events, [
       'Tasks.SweepContainers started',
       'Tasks.RemoveOwnedContainers started',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.ListContainerIdsByLabel completed',
       'Tasks.RemoveOwnedContainers completed',
       'Tasks.RemoveOwnedContainers started',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.ListContainerIdsByLabel completed',
       'Tasks.RemoveOwnedContainers completed',
       'Tasks.RemoveOwnedContainers started',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.ListContainerIdsByLabel completed',
       'Tasks.RemoveOwnedContainers completed',
       'Tasks.SweepContainers completed',
     ]);

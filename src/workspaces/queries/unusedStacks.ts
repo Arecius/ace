@@ -1,4 +1,8 @@
 import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { ListImagesByLabel } from '@/docker/operations/listImagesByLabel.ts';
+import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
+import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
@@ -20,6 +24,13 @@ type UnusedStacksInput = {
 };
 
 type Kind = 'container' | 'network' | 'volume' | 'image';
+
+const listings = {
+  container: ListContainersByLabel,
+  network: ListNetworksByLabel,
+  volume: ListVolumesByLabel,
+  image: ListImagesByLabel,
+};
 
 // Every object of this project's shape, grouped by stack, for each kind.
 type Held = Record<Kind, Map<string, Inspection[]>>;
@@ -153,7 +164,7 @@ async function byStack(
   kind: Kind,
   project: string,
 ): Promise<Map<string, Inspection[]>> {
-  const listed = await inspection.listByLabel(kind, stackLabel);
+  const listed = await listings[kind].execute({ inspection, label: stackLabel });
   const grouped = new Map<string, Inspection[]>();
 
   for (const object of listed) {
