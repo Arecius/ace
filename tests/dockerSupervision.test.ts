@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import { createCompose } from '@/stacks/compose.ts';
-import { createDocker } from '@/docker/lib/client.ts';
+import { createDocker } from '@/docker/docker.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';

@@ -1,4 +1,4 @@
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { proxyImage } from '@/stacks/lib/proxyConfig.ts';
 
 export const shareProviders = ['cloudflare', 'ngrok'] as const;

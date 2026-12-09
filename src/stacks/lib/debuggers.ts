@@ -1,5 +1,5 @@
 import { reject } from '@/core/operation.ts';
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { acceptsConnection } from '@/infrastructure/tcpPorts.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { describeVariant, noVariant } from '@/stacks/lib/variants.ts';

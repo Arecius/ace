@@ -10,7 +10,7 @@ import {
 } from '@/infrastructure/process.ts';
 import { plan } from '@/stacks/lib/plan.ts';
 import { Rejection, succeed } from '@/core/operation.ts';
-import { ComposeSchema } from '@/docker/lib/composeModel.ts';
+import { ComposeSchema } from '@/docker/docker.ts';
 import { resultOf } from './helpers/result.ts';
 
 const manifest = ManifestSchema.parse({

@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { runWithTrace } from '@/core/trace.ts';
 import { Status } from '@/stacks/operations/status.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { endpointVariableName } from '@/projects/lib/validation.ts';
 import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import { Open } from '@/stacks/operations/open.ts';

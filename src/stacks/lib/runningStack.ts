@@ -1,6 +1,5 @@
 import { reject, Rejection } from '@/core/operation.ts';
-import type { ComposeModel } from '@/docker/lib/composeModel.ts';
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { ComposeModel, Inspection } from '@/docker/docker.ts';
 import { oneShotServices, settledServices } from '@/stacks/lib/runningServices.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 

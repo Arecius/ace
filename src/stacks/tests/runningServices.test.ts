@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import {
   containerOfService,
   inspectedLabels,

@@ -1,5 +1,5 @@
 import { Rejection } from '@/core/operation.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
+import type { DockerInspection } from '@/docker/docker.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 

@@ -14,7 +14,7 @@ import {
   shardLimitFile,
   shardLimitOverride,
 } from '@/tasks/lib/shardLimitOverride.ts';
-import { ComposeSchema } from '@/docker/lib/composeModel.ts';
+import { ComposeSchema } from '@/docker/docker.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';

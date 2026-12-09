@@ -1,10 +1,9 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
+import type { DockerInspection, ComposeInvocation } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
-import { type ComposeInvocation } from '@/docker/lib/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type Invocation = Omit<ComposeInvocation, 'model'>;

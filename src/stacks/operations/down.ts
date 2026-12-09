@@ -4,7 +4,7 @@ import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection, ComposeModel, ComposeInvocation } from '@/docker/docker.ts';
 import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { admissionLock } from '@/runs/lib/admission.ts';
@@ -24,8 +24,6 @@ import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
-import { type ComposeModel } from '@/docker/lib/composeModel.ts';
-import type { ComposeInvocation } from '@/docker/lib/compose.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
 type DownInput = {

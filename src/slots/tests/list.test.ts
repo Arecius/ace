@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { List } from '@/slots/operations/list.ts';
 
 const root = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';

@@ -1,5 +1,5 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import type { DockerInspection, Inspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { canonical, exists } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';

@@ -1,5 +1,5 @@
 import { Rejection } from '@/core/operation.ts';
-import { createComposeCommands } from '@/docker/lib/compose.ts';
+import { createComposeCommands } from '@/docker/docker.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';

@@ -1,7 +1,7 @@
 import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import {
   decodeContainerRoutes,
   proxyContainer,

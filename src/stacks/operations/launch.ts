@@ -1,7 +1,6 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import { type Compose, tryCompose } from '@/stacks/compose.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
-import type { ComposeInvocation } from '@/docker/lib/compose.ts';
+import type { DockerInspection, ComposeInvocation } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { isNameConflict } from '@/stacks/lib/upPlanning.ts';
 import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/lib/runningStack.ts';

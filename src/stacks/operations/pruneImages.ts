@@ -6,7 +6,7 @@ import { ListContainerIds } from '@/docker/operations/listContainerIds.ts';
 import { ListImageIds } from '@/docker/operations/listImageIds.ts';
 import { RemoveImages } from '@/docker/operations/removeImages.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { ProcessOutcome } from '@/infrastructure/process.ts';

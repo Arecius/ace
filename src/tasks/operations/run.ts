@@ -1,6 +1,6 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
 import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';

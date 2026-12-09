@@ -1,5 +1,5 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { type ContainerLook, InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';

@@ -1,6 +1,6 @@
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { FetchVolumeRemovalCommand } from '@/docker/operations/fetchVolumeRemovalCommand.ts';
 import { ListVolumes } from '@/docker/operations/listVolumes.ts';
 import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';

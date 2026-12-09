@@ -1,6 +1,6 @@
 import { RunContainer } from '@/docker/operations/runContainer.ts';
 import { operation } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { helperImage } from '@/infrastructure/rootCleanup.ts';
 

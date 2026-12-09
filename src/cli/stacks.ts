@@ -1,7 +1,7 @@
 import type { OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/docker/lib/client.ts';
+import { createDocker, createDockerInspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { NoticeSink } from '@/core/notice.ts';

@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import type { ComposeModel } from '@/docker/lib/composeModel.ts';
+import type { ComposeModel } from '@/docker/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import {
   encodeServiceRoutes,

@@ -1,5 +1,5 @@
 import { operation, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { FetchContainerStates } from '@/docker/operations/fetchContainerStates.ts';
 import { FetchImageIds } from '@/docker/operations/fetchImageIds.ts';
 import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';

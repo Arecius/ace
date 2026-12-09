@@ -1,7 +1,7 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { type Changes, recordChange, updateChange } from '@/core/changes.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { StartContainers } from '@/docker/operations/startContainers.ts';
 import { StopContainers } from '@/docker/operations/stopContainers.ts';
 import { RunHelper } from '@/volumes/operations/runHelper.ts';

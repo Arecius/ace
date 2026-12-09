@@ -1,8 +1,7 @@
 import { pause } from '@/infrastructure/localSockets.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/docker/lib/compose.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { ComposeInvocation, Docker, DockerInspection } from '@/docker/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { proxyRouteLabel, proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';

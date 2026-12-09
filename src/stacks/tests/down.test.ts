@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
 import { composeProject, contextOf, fakeCompose, fakeDocker, modelOf, tracing } from './fakes.ts';

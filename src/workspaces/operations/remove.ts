@@ -8,7 +8,7 @@ import { foreignContents } from '@/workspaces/queries/contents.ts';
 import { sameBytes } from '@/infrastructure/fileCopies.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
-import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';

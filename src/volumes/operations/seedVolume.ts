@@ -1,6 +1,6 @@
 import { recordChange } from '@/core/changes.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { FetchImagePresence } from '@/docker/operations/fetchImagePresence.ts';
 import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { ListVolumeContainers } from '@/docker/operations/listVolumeContainers.ts';

@@ -1,7 +1,11 @@
 import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import type { ComposeModel } from '@/docker/lib/composeModel.ts';
-import { createDocker, createDockerInspection, type Inspection } from '@/docker/lib/client.ts';
+import {
+  type ComposeModel,
+  createDocker,
+  createDockerInspection,
+  type Inspection,
+} from '@/docker/docker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';

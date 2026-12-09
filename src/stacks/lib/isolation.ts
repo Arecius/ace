@@ -1,6 +1,6 @@
 import type { Manifest } from '@/projects/schemas.ts';
 import { contains } from '@/infrastructure/paths.ts';
-import { type ComposeModel } from '@/docker/lib/composeModel.ts';
+import { type ComposeModel } from '@/docker/docker.ts';
 
 type IsolationCheck = {
   manifest: Manifest;

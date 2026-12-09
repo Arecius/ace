@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { ComposeInvocation } from '@/docker/lib/compose.ts';
+import type { ComposeInvocation } from '@/docker/docker.ts';
 import { Launch } from '@/stacks/operations/launch.ts';
 import { container, contextOf, fakeCompose, fakeInspection, modelOf, tracing } from './fakes.ts';
 

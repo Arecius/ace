@@ -1,6 +1,6 @@
 import { join } from '@std/path';
 import { reject } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
 import { operationContainerLabels } from '@/runs/lib/labels.ts';

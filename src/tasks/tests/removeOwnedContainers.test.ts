@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { runWithTrace } from '@/core/trace.ts';
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { fakeDocker, tracing } from '@/stacks/tests/fakes.ts';
 import type { RunNotes } from '@/tasks/runState.ts';
 import { RemoveOwnedContainers } from '@/tasks/operations/removeOwnedContainers.ts';

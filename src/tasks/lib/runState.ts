@@ -2,7 +2,7 @@
 // notes that go with what the run gives and how a step ended.
 import { Rejection, type RejectionError } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
 import type {

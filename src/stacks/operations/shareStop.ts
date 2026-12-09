@@ -4,7 +4,7 @@ import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import {
   decodeShares,

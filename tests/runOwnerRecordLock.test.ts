@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { createDocker } from '@/docker/lib/client.ts';
+import { createDocker } from '@/docker/docker.ts';
 import { lockHeld } from '@/infrastructure/localSockets.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { Open } from '@/runs/operations/open.ts';

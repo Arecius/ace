@@ -1,5 +1,5 @@
 import { attempt } from '@/cli/attempt.ts';
-import { createDocker } from '@/docker/lib/client.ts';
+import { createDocker } from '@/docker/docker.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { ComposeCommand } from '@/stacks/operations/composeCommand.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';

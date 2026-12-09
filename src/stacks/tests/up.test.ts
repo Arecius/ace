@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { inputHash } from '@/stacks/queries/inputHash.ts';
 import { Up } from '@/stacks/operations/up.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';

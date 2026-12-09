@@ -1,7 +1,7 @@
 import { canonical } from '@/infrastructure/paths.ts';
 import { operation } from '@/core/operation.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';

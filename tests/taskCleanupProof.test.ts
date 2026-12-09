@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createDocker } from '@/docker/lib/client.ts';
+import { createDocker } from '@/docker/docker.ts';
 import { Open } from '@/runs/operations/open.ts';
 import {
   createProcessRunner,

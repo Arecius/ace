@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import type { ProcessOutcome } from '@/infrastructure/process.ts';
 import { seedableVolumes } from '@/projects/lib/initDraft.ts';
 import { seedVolumeSizes } from '@/projects/queries/seedVolumeSizes.ts';

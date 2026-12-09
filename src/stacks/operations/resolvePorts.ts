@@ -1,7 +1,7 @@
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { z } from 'zod';
 import { operation, reject } from '@/core/operation.ts';
-import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import type { DockerInspection, Inspection } from '@/docker/docker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type ResolvePortsInput = {

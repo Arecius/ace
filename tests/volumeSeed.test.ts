@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
-import { createDocker } from '@/docker/lib/client.ts';
+import { createDocker, ComposeSchema } from '@/docker/docker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import {
   copyScript,
@@ -13,7 +13,6 @@ import {
 import { Seed } from '@/volumes/operations/seed.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { join } from '@std/path';
-import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, manifestText, runAce } from './helpers/derivedProject.ts';

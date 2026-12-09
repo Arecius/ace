@@ -1,4 +1,4 @@
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { FetchVolumeSizes } from '@/docker/operations/fetchVolumeSizes.ts';
 import type { InitVolume } from '@/projects/operations/planInit.ts';
 

@@ -1,6 +1,6 @@
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
+import type { DockerInspection } from '@/docker/docker.ts';
 import { type Debugger, describeDebugger, readyDebugger } from '@/stacks/lib/debuggers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 

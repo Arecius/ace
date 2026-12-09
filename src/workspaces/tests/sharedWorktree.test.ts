@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { dirname, join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import type { Inspection } from '@/docker/lib/client.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
 import { createProcessRunner } from '@/infrastructure/process.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';

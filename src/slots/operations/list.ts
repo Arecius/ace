@@ -1,6 +1,6 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import type { SlotAmount, SlotHolder } from '@/slots/pool.ts';

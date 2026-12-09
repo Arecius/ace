@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { type ContainerCreation, CreateContainer } from '@/docker/operations/createContainer.ts';
 import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';

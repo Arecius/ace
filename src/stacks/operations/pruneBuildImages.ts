@@ -4,7 +4,7 @@ import { RemoveImages } from '@/docker/operations/removeImages.ts';
 import { recordChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { stampUnlessYounger } from '@/infrastructure/stampFiles.ts';
 import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';

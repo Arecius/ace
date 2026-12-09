@@ -1,6 +1,6 @@
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
+import type { DockerInspection } from '@/docker/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { endpointVariableName } from '@/projects/lib/validation.ts';
 import { resolveVariables } from '@/projects/lib/variables.ts';

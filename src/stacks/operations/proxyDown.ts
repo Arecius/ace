@@ -4,7 +4,7 @@ import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { join } from '@std/path';
 import { operation, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';

@@ -2,7 +2,7 @@ import { basename } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { FetchComposeVersion } from '@/docker/operations/fetchComposeVersion.ts';
 import { FetchVersion } from '@/docker/operations/fetchVersion.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';

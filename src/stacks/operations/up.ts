@@ -3,7 +3,7 @@ import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection, ComposeModel, ComposeInvocation } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { checkNameConflicts, type ExistingResource } from '@/stacks/lib/ownership.ts';
 import { type Plan, plan } from '@/stacks/lib/plan.ts';
@@ -17,8 +17,6 @@ import { plannedResources, selectRoots, variantChanged } from '@/stacks/lib/upPl
 import { refuseRunningStack } from '@/stacks/lib/runningStack.ts';
 import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/docker/lib/composeModel.ts';
-import { type ComposeInvocation } from '@/docker/lib/compose.ts';
 
 export { UpCheck } from '@/stacks/operations/upCheck.ts';
 

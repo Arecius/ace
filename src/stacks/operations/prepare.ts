@@ -1,7 +1,6 @@
 import { dirname, resolve } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/docker/lib/compose.ts';
-import type { ComposeModel } from '@/docker/lib/composeModel.ts';
+import type { ComposeInvocation, ComposeModel } from '@/docker/docker.ts';
 import { hostEnvironment } from '@/infrastructure/process.ts';
 import { gitMountsFile, gitMountsOverride } from '@/stacks/lib/gitMounts.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';

@@ -1,6 +1,5 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { ComposeModel } from '@/docker/lib/composeModel.ts';
-import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import type { ComposeModel, DockerInspection, Inspection } from '@/docker/docker.ts';
 import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { pause } from '@/infrastructure/localSockets.ts';

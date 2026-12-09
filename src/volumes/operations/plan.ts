@@ -1,5 +1,5 @@
 import { operation, reject, type RejectionError } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import type { Docker, DockerInspection, ComposeModel } from '@/docker/docker.ts';
 import { FetchImagePresence } from '@/docker/operations/fetchImagePresence.ts';
 import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { ListVolumeContainerIds } from '@/docker/operations/listVolumeContainerIds.ts';
@@ -11,7 +11,6 @@ import {
   listingScript,
   sizeScript,
 } from '@/volumes/lib/scripts.ts';
-import { type ComposeModel } from '@/docker/lib/composeModel.ts';
 
 export type PlanInput = {
   docker: Docker;

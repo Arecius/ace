@@ -1,5 +1,4 @@
-import type { ComposeModel } from '@/docker/lib/composeModel.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { ComposeModel, Docker } from '@/docker/docker.ts';
 import type { CachedBuilds } from '@/stacks/lib/cachedBuilds.ts';
 
 // What names and finds the images of a build: this copy's images and the project's cache.

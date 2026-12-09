@@ -3,7 +3,7 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { reject } from '@/core/operation.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
+import type { DockerInspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';

@@ -3,7 +3,7 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { endpointUrlVariables } from '@/stacks/lib/endpointUrls.ts';
 import { plan } from '@/stacks/lib/plan.ts';
-import { ComposeSchema } from '@/docker/lib/composeModel.ts';
+import { ComposeSchema } from '@/docker/docker.ts';
 import { resultOf } from './helpers/result.ts';
 
 function manifest(values: Record<string, unknown> = {}) {

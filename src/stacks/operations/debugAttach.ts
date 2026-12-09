@@ -1,8 +1,7 @@
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/docker/lib/compose.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
+import type { ComposeInvocation, DockerInspection } from '@/docker/docker.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import {
   type Debugger,

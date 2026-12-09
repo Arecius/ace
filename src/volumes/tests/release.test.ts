@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { unusedSnapshots, Release } from '@/volumes/operations/release.ts';
 

@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runWithTrace, silentTrace } from '@/core/trace.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { PruneBuildCache } from '@/stacks/operations/pruneBuildCache.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
 

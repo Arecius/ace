@@ -1,4 +1,4 @@
-import type { DockerInspection, Inspection } from '@/docker/lib/client.ts';
+import type { DockerInspection, Inspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { ListImagesByLabel } from '@/docker/operations/listImagesByLabel.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';

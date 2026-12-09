@@ -455,7 +455,7 @@ Deno.test('a timed-out helper remains incomplete even if it emptied the folder',
 
 Deno.test('existing dead-owner recovery removes a labelled cleanup helper', async () => {
   const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
-  const { createDocker } = await import('@/docker/lib/client.ts');
+  const { createDocker } = await import('@/docker/docker.ts');
   const { Recover } = await import('@/runs/operations/recover.ts');
   const { base } = await createRepositoryProject('root-cleanup-recovery');
   const folder = join(base, 'disposable');

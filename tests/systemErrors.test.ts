@@ -2,7 +2,7 @@ import { Rejection } from '@/core/operation.ts';
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { isSystemError } from '@/core/systemError.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { List as SlotsList } from '@/slots/operations/list.ts';
 import { Resolve } from '@/projects/operations/resolve.ts';

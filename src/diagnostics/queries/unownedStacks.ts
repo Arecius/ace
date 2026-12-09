@@ -9,7 +9,7 @@ import {
   type Owners,
   unknownStacks,
 } from '@/diagnostics/lib/stacks.ts';
-import type { DockerInspection } from '@/docker/lib/client.ts';
+import type { DockerInspection } from '@/docker/docker.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import { canonical } from '@/infrastructure/paths.ts';

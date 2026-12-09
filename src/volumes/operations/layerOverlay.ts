@@ -1,5 +1,5 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { Docker } from '@/docker/lib/client.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import { CreateSeedVolume } from '@/volumes/operations/createSeedVolume.ts';
 import { RunHelper } from '@/volumes/operations/runHelper.ts';
