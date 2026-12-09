@@ -14,7 +14,7 @@ import {
   tracing,
 } from '@/stacks/tests/fakes.ts';
 import { sizeScript } from '@/volumes/helper.ts';
-import { writeVariant } from '@/stacks/variants.ts';
+import { writeVariant } from '@/stacks/operations/derive.ts';
 import { type Reached, Up } from '@/workspaces/operations/up.ts';
 import { fakeRunner, withProject } from '@/workspaces/tests/fakes.ts';
 

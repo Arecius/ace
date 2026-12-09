@@ -10,7 +10,7 @@ import { writeGitMounts } from '@/stacks/lib/gitMounts.ts';
 import { checkIsolation } from '@/stacks/lib/isolation.ts';
 import { writeProxyMounts } from '@/stacks/lib/proxyMounts.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { writeVariant } from '@/stacks/variants.ts';
+import { writeVariant } from '@/stacks/operations/derive.ts';
 
 type ComposeDependencies = { runner: ProcessRunner; signal: AbortSignal };
 

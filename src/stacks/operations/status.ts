@@ -5,7 +5,7 @@ import { proxyContainer } from '@/stacks/lib/proxyConfig.ts';
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
 import { endpointUrl } from '@/stacks/operations/open.ts';
 import { shareStatuses, type ShareStatus } from '@/stacks/operations/shareStop.ts';
-import { noVariant, type StackVariant } from '@/stacks/variants.ts';
+import { noVariant, type StackVariant } from '@/stacks/lib/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 // Without `docker` the shares are not read, which no command line does.

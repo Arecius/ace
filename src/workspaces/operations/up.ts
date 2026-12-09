@@ -14,7 +14,7 @@ import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import { ProxySync } from '@/stacks/operations/proxySync.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
-import type { StackVariant } from '@/stacks/variants.ts';
+import type { StackVariant } from '@/stacks/lib/variants.ts';
 import { type DefinitionChanged, definitionChange } from '@/workspaces/lib/definitionChange.ts';
 import { derivedIfExists } from '@/workspaces/queries/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';

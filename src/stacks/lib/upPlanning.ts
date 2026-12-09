@@ -1,7 +1,7 @@
 import type { ComposeModel } from '@/infrastructure/composeModel.ts';
 import type { PlannedResource } from '@/stacks/lib/ownership.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { sameVariant } from '@/stacks/variants.ts';
+import { sameVariant } from '@/stacks/lib/variants.ts';
 
 // No command line services (or `all`) means the manifest's default services.
 export function selectRoots({ manifest }: DerivedContext, services: string[]): string[] {

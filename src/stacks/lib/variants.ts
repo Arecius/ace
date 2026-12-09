@@ -1,13 +1,9 @@
-import { dirname, join } from '@std/path';
+import { join } from '@std/path';
 import type { Inspection } from '@/infrastructure/docker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 
 // A stack's variant: a named variant from ace.yaml (null for none) and the --set variables.
 export type StackVariant = { name: string | null; set: Record<string, string> };
-
-// What `writeVariant` needs to say which stack runs which variant.
-type VariantSave = { workspaceRoot: string; composeProject: string; variant: StackVariant };
 
 export const noVariant: StackVariant = { name: null, set: {} };
 
@@ -83,21 +79,11 @@ export function variantFile(workspaceRoot: string): string {
   return join(workspaceRoot, '.ace', 'variant.json');
 }
 
-// The variant saved for the stack, or null when none is (or the file is for another stack).
-export async function readVariant(
-  workspaceRoot: string,
-  composeProject: string,
-): Promise<StackVariant | null> {
-  let text: string;
-
-  try {
-    text = await Deno.readTextFile(variantFile(workspaceRoot));
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return null;
-    }
-
-    throw error;
+// The variant a saved file's text says, or null when there is no file (`text` null), it is for
+// another stack, or it cannot be read as one.
+export function savedVariant(text: string | null, composeProject: string): StackVariant | null {
+  if (text === null) {
+    return null;
   }
 
   try {
@@ -114,32 +100,4 @@ export async function readVariant(
   } catch {
     return null;
   }
-}
-
-// Saves the variant the stack is rendered with; a stack without one leaves no file. A file that
-// already says the same is not written again, so its time keeps saying when the variant changed.
-export async function writeVariant(save: VariantSave): Promise<void> {
-  const { workspaceRoot, composeProject, variant } = save;
-  const file = variantFile(workspaceRoot);
-
-  if (!variantActive(variant)) {
-    await Deno.remove(file).catch(missingAsNull);
-
-    return;
-  }
-
-  const text = `${JSON.stringify(
-    { stack: composeProject, variant: variant.name, set: variant.set },
-    null,
-    2,
-  )}\n`;
-
-  const saved = await Deno.readTextFile(file).catch(missingAsNull);
-
-  if (saved === text) {
-    return;
-  }
-
-  await Deno.mkdir(dirname(file), { recursive: true });
-  await Deno.writeTextFile(file, text);
 }
