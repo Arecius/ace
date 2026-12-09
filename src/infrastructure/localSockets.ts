@@ -57,7 +57,7 @@ self.onmessage = async ({ data }) => {
 
 // How long a probe may take to start, and how long a free lock may take to be given.
 const probeStartMs = 10000;
-const lockAnswerMs = 500;
+const lockAnswerMs = 2000;
 
 // Whether a process holds the lock on the file. The system drops a lock when its process ends, by
 // whatever means, and keeps it while the process is stopped or too busy to answer; a machine too

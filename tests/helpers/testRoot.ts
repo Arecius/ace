@@ -108,6 +108,16 @@ const fileKey = Array.from(new Uint8Array(digest).slice(0, 4), (byte) =>
 
 export const slotsDir = join(testRoot, `s-${fileKey}`);
 
+// What an earlier run of this file left there (the sockets and records of runs it ended on
+// purpose with things to recover) is not this run's: a test would find them as runs of its own.
+try {
+  Deno.removeSync(slotsDir, { recursive: true });
+} catch (error) {
+  if (!(error instanceof Deno.errors.NotFound)) {
+    throw error;
+  }
+}
+
 // The shared proxy's lock and files are one per user in production, and a lock waits for as long as
 // it is held: here they are one per test file too.
 export const proxyDir = join(testRoot, `p-${fileKey}`);
