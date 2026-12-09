@@ -62,7 +62,15 @@ Deno.test(
         primaryRoot: primary,
       });
 
-      assertEquals(events, ['Workspaces.Ensure started', 'Workspaces.Ensure completed']);
+      assertEquals(events, [
+        'Workspaces.Ensure started',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Workspaces.Ensure completed',
+      ]);
+
       assertEquals(requests, []);
 
       // A workspace that is already this one's is left as it is.

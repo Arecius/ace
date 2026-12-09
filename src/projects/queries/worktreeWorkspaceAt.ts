@@ -2,7 +2,7 @@
 // needed: the name is the folder's, the main checkout is the one Git links it to.
 import { basename, dirname, join, relative, resolve } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
-import { checkoutsBehind } from '@/git/worktreeLinks.ts';
+import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
@@ -27,7 +27,7 @@ export async function worktreeWorkspaceAt(folder: string): Promise<WorktreeWorks
   const own = await manifestIn(folder);
 
   // The project's own checkout, with or without an ace.yaml in the worktree.
-  for (const projectRoot of await checkoutsBehind(folder)) {
+  for (const projectRoot of await ListCheckoutsBehind.execute({ folder })) {
     const found = await workspaceOf({
       projectRoot,
       workspaceRoot: folder,
@@ -62,7 +62,7 @@ async function belowTopWorkspaceAt(
     return null;
   }
 
-  for (const checkout of await checkoutsBehind(place.top)) {
+  for (const checkout of await ListCheckoutsBehind.execute({ folder: place.top })) {
     const found = await workspaceOf({
       projectRoot: join(checkout, place.projectPath),
       workspaceRoot: folder,
@@ -87,7 +87,9 @@ async function declaredWorkspaceAt(
   const workspaceRoot = resolve(folder, own.compose.projectDirectory);
 
   for (const { path } of Object.values(repositoriesOf(own))) {
-    for (const checkout of await checkoutsBehind(join(workspaceRoot, path))) {
+    for (const checkout of await ListCheckoutsBehind.execute({
+      folder: join(workspaceRoot, path),
+    })) {
       const directory = resolve(
         checkout,
         ...path

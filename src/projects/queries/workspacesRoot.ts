@@ -1,5 +1,5 @@
 import { basename, resolve } from '@std/path';
-import { localSetting } from '@/git/gitConfig.ts';
+import { FetchLocalSetting } from '@/git/operations/fetchLocalSetting.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
@@ -11,7 +11,12 @@ import type { Manifest } from '@/projects/schemas.ts';
 // it.
 export async function workspacesRoot(manifest: Manifest, projectRoot: string): Promise<string> {
   const top = await gitConfigBase(manifest, projectRoot);
-  const configured = await localSetting(projectRoot, 'ace', 'workspacesRoot');
+
+  const configured = await FetchLocalSetting.execute({
+    directory: projectRoot,
+    section: 'ace',
+    key: 'workspacesRoot',
+  });
 
   if (configured) {
     return resolve(top, configured);

@@ -26,7 +26,8 @@ import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { checkoutsBehind, recordedWorktrees } from '@/git/worktreeLinks.ts';
+import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
+import { ListRecordedWorktrees } from '@/git/operations/listRecordedWorktrees.ts';
 import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
 import { FetchCommit } from '@/git/operations/fetchCommit.ts';
 import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
@@ -494,7 +495,7 @@ async function addWorktree(
 
     // Git refuses a path it still records a deleted worktree at, so making one has it forget
     // every worktree whose folder is gone.
-    const recorded = await recordedWorktrees(primaryPath);
+    const recorded = await ListRecordedWorktrees.execute({ checkout: primaryPath });
 
     added = await git.worktree({ primaryPath, workspacePath, branch, baseRef });
     notice({ id: 'workspace_branch_checked_out', branch, folder: workspacePath });
@@ -517,7 +518,7 @@ async function sayForgotten(
   before: string[],
   notice: NoticeSink,
 ): Promise<void> {
-  const after = new Set(await recordedWorktrees(repository));
+  const after = new Set(await ListRecordedWorktrees.execute({ checkout: repository }));
 
   for (const folder of before.filter((recorded) => !after.has(recorded))) {
     notice({ id: 'worktree_forgotten', folder });
@@ -625,8 +626,8 @@ async function inspectFolder(input: InspectInput): Promise<void> {
 // Refuses a folder holding the worktree of another repository: a second clone's workspace.
 async function refuseOtherRepository(repositories: Repository[]): Promise<void> {
   for (const { primaryPath, workspacePath } of repositories) {
-    const [owner] = await checkoutsBehind(workspacePath);
-    const ours = owner ? await checkoutsBehind(primaryPath) : [];
+    const [owner] = await ListCheckoutsBehind.execute({ folder: workspacePath });
+    const ours = owner ? await ListCheckoutsBehind.execute({ folder: primaryPath }) : [];
 
     if (owner && owner !== (await canonical(primaryPath)) && !ours.includes(owner)) {
       rejectWithWords('workspace_owned_elsewhere', `The workspace belongs to ${owner}`);

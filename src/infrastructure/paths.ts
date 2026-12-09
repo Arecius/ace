@@ -121,3 +121,8 @@ export async function folderEntries(folder: string): Promise<Deno.DirEntry[]> {
 
   return entries;
 }
+
+// The text of a file; null when it cannot be read.
+export async function fileText(path: string): Promise<string | null> {
+  return Deno.readTextFile(path).catch(onSystemError(null));
+}

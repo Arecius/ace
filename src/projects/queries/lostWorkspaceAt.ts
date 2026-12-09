@@ -1,6 +1,6 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import { exists } from '@/infrastructure/paths.ts';
-import { isLinkedWorktree } from '@/git/worktreeLinks.ts';
+import { FetchIsLinkedWorktree } from '@/git/operations/fetchIsLinkedWorktree.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
@@ -40,7 +40,7 @@ export async function lostWorkspaceAt(folder: string): Promise<boolean> {
   }
 
   for (const { path } of Object.values(repositoriesOf(manifest))) {
-    if (await isLinkedWorktree(join(tree, path))) {
+    if (await FetchIsLinkedWorktree.execute({ folder: join(tree, path) })) {
       return true;
     }
   }
@@ -53,5 +53,7 @@ export async function lostWorkspaceAt(folder: string): Promise<boolean> {
 async function worktreeHolding(directory: string): Promise<string> {
   const place = await repositoryPlace(directory);
 
-  return place?.projectPath && (await isLinkedWorktree(place.top)) ? place.top : directory;
+  return place?.projectPath && (await FetchIsLinkedWorktree.execute({ folder: place.top }))
+    ? place.top
+    : directory;
 }

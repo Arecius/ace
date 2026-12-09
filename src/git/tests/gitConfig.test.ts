@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { configValue } from '@/git/gitConfig.ts';
+import { configValue } from '@/git/lib/config.ts';
 
 const read = (text: string) => configValue(text, 'ace', 'workspacesRoot');
 
