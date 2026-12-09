@@ -60,6 +60,8 @@ Deno.test('Stacks.HoldCpus holds the cpus the services want from the pool, until
 
     assertEquals(events, [
       'Stacks.HoldCpus started',
+      'Docker.FetchEngineCapacity started',
+      'Docker.FetchEngineCapacity completed',
       'Slots.Acquire started',
       'Slots.Acquire completed',
       'Stacks.HoldCpus completed',
@@ -232,6 +234,8 @@ Deno.test('Stacks.HoldCpus rejects when cancelled while it waits', () =>
     assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
     assertEquals(events, [
       'Stacks.HoldCpus started',
+      'Docker.FetchEngineCapacity started',
+      'Docker.FetchEngineCapacity completed',
       'Slots.Acquire started',
       'Slots.Acquire rejected',
       'Stacks.HoldCpus rejected',

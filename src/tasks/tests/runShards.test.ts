@@ -140,8 +140,10 @@ Deno.test(
       ['s'],
     );
 
-    assertEquals(events.slice(0, 5), [
+    assertEquals(events.slice(0, 7), [
       'Tasks.RunShards started',
+      'Docker.FetchEngineCapacity started',
+      'Docker.FetchEngineCapacity completed',
       'Tasks.RunShard started',
       'Slots.Acquire started',
       'Tasks.RunShard started',
