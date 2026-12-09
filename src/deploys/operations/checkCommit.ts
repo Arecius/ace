@@ -8,7 +8,7 @@ import {
 } from '@/deploys/lib/checks.ts';
 import { resolveRef } from '@/deploys/queries/resolveRef.ts';
 import { deployTagPattern, isDeployTag } from '@/deploys/lib/tags.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { FetchCommitOnOrigin } from '@/git/operations/fetchCommitOnOrigin.ts';
 import { FetchCommitReachable } from '@/git/operations/fetchCommitReachable.ts';
 import { FetchDescription } from '@/git/operations/fetchDescription.ts';

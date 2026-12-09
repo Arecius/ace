@@ -12,7 +12,7 @@ import {
   pendingTagName,
   pushTagCommand,
 } from '@/deploys/lib/tags.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { DeleteRef } from '@/git/operations/deleteRef.ts';
 import { FetchDescription } from '@/git/operations/fetchDescription.ts';
 import { FetchOriginUrl } from '@/git/operations/fetchOriginUrl.ts';

@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, join } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { shellStart } from '@/deploys/lib/checks.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { AddDetachedWorktree } from '@/git/operations/addDetachedWorktree.ts';
 import { type ProcessRunner, processSucceeded } from '@/infrastructure/process.ts';
 

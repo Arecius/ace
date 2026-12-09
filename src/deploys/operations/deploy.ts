@@ -6,7 +6,7 @@ import { PrepareWorktree } from '@/deploys/operations/prepareWorktree.ts';
 import { type Cleanup, RemoveFolder } from '@/deploys/operations/removeFolder.ts';
 import { type DeployOutput, type Prepared, RunScript } from '@/deploys/operations/runScript.ts';
 import { type InspectInput, Validate } from '@/deploys/operations/validate.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 
 export type DeployInput = InspectInput & {

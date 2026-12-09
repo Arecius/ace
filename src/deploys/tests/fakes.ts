@@ -1,6 +1,5 @@
 import { basename, dirname, join } from '@std/path';
-import { type OperationResult, Rejection, succeed } from '@/core/operation.ts';
-import { createGit, type Git } from '@/git/lib/client.ts';
+import { createGit } from '@/git/git.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { contextOf } from '@/stacks/tests/fakes.ts';
 
@@ -35,8 +34,6 @@ export async function withProject<T>(
   }
 }
 
-type Answer = OperationResult<unknown> | ((...args: string[]) => OperationResult<unknown>);
-
 // What Git prints for a request whose arguments hold `argv`, in order (the `-C <path>` every call
 // starts with left out). The first that matches answers.
 export type GitReply = {
@@ -44,22 +41,15 @@ export type GitReply = {
   outcome: Partial<ProcessOutcome> | ((argv: string[]) => Partial<ProcessOutcome>);
 };
 
-// The only method deploys still calls on the Git handle; everything else goes out as a Git command.
-type Method = 'removeWorktree';
-
-export type GitAnswers = Partial<Record<Method, Answer>> & { git?: GitReply[] };
+export type GitAnswers = { git?: GitReply[] };
 
 // A Git over a clean checkout at `root` whose every ref means the published commit `commit`,
-// version `v1`, with no tags anywhere. `answers` replaces what a method answers, and `answers.git`
-// what a Git command prints. `calls` names each method called and each Git command run, by what
-// the command reads (see `readOf`), and `requests` holds the exact argv of each Git command.
+// version `v1`, with no tags anywhere. `answers.git` replaces what a Git command prints. `calls`
+// names each Git command run by what it does (see `readOf`), and `requests` holds the exact argv
+// of each.
 export function fakeGit(root: string, answers: GitAnswers = {}) {
   const calls: string[] = [];
   const requests: string[][] = [];
-
-  const defaults: Record<Method, unknown> = {
-    removeWorktree: undefined,
-  };
 
   const runner: ProcessRunner = {
     run(request) {
@@ -81,29 +71,7 @@ export function fakeGit(root: string, answers: GitAnswers = {}) {
     },
   };
 
-  const methods = Object.fromEntries(
-    (Object.keys(defaults) as Method[]).map((method) => [
-      method,
-      // The answers are written as results; the fake gives what the real Git does with one: its
-      // data, or the same failure as a rejection.
-      // eslint-disable-next-line require-await -- a refusal must be a rejected promise
-      async (...args: string[]) => {
-        const answer = answers[method] ?? succeed(defaults[method]);
-
-        calls.push(method);
-
-        const result = typeof answer === 'function' ? answer(...args) : answer;
-
-        if (!result.success) {
-          throw new Rejection(result.errors, { details: result.details });
-        }
-
-        return result.data;
-      },
-    ]),
-  );
-
-  const git = { ...createGit({ runner, signal: new AbortController().signal }), ...methods } as Git;
+  const git = createGit({ runner, signal: new AbortController().signal });
 
   return { git, calls, requests };
 }
@@ -169,6 +137,10 @@ function readOf(argv: string[]): string {
   }
 
   if (command === 'worktree') {
+    if (argv[1] === 'remove') {
+      return 'removeWorktree';
+    }
+
     return argv[1] === 'add' ? 'detachedWorktree' : 'worktrees';
   }
 

@@ -2,7 +2,7 @@ import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, Rejection } from '@/core/operation.ts';
 import { deployTagTimeoutMs, pendingTagRef, pushTagCommand } from '@/deploys/lib/tags.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { CreateTag } from '@/git/operations/createTag.ts';
 import { PushTag } from '@/git/operations/pushTag.ts';
 import { UpdateRef } from '@/git/operations/updateRef.ts';

@@ -1,4 +1,4 @@
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
 

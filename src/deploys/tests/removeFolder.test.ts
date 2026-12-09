@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import { fail, Rejection, succeed } from '@/core/operation.ts';
+import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { RemoveFolder } from '@/deploys/operations/removeFolder.ts';
 import { fakeGit, fakeRunner, testRoot } from '@/deploys/tests/fakes.ts';
@@ -32,7 +32,7 @@ async function gone(path: string): Promise<boolean> {
 }
 
 function removing(folder: string, answers: Answers = {}) {
-  const { git, calls } = fakeGit('/repository', answers);
+  const { git, calls, requests } = fakeGit('/repository', answers);
   const { runner } = fakeRunner();
   const { trace, events } = tracing();
 
@@ -48,38 +48,38 @@ function removing(folder: string, answers: Answers = {}) {
       }),
     );
 
-  return { remove, calls, events };
+  return { remove, calls, requests, events };
 }
 
 Deno.test(
   'Deploys.RemoveFolder removes the folder and its worktree, and says nothing is left',
   async () => {
     const folder = await leftover();
-    const removed: unknown[][] = [];
-
-    const { remove, calls, events } = removing(folder, {
-      removeWorktree: (...args: unknown[]) => {
-        removed.push(args);
-
-        return succeed(undefined);
-      },
-    });
+    const { remove, calls, requests, events } = removing(folder);
 
     assertEquals(await remove(), { remaining: [], helperComplete: true });
     assertEquals(await gone(folder), true);
     assertEquals(calls, ['removeWorktree', 'removeWorktree', 'worktrees']);
 
     // Removed by the one path that is this deploy's own, forced, even when a script locked it.
-    assertEquals(removed[0], [
+    assertEquals(requests[0], [
+      '-C',
       '/repository',
+      'worktree',
+      'remove',
+      '--force',
+      '--force',
       join(folder, 'invocation-1'),
-      { force: true, locked: true },
     ]);
 
     assertEquals(events, [
       'Deploys.RemoveFolder started',
+      'Git.RemoveWorktree started',
+      'Git.RemoveWorktree completed',
       'Stacks.RemoveDisposableFolder started',
       'Stacks.RemoveDisposableFolder completed',
+      'Git.RemoveWorktree started',
+      'Git.RemoveWorktree completed',
       'Git.ListWorktrees started',
       'Git.ListWorktrees completed',
       'Deploys.RemoveFolder completed',
@@ -89,7 +89,10 @@ Deno.test(
 
 Deno.test('Deploys.RemoveFolder goes on when Git refuses to remove the worktree', async () => {
   const folder = await leftover();
-  const { remove } = removing(folder, { removeWorktree: fail('git_failed') });
+
+  const { remove } = removing(folder, {
+    git: [{ argv: ['worktree', 'remove'], outcome: { exitCode: 128, stderr: 'fatal: refused' } }],
+  });
 
   assertEquals(await remove(), { remaining: [], helperComplete: true });
   assertEquals(await gone(folder), true);
@@ -129,8 +132,12 @@ Deno.test(
 
     assertEquals(listed.events, [
       'Deploys.RemoveFolder started',
+      'Git.RemoveWorktree started',
+      'Git.RemoveWorktree completed',
       'Stacks.RemoveDisposableFolder started',
       'Stacks.RemoveDisposableFolder completed',
+      'Git.RemoveWorktree started',
+      'Git.RemoveWorktree completed',
       'Git.ListWorktrees started',
       'Git.ListWorktrees completed',
       'Deploys.RemoveFolder rejected',
@@ -152,13 +159,23 @@ Deno.test('Deploys.RemoveFolder passes a defect on', async () => {
   const folder = await leftover();
 
   const broken = removing(folder, {
-    removeWorktree: () => {
-      throw new TypeError('a defect');
-    },
+    git: [
+      {
+        argv: ['worktree', 'remove'],
+        outcome: () => {
+          throw new TypeError('a defect');
+        },
+      },
+    ],
   });
 
   assertEquals((await assertRejects(() => broken.remove(), TypeError)).message, 'a defect');
-  assertEquals(broken.events, ['Deploys.RemoveFolder started', 'Deploys.RemoveFolder failed']);
+  assertEquals(broken.events, [
+    'Deploys.RemoveFolder started',
+    'Git.RemoveWorktree started',
+    'Git.RemoveWorktree failed',
+    'Deploys.RemoveFolder failed',
+  ]);
 
   await Deno.remove(folder, { recursive: true });
 });

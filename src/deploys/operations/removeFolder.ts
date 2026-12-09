@@ -1,7 +1,8 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
+import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
 import { type ProcessRunner, repairWorktreePermissions } from '@/infrastructure/process.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
@@ -121,8 +122,8 @@ async function blocked(folder: string, found: Found): Promise<boolean> {
 }
 
 async function removeWorktree(git: Git, repository: string, worktree: string): Promise<void> {
-  await tolerated(
-    git.removeWorktree.bind(git, repository, worktree, { force: true, locked: true }),
+  await tolerated(() =>
+    RemoveWorktree.execute({ git, repository, path: worktree, force: true, locked: true }),
   );
 }
 

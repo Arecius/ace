@@ -51,12 +51,8 @@ export function createGit(deps: GitDependencies) {
   return {
     runner: deps.runner,
     signal: deps.signal,
-    removeWorktree: (...args: Tail<Parameters<typeof removeWorktree>>) =>
-      removeWorktree(deps, ...args),
   };
 }
-
-type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
 
 // The installed version as read, once for each runner; null when it could not be read.
 const installedVersions = new WeakMap<ProcessRunner, string | null>();
@@ -230,17 +226,6 @@ export async function removeRegistered(
 }
 
 export type RemovalOptions = { force?: boolean; locked?: boolean };
-
-// For the deploys, which still go through the handle; `Git.RemoveWorktree` is the same two steps.
-async function removeWorktree(
-  deps: GitDependencies,
-  repository: string,
-  path: string,
-  options: RemovalOptions = {},
-): Promise<void> {
-  await requireRemovable(repository, path);
-  await removeRegistered(deps, repository, path, options);
-}
 
 // Whether the repository could be read and no longer lists this worktree.
 async function unregistered(

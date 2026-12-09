@@ -1,4 +1,4 @@
-import type { Git } from '@/git/lib/client.ts';
+import type { Git } from '@/git/git.ts';
 import { FetchBranchOnOrigin } from '@/git/operations/fetchBranchOnOrigin.ts';
 import { FetchCommit } from '@/git/operations/fetchCommit.ts';
 import { FetchRefExists } from '@/git/operations/fetchRefExists.ts';
