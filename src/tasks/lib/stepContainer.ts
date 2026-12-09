@@ -3,7 +3,7 @@
 import { reject, Rejection } from '@/core/operation.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { generateOperationLabels } from '@/stacks/ownership.ts';
+import { generateOperationLabels } from '@/runs/lib/labels.ts';
 import { environmentArguments } from '@/tasks/lib/environment.ts';
 import { proveGone } from '@/tasks/lib/stepCleanup.ts';
 import {

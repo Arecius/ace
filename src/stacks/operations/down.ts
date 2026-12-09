@@ -3,12 +3,11 @@ import { currentTrace } from '@/core/trace.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import {
-  cancelTaskRuns,
-  liveTaskRuns,
-  recoverTaskRuns,
-  withRunAdmission,
-} from '@/stacks/runOwner.ts';
+import { withRunAdmission } from '@/runs/lib/admission.ts';
+import { Cancel } from '@/runs/operations/cancel.ts';
+import { Recover } from '@/runs/operations/recover.ts';
+import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
+import { liveRuns } from '@/runs/queries/liveRuns.ts';
 import { builtImageName } from '@/stacks/lib/buildNames.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import {
@@ -17,7 +16,6 @@ import {
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
 import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
-import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
@@ -180,21 +178,21 @@ async function endTaskRuns(
   context: DerivedContext,
   force?: boolean,
 ): Promise<void> {
-  const live = await liveTaskRuns(docker, context.composeProject);
+  const live = await liveRuns(docker, context.composeProject);
 
   if (live.length && !force) {
     reject(...live.map(({ task }) => ({ id: 'stack_task_running', task })));
   }
 
   if (force) {
-    await cancelTaskRuns(live);
+    await Cancel.execute({ runs: live });
   }
 
   // Both add to the pending cleanup the report already holds, as Tasks.Run's do to its notes.
   const earlier = (currentTrace().report.cleanupPending as string[] | undefined) ?? [];
 
-  await removeStandins(docker, context.composeProject, earlier);
-  await recoverTaskRuns(docker, context.composeProject, earlier);
+  await RemoveStandins.execute({ docker, project: context.composeProject, earlier });
+  await Recover.execute({ docker, project: context.composeProject, earlier });
 }
 
 // Which of these volumes exist now, and which do not.

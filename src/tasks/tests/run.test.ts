@@ -1,5 +1,4 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import {
@@ -13,8 +12,6 @@ import {
 } from '@/stacks/tests/fakes.ts';
 import { newRunCounters } from '@/tasks/lib/runState.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
-
-Deno.env.set('ACE_SLOTS_DIR', join(Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests', 'slots'));
 
 // Every task here runs inside the running `web` service, so no step container is created.
 const tasks = {
@@ -87,6 +84,12 @@ Deno.test('Tasks.Run runs the tasks a task depends on, then the task', async () 
 
   assertEquals(events, [
     'Tasks.Run started',
+    'Runs.Open started',
+    'Runs.Open completed',
+    'Runs.RemoveStandins started',
+    'Runs.RemoveStandins completed',
+    'Runs.Recover started',
+    'Runs.Recover completed',
     'Tasks.Exec started',
     'Tasks.Exec completed',
     'Tasks.Exec started',
@@ -179,6 +182,12 @@ Deno.test('Tasks.Run stops at the first task that fails and says what did not ru
 
   assertEquals(events, [
     'Tasks.Run started',
+    'Runs.Open started',
+    'Runs.Open completed',
+    'Runs.RemoveStandins started',
+    'Runs.RemoveStandins completed',
+    'Runs.Recover started',
+    'Runs.Recover completed',
     'Tasks.Exec started',
     'Tasks.Exec rejected',
     'Tasks.Run rejected',

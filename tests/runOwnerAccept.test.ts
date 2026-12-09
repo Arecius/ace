@@ -1,7 +1,8 @@
 import { assertEquals } from '@std/assert';
 import type { Notice } from '@/core/notice.ts';
 import { acceptEach } from '@/infrastructure/localSockets.ts';
-import { cancelTaskRuns, openRunOwner } from '@/stacks/runOwner.ts';
+import { Cancel } from '@/runs/operations/cancel.ts';
+import { Open } from '@/runs/operations/open.ts';
 import { testRoot } from './helpers/derivedProject.ts';
 import { cleanTest, watchChild } from './helpers/fixtureProcesses.ts';
 
@@ -96,13 +97,15 @@ for (const mode of ['bare', 'byte']) {
         let cancels = 0;
         const notices: Notice[] = [];
 
-        const owner = await openRunOwner({
-          project: 'acme-default',
-          task: 'lint',
-          cancel: () => {
-            cancels += 1;
+        const owner = await Open.execute({
+          registration: {
+            project: 'acme-default',
+            task: 'lint',
+            cancel: () => {
+              cancels += 1;
+            },
+            notice: (notice) => notices.push(notice),
           },
-          notice: (notice) => notices.push(notice),
         });
 
         try {
@@ -122,12 +125,14 @@ cleanTest('an owner keeps accepting through a storm of probes from several proce
   withSlots(async () => {
     let cancelled = 0;
 
-    const owner = await openRunOwner({
-      project: 'acme-default',
-      task: 'test',
-      cancel: () => {
-        cancelled += 1;
-        owner.close(false);
+    const owner = await Open.execute({
+      registration: {
+        project: 'acme-default',
+        task: 'test',
+        cancel: () => {
+          cancelled += 1;
+          owner.close(false);
+        },
       },
     });
 
@@ -145,7 +150,7 @@ cleanTest('an owner keeps accepting through a storm of probes from several proce
     assertEquals(await answeredProbe(owner.path), true);
     assertEquals(cancelled, 0);
 
-    await cancelTaskRuns([{ path: owner.path, task: 'test' }]);
+    await Cancel.execute({ runs: [{ path: owner.path, task: 'test' }] });
     assertEquals(cancelled, 1);
   }),
 );
@@ -157,17 +162,19 @@ cleanTest('a cancel asked while the accept queue of the owner is full reaches it
   withSlots(async () => {
     let cancelled = 0;
 
-    const owner = await openRunOwner({
-      project: 'acme-default',
-      task: 'test',
-      cancel: () => {
-        cancelled += 1;
-        owner.close(false);
+    const owner = await Open.execute({
+      registration: {
+        project: 'acme-default',
+        task: 'test',
+        cancel: () => {
+          cancelled += 1;
+          owner.close(false);
+        },
       },
     });
 
     queueClosedConnections(owner.path, 200, 'bare');
-    await cancelTaskRuns([{ path: owner.path, task: 'test' }]);
+    await Cancel.execute({ runs: [{ path: owner.path, task: 'test' }] });
 
     assertEquals(cancelled, 1);
   }),

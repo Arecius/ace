@@ -16,9 +16,7 @@ import {
 import { sizeScript } from '@/volumes/helper.ts';
 import { writeVariant } from '@/stacks/variants.ts';
 import { type Reached, Up } from '@/workspaces/operations/up.ts';
-import { fakeRunner, testRoot, withProject } from '@/workspaces/tests/fakes.ts';
-
-Deno.env.set('ACE_SLOTS_DIR', join(testRoot, 'slots'));
+import { fakeRunner, withProject } from '@/workspaces/tests/fakes.ts';
 
 // Startup tasks that run inside the running `web` service, so no step container is created.
 const startup = [
@@ -240,10 +238,22 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Stacks.Up completed',
         'Workspaces.RunStartupTasks started',
         'Tasks.Run started',
+        'Runs.Open started',
+        'Runs.Open completed',
+        'Runs.RemoveStandins started',
+        'Runs.RemoveStandins completed',
+        'Runs.Recover started',
+        'Runs.Recover completed',
         'Tasks.Exec started',
         'Tasks.Exec completed',
         'Tasks.Run completed',
         'Tasks.Run started',
+        'Runs.Open started',
+        'Runs.Open completed',
+        'Runs.RemoveStandins started',
+        'Runs.RemoveStandins completed',
+        'Runs.Recover started',
+        'Runs.Recover completed',
         'Tasks.Exec started',
         'Tasks.Exec completed',
         'Tasks.Run completed',

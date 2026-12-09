@@ -7,7 +7,7 @@ import type { ComposeInvocation } from '@/infrastructure/compose.ts';
 import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
 import { slotPoolDir } from '@/slots/pool.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { openRunOwner } from '@/stacks/runOwner.ts';
+import type { RunOwner } from '@/runs/operations/open.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
 import type { TaskPlan } from '@/tasks/lib/plan.ts';
 
@@ -58,7 +58,7 @@ export type RunState = {
   // The task the run was asked for, which every step's container carries as a label.
   task: string;
   // The promise, not its value: closing the run awaits the same one, rejected or not.
-  owner: ReturnType<typeof openRunOwner> | undefined;
+  owner: Promise<RunOwner> | undefined;
   cleanupDeadlines: Map<string, number>;
   // Step containers started so far, which tells apart the names of a run's steps.
   names: { next: number };
