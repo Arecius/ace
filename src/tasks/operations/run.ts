@@ -108,8 +108,9 @@ export type SlotWait = { task: string; waitedMs: number };
  *   failed first, with that task's identifiers and the field `shards`.
  * @error `cleanup_incomplete`: alone or beside the step's own identifiers, a container of the run
  *   could not be proven gone; the field `cleanupPending` says which.
- * @error What the Compose model, the plan, the environment files, the builds, the slot pool, the
- *   recovery of earlier runs, `Tasks.Exec` and Docker refuse passes through.
+ * @error What the Compose model, the plan, the slot pool, the recovery of earlier runs and Docker
+ *   refuse passes through, as do the refusals of `Tasks.StartPrerequisites`, `Tasks.RunStep` (the
+ *   environment files, `Tasks.Exec`, `Tasks.RunContainer`) and `Tasks.RunShards`.
  */
 export const Run = operation({
   name: 'Tasks.Run',
