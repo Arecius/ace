@@ -1,7 +1,9 @@
 import { announce, recordChange } from '@/core/changes.ts';
-import { operation, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { operation } from '@/core/operation.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { FetchVolumeRemovalCommand } from '@/docker/operations/fetchVolumeRemovalCommand.ts';
+import { ListVolumes } from '@/docker/operations/listVolumes.ts';
+import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import { baseLabel, checkoutLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
 import type { Ownership, Snapshot } from '@/volumes/queries/snapshotOwners.ts';
 import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
@@ -60,11 +62,11 @@ async function process({ docker }: ReleaseInput, { doomed }: Awaited<ReturnType<
   const notRemoved: string[] = [];
 
   for (const volume of doomed) {
-    const gone = await docker.command(['volume', 'rm', volume.name]);
+    const [gone] = await RemoveVolumes.execute({ docker, names: [volume.name] });
 
-    (processSucceeded(gone) ? removed : notRemoved).push(volume.name);
+    (gone ? removed : notRemoved).push(volume.name);
 
-    if (processSucceeded(gone) && volume.role === 'base') {
+    if (gone && volume.role === 'base') {
       announce({ id: 'snapshot_deleted', snapshot: volume.name });
       recordChange('snapshotsDeleted', { snapshot: volume.name, stack: volume.stack });
     }
@@ -83,11 +85,13 @@ export async function unusedSnapshots(
 
   return {
     own: own.map(({ name }) => name),
-    unknown: gone.map(({ name, checkout }) => ({
-      snapshot: name,
-      checkout,
-      command: `docker volume rm ${name}`,
-    })),
+    unknown: await Promise.all(
+      gone.map(async ({ name, checkout }) => ({
+        snapshot: name,
+        checkout,
+        command: await FetchVolumeRemovalCommand.execute({ name }),
+      })),
+    ),
   };
 }
 
@@ -123,25 +127,19 @@ async function unused(
 }
 
 async function seedVolumes({ docker }: Pick<ReleaseInput, 'docker'>): Promise<SeedVolume[]> {
-  const listed = await docker.command([
-    'volume',
-    'ls',
-    '--filter',
-    `label=${roleLabel}`,
-    '--format',
-    `{{.Name}}\t{{.Label "${roleLabel}"}}\t{{.Label "${baseLabel}"}}\t{{.Label "${stackLabel}"}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "${checkoutLabel}"}}`,
-  ]);
+  const composeProjectLabel = 'com.docker.compose.project';
 
-  if (!processSucceeded(listed)) {
-    return rejectTool('docker', 'docker_inspect_failed', listed);
-  }
+  const listed = await ListVolumes.execute({
+    docker,
+    label: roleLabel,
+    labels: [roleLabel, baseLabel, stackLabel, composeProjectLabel, checkoutLabel],
+  });
 
-  return listed.stdout
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [name, role, base, stack, composeProject, checkout = ''] = line.split('\t');
-
-      return { name, role, base, stack: stack || composeProject, checkout };
-    });
+  return listed.map(({ name, labels }) => ({
+    name,
+    role: labels[roleLabel],
+    base: labels[baseLabel],
+    stack: labels[stackLabel] || labels[composeProjectLabel],
+    checkout: labels[checkoutLabel] ?? '',
+  }));
 }

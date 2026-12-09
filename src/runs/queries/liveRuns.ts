@@ -1,7 +1,7 @@
 import { join } from '@std/path';
 import { reject, rejectTool } from '@/core/operation.ts';
 import { outputLines } from '@/core/outputLines.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import type { Docker } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { operationContainersArgv } from '@/runs/lib/labels.ts';
 import { recordName } from '@/runs/lib/records.ts';

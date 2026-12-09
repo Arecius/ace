@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { helperImage } from '@/infrastructure/rootCleanup.ts';
 

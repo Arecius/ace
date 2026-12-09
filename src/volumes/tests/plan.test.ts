@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { firstEntryScript, listingScript, sizeScript } from '@/volumes/lib/scripts.ts';
 import { Plan } from '@/volumes/operations/plan.ts';
 import { runWithTrace } from '@/core/trace.ts';
@@ -57,7 +57,28 @@ Deno.test('Volumes.Plan says what an import would copy and changes nothing', asy
   });
 
   assertEquals(verbs(fake.calls), ['image inspect', 'ps --all', 'ps --all', `run ${sizeScript}`]);
-  assertEquals(fake.events, ['Volumes.Plan started', 'Volumes.Plan completed']);
+  assertEquals(fake.events, [
+    'Volumes.Plan started',
+    'Docker.ListVolumesByLabel started',
+    'Docker.ListVolumesByLabel completed',
+    'Docker.InspectVolume started',
+    'Docker.InspectVolume completed',
+    'Docker.InspectVolume started',
+    'Docker.InspectVolume completed',
+    'Docker.FetchImagePresence started',
+    'Docker.FetchImagePresence completed',
+    'Docker.ListVolumeContainerIds started',
+    'Docker.ListVolumeContainerIds completed',
+    'Docker.ListVolumeContainerIds started',
+    'Docker.ListVolumeContainerIds completed',
+    'Docker.InspectVolume started',
+    'Docker.InspectVolume completed',
+    'Volumes.RunHelper started',
+    'Docker.RunHelperContainer started',
+    'Docker.RunHelperContainer completed',
+    'Volumes.RunHelper completed',
+    'Volumes.Plan completed',
+  ]);
 });
 
 Deno.test('Volumes.Plan reports each volume that cannot be copied as a problem', async () => {

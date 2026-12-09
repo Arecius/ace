@@ -3,7 +3,7 @@ import { dirname, fromFileUrl, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
 import { isolationOf } from '@/stacks/queries/isolationOf.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { Load } from '@/projects/operations/load.ts';
 
 const fixtures = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures');

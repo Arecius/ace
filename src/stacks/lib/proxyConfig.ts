@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 import { dnsLabel } from '@/projects/lib/domain.ts';
 import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
 

@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { ComposeInvocation } from '@/docker/lib/compose.ts';
 import {
   composeProject,
   contextOf,

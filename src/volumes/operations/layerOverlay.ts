@@ -1,11 +1,8 @@
 import { operation, reject } from '@/core/operation.ts';
-import {
-  createOverlayVolume,
-  createVolume,
-  type Docker,
-  removeVolumes,
-  runHelperContainer,
-} from '@/infrastructure/docker.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
+import { CreateSeedVolume } from '@/volumes/operations/createSeedVolume.ts';
+import { RunHelper } from '@/volumes/operations/runHelper.ts';
 import { readBoth } from '@/volumes/lib/readBoth.ts';
 import { listingScript } from '@/volumes/lib/scripts.ts';
 import { baseLabel, roleLabel, upperLabel } from '@/volumes/operations/seed.ts';
@@ -39,26 +36,36 @@ async function process(input: LayerInput): Promise<void> {
   const { docker, composeProject, key, target, base, image } = input;
   const upper = `${composeProject}_${key}_seedupper`;
 
-  await createVolume(docker, upper, [
-    '--label',
-    `com.docker.compose.project=${composeProject}`,
-    '--label',
-    `${roleLabel}=upper`,
-    '--label',
-    `${baseLabel}=${base}`,
-  ]);
+  await CreateSeedVolume.execute({
+    docker,
+    name: upper,
+    labels: {
+      'com.docker.compose.project': composeProject,
+      [roleLabel]: 'upper',
+      [baseLabel]: base,
+    },
+  });
 
   try {
-    await runHelperContainer(docker, {
+    await RunHelper.execute({
+      docker,
       image,
-      mounts: [`${base}:/b:ro`, `${upper}:/u`],
+      mounts: [
+        { volume: base, destination: '/b', readOnly: true },
+        { volume: upper, destination: '/u' },
+      ],
       script: upperScript,
     });
 
-    await createOverlayVolume(docker, target, base, upper, {
-      'com.docker.compose.project': composeProject,
-      'com.docker.compose.volume': key,
-      [upperLabel]: upper,
+    await CreateSeedVolume.execute({
+      docker,
+      name: target,
+      overlay: { base, upper },
+      labels: {
+        'com.docker.compose.project': composeProject,
+        'com.docker.compose.volume': key,
+        [upperLabel]: upper,
+      },
     });
 
     const [before, after] = await readBoth(
@@ -70,12 +77,17 @@ async function process(input: LayerInput): Promise<void> {
       reject('volume_copy_mismatch');
     }
   } catch (error) {
-    await removeVolumes(docker, [target, upper]);
+    await RemoveVolumes.execute({ docker, names: [target, upper], bestEffort: true });
 
     throw error;
   }
 }
 
 function listing(docker: Docker, image: string, volume: string): Promise<string> {
-  return runHelperContainer(docker, { image, mounts: [`${volume}:/v:ro`], script: listingScript });
+  return RunHelper.execute({
+    docker,
+    image,
+    mounts: [{ volume, destination: '/v', readOnly: true }],
+    script: listingScript,
+  });
 }

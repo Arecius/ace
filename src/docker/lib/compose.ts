@@ -1,5 +1,5 @@
 import { reject, rejectTool } from '@/core/operation.ts';
-import { ComposeSchema, type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema, type ComposeModel } from '@/docker/lib/composeModel.ts';
 import { currentTrace } from '@/core/trace.ts';
 import {
   DockerReadCaptureBytes,
@@ -7,7 +7,7 @@ import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
-} from './process.ts';
+} from '@/infrastructure/process.ts';
 
 export type ComposeInvocation = {
   prefix: string[];

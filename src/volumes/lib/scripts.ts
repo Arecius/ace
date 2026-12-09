@@ -1,4 +1,4 @@
-import { probeUnavailableExit } from '@/infrastructure/docker.ts';
+import { probeUnavailableExit } from '@/docker/operations/runHelperContainer.ts';
 
 // A copy of a large volume runs well past Docker's usual 30-second call deadline.
 export const copyDeadlineMs = 6 * 60 * 60 * 1000;

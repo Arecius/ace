@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { ComposeModel } from '@/docker/lib/composeModel.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import {

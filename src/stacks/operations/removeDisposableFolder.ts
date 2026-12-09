@@ -1,5 +1,5 @@
 import { isAbsolute, parse } from '@std/path';
-import { createDocker, tryCommand } from '@/infrastructure/docker.ts';
+import { createDocker, tryCommand } from '@/docker/lib/client.ts';
 import { contains } from '@/infrastructure/paths.ts';
 import {
   hostEnvironment,

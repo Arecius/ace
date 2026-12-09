@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // A stack's variant: a named variant from ace.yaml (null for none) and the --set variables.

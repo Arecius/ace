@@ -1,6 +1,6 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand } from '@/docker/lib/client.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { PruneBuildCache } from '@/stacks/operations/pruneBuildCache.ts';
 import { PruneBuildImages } from '@/stacks/operations/pruneBuildImages.ts';
@@ -9,7 +9,7 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { HoldBuilds } from '@/stacks/operations/holdBuilds.ts';
 import { HoldCpus } from '@/stacks/operations/holdCpus.ts';
 import { ListBuilds } from '@/stacks/operations/listBuilds.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { type ComposeModel } from '@/docker/lib/composeModel.ts';
 import type { BuiltImages, BuiltServices } from '@/stacks/lib/builtImages.ts';
 import { inputHash } from '@/stacks/queries/inputHash.ts';
 import { buildCacheRepository, builtImageName } from '@/stacks/lib/buildNames.ts';

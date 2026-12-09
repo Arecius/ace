@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import { createCompose } from '@/stacks/compose.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
+import { createDocker } from '@/docker/lib/client.ts';
 import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
@@ -274,7 +274,7 @@ Deno.test('the supervision guard rejects shell and environment wrappers', () => 
 Deno.test('the supervision guard reads the product sources, not the tests kept beside them', () => {
   assertEquals(
     [
-      'stacks/compose.ts',
+      'docker/lib/compose.ts',
       'stacks/tests/up.test.ts',
       'stacks/tests/fakes.ts',
       'deploys/lib/checks.ts',

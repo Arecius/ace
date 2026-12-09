@@ -1,6 +1,6 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import type { ComposeInvocation } from '@/docker/lib/compose.ts';
+import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';

@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { seededKeys } from '@/volumes/lib/seededKeys.ts';
 

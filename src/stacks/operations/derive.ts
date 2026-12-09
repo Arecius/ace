@@ -1,5 +1,5 @@
 import { operation, reject } from '@/core/operation.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection } from '@/docker/lib/client.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { endpointVariableName } from '@/projects/lib/validation.ts';
 import { resolveVariables } from '@/projects/lib/variables.ts';

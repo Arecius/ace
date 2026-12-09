@@ -1,6 +1,10 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, type EngineCapacity, engineCapacity } from '@/infrastructure/docker.ts';
+import type { Docker } from '@/docker/lib/client.ts';
+import {
+  type EngineCapacity,
+  FetchEngineCapacity,
+} from '@/docker/operations/fetchEngineCapacity.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import { Acquire } from '@/slots/operations/acquire.ts';
 import type { SlotOwner } from '@/slots/pool.ts';
@@ -68,7 +72,7 @@ async function process(request: HoldCpusInput): Promise<() => Promise<void>> {
 // The engine's capacity; null when Docker refuses to say.
 async function engineCapacityIfKnown(docker: Docker): Promise<EngineCapacity | null> {
   try {
-    return await engineCapacity(docker);
+    return await FetchEngineCapacity.execute({ docker });
   } catch (error) {
     if (error instanceof Rejection) {
       return null;

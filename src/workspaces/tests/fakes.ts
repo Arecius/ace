@@ -1,6 +1,6 @@
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 
 export const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';

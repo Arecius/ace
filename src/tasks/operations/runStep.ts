@@ -1,7 +1,7 @@
 import { resolve } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import type { Docker } from '@/docker/lib/client.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { resolveTaskEnvironment } from '@/tasks/lib/environment.ts';
 import type { CleanupClock, Invocation, PlannedTask, RunNotes, Steps } from '@/tasks/runState.ts';

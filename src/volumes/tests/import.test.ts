@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { copyScript } from '@/volumes/lib/scripts.ts';
 import { Import } from '@/volumes/operations/import.ts';
 import { runWithTrace } from '@/core/trace.ts';
@@ -82,9 +82,45 @@ Deno.test(
     assertEquals(fake.events, [
       'Volumes.Import started',
       'Volumes.Plan started',
+      'Docker.ListVolumesByLabel started',
+      'Docker.ListVolumesByLabel completed',
+      'Docker.InspectVolume started',
+      'Docker.InspectVolume completed',
+      'Docker.FetchImagePresence started',
+      'Docker.FetchImagePresence completed',
+      'Docker.ListVolumeContainerIds started',
+      'Docker.ListVolumeContainerIds completed',
+      'Docker.ListVolumeContainerIds started',
+      'Docker.ListVolumeContainerIds completed',
+      'Docker.InspectVolume started',
+      'Docker.InspectVolume completed',
+      'Volumes.RunHelper started',
+      'Docker.RunHelperContainer started',
+      'Docker.RunHelperContainer completed',
+      'Volumes.RunHelper completed',
       'Volumes.Plan completed',
       'Volumes.Copy started',
+      'Docker.InspectVolume started',
+      'Docker.InspectVolume completed',
+      'Volumes.CreateSeedVolume started',
+      'Docker.CreateVolume started',
+      'Docker.CreateVolume completed',
+      'Volumes.CreateSeedVolume completed',
+      'Volumes.RunHelper started',
+      'Docker.RunHelperContainer started',
+      'Docker.RunHelperContainer completed',
+      'Volumes.RunHelper completed',
+      'Volumes.RunHelper started',
+      'Docker.RunHelperContainer started',
+      'Docker.RunHelperContainer completed',
+      'Volumes.RunHelper completed',
+      'Volumes.RunHelper started',
+      'Docker.RunHelperContainer started',
+      'Docker.RunHelperContainer completed',
+      'Volumes.RunHelper completed',
       'Volumes.Copy completed',
+      'Docker.RemoveVolumes started',
+      'Docker.RemoveVolumes completed',
       'Volumes.Import completed',
     ]);
   },

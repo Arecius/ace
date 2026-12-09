@@ -1,4 +1,4 @@
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
+import type { ComposeModel } from '@/docker/lib/composeModel.ts';
 import type { PlannedResource } from '@/stacks/lib/ownership.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { sameVariant } from '@/stacks/lib/variants.ts';

@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection } from '@/docker/lib/client.ts';
 import { selectRoots } from '@/stacks/lib/upPlanning.ts';
 import { plan } from '@/stacks/lib/plan.ts';
 import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/lib/runningStack.ts';

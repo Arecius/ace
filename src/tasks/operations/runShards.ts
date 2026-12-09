@@ -1,5 +1,5 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { engineCapacity } from '@/infrastructure/docker.ts';
+import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import type { SlotAmount } from '@/slots/pool.ts';
 import { readHeld } from '@/slots/queries/held.ts';
@@ -64,7 +64,7 @@ export const RunShards = operation({
 
 async function validate({ scope, host, task, waits }: RunShardsInput): Promise<Loaded> {
   const { cpus, memoryBytes } = task.parallel!;
-  const capacity = hostCapacity(await engineCapacity(scope.docker));
+  const capacity = hostCapacity(await FetchEngineCapacity.execute({ docker: scope.docker }));
 
   if (
     waits &&

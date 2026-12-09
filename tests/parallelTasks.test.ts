@@ -4,7 +4,6 @@ import { basename } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { renderHuman } from '@/cli/human.ts';
 import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, engineCapacity } from '@/infrastructure/docker.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
@@ -15,7 +14,7 @@ import {
   shardLimitFile,
   shardLimitOverride,
 } from '@/tasks/lib/shardLimitOverride.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';
@@ -372,49 +371,6 @@ Deno.test('ace doctor lists the tasks that run in shards, in --json and plain te
     text.stdout.includes('Parallel tasks\n  test  shards 2, 2 cpus each, setup test:db\n'),
     text.stdout,
   );
-});
-
-// ── Docker engine capacity ────────────────────────────────────────────────
-
-Deno.test('engine capacity reads NCPU and MemTotal from docker info', async () => {
-  const { runner, requests } = recordingRunner(() =>
-    outcome({ stdout: '{"cpus":16,"memoryBytes":49565007872}\n' }),
-  );
-
-  const docker = createDocker({ runner, signal: new AbortController().signal });
-
-  assertEquals(
-    await resultOf(() => engineCapacity(docker)),
-    succeed({ cpus: 16, memoryBytes: 49565007872 }),
-  );
-
-  assertEquals(
-    requests.map((request) => [request.executable, ...request.argv]),
-    [['docker', 'info', '--format', '{"cpus":{{json .NCPU}},"memoryBytes":{{json .MemTotal}}}']],
-  );
-});
-
-Deno.test('engine capacity refuses a failed or unreadable docker info', async () => {
-  const { signal } = new AbortController();
-
-  const capacity = (respond: () => ProcessOutcome) =>
-    resultOf(() =>
-      engineCapacity(createDocker({ runner: recordingRunner(respond).runner, signal })),
-    );
-
-  const down = await capacity(() =>
-    outcome({ exitCode: 1, stderr: 'Cannot connect to the Docker daemon' }),
-  );
-
-  assert(!down.success);
-  assertEquals(down.errors, [{ id: 'docker_info_failed' }]);
-
-  for (const stdout of ['', 'not json', '{"cpus":0,"memoryBytes":1}', '{"cpus":2}']) {
-    const unreadable = await capacity(() => outcome({ stdout }));
-
-    assert(!unreadable.success, stdout);
-    assertEquals(unreadable.errors, [{ id: 'docker_output_invalid' }], stdout);
-  }
 });
 
 // ── Per-shard container limits ────────────────────────────────────────────

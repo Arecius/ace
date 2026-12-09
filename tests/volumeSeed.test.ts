@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
-import type { Docker, Inspection } from '@/infrastructure/docker.ts';
+import { createDocker } from '@/docker/lib/client.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import {
   copyScript,
@@ -13,7 +13,7 @@ import {
 import { Seed } from '@/volumes/operations/seed.ts';
 import { Release } from '@/volumes/operations/release.ts';
 import { join } from '@std/path';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, manifestText, runAce } from './helpers/derivedProject.ts';
@@ -81,6 +81,7 @@ const done = (stdout = '', exitCode = 0) => ({
   exitCode,
   signal: null,
   timedOut: false,
+  cancelled: false,
   truncated: false,
 });
 
@@ -152,106 +153,113 @@ function fakeDocker(options: FakeOptions = {}) {
     }
   }
 
-  const docker = {
-    command(argv: string[]) {
-      calls.push(argv);
+  const { signal } = new AbortController();
+  const docker = createDocker({ signal, runner: { run: ({ argv }) => respond(argv) } });
 
-      if (argv[0] === 'ps') {
-        const volume = argv[argv.indexOf('--filter') + 1].replace('volume=', '');
+  function respond(argv: string[]) {
+    if (argv[0] === 'volume' && argv[1] === 'inspect' && argv[3] !== '{{.Mountpoint}}') {
+      const name = argv[4];
+      const volume = volumes.get(name);
 
-        return Promise.resolve(
-          done(
-            (holders[volume] ?? [])
-              .map((h) => `${h.id}\t${h.state}\t${h.oneoff ? 'True' : 'False'}\n`)
-              .join(''),
-          ),
-        );
+      const output = volume
+        ? done(JSON.stringify([{ Name: name, Labels: volume.labels }]))
+        : { ...done('', 1), stderr: 'No such volume' };
+
+      return Promise.resolve(output);
+    }
+
+    calls.push(argv);
+
+    if (argv[0] === 'ps') {
+      const volume = argv[argv.indexOf('--filter') + 1].replace('volume=', '');
+
+      return Promise.resolve(
+        done(
+          (holders[volume] ?? [])
+            .map((h) => `${h.id}\t${h.state}\t${h.oneoff ? 'True' : 'False'}\n`)
+            .join(''),
+        ),
+      );
+    }
+
+    if (argv[0] === 'stop') {
+      setState(argv.slice(1), 'exited');
+
+      return Promise.resolve(done());
+    }
+
+    if (argv[0] === 'start') {
+      if (options.failStart) {
+        return Promise.resolve(done('', 1));
       }
 
-      if (argv[0] === 'stop') {
-        setState(argv.slice(1), 'exited');
+      setState(argv.slice(1), 'running');
 
-        return Promise.resolve(done());
-      }
+      return Promise.resolve(done());
+    }
 
-      if (argv[0] === 'start') {
-        if (options.failStart) {
-          return Promise.resolve(done('', 1));
-        }
+    if (argv[0] === 'volume' && argv[1] === 'create') {
+      const labels = Object.fromEntries(
+        argv.flatMap((word, index) => (argv[index - 1] === '--label' ? [word.split('=')] : [])),
+      );
 
-        setState(argv.slice(1), 'running');
+      const opts = argv.flatMap((word, index) => (argv[index - 1] === '--opt' ? [word] : []));
 
-        return Promise.resolve(done());
-      }
+      const lower = /lowerdir=\/var\/lib\/docker\/volumes\/([^/]+)\/_data/.exec(
+        opts.join(' '),
+      )?.[1];
 
-      if (argv[0] === 'volume' && argv[1] === 'create') {
-        const labels = Object.fromEntries(
-          argv.flatMap((word, index) => (argv[index - 1] === '--label' ? [word.split('=')] : [])),
-        );
+      // An overlay shows its base's files.
+      volumes.set(argv.at(-1) as string, {
+        labels,
+        files: lower ? (volumes.get(lower)?.files ?? '') : '',
+        sizeKb: 0,
+        ...(opts.length ? { options: opts } : {}),
+      });
 
-        const opts = argv.flatMap((word, index) => (argv[index - 1] === '--opt' ? [word] : []));
+      return Promise.resolve(done(`${argv.at(-1)}\n`));
+    }
 
-        const lower = /lowerdir=\/var\/lib\/docker\/volumes\/([^/]+)\/_data/.exec(
-          opts.join(' '),
-        )?.[1];
+    if (argv[0] === 'volume' && argv[1] === 'inspect') {
+      return Promise.resolve(done(`/var/lib/docker/volumes/${argv.at(-1)}/_data\n`));
+    }
 
-        // An overlay shows its base's files.
-        volumes.set(argv.at(-1) as string, {
-          labels,
-          files: lower ? (volumes.get(lower)?.files ?? '') : '',
-          sizeKb: 0,
-          ...(opts.length ? { options: opts } : {}),
-        });
+    if (argv[0] === 'volume' && argv[1] === 'ls') {
+      return Promise.resolve(
+        done(
+          [...volumes.entries()]
+            .filter(([, volume]) => volume.labels['dev.ace.seed-role'])
+            .map(([name, { labels }]) =>
+              [
+                name,
+                labels['dev.ace.seed-role'],
+                labels['dev.ace.seed-base'] ?? '',
+                labels['dev.ace.seed-stack'] ?? '',
+                labels['com.docker.compose.project'] ?? '',
+              ].join('\t'),
+            )
+            .map((line) => `${line}\n`)
+            .join(''),
+        ),
+      );
+    }
 
-        return Promise.resolve(done(`${argv.at(-1)}\n`));
-      }
+    if (argv[0] === 'volume' && argv[1] === 'rm') {
+      volumes.delete(argv.at(-1) as string);
 
-      if (argv[0] === 'volume' && argv[1] === 'inspect') {
-        return Promise.resolve(done(`/var/lib/docker/volumes/${argv.at(-1)}/_data\n`));
-      }
+      return Promise.resolve(done());
+    }
 
-      if (argv[0] === 'volume' && argv[1] === 'ls') {
-        return Promise.resolve(
-          done(
-            [...volumes.entries()]
-              .filter(([, volume]) => volume.labels['dev.ace.seed-role'])
-              .map(([name, { labels }]) =>
-                [
-                  name,
-                  labels['dev.ace.seed-role'],
-                  labels['dev.ace.seed-base'] ?? '',
-                  labels['dev.ace.seed-stack'] ?? '',
-                  labels['com.docker.compose.project'] ?? '',
-                ].join('\t'),
-              )
-              .map((line) => `${line}\n`)
-              .join(''),
-          ),
-        );
-      }
+    if (argv[0] === 'image' && argv[1] === 'inspect') {
+      return Promise.resolve(done('sha256:1\n'));
+    }
 
-      if (argv[0] === 'volume' && argv[1] === 'rm') {
-        volumes.delete(argv.at(-1) as string);
+    if (argv[0] === 'run') {
+      return Promise.resolve(helper(argv));
+    }
 
-        return Promise.resolve(done());
-      }
-
-      if (argv[0] === 'image' && argv[1] === 'inspect') {
-        return Promise.resolve(done('sha256:1\n'));
-      }
-
-      if (argv[0] === 'run') {
-        return Promise.resolve(helper(argv));
-      }
-
-      return Promise.reject(new Rejection(['unexpected_call']));
-    },
-    inspect(kind: string, id: string) {
-      const volume = kind === 'volume' ? volumes.get(id) : undefined;
-
-      return Promise.resolve(volume ? ({ Name: id, Labels: volume.labels } as Inspection) : null);
-    },
-  } as unknown as Docker;
+    return Promise.reject(new Rejection(['unexpected_call']));
+  }
 
   return { docker, volumes, holders, calls };
 }

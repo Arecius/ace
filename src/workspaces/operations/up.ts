@@ -1,7 +1,7 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, rejectWith } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';

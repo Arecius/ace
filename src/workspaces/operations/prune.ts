@@ -1,5 +1,5 @@
 import { operation, Rejection, rejectWith } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';

@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { type ComposeModel, ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { type ComposeModel, ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
 import type { StackVariant } from '@/stacks/lib/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';

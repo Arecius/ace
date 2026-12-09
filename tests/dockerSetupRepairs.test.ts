@@ -4,7 +4,7 @@ import { runCli } from '@/cli/run.ts';
 import { fail, Rejection } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import {} from '@/infrastructure/docker.ts';
+import {} from '@/docker/lib/client.ts';
 import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
 import { Setup } from '@/projects/operations/setup.ts';
 import { Load } from '@/projects/operations/load.ts';

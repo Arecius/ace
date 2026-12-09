@@ -9,7 +9,7 @@ import {
   type Owners,
   unknownStacks,
 } from '@/diagnostics/lib/stacks.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection } from '@/docker/lib/client.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 

@@ -1,5 +1,5 @@
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { stackOwner, type StackOwner, newestCreation } from '@/workspaces/lib/stackOwner.ts';
 

@@ -2,7 +2,7 @@ import { currentTrace } from '@/core/trace.ts';
 import { dirname, join, resolve } from '@std/path';
 import { announce, type Changes, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';

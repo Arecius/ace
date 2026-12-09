@@ -1,5 +1,5 @@
 import { operation, rejectTool } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { ComposeInvocation } from '@/docker/lib/compose.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 

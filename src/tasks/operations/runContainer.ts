@@ -1,5 +1,5 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, tryCommand, tryInspect } from '@/infrastructure/docker.ts';
+import { type Docker, tryCommand, tryInspect } from '@/docker/lib/client.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import { generateOperationLabels } from '@/runs/lib/labels.ts';
 import type { Compose } from '@/stacks/compose.ts';

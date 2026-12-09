@@ -8,7 +8,7 @@ import { foreignContents } from '@/workspaces/queries/contents.ts';
 import { sameBytes } from '@/infrastructure/fileCopies.ts';
 import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/lib/client.ts';
 import type { Git } from '@/infrastructure/git.ts';
 import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
 import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';

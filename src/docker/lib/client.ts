@@ -7,9 +7,9 @@ import {
   processSucceeded,
   type ProcessRunner,
   type ProcessOutcome,
-} from './process.ts';
-import { createChunkedDecoder } from './httpChunks.ts';
-import { rejectWithOutput } from './rejection.ts';
+} from '@/infrastructure/process.ts';
+import { createChunkedDecoder } from '@/infrastructure/httpChunks.ts';
+import { rejectWithOutput } from '@/infrastructure/rejection.ts';
 
 const InspectionSchema = z.array(
   z
@@ -79,7 +79,7 @@ const inspectTemplates = {
 export type Inspection = z.infer<typeof InspectionSchema>[number];
 
 // What a JSON text holds; undefined when it is not JSON, which no schema here accepts.
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -88,7 +88,7 @@ function parseJson(text: string): unknown {
 }
 
 // Output Ace cannot read keeps what Docker said, so the user can see what it printed.
-function unreadable(output: ProcessOutcome): never {
+export function unreadable(output: ProcessOutcome): never {
   return rejectWithOutput(
     'docker_output_invalid',
     { stderr: output.stderr, exitCode: output.exitCode },
@@ -481,13 +481,6 @@ async function inspect(
 
 export type Docker = ReturnType<typeof createDocker>;
 
-const CapacitySchema = z.strictObject({
-  cpus: z.number().int().positive(),
-  memoryBytes: z.number().int().positive(),
-});
-
-export type EngineCapacity = z.infer<typeof CapacitySchema>;
-
 // The outcome of a Docker call whose refusal the caller lives with; null when Docker could not be
 // run at all (the call raised a rejection).
 export async function tryCommand(
@@ -524,161 +517,6 @@ export async function tryInspect(
 
     return null;
   }
-}
-
-// The exit code a probe script uses for "this cannot work here", apart from a real failure.
-export const probeUnavailableExit = 75;
-
-// Runs a shell script in a throwaway container of `image` with the given volume mounts, as root,
-// with no network: the image is one the stack already uses, so nothing is pulled. Exit 127 means
-// the image lacks a tool the script needs; a script's own `probeUnavailableExit` gives
-// `volume_reflink_unavailable`, for a probe whose failure only means another strategy is needed.
-// Returns what the script printed.
-export async function runHelperContainer(
-  docker: Pick<Docker, 'command'>,
-  options: { image: string; mounts: string[]; script: string; deadlineMs?: number },
-): Promise<string> {
-  const { image, mounts, script, deadlineMs = 60000 } = options;
-
-  const result = await docker.command(
-    [
-      'run',
-      '--rm',
-      '--network',
-      'none',
-      '--user',
-      '0',
-      '--entrypoint',
-      'sh',
-      ...mounts.flatMap((mount) => ['-v', mount]),
-      image,
-      '-c',
-      script,
-    ],
-    Date.now() + deadlineMs,
-  );
-
-  if (result.exitCode === 127) {
-    return reject('volume_copy_tool_missing');
-  }
-
-  if (result.exitCode === probeUnavailableExit) {
-    return reject('volume_reflink_unavailable');
-  }
-
-  if (!processSucceeded(result)) {
-    return rejectTool('docker', 'volume_copy_failed', result);
-  }
-
-  return result.stdout;
-}
-
-// An overlay volume over `base`, writing into `upper`: Docker's local driver mounts it each time
-// a container uses the volume.
-export async function createOverlayVolume(
-  docker: Pick<Docker, 'command'>,
-  target: string,
-  base: string,
-  upper: string,
-  labels: Record<string, string>,
-): Promise<void> {
-  const lower = await volumeMountpoint(docker, base);
-  const changes = await volumeMountpoint(docker, upper);
-
-  await createVolume(docker, target, [
-    '--driver',
-    'local',
-    '--opt',
-    'type=overlay',
-    '--opt',
-    'device=overlay',
-    '--opt',
-    `o=lowerdir=${lower},upperdir=${changes}/upper,workdir=${changes}/work`,
-    ...Object.entries(labels).flatMap(([name, value]) => ['--label', `${name}=${value}`]),
-  ]);
-}
-
-async function volumeMountpoint(docker: Pick<Docker, 'command'>, volume: string): Promise<string> {
-  const inspected = await docker.command([
-    'volume',
-    'inspect',
-    '--format',
-    '{{.Mountpoint}}',
-    volume,
-  ]);
-
-  const path = inspected.stdout.trim();
-
-  return processSucceeded(inspected) && path.startsWith('/')
-    ? path
-    : rejectTool('docker', 'docker_inspect_failed', inspected);
-}
-
-export async function createVolume(
-  docker: Pick<Docker, 'command'>,
-  name: string,
-  options: string[],
-): Promise<void> {
-  const created = await docker.command(['volume', 'create', ...options, name]);
-
-  if (!processSucceeded(created)) {
-    rejectTool('docker', 'volume_copy_failed', created);
-  }
-}
-
-// Removes each volume, living with Docker's refusal of any of them.
-export async function removeVolumes(docker: Pick<Docker, 'command'>, names: string[]) {
-  for (const name of names) {
-    await tryCommand(docker, ['volume', 'rm', name]);
-  }
-}
-
-// The CPUs and memory of the Docker engine (its VM's on macOS), which is what shards share.
-export async function engineCapacity(docker: Docker): Promise<EngineCapacity> {
-  const outcome = await docker.command([
-    'info',
-    '--format',
-    '{"cpus":{{json .NCPU}},"memoryBytes":{{json .MemTotal}}}',
-  ]);
-
-  if (!processSucceeded(outcome)) {
-    rejectTool('docker', 'docker_info_failed', outcome);
-  }
-
-  const parsed = CapacitySchema.safeParse(parseJson(outcome.stdout));
-
-  return parsed.success ? parsed.data : unreadable(outcome);
-}
-
-// Docker measures every volume on the machine for this: 17 s with 600 of them.
-const volumeSizeDeadlineMs = 30000;
-
-// What each volume takes on disk, as Docker words it (`1.2GB`), by volume name. Docker is asked
-// once, and a volume it cannot say in time, or at all, is not in the map.
-export async function volumeSizes(docker: Pick<Docker, 'command'>): Promise<Map<string, string>> {
-  const outcome = await tryCommand(
-    docker,
-    [
-      'system',
-      'df',
-      '--verbose',
-      '--format',
-      '{{range .Volumes}}{{.Name}}{{"\\t"}}{{.Size}}{{println}}{{end}}',
-    ],
-    Date.now() + volumeSizeDeadlineMs,
-  );
-
-  if (!outcome || !processSucceeded(outcome)) {
-    return new Map();
-  }
-
-  return new Map(
-    outcome.stdout
-      .split('\n')
-      .map((line) => line.trim().split('\t'))
-      .filter(([, size]) => size && size !== 'N/A')
-      .map(([name, size]) => [name, size]),
-  );
 }
 
 export type Readiness = { state: 'ready' | 'unverified' | 'exited'; exitCode: number | null };

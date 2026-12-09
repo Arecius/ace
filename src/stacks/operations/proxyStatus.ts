@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
 import {
   decodeContainerRoutes,
   proxyContainer,

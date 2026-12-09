@@ -1,4 +1,4 @@
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/lib/client.ts';
 
 export function identity(object: Inspection): string {
   return (object.Name ?? object.Id ?? '').replace(/^\//, '');

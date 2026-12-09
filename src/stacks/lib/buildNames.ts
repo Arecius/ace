@@ -1,4 +1,4 @@
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { type ComposeModel } from '@/docker/lib/composeModel.ts';
 
 export const buildCacheRepository = (projectId: string) => `ace-build-${projectId}`;
 

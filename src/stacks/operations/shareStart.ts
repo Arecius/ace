@@ -1,7 +1,7 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
+import type { ComposeModel } from '@/docker/lib/composeModel.ts';
 import type { Cloudflared } from '@/infrastructure/cloudflared.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';

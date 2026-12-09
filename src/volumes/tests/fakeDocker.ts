@@ -1,11 +1,12 @@
 import type { Trace } from '@/core/trace.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import { createDocker, createDockerInspection } from '@/docker/lib/client.ts';
 import {
   firstEntryScript,
   listingScript,
   reflinkProbeScript,
   sizeScript,
 } from '@/volumes/lib/scripts.ts';
+import { outcome } from '../../../tests/helpers/fakeDocker.ts';
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };
 
@@ -29,50 +30,50 @@ export function fakeDocker({
   labelled?: Record<string, Record<string, string>>;
   answer?: (argv: string[]) => Answer | undefined;
 } = {}) {
-  const existing = new Set(volumes);
+  const existing = new Set([...volumes, ...Object.keys(labelled)]);
   const calls: string[][] = [];
   const events: string[] = [];
 
-  const docker = {
-    command(argv: string[]) {
-      calls.push(argv);
+  const { signal } = new AbortController();
+  const docker = createDocker({ signal, runner: { run: ({ argv }) => respond(argv) } });
+  const inspection = createDockerInspection({ docker, signal });
 
-      if (argv[0] === 'volume' && argv[1] === 'create') {
-        existing.add(argv.at(-1) as string);
-      }
+  function respond(argv: string[]) {
+    if (argv[0] === 'volume' && argv[1] === 'inspect' && argv[3] !== '{{.Mountpoint}}') {
+      const name = argv[4];
 
-      if (argv[0] === 'volume' && argv[1] === 'rm') {
-        existing.delete(argv.at(-1) as string);
-      }
+      const output = existing.has(name)
+        ? outcome({ stdout: JSON.stringify([{ Name: name, Labels: labelled[name] ?? {} }]) })
+        : outcome({ exitCode: 1, stderr: 'No such volume' });
 
-      const stdout = argv[0] === 'run' ? (scriptOutput[argv.at(-1) as string] ?? '') : '';
+      return Promise.resolve(output);
+    }
 
-      return Promise.resolve({
-        stdout,
-        stderr: '',
-        exitCode: 0,
-        signal: null,
-        timedOut: false,
-        truncated: false,
-        ...answer(argv),
-      });
-    },
-    inspect(_kind: string, id: string) {
-      return Promise.resolve(existing.has(id) ? ({ Name: id } as Inspection) : null);
-    },
-  } as unknown as Docker;
+    if (argv[0] === 'volume' && argv[1] === 'ls' && argv[2] === '--quiet') {
+      const [key, value] = argv[4].slice('label='.length).split('=');
 
-  const inspection = {
-    listByLabel(_kind: string, label: string) {
-      const [key, value] = label.split('=');
+      const names = Object.entries(labelled)
+        .filter(([name, labels]) => existing.has(name) && labels[key] === value)
+        .map(([name]) => name);
 
-      return Promise.resolve(
-        Object.entries(labelled)
-          .filter(([, labels]) => labels[key] === value)
-          .map(([name, labels]) => ({ Name: name, Labels: labels }) as Inspection),
-      );
-    },
-  } as unknown as DockerInspection;
+      return Promise.resolve(outcome({ stdout: names.join('\n') }));
+    }
+
+    // The copy and seed assertions track the commands outside the metadata reads.
+    calls.push(argv);
+
+    if (argv[0] === 'volume' && argv[1] === 'create') {
+      existing.add(argv.at(-1) as string);
+    }
+
+    if (argv[0] === 'volume' && argv[1] === 'rm') {
+      existing.delete(argv.at(-1) as string);
+    }
+
+    const stdout = argv[0] === 'run' ? (scriptOutput[argv.at(-1) as string] ?? '') : '';
+
+    return Promise.resolve(outcome({ stdout, ...answer(argv) }));
+  }
 
   const trace: Trace = {
     invocationId: 'invocation-1',

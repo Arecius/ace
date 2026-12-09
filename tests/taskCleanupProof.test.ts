@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
+import { createDocker } from '@/docker/lib/client.ts';
 import { Open } from '@/runs/operations/open.ts';
 import {
   createProcessRunner,
@@ -34,7 +34,7 @@ cleanTest('a silent events client exits when its owner is SIGKILLed', async () =
     { mode: 0o755 },
   );
 
-  const dockerModule = new URL('../src/infrastructure/docker.ts', import.meta.url).href;
+  const dockerModule = new URL('../src/docker/lib/client.ts', import.meta.url).href;
   const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
   await Deno.writeTextFile(
     join(root, 'owner.ts'),
@@ -165,7 +165,7 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
       join(root, 'owner.ts'),
       `
     import { createCompose } from ${JSON.stringify(composeModule)};
-    import { createDocker } from ${JSON.stringify(new URL('../src/infrastructure/docker.ts', import.meta.url).href)};
+    import { createDocker } from ${JSON.stringify(new URL('../src/docker/lib/client.ts', import.meta.url).href)};
     import { createProcessRunner } from ${JSON.stringify(processModule)};
     import { resultOf } from ${JSON.stringify(new URL('./helpers/result.ts', import.meta.url).href)};
     setTimeout(() => Deno.exit(0), 6000);

@@ -1,13 +1,17 @@
-import { operation, reject, type RejectionError, rejectTool } from '@/core/operation.ts';
-import { type Docker, type DockerInspection, runHelperContainer } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { operation, reject, type RejectionError } from '@/core/operation.ts';
+import type { Docker, DockerInspection } from '@/docker/lib/client.ts';
+import { FetchImagePresence } from '@/docker/operations/fetchImagePresence.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
+import { ListVolumeContainerIds } from '@/docker/operations/listVolumeContainerIds.ts';
+import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
+import { RunHelper } from '@/volumes/operations/runHelper.ts';
 import {
   copyDeadlineMs,
   firstEntryScript,
   listingScript,
   sizeScript,
 } from '@/volumes/lib/scripts.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { type ComposeModel } from '@/docker/lib/composeModel.ts';
 
 export type PlanInput = {
   docker: Docker;
@@ -153,21 +157,6 @@ async function process(input: PlanInput): Promise<ImportPlan> {
   };
 }
 
-async function inUse({ docker }: Pick<PlanInput, 'docker'>, volume: string): Promise<boolean> {
-  const listed = await docker.command(['ps', '--all', '--quiet', '--filter', `volume=${volume}`]);
-
-  if (!processSucceeded(listed)) {
-    return rejectTool('docker', 'docker_inspect_failed', listed);
-  }
-
-  return listed.stdout.trim().length > 0;
-}
-
-// Only the ID is asked for: an image without labels breaks a template that reads them.
-async function imageExists({ docker }: Pick<PlanInput, 'docker'>, image: string): Promise<boolean> {
-  return processSucceeded(await docker.command(['image', 'inspect', '--format', '{{.Id}}', image]));
-}
-
 // Whether both volumes list the same entries, by the check a copy passes before it is kept.
 async function sameListing(
   { docker }: Pick<PlanInput, 'docker'>,
@@ -178,9 +167,10 @@ async function sameListing(
   const listings: string[] = [];
 
   for (const volume of [source, target]) {
-    const listed = await runHelperContainer(docker, {
+    const listed = await RunHelper.execute({
+      docker,
       image,
-      mounts: [`${volume}:/v:ro`],
+      mounts: [{ volume, destination: '/v', readOnly: true }],
       script: listingScript,
       deadlineMs: copyDeadlineMs,
     });
@@ -198,7 +188,12 @@ async function sourceVolumes(
   from: string,
   keys: string[],
 ): Promise<Record<string, string>> {
-  const labelled = await inspection.listByLabel('volume', `${projectLabel}=${from}`);
+  const labelled = await ListVolumesByLabel.execute({
+    inspection,
+    label: projectLabel,
+    value: from,
+  });
+
   const found: Record<string, string> = {};
 
   for (const volume of labelled) {
@@ -210,7 +205,7 @@ async function sourceVolumes(
   }
 
   for (const key of keys.filter((entry) => !found[entry])) {
-    const named = await docker.inspect('volume', `${from}_${key}`);
+    const named = await InspectVolume.execute({ docker, name: `${from}_${key}` });
 
     if (named?.Name) {
       found[key] = named.Name;
@@ -233,22 +228,25 @@ async function planVolume(
     return { ...entry, problem: { id: 'volume_source_missing' } };
   }
 
-  if (!image || !(await imageExists({ docker }, image))) {
+  if (!image || !(await FetchImagePresence.execute({ docker, image }))) {
     return { ...entry, problem: { id: 'volume_copy_image_missing' } };
   }
 
   for (const volume of [source, target]) {
-    if (await inUse({ docker }, volume)) {
+    const containers = await ListVolumeContainerIds.execute({ docker, volume });
+
+    if (containers.length) {
       return { ...entry, problem: { id: 'volume_in_use' } };
     }
   }
 
-  const existing = await docker.inspect('volume', target);
+  const existing = await InspectVolume.execute({ docker, name: target });
 
   if (existing) {
-    const first = await runHelperContainer(docker, {
+    const first = await RunHelper.execute({
+      docker,
       image,
-      mounts: [`${target}:/v:ro`],
+      mounts: [{ volume: target, destination: '/v', readOnly: true }],
       script: firstEntryScript,
     });
 
@@ -259,9 +257,10 @@ async function planVolume(
     }
   }
 
-  const sizes = await runHelperContainer(docker, {
+  const sizes = await RunHelper.execute({
+    docker,
     image,
-    mounts: [`${source}:/v:ro`],
+    mounts: [{ volume: source, destination: '/v', readOnly: true }],
     script: sizeScript,
   });
 
