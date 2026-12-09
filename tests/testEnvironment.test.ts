@@ -1,6 +1,6 @@
 // The preload keeps a test off the folders Ace shares across a machine or a user.
 import { assert, assertEquals } from '@std/assert';
-import { slotPoolDir } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import { proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
 import { testRoot } from './helpers/testRoot.ts';
 

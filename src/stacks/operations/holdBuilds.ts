@@ -1,7 +1,9 @@
 import { join } from '@std/path';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject } from '@/core/operation.ts';
-import { ensurePoolDir, askOwner, type SlotOwner, socketPathTooLong } from '@/slots/pool.ts';
+import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
+import { type SlotOwner, socketPathTooLong } from '@/slots/pool.ts';
+import { askOwner } from '@/slots/queries/owner.ts';
 import {
   answerConnections,
   fitsSocketPath,
@@ -78,7 +80,7 @@ async function holdBuild(
   const { slotsDir, signal } = request;
   const dir = join(slotsDir(), 'builds');
 
-  if (!(await ensurePoolDir(dir))) {
+  if (!(await ensurePrivateFolder(dir))) {
     return reject('slot_pool_unusable');
   }
 

@@ -132,11 +132,15 @@ Deno.test(
       ['s'],
     );
 
-    assertEquals(events.slice(0, 3), [
+    assertEquals(events.slice(0, 5), [
       'Tasks.RunShards started',
       'Tasks.RunShard started',
+      'Slots.Acquire started',
       'Tasks.RunShard started',
+      'Slots.Acquire started',
     ]);
+
+    assertEquals(events.filter((event) => event === 'Slots.Acquire completed').length, 2);
 
     assertEquals(events.filter((event) => event === 'Tasks.RunStep completed').length, 2);
     assertEquals(events.filter((event) => event === 'Tasks.RunShard completed').length, 2);

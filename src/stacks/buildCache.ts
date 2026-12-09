@@ -3,7 +3,7 @@ import type { NoticeSink } from '@/core/notice.ts';
 import { join } from '@std/path';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { ensurePoolDir } from '@/slots/pool.ts';
+import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 
@@ -67,7 +67,7 @@ export async function pruneBuildCache(
       return;
     }
 
-    if (!(await ensurePoolDir(dir))) {
+    if (!(await ensurePrivateFolder(dir))) {
       notice({ id: 'build_cache_prune_skipped' });
 
       return;

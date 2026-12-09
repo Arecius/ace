@@ -1,5 +1,7 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import { acquireSlots, type hostCapacity, type SlotLease } from '@/slots/pool.ts';
+import type { hostCapacity } from '@/slots/lib/hostCapacity.ts';
+import { Acquire } from '@/slots/operations/acquire.ts';
+import type { SlotLease, SlotRequest } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { chooseShards } from '@/tasks/lib/chooseShards.ts';
 import { endOf } from '@/tasks/lib/runState.ts';
@@ -21,7 +23,7 @@ export type ShardPlan = {
   cpus: number;
   memoryBytes: number | null;
   capacity: ReturnType<typeof hostCapacity>;
-  slotCapacity: Parameters<typeof acquireSlots>[1]['capacity'];
+  slotCapacity: SlotRequest['capacity'];
   slotsDir: string;
   // The run's cancel, read once per run.
   cancelled: AbortSignal;
@@ -86,7 +88,8 @@ async function process({ plan, shard }: RunShardInput): Promise<ShardResult> {
   let lease: SlotLease;
 
   try {
-    lease = await acquireSlots(slotsDir, {
+    lease = await Acquire.execute({
+      dir: slotsDir,
       cpus,
       ...(memoryBytes === null ? {} : { memoryBytes }),
       capacity: slotCapacity,

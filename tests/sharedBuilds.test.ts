@@ -8,7 +8,7 @@ import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process.t
 import { Build } from '@/stacks/operations/build.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { inputHash } from '@/stacks/lib/buildInputs.ts';
-import { readHolders } from '@/slots/pool.ts';
+import { readHolders } from '@/slots/queries/holders.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';

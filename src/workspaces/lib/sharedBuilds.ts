@@ -1,6 +1,6 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Docker } from '@/infrastructure/docker.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
 
 type SharedBuildsInput = { docker: Docker; notice: NoticeSink; signal?: AbortSignal };

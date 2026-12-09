@@ -1,7 +1,10 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose } from '@/stacks/compose.ts';
 import { type Docker, type DockerInspection, engineCapacity } from '@/infrastructure/docker.ts';
-import { acquireSlots, hostCapacity, type SlotLease, slotPoolDir } from '@/slots/pool.ts';
+import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
+import { Acquire } from '@/slots/operations/acquire.ts';
+import type { SlotLease } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
@@ -374,7 +377,8 @@ async function holdSlots(
   let lease: SlotLease;
 
   try {
-    lease = await acquireSlots(host.slotsDir, {
+    lease = await Acquire.execute({
+      dir: host.slotsDir,
       cpus,
       ...(memoryBytes === null ? {} : { memoryBytes }),
       capacity: {

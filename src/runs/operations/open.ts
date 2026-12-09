@@ -3,7 +3,8 @@ import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject } from '@/core/operation.ts';
 import { acceptEach, fitsSocketPath } from '@/infrastructure/localSockets.ts';
 import { recordFile } from '@/runs/lib/records.ts';
-import { slotPoolDir, socketPathTooLong } from '@/slots/pool.ts';
+import { socketPathTooLong } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 
 export type RunRegistration = {
   project: string;

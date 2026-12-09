@@ -20,7 +20,8 @@ import { validateReferences } from '@/projects/lib/validation.ts';
 import { shardHeader } from '@/cli/notices.ts';
 import { chooseShards } from '@/tasks/lib/chooseShards.ts';
 import type { ShardRun } from '@/tasks/shards.ts';
-import { acquireSlots, readHeld } from '@/slots/pool.ts';
+import { Acquire } from '@/slots/operations/acquire.ts';
+import { readHeld } from '@/slots/queries/held.ts';
 import { composeTail, type FakeContainer, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import {
   createProject,
@@ -406,7 +407,10 @@ Deno.test('ace run: auto counts the cpus another run holds now', async () => {
       shardTasks('{ shards: auto, max: 4, cpus: 2 }'),
     );
 
-    const other = await resultOf(() => acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } }));
+    const other = await resultOf(() =>
+      Acquire.execute({ dir: pool, cpus: 2, capacity: { cpus: 64 } }),
+    );
+
     assert(other.success);
 
     try {
@@ -443,7 +447,10 @@ Deno.test('ace run: the plain-text header says how the count was chosen', async 
       shardTasks('{ shards: auto, max: 6, cpus: 1 }'),
     );
 
-    const other = await resultOf(() => acquireSlots(pool, { cpus: 2, capacity: { cpus: 64 } }));
+    const other = await resultOf(() =>
+      Acquire.execute({ dir: pool, cpus: 2, capacity: { cpus: 64 } }),
+    );
+
     assert(other.success);
 
     try {
@@ -1319,7 +1326,8 @@ Deno.test('ace run: a shard that waits for slots says so on its own line', async
 
     // Another project's run holds all six cpus of the pool until the waiting line appears.
     const other = await resultOf(() =>
-      acquireSlots(pool, {
+      Acquire.execute({
+        dir: pool,
         cpus: 6,
         capacity: { cpus: 64 },
         owner: { stack: 'other-project', task: 'e2e' },
@@ -1697,7 +1705,8 @@ type RunData = { slotWaits?: { task: string; waitedMs: number }[] };
 // Holds the whole pool of the fake engine's eight cpus (six) as another project's run.
 async function holdWholePool(pool: string) {
   const other = await resultOf(() =>
-    acquireSlots(pool, {
+    Acquire.execute({
+      dir: pool,
       cpus: 6,
       capacity: { cpus: 64 },
       owner: { stack: 'other-project', task: 'build' },

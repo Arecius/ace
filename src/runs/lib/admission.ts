@@ -1,6 +1,6 @@
 import { join } from '@std/path';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 
 // Serialize owner admission with down's live-owner check and teardown. Runs release the mutex
 // once their owner is registered, so pulls, tasks and shard teardowns never hold it.

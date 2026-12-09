@@ -3,7 +3,7 @@ import { attempt } from '@/cli/attempt.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { createDocker } from '@/infrastructure/docker.ts';
 import { List as SlotsList } from '@/slots/operations/list.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import { createCompose } from '@/stacks/compose.ts';
 import { Plan as TaskPlan } from '@/tasks/operations/plan.ts';
 import { runExec, runTask } from '../tasks.ts';

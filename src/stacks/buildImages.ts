@@ -4,7 +4,7 @@ import { join } from '@std/path';
 import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
 import { claimMaintenance, maintenanceHours } from '@/stacks/buildCache.ts';
-import { ensurePoolDir } from '@/slots/pool.ts';
+import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
 
 // Every build of new inputs leaves a build tag, and nothing else ever removes one: a project whose
 // images change with its source would keep an image per edit. A build is unused when no copy's
@@ -125,7 +125,7 @@ export async function pruneBuildImages(
       return;
     }
 
-    if (!(await ensurePoolDir(dir))) {
+    if (!(await ensurePrivateFolder(dir))) {
       notice({ id: 'build_image_prune_skipped' });
 
       return;
