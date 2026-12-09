@@ -241,6 +241,7 @@ Deno.test('a Compose project directory outside the repository is refused a works
     answer(up.stdout).errors.map(({ id }) => id),
     ['compose_directory_outside_repository'],
   );
+
   assertEquals(await exists(join(base, 'shop-workspaces')), false);
 });
 
@@ -323,6 +324,7 @@ Deno.test(
     assertEquals(trace.report.worktreeKept, [
       { folder: worktree, usedBy: [join('services', 'api')] },
     ]);
+
     assertEquals(await exists(join(worktree, 'web', '.ace')), false);
     assertEquals(await exists(join(worktree, 'services', 'api', '.ace', '.gitignore')), true);
   },

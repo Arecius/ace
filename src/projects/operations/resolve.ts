@@ -97,12 +97,17 @@ async function validate(input: ResolveInput) {
 
     const { workspaceName, workspaceRoot, projectRoot } = located;
 
+    const worktree = workspaceName !== 'default' && (await isWorktree(located.worktreeRoot));
+
     const project =
       workspaceName === 'default'
-        ? await asDefault(await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') }))
+        ? await asDefault(
+            await Load.execute({ manifestFile: join(workspaceRoot, 'ace.yaml') }),
+            projectRoot,
+          )
         : await asWorktree(
-            await loadWorkspaceProject({ workspaceRoot, projectRoot }),
-            located.worktreeRoot,
+            await loadWorkspaceProject({ workspaceRoot, projectRoot, worktree }),
+            worktree,
           );
 
     if (located.project && located.project !== project.manifest.project.id) {
@@ -228,11 +233,14 @@ async function markedAt(folder: string): Promise<Located | null> {
 
 // A named workspace reads its own ace.yaml when it has one (the worktree of a monorepo carries it),
 // otherwise the primary's; either way every relative path resolves against the workspace folder.
+// In a worktree of the project's own checkout that folder is the one of ace.yaml; in any other
+// workspace it stands for the Compose project directory.
 async function loadWorkspaceProject(input: {
   workspaceRoot: string;
   projectRoot: string;
+  worktree: boolean;
 }): Promise<Project> {
-  const { workspaceRoot, projectRoot } = input;
+  const { workspaceRoot, projectRoot, worktree } = input;
 
   const own = join(workspaceRoot, 'ace.yaml');
 
@@ -252,12 +260,15 @@ async function loadWorkspaceProject(input: {
   }
 
   const primaryProject = await Load.execute({ manifestFile: primary });
+  const ownCheckout = worktree && !Object.keys(primaryProject.manifest.repositories).length;
 
-  const directory = workspaceDefinitionDirectory({
-    manifest: primaryProject.manifest,
-    projectRoot,
-    workspaceRoot,
-  });
+  const directory = ownCheckout
+    ? workspaceRoot
+    : workspaceDefinitionDirectory({
+        manifest: primaryProject.manifest,
+        projectRoot,
+        workspaceRoot,
+      });
 
   const inside = join(directory, 'ace.yaml');
 
@@ -269,17 +280,21 @@ async function loadWorkspaceProject(input: {
 }
 
 // The main checkout of a project that declares no repository is its own repository.
-async function asDefault(project: Project): Promise<Project> {
-  return { ...project, manifest: (await checkoutOf(project.manifest, project.root)).manifest };
+async function asDefault(project: Project, projectRoot: string): Promise<Project> {
+  return { ...project, manifest: (await checkoutOf(project.manifest, projectRoot)).manifest };
 }
 
 // A named workspace that is a worktree is the checkout of a project that declares no repository.
-// Its `.git`, at the top of the worktree, is then a file; a folder workspace has none.
-async function asWorktree(project: Project, worktreeRoot: string): Promise<Project> {
-  const git = join(worktreeRoot, '.git');
-  const worktree = (await exists(git)) && (await Deno.stat(git)).isFile;
-
+function asWorktree(project: Project, worktree: boolean): Project {
   return worktree ? { ...project, manifest: withOwnCheckout(project.manifest) } : project;
+}
+
+// Whether a workspace's folder is a worktree: its `.git`, at the top, is then a file; a folder
+// workspace has none.
+async function isWorktree(worktreeRoot: string): Promise<boolean> {
+  const git = join(worktreeRoot, '.git');
+
+  return (await exists(git)) && (await Deno.stat(git)).isFile;
 }
 
 async function exists(path: string): Promise<boolean> {

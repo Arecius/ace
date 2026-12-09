@@ -110,7 +110,9 @@ async function belowTopWorkspaceAt(
 // Whether the folder, in which no workspace was found, is a workspace all the same: a linked
 // worktree named as a workspace, in a folder named as the project's workspaces folder or holding
 // what Ace's creation of one wrote last. Its link is broken or does not lead to the checkout; only
-// that checkout can tell what it is, and where its workspaces folder is.
+// that checkout can tell what it is, and where its workspaces folder is. The folder of the workspace
+// is the folder of ace.yaml in a worktree of the project's own checkout, the Compose project
+// directory for declared repositories.
 export async function lostWorkspaceAt(folder: string): Promise<boolean> {
   const manifest = await manifestIn(folder);
 
@@ -118,7 +120,10 @@ export async function lostWorkspaceAt(folder: string): Promise<boolean> {
     return false;
   }
 
-  const directory = resolve(folder, manifest.compose.projectDirectory);
+  const directory = Object.keys(manifest.repositories).length
+    ? resolve(folder, manifest.compose.projectDirectory)
+    : folder;
+
   const tree = await worktreeHolding(directory);
 
   if (!WorkspaceMarkerSchema.shape.workspace.safeParse(basename(tree)).success) {

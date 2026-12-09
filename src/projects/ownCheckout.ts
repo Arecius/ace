@@ -13,8 +13,9 @@ const ownCheckout: Manifest['repositories'][string] = {
   environmentFiles: [],
 };
 
-// The one rule for a project: it is its own checkout when its Compose project directory is in a Git
-// repository, at its top or below it, and it does not ask for folder workspaces.
+// The one rule for a project: it is its own checkout when the folder of its ace.yaml is in a Git
+// repository, at its top or below it, and it does not ask for folder workspaces. Its Compose project
+// directory plays no part.
 export async function ownCheckoutAt(manifest: Manifest, projectRoot: string): Promise<Manifest> {
   return (await checkoutOf(manifest, projectRoot)).manifest;
 }
@@ -25,13 +26,11 @@ export async function checkoutOf(
   manifest: Manifest,
   projectRoot: string,
 ): Promise<{ manifest: Manifest; projectPath: string }> {
-  const declared = Object.keys(manifest.repositories).length > 0 && !usesOwnCheckout(manifest);
-
-  if (declared || manifest.workspaces.mode === 'directory') {
+  if (declaresRepositories(manifest) || manifest.workspaces.mode === 'directory') {
     return { manifest, projectPath: '' };
   }
 
-  const place = await repositoryPlace(resolve(projectRoot, manifest.compose.projectDirectory));
+  const place = await repositoryPlace(projectRoot);
 
   return place
     ? { manifest: withOwnCheckout(manifest), projectPath: place.projectPath }
@@ -39,14 +38,17 @@ export async function checkoutOf(
 }
 
 // What the paths of a main checkout are taken from, to give them their place in a workspace: the
-// top of the repository for a project below it, else the Compose project directory. A path X of
-// the main checkout is `join(worktreeRoot, relative(anchor, X))` in the workspace.
+// Compose project directory for a project that declares its repositories, else the top of the
+// repository the folder of ace.yaml is in. A path X of the main checkout is
+// `join(worktreeRoot, relative(anchor, X))` in the workspace.
 export function checkoutAnchor(
   manifest: Manifest,
   projectRoot: string,
   projectPath: string,
 ): string {
-  return upFrom(resolve(projectRoot, manifest.compose.projectDirectory), projectPath);
+  return declaresRepositories(manifest)
+    ? resolve(projectRoot, manifest.compose.projectDirectory)
+    : upFrom(projectRoot, projectPath);
 }
 
 // The top of the worktree of a named workspace whose project's folder is `folder`: the folder of
@@ -112,4 +114,8 @@ export async function repositoryPlace(
 // Whether the manifest's repository is the one `withOwnCheckout` added, not one it declares.
 export function usesOwnCheckout(manifest: Manifest): boolean {
   return manifest.repositories[ownCheckoutKey] === ownCheckout;
+}
+
+function declaresRepositories(manifest: Manifest): boolean {
+  return Object.keys(manifest.repositories).length > 0 && !usesOwnCheckout(manifest);
 }
