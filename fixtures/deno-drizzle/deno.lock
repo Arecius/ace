@@ -1,12 +1,12 @@
 {
   "version": "5",
   "specifiers": {
-    "npm:drizzle-orm@0.44.5": "0.44.5_postgres@3.4.7",
+    "npm:drizzle-orm@0.45.4": "0.45.4_postgres@3.4.7",
     "npm:postgres@3.4.7": "3.4.7"
   },
   "npm": {
-    "drizzle-orm@0.44.5_postgres@3.4.7": {
-      "integrity": "sha512-jBe37K7d8ZSKptdKfakQFdeljtu3P2Cbo7tJoJSVZADzIKOBo9IAJPOmMsH2bZl90bZgh8FQlD8BjxXA/zuBkQ==",
+    "drizzle-orm@0.45.4_postgres@3.4.7": {
+      "integrity": "sha512-NiM1YZpJ2UxyeE67DpDDZ+Tsw4YLX3trSlkNT7Tm9eKoUNb1LvaAaQzXgYQsWs+AQ9TUmmwMmBOCXuqqxUWKKQ==",
       "dependencies": [
         "postgres"
       ],
@@ -20,7 +20,7 @@
   },
   "workspace": {
     "dependencies": [
-      "npm:drizzle-orm@0.44.5",
+      "npm:drizzle-orm@0.45.4",
       "npm:postgres@3.4.7"
     ]
   }

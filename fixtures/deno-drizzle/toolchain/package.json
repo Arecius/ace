@@ -3,7 +3,7 @@
   "private": true,
   "description": "Node toolchain used only inside the migrator container to run drizzle-kit generate.",
   "dependencies": {
-    "drizzle-kit": "0.31.4",
-    "drizzle-orm": "0.44.5"
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.4"
   }
 }

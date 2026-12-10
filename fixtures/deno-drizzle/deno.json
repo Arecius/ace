@@ -2,8 +2,8 @@
   "compilerOptions": { "strict": true },
   "fmt": { "semiColons": false, "singleQuote": false },
   "imports": {
-    "drizzle-orm": "npm:drizzle-orm@0.44.5",
-    "drizzle-orm/": "npm:/drizzle-orm@0.44.5/",
+    "drizzle-orm": "npm:drizzle-orm@0.45.4",
+    "drizzle-orm/": "npm:/drizzle-orm@0.45.4/",
     "postgres": "npm:postgres@3.4.7"
   },
   "tasks": {

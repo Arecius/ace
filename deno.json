@@ -15,7 +15,7 @@
     "@std/path": "jsr:@std/path@1.1.2",
     "@std/yaml": "jsr:@std/yaml@1.0.9",
     "@std/cli/parse-args": "jsr:@std/cli@1.0.22/parse-args",
-    "zod": "npm:zod@4.1.5"
+    "zod": "npm:zod@4.6.7"
   },
   "tasks": {
     "check": "deno check src/cli.ts src/**/*.ts tests/*.ts tests/helpers/*.ts checks/*.ts",
