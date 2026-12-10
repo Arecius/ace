@@ -26,7 +26,7 @@ import {
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
-import { repositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
+import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
 export type PlanInitInput = {
@@ -217,7 +217,7 @@ async function noteWorkspaces(
   }
 
   const others = await otherCheckouts({ manifest: manifest.data, projectRoot: root });
-  const place = await repositoryPlace(root);
+  const place = await FetchRepositoryPlace.execute({ folder: root });
 
   if (place?.projectPath) {
     notice({

@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { repositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
+import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 
 async function inFolder(run: (root: string) => Promise<void>): Promise<void> {
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: 'place-' }));
@@ -13,53 +13,74 @@ async function inFolder(run: (root: string) => Promise<void>): Promise<void> {
   }
 }
 
-Deno.test('a folder with `.git` is the top of its repository', async () => {
-  await inFolder(async (root) => {
-    await Deno.mkdir(join(root, 'acme', '.git'));
+Deno.test(
+  'Git.FetchRepositoryPlace: a folder with `.git` is the top of its repository',
+  async () => {
+    await inFolder(async (root) => {
+      await Deno.mkdir(join(root, 'acme', '.git'));
 
-    assertEquals(await repositoryPlace(join(root, 'acme')), {
-      top: join(root, 'acme'),
-      projectPath: '',
+      assertEquals(await FetchRepositoryPlace.execute({ folder: join(root, 'acme') }), {
+        top: join(root, 'acme'),
+        projectPath: '',
+      });
     });
-  });
-});
+  },
+);
 
-Deno.test('a folder below the top has its path from the top', async () => {
-  await inFolder(async (root) => {
-    await Deno.mkdir(join(root, 'acme', '.git'));
+Deno.test(
+  'Git.FetchRepositoryPlace: a folder below the top has its path from the top',
+  async () => {
+    await inFolder(async (root) => {
+      await Deno.mkdir(join(root, 'acme', '.git'));
 
-    assertEquals(await repositoryPlace(join(root, 'acme', 'services', 'api')), {
-      top: join(root, 'acme'),
-      projectPath: join('services', 'api'),
+      assertEquals(
+        await FetchRepositoryPlace.execute({ folder: join(root, 'acme', 'services', 'api') }),
+        {
+          top: join(root, 'acme'),
+          projectPath: join('services', 'api'),
+        },
+      );
     });
-  });
-});
+  },
+);
 
-Deno.test('a `.git` file, as a linked worktree has, marks the top too', async () => {
-  await inFolder(async (root) => {
-    await Deno.writeTextFile(join(root, 'acme', '.git'), 'gitdir: /elsewhere/.git/worktrees/x\n');
+Deno.test(
+  'Git.FetchRepositoryPlace: a `.git` file, as a linked worktree has, marks the top too',
+  async () => {
+    await inFolder(async (root) => {
+      await Deno.writeTextFile(join(root, 'acme', '.git'), 'gitdir: /elsewhere/.git/worktrees/x\n');
 
-    assertEquals(await repositoryPlace(join(root, 'acme', 'services', 'api')), {
-      top: join(root, 'acme'),
-      projectPath: join('services', 'api'),
+      assertEquals(
+        await FetchRepositoryPlace.execute({ folder: join(root, 'acme', 'services', 'api') }),
+        {
+          top: join(root, 'acme'),
+          projectPath: join('services', 'api'),
+        },
+      );
     });
-  });
-});
+  },
+);
 
-Deno.test('the nearest `.git` up wins over one further up', async () => {
+Deno.test('Git.FetchRepositoryPlace: the nearest `.git` up wins over one further up', async () => {
   await inFolder(async (root) => {
     await Deno.mkdir(join(root, 'acme', '.git'));
     await Deno.mkdir(join(root, 'acme', 'services', '.git'));
 
-    assertEquals(await repositoryPlace(join(root, 'acme', 'services', 'api')), {
-      top: join(root, 'acme', 'services'),
-      projectPath: 'api',
-    });
+    assertEquals(
+      await FetchRepositoryPlace.execute({ folder: join(root, 'acme', 'services', 'api') }),
+      {
+        top: join(root, 'acme', 'services'),
+        projectPath: 'api',
+      },
+    );
   });
 });
 
-Deno.test('a folder in no repository has no place', async () => {
+Deno.test('Git.FetchRepositoryPlace: a folder in no repository has no place', async () => {
   await inFolder(async (root) => {
-    assertEquals(await repositoryPlace(join(root, 'acme', 'services', 'api')), null);
+    assertEquals(
+      await FetchRepositoryPlace.execute({ folder: join(root, 'acme', 'services', 'api') }),
+      null,
+    );
   });
 });

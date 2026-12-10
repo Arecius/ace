@@ -6,7 +6,7 @@ import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
-import { repositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
+import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -56,7 +56,7 @@ async function belowTopWorkspaceAt(
   folder: string,
   own: Manifest | null,
 ): Promise<WorktreeWorkspace | null> {
-  const place = await repositoryPlace(folder);
+  const place = await FetchRepositoryPlace.execute({ folder });
 
   if (!place?.projectPath) {
     return null;

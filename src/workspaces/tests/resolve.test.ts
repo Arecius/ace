@@ -112,10 +112,22 @@ Deno.test('Workspaces.Resolve finds the default workspace from a folder inside i
       await composeProjectName({ project: 'shop', workspace: 'default', folder: project }),
     );
 
-    // Workspaces.Resolve around five reads of Git's files, Projects.Load and
+    // Workspaces.Resolve around eleven reads of Git's files, Projects.Load and
     // Projects.FetchComposeName.
     assertEquals(events, [
       'started',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
       'started',
       'completed',
       'started',
