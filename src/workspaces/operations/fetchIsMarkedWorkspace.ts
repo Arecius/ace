@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import { isMarkedWorkspace } from '@/projects/queries/isMarkedWorkspace.ts';
+import { isMarkedWorkspace } from '@/workspaces/queries/isMarkedWorkspace.ts';
 
 type FetchIsMarkedWorkspaceInput = {
   project: string;

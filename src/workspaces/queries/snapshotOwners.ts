@@ -5,7 +5,7 @@ import { Rejection } from '@/core/operation.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
-import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
+import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { Ownership, Snapshot } from '@/volumes/operations/release.ts';

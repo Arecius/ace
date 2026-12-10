@@ -3,7 +3,7 @@ import { reject } from '@/core/operation.ts';
 import { canonical, folderEntries } from '@/infrastructure/paths.ts';
 import { boundaryFailure } from '@/projects/lib/boundaryFailure.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
-import { isMarkedWorkspace } from '@/projects/queries/isMarkedWorkspace.ts';
+import { isMarkedWorkspace } from '@/workspaces/queries/isMarkedWorkspace.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';

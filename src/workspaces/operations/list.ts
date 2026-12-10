@@ -4,7 +4,7 @@ import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel
 import { canonical, exists } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
+import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import type { ResolveOutput } from '@/projects/schemas.ts';

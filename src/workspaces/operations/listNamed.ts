@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
+import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
 
 type ListNamedInput = { manifest: Manifest; projectRoot: string };
 

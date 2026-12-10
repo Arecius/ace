@@ -13,11 +13,11 @@ import {
   usesOwnCheckout,
   withOwnCheckout,
 } from '@/projects/lib/ownCheckout.ts';
-import { worktreeTop } from '@/projects/queries/worktreeTop.ts';
-import { workspaceDefinitionDirectory } from '@/projects/lib/workspaceDefinitionDirectory.ts';
+import { worktreeTop } from '@/workspaces/queries/worktreeTop.ts';
+import { workspaceDefinitionDirectory } from '@/workspaces/lib/workspaceDefinitionDirectory.ts';
 import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
-import { lostWorkspaceAt } from '@/projects/queries/lostWorkspaceAt.ts';
-import { worktreeWorkspaceAt } from '@/projects/queries/worktreeWorkspaceAt.ts';
+import { lostWorkspaceAt } from '@/workspaces/queries/lostWorkspaceAt.ts';
+import { worktreeWorkspaceAt } from '@/workspaces/queries/worktreeWorkspaceAt.ts';
 
 type ResolveInput = {
   directory: string;
