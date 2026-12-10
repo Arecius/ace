@@ -6,6 +6,7 @@ import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { operationContainerLabels } from '@/runs/lib/labels.ts';
 import { recordFile } from '@/runs/lib/records.ts';
 import { deadOwner } from '@/runs/queries/deadOwner.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 
 type RecoverInput = {
   docker: Docker;
@@ -96,7 +97,7 @@ async function recoverOne(
     labels['com.docker.compose.project'] !== project ||
     !run ||
     !owner ||
-    !(await deadOwner(owner))
+    !(await deadOwner(owner, await FetchFolder.execute({})))
   ) {
     return unfinished(null);
   }

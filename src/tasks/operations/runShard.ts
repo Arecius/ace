@@ -1,7 +1,6 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import { Acquire } from '@/slots/operations/acquire.ts';
-import type { SlotLease, SlotRequest } from '@/slots/pool.ts';
+import type { SlotAmount, SlotLease, SlotRequest } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { chooseShards } from '@/tasks/lib/chooseShards.ts';
 import { endOf } from '@/tasks/lib/runState.ts';
@@ -23,7 +22,7 @@ export type ShardPlan = {
   count: ReturnType<typeof chooseShards>['count'];
   cpus: number;
   memoryBytes: number | null;
-  capacity: ReturnType<typeof hostCapacity>;
+  capacity: SlotAmount;
   slotCapacity: SlotRequest['capacity'];
   slotsDir: string;
   // The run's cancel, read once per run.

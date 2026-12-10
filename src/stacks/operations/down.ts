@@ -12,14 +12,12 @@ import type {
   ComposeModel,
   ComposeInvocation,
 } from '@/docker/docker.ts';
-import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { processSucceeded } from '@/infrastructure/process.ts';
-import { admissionLock } from '@/runs/lib/admission.ts';
+import { HoldAdmission } from '@/runs/operations/holdAdmission.ts';
 import { Cancel } from '@/runs/operations/cancel.ts';
 import { Recover } from '@/runs/operations/recover.ts';
 import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
-import { liveRuns } from '@/runs/queries/liveRuns.ts';
-import { slotPoolDir } from '@/slots/queries/poolDir.ts';
+import { ListLive } from '@/runs/operations/listLive.ts';
 import { builtImageName } from '@/stacks/lib/buildNames.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import {
@@ -78,9 +76,10 @@ export const Down = operation({
 });
 
 async function process(input: DownInput): Promise<DownOutput> {
-  const lock = await admissionLock(slotPoolDir(), input.context.composeProject);
-
-  return withFolderMutex(lock, () => takeDown(input));
+  return HoldAdmission.execute({
+    project: input.context.composeProject,
+    work: () => takeDown(input),
+  });
 }
 
 // A stack that routes has the proxy leave its networks before Compose removes them, which Docker
@@ -185,7 +184,7 @@ async function endTaskRuns(
   context: DerivedContext,
   force?: boolean,
 ): Promise<void> {
-  const live = await liveRuns(docker, context.composeProject);
+  const live = await ListLive.execute({ docker, project: context.composeProject });
 
   if (live.length && !force) {
     reject(...live.map(({ task }) => ({ id: 'stack_task_running', task })));

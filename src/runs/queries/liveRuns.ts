@@ -6,7 +6,6 @@ import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByL
 import { operationContainerLabels } from '@/runs/lib/labels.ts';
 import { recordName } from '@/runs/lib/records.ts';
 import { deadOwner } from '@/runs/queries/deadOwner.ts';
-import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 
 export type LiveRun = { path: string; task: string };
 
@@ -20,9 +19,12 @@ const invalidRecord: RecordRead = { valid: false, run: null };
 // Use the same conservative owner proof as recovery: only a refused owner socket is dead.
 // Rejects with `run_owner_invalid` when a record cannot be trusted, and `docker_inspect_failed`
 // when Docker cannot list the run containers.
-export async function liveRuns(docker: Docker, project: string): Promise<LiveRun[]> {
+export async function liveRuns(
+  docker: Docker,
+  project: string,
+  folder: string,
+): Promise<LiveRun[]> {
   const runs = new Map<string, string>();
-  const folder = slotPoolDir();
   await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
 
   for await (const entry of Deno.readDir(folder)) {
@@ -37,7 +39,7 @@ export async function liveRuns(docker: Docker, project: string): Promise<LiveRun
     }
   }
 
-  for (const { path, task } of await containerRuns(docker, project)) {
+  for (const { path, task } of await containerRuns(docker, project, folder)) {
     runs.set(path, task);
   }
 
@@ -80,7 +82,11 @@ async function readRunRecord(folder: string, project: string, name: string): Pro
     return invalidRecord;
   }
 
-  if (record?.project === project && typeof record.task === 'string' && !(await deadOwner(path))) {
+  if (
+    record?.project === project &&
+    typeof record.task === 'string' &&
+    !(await deadOwner(path, folder))
+  ) {
     return { valid: true, run: { path, task: record.task } };
   }
 
@@ -88,7 +94,7 @@ async function readRunRecord(folder: string, project: string, name: string): Pro
 }
 
 // The runs whose containers Docker still has, found by their labels.
-async function containerRuns(docker: Docker, project: string): Promise<LiveRun[]> {
+async function containerRuns(docker: Docker, project: string, folder: string): Promise<LiveRun[]> {
   const deadline = Date.now() + 20000;
 
   const ids = await ListContainerIdsByLabel.execute({
@@ -111,7 +117,7 @@ async function containerRuns(docker: Docker, project: string): Promise<LiveRun[]
       labels['com.docker.compose.project'] === project &&
       run &&
       owner &&
-      !(await deadOwner(owner))
+      !(await deadOwner(owner, folder))
     ) {
       runs.push({ path: owner, task: labels['dev.ace.task'] ?? run });
     }
