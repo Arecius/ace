@@ -1,5 +1,5 @@
 import { declaresRepositories, withOwnCheckout } from '@/projects/lib/ownCheckout.ts';
-import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
+import { repositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The manifest by the own-checkout rule (`lib/ownCheckout.ts`), with the project's path from the

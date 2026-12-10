@@ -6,7 +6,7 @@ import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
-import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
+import { repositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';

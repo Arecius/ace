@@ -4,7 +4,7 @@ import { FetchIsLinkedWorktree } from '@/git/operations/fetchIsLinkedWorktree.ts
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
-import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
+import { repositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 
 // Whether the folder, in which no workspace was found, is a workspace all the same: a linked

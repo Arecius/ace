@@ -26,7 +26,7 @@ import {
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
-import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
+import { repositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 
 export type PlanInitInput = {
