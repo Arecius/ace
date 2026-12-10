@@ -10,12 +10,12 @@ type FetchSnapshotOwnersInput = {
 };
 
 /**
- * Volumes.FetchSnapshotOwners: classifies seed snapshots by their checkout.
+ * Workspaces.FetchSnapshotOwners: classifies seed snapshots by their checkout.
  *
  * @returns The names of this checkout's snapshots and those whose checkout is gone.
  */
 export const FetchSnapshotOwners = operation({
-  name: 'Volumes.FetchSnapshotOwners',
+  name: 'Workspaces.FetchSnapshotOwners',
   context: ({ manifest }: FetchSnapshotOwnersInput) => ({ project: manifest.project.id }),
   process({ manifest, projectRoot, snapshots }): Promise<Ownership> {
     return snapshotOwners({ manifest, projectRoot }, snapshots);
