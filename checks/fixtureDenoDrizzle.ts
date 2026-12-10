@@ -100,8 +100,8 @@ Deno.test('deno-drizzle pins its runtime image and dependency versions', async (
   );
 
   assertEquals(config.imports, {
-    'drizzle-orm': 'npm:drizzle-orm@0.44.5',
-    'drizzle-orm/': 'npm:/drizzle-orm@0.44.5/',
+    'drizzle-orm': 'npm:drizzle-orm@0.45.4',
+    'drizzle-orm/': 'npm:/drizzle-orm@0.45.4/',
     postgres: 'npm:postgres@3.4.7',
   });
 });
@@ -130,7 +130,7 @@ Deno.test(
     assertEquals(compose.services.migrator?.build?.context, './toolchain');
     /* eslint-disable-next-line no-template-curly-in-string */
     assertEquals(compose.services.migrator?.image, '${ACE_NAMESPACE}-migrator:local');
-    assertEquals(lock.packages['node_modules/drizzle-kit']?.version, '0.31.4');
-    assertEquals(lock.packages['node_modules/drizzle-orm']?.version, '0.44.5');
+    assertEquals(lock.packages['node_modules/drizzle-kit']?.version, '0.31.11');
+    assertEquals(lock.packages['node_modules/drizzle-orm']?.version, '0.45.4');
   },
 );

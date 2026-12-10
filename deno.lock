@@ -7,7 +7,7 @@
     "jsr:@std/path@1.1.2": "1.1.2",
     "jsr:@std/yaml@*": "1.0.9",
     "jsr:@std/yaml@1.0.9": "1.0.9",
-    "npm:zod@4.1.5": "4.1.5"
+    "npm:zod@4.6.7": "4.6.7"
   },
   "jsr": {
     "@std/assert@1.0.14": {
@@ -33,8 +33,8 @@
     }
   },
   "npm": {
-    "zod@4.1.5": {
-      "integrity": "sha512-rcUUZqlLJgBC33IT3PNMgsCq6TzLQEG/Ei/KTCU0PedSWRMAXoOUN+4t/0H+Q8bdnLPdqUYnvboJT0bn/229qg=="
+    "zod@4.6.7": {
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="
     }
   },
   "workspace": {
@@ -43,7 +43,7 @@
       "jsr:@std/cli@1.0.22",
       "jsr:@std/path@1.1.2",
       "jsr:@std/yaml@1.0.9",
-      "npm:zod@4.1.5"
+      "npm:zod@4.6.7"
     ]
   }
 }
