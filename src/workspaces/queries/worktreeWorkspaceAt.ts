@@ -3,12 +3,12 @@
 import { basename, dirname, join, relative, resolve } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
 import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
-import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
-import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { repositoriesOf } from '@/workspaces/lib/ownCheckout.ts';
+import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
 import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
 import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
-import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { worktreeLinks } from '@/workspaces/queries/worktreeLinks.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type WorktreeWorkspace = {

@@ -4,7 +4,7 @@ import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { createGit } from '@/git/git.ts';
 import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import { Resolve } from '@/workspaces/operations/resolve.ts';
 import { Select } from '@/workspaces/operations/select.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';

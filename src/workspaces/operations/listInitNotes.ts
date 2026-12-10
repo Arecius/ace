@@ -3,9 +3,9 @@ import type { Notice } from '@/core/notice.ts';
 import { systemErrorId } from '@/core/systemError.ts';
 import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { FetchParsedManifest } from '@/projects/operations/fetchParsedManifest.ts';
-import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
-import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
-import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { ownWorkspacesRoot } from '@/workspaces/lib/ownWorkspacesRoot.ts';
+import { gitConfigBase } from '@/workspaces/queries/gitConfigBase.ts';
+import { otherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
 
 type ListInitNotesInput = {
   // The ace.yaml `Projects.Init.Plan` drafted, as its text.

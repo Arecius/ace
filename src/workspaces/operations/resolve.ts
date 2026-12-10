@@ -6,16 +6,16 @@ import { Load } from '@/projects/operations/load.ts';
 import type { Project, ResolvedWorkspace } from '@/projects/schemas.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
 import {
   checkoutAnchor,
   upFrom,
   usesOwnCheckout,
   withOwnCheckout,
-} from '@/projects/lib/ownCheckout.ts';
+} from '@/workspaces/lib/ownCheckout.ts';
 import { worktreeTop } from '@/workspaces/queries/worktreeTop.ts';
 import { workspaceDefinitionDirectory } from '@/workspaces/lib/workspaceDefinitionDirectory.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
 import { lostWorkspaceAt } from '@/workspaces/queries/lostWorkspaceAt.ts';
 import { worktreeWorkspaceAt } from '@/workspaces/queries/worktreeWorkspaceAt.ts';
 

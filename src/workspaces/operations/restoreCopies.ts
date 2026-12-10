@@ -9,7 +9,7 @@ import type { NoticeSink } from '@/core/notice.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import { Resolve } from '@/workspaces/operations/resolve.ts';
 import type { ResolvedWorkspace, ResolveOutput, Manifest } from '@/projects/schemas.ts';
-import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
+import { checkoutAnchor, usesOwnCheckout } from '@/workspaces/lib/ownCheckout.ts';
 import { worktreeTop } from '@/workspaces/queries/worktreeTop.ts';
 import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
 import { notInCommit } from '@/workspaces/queries/notInCommit.ts';

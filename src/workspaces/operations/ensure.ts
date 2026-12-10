@@ -22,12 +22,12 @@ import {
   ownCheckoutKey,
   usesOwnCheckout,
   withOwnCheckoutCopies,
-} from '@/projects/lib/ownCheckout.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
-import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+} from '@/workspaces/lib/ownCheckout.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import { gitConfigBase } from '@/workspaces/queries/gitConfigBase.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
+import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
 import { ListRecordedWorktrees } from '@/git/operations/listRecordedWorktrees.ts';
 import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
@@ -35,9 +35,9 @@ import { FetchCommit } from '@/git/operations/fetchCommit.ts';
 import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
 import { FetchFolderExists } from '@/git/operations/fetchFolderExists.ts';
 import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
-import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
-import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
-import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
+import { otherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
+import { ownWorkspacesRoot } from '@/workspaces/lib/ownWorkspacesRoot.ts';
+import { worktreeLinks } from '@/workspaces/queries/worktreeLinks.ts';
 import { checkoutProjects } from '@/workspaces/queries/worktreeUsers.ts';
 
 export type EnsureInput = {

@@ -1,8 +1,8 @@
 import { operation, reject } from '@/core/operation.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
-import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
 import { Resolve } from '@/workspaces/operations/resolve.ts';
 import type { ResolvedWorkspace } from '@/projects/schemas.ts';
 

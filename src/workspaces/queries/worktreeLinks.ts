@@ -1,8 +1,8 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import { FetchWorktreeRecord } from '@/git/operations/fetchWorktreeRecord.ts';
-import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
-import { ownWorktree } from '@/projects/lib/ownWorktree.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { checkoutAnchor } from '@/workspaces/lib/ownCheckout.ts';
+import { ownWorktree } from '@/workspaces/lib/ownWorktree.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type Place = { manifest: Manifest; projectRoot: string; workspaceRoot: string };

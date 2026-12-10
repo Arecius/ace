@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
 
 type FetchCheckoutInput = { manifest: Manifest; projectRoot: string };
 

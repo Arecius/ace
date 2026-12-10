@@ -6,16 +6,16 @@ import { Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical, contains, exists } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
+import { checkoutAnchor } from '@/workspaces/lib/ownCheckout.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
 import { ListRecordedWorktrees } from '@/git/operations/listRecordedWorktrees.ts';
 import { manifestIn } from '@/projects/queries/manifestIn.ts';
-import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
+import { worktreeLinks } from '@/workspaces/queries/worktreeLinks.ts';
 
 export type OtherCheckouts = {
   // The workspaces folder of this checkout.

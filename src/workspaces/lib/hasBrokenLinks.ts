@@ -1,4 +1,4 @@
-import type { WorktreeLink } from '@/projects/queries/worktreeLinks.ts';
+import type { WorktreeLink } from '@/workspaces/queries/worktreeLinks.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 
 export type BrokenLinks = { worktrees: WorktreeLink[]; definitions: CopiedFile[] };

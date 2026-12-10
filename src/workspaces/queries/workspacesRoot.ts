@@ -1,6 +1,6 @@
 import { basename, resolve } from '@std/path';
 import { FetchLocalSetting } from '@/git/operations/fetchLocalSetting.ts';
-import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
+import { gitConfigBase } from '@/workspaces/queries/gitConfigBase.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // Where the named workspaces of a checkout live: what its own Git configuration says

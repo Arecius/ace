@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
 
 type FetchFolderInput = {
   // The workspaces folder, from `Workspaces.FetchRoot`.

@@ -1,8 +1,8 @@
 import { basename } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import type { WorkspaceMarker } from '@/projects/marker.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
+import type { WorkspaceMarker } from '@/workspaces/marker.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
 
 // Whether a folder is a folder workspace of a checkout (`projectRoot`, canonical): a marker that
 // belongs to another project or checkout, or claims another name, makes none.

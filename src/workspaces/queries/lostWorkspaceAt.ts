@@ -1,11 +1,11 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import { exists } from '@/infrastructure/paths.ts';
 import { FetchIsLinkedWorktree } from '@/git/operations/fetchIsLinkedWorktree.ts';
-import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
-import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { repositoriesOf } from '@/workspaces/lib/ownCheckout.ts';
+import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
 import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
 import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 
 // Whether the folder, in which no workspace was found, is a workspace all the same: a linked
 // worktree named as a workspace, in a folder named as the project's workspaces folder or holding

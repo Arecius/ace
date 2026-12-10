@@ -1,7 +1,7 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import { Resolve } from '@/workspaces/operations/resolve.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import {

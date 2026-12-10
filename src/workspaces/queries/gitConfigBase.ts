@@ -1,5 +1,5 @@
-import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import { checkoutAnchor } from '@/workspaces/lib/ownCheckout.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The folder `git config ace.workspacesRoot` starts at: the top of the repository for a project

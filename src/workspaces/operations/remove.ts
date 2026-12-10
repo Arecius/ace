@@ -17,7 +17,7 @@ import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts
 import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
 import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
-import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
+import { checkoutAnchor, usesOwnCheckout } from '@/workspaces/lib/ownCheckout.ts';
 import type { Manifest, ResolvedWorkspace, ResolveOutput } from '@/projects/schemas.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';

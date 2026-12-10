@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { type OtherCheckouts, otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { type OtherCheckouts, otherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
 
 type ListOtherCheckoutsInput = { manifest: Manifest; projectRoot: string };
 

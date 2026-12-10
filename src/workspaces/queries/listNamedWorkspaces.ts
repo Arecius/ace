@@ -1,11 +1,11 @@
 import { basename, join } from '@std/path';
 import { reject } from '@/core/operation.ts';
 import { canonical, folderEntries } from '@/infrastructure/paths.ts';
-import { boundaryFailure } from '@/projects/lib/boundaryFailure.ts';
-import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { boundaryFailure } from '@/workspaces/lib/boundaryFailure.ts';
+import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
 import { isMarkedWorkspace } from '@/workspaces/queries/isMarkedWorkspace.ts';
-import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { worktreeLinks } from '@/workspaces/queries/worktreeLinks.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The workspaces of a project: the folders of its workspaces folder, named by themselves, that Git

@@ -1,7 +1,7 @@
 import { join } from '@std/path';
 import { reject } from '@/core/operation.ts';
-import { boundaryFailure } from '@/projects/lib/boundaryFailure.ts';
-import { type WorkspaceMarker, WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { boundaryFailure } from '@/workspaces/lib/boundaryFailure.ts';
+import { type WorkspaceMarker, WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
 
 // `null` when the folder has no marker file; a rejection when the file exists but cannot be used.
 export async function readWorkspaceMarker(folder: string): Promise<WorkspaceMarker | null> {

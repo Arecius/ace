@@ -1,4 +1,4 @@
-import { declaresRepositories, withOwnCheckout } from '@/projects/lib/ownCheckout.ts';
+import { declaresRepositories, withOwnCheckout } from '@/workspaces/lib/ownCheckout.ts';
 import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 

@@ -6,7 +6,7 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
 import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
-import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { otherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { Ownership, Snapshot } from '@/volumes/operations/release.ts';
 import { FetchManifest } from '@/projects/operations/fetchManifest.ts';

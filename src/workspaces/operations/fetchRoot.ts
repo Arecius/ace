@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 
 type FetchRootInput = { manifest: Manifest; projectRoot: string };
 

@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
-import type { WorkspaceMarker } from '@/projects/marker.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
+import type { WorkspaceMarker } from '@/workspaces/marker.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
 
 type FetchMarkerInput = { folder: string };
 

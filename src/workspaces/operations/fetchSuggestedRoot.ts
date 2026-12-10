@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
-import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
+import { ownWorkspacesRoot } from '@/workspaces/lib/ownWorkspacesRoot.ts';
+import { gitConfigBase } from '@/workspaces/queries/gitConfigBase.ts';
 
 type FetchSuggestedRootInput = {
   manifest: Manifest;
