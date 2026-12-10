@@ -8,14 +8,8 @@ import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMat
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
+import type { Ownership, Snapshot } from '@/volumes/operations/release.ts';
 import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
-
-// `checkout` is the label; empty on a snapshot without it.
-export type Snapshot = { name: string; stack: string; checkout: string };
-
-// By name: `own` are this checkout's; `gone` were made by a checkout that is not at its folder any
-// more, so nothing says whose they are now. The rest are another checkout's.
-export type Ownership = { own: Set<string>; gone: Set<string> };
 
 export async function snapshotOwners(
   place: { manifest: Manifest; projectRoot: string },

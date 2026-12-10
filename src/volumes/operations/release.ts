@@ -5,10 +5,17 @@ import { FetchVolumeRemovalCommand } from '@/docker/operations/fetchVolumeRemova
 import { ListVolumes } from '@/docker/operations/listVolumes.ts';
 import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import { baseLabel, checkoutLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
-import type { Ownership, Snapshot } from '@/volumes/queries/snapshotOwners.ts';
 import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
 
-// Whose these snapshots are (`snapshotOwners`).
+// A seed snapshot; `checkout` is the folder of the checkout that made it, empty on one made without
+// that label.
+export type Snapshot = { name: string; stack: string; checkout: string };
+
+// By name: `own` are this checkout's; `gone` were made by a checkout that is not at its folder any
+// more, so nothing says whose they are now. The rest are another checkout's.
+export type Ownership = { own: Set<string>; gone: Set<string> };
+
+// Whose these snapshots are. The caller knows the checkouts and their workspaces; volumes do not.
 export type OwnSnapshots = (snapshots: Snapshot[]) => Promise<Ownership>;
 
 // A snapshot nothing uses whose checkout is gone: `command` deletes it, which only a person does.
