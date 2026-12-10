@@ -9,7 +9,7 @@ import {
   ComposeSchema,
   createCompose,
 } from '@/docker/docker.ts';
-import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
+import { resolveEndpoints } from '@/projects/lib/endpointUrls.ts';
 import type { StackVariant } from '@/stacks/lib/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';

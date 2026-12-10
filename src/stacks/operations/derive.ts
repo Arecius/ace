@@ -8,7 +8,7 @@ import {
   endpointHostVariables,
   resolveEndpoints,
   type ResolvedEndpointInfo,
-} from '@/stacks/lib/endpointUrls.ts';
+} from '@/projects/lib/endpointUrls.ts';
 import {
   describeVariant,
   noVariant,

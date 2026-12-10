@@ -9,7 +9,7 @@ import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { ComposeModel, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import type { Cloudflared } from '@/infrastructure/cloudflared.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import { routedNetworkKey } from '@/stacks/lib/proxyMounts.ts';
 import { containerOfService } from '@/stacks/lib/runningServices.ts';

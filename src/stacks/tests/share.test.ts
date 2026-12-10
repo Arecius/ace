@@ -9,7 +9,7 @@ import {
   type Inspection,
 } from '@/docker/docker.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
+import { resolveEndpoints } from '@/projects/lib/endpointUrls.ts';
 import {
   decodeShares,
   hostnameUnder,

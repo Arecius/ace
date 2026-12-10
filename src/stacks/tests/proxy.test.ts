@@ -27,7 +27,7 @@ import {
 } from '@/stacks/lib/proxyConfig.ts';
 import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
 import { proxyMountsOverride } from '@/stacks/lib/proxyMounts.ts';
-import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
+import { resolveEndpoints } from '@/projects/lib/endpointUrls.ts';
 import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
 import { ProxyStatus } from '@/stacks/operations/proxyStatus.ts';
 import {

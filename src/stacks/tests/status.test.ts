@@ -3,7 +3,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { endpointVariableName } from '@/projects/lib/validation.ts';
-import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
+import { resolveEndpoints } from '@/projects/lib/endpointUrls.ts';
 import { Open } from '@/stacks/operations/open.ts';
 import { composeProject, container, contextOf, fakeInspection, tracing } from './fakes.ts';
 

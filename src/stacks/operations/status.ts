@@ -1,7 +1,7 @@
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/docker/docker.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 import { proxyContainer } from '@/stacks/lib/proxyConfig.ts';
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
 import { endpointUrl } from '@/stacks/operations/open.ts';

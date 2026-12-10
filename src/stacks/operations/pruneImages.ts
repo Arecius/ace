@@ -8,7 +8,7 @@ import { RemoveImages } from '@/docker/operations/removeImages.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import { buildCacheRepository } from '@/stacks/lib/buildNames.ts';
 import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';

@@ -13,7 +13,7 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 
 const stackLabel = 'com.docker.compose.project';
 
