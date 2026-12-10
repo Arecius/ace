@@ -2,7 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { createDocker } from '@/docker/docker.ts';
 import { createProcessRunner } from '@/infrastructure/process/runner.ts';
-import { workspaceNamePattern } from '@/projects/projects.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
