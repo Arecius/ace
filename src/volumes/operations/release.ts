@@ -1,11 +1,9 @@
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
-import { FetchVolumeRemovalCommand } from '@/docker/operations/fetchVolumeRemovalCommand.ts';
-import { ListVolumes } from '@/docker/operations/listVolumes.ts';
 import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
-import { baseLabel, checkoutLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
-import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
+import { seedVolumes } from '@/volumes/queries/seedVolumes.ts';
+import { unusedBases } from '@/volumes/queries/unusedBases.ts';
 
 // A seed snapshot; `checkout` is the folder of the checkout that made it, empty on one made without
 // that label.
@@ -18,9 +16,6 @@ export type Ownership = { own: Set<string>; gone: Set<string> };
 // Whose these snapshots are. The caller knows the checkouts and their workspaces; volumes do not.
 export type OwnSnapshots = (snapshots: Snapshot[]) => Promise<Ownership>;
 
-// A snapshot nothing uses whose checkout is gone: `command` deletes it, which only a person does.
-export type UnknownSnapshot = { snapshot: string; checkout: string; command: string };
-
 type ReleaseInput = {
   docker: Docker;
   projectId: string;
@@ -29,8 +24,6 @@ type ReleaseInput = {
   // The snapshots that may go: those the user was shown. Without it, every one nothing uses.
   only?: string[];
 };
-
-type SeedVolume = Snapshot & { role: string; base: string };
 
 /**
  * Volumes.Release: removes what an overlay seed leaves after its workspace's volumes go: with
@@ -57,7 +50,11 @@ async function validate(input: ReleaseInput) {
     (volume) => volume.role === 'upper' && volume.stack === composeProject,
   );
 
-  const { own: bases } = await unused(input, listed, new Set(ownUppers.map(({ name }) => name)));
+  const { own: bases } = await unusedBases(
+    input,
+    listed,
+    new Set(ownUppers.map(({ name }) => name)),
+  );
 
   return {
     doomed: [...ownUppers, ...bases.filter(({ name }) => !only || only.includes(name))],
@@ -80,79 +77,4 @@ async function process({ docker }: ReleaseInput, { doomed }: Awaited<ReturnType<
   }
 
   return { removed, notRemoved };
-}
-
-// What would be left unused once the volumes `going` are gone: this checkout's snapshots, which go,
-// and those of a checkout that is gone, which stay.
-export async function unusedSnapshots(
-  input: Pick<ReleaseInput, 'docker' | 'projectId' | 'own'> & { going: string[] },
-): Promise<{ own: string[]; unknown: UnknownSnapshot[] }> {
-  const listed = await seedVolumes(input);
-  const { own, gone } = await unused(input, listed, new Set(input.going));
-
-  return {
-    own: own.map(({ name }) => name),
-    unknown: await Promise.all(
-      gone.map(async ({ name, checkout }) => ({
-        snapshot: name,
-        checkout,
-        command: await FetchVolumeRemovalCommand.execute({ name }),
-      })),
-    ),
-  };
-}
-
-// The snapshots that no upper outside `going` uses, by whose they are.
-async function unused(
-  { projectId, own }: Pick<ReleaseInput, 'projectId' | 'own'>,
-  listed: SeedVolume[],
-  going: Set<string>,
-): Promise<{ own: SeedVolume[]; gone: SeedVolume[] }> {
-  const used = new Set(
-    listed
-      .filter((volume) => volume.role === 'upper' && !going.has(volume.name))
-      .map((volume) => volume.base),
-  );
-
-  const bases: SeedVolume[] = [];
-
-  for (const volume of listed.filter(({ role }) => role === 'base')) {
-    const { workspacePart } = await FetchComposeNameMatch.execute({
-      project: projectId,
-      stack: volume.stack,
-    });
-
-    if (workspacePart !== null && !used.has(volume.name)) {
-      bases.push(volume);
-    }
-  }
-
-  if (!bases.length) {
-    return { own: [], gone: [] };
-  }
-
-  const owners = await own(bases);
-
-  return {
-    own: bases.filter(({ name }) => owners.own.has(name)),
-    gone: bases.filter(({ name }) => owners.gone.has(name)),
-  };
-}
-
-async function seedVolumes({ docker }: Pick<ReleaseInput, 'docker'>): Promise<SeedVolume[]> {
-  const composeProjectLabel = 'com.docker.compose.project';
-
-  const listed = await ListVolumes.execute({
-    docker,
-    label: roleLabel,
-    labels: [roleLabel, baseLabel, stackLabel, composeProjectLabel, checkoutLabel],
-  });
-
-  return listed.map(({ name, labels }) => ({
-    name,
-    role: labels[roleLabel],
-    base: labels[baseLabel],
-    stack: labels[stackLabel] || labels[composeProjectLabel],
-    checkout: labels[checkoutLabel] ?? '',
-  }));
 }

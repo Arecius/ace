@@ -2,7 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import { unusedSnapshots, Release } from '@/volumes/operations/release.ts';
+import { ListUnusedSnapshots } from '@/volumes/operations/listUnusedSnapshots.ts';
+import { Release } from '@/volumes/operations/release.ts';
 
 const project = 'ace-cru-feature-2222bbbb';
 
@@ -215,7 +216,7 @@ Deno.test(
       return Promise.resolve({ own: new Set(['mine']), gone: new Set(['lost']) });
     };
 
-    assertEquals(await unusedSnapshots({ docker, projectId: 'cru', own, going: [] }), {
+    assertEquals(await ListUnusedSnapshots.execute({ docker, projectId: 'cru', own, going: [] }), {
       own: ['mine'],
       unknown: [{ snapshot: 'lost', checkout: '/moved', command: 'docker volume rm lost' }],
     });
@@ -228,3 +229,34 @@ Deno.test(
     );
   },
 );
+
+Deno.test('Volumes.ListUnusedSnapshots rejects with docker_inspect_failed', async () => {
+  const { docker, trace, calls, events } = releasing({ listFails: true });
+
+  const rejection = await assertRejects(
+    () =>
+      runWithTrace(trace, () =>
+        ListUnusedSnapshots.execute({ docker, projectId: 'cru', own: all, going: [] }),
+      ),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, [{ id: 'docker_inspect_failed' }]);
+  assertEquals(calls, [
+    [
+      'volume',
+      'ls',
+      '--filter',
+      'label=dev.ace.seed-role',
+      '--format',
+      '{{.Name}}\t{{.Label "dev.ace.seed-role"}}\t{{.Label "dev.ace.seed-base"}}\t{{.Label "dev.ace.seed-stack"}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "dev.ace.seed-checkout"}}',
+    ],
+  ]);
+
+  assertEquals(events, [
+    'Volumes.ListUnusedSnapshots started',
+    'Docker.ListVolumes started',
+    'Docker.ListVolumes rejected',
+    'Volumes.ListUnusedSnapshots rejected',
+  ]);
+});
