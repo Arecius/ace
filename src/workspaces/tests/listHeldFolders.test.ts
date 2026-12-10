@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
 import { withProject } from './fakes.ts';
 

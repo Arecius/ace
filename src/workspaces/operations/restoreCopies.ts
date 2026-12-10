@@ -7,7 +7,7 @@ import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import { canonical, containedPath, isFile, lstat } from '@/infrastructure/paths.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
-import { Resolve } from '@/projects/operations/resolve.ts';
+import { Resolve } from '@/workspaces/operations/resolve.ts';
 import type { ResolvedWorkspace, ResolveOutput, Manifest } from '@/projects/schemas.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
 import { worktreeTop } from '@/projects/queries/worktreeTop.ts';

@@ -4,7 +4,7 @@ import { attempt } from '@/cli/attempt.ts';
 import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { Manifest, ResolveOutput } from '@/projects/schemas.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { Arguments } from '../arguments.ts';

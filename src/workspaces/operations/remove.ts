@@ -23,7 +23,7 @@ import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { RemoveStackResources } from '@/stacks/operations/removeStackResources.ts';
 import { SyncProxyAfterTeardown } from '@/stacks/operations/syncProxyAfterTeardown.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
 import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
 import { notInCommit } from '@/workspaces/queries/notInCommit.ts';

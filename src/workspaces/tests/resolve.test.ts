@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Rejection, type RejectionError } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { Resolve } from '@/projects/operations/resolve.ts';
+import { Resolve } from '@/workspaces/operations/resolve.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 

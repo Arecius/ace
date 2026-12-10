@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import { fakeCompose, tracing } from '@/stacks/tests/fakes.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';

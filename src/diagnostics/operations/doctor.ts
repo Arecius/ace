@@ -23,7 +23,7 @@ import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { ListUnusedSnapshots } from '@/volumes/operations/listUnusedSnapshots.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';

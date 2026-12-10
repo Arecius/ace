@@ -7,7 +7,7 @@ import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';
 import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';

@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { FetchBrokenLinks } from '@/workspaces/operations/fetchBrokenLinks.ts';
 import { withProject } from './fakes.ts';
 

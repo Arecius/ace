@@ -6,7 +6,7 @@ import type { Inspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
 import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Prune } from '@/workspaces/operations/prune.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';

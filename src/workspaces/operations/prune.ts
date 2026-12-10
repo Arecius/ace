@@ -13,7 +13,7 @@ import {
   type UnknownSnapshot,
 } from '@/volumes/operations/listUnusedSnapshots.ts';
 import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
 import { unusedStacks } from '@/workspaces/queries/unusedStacks.ts';
 import { RemoveDockerObjects } from '@/workspaces/operations/removeDockerObjects.ts';

@@ -6,7 +6,7 @@ import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
 import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { Logs } from '@/stacks/operations/logs.ts';

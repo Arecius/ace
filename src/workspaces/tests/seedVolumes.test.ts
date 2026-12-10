@@ -3,7 +3,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { tracing, contextOf, fakeCompose, modelOf } from '@/stacks/tests/fakes.ts';
 import { dependencies } from '@/workspaces/tests/childOperationFakes.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import { withProject } from '@/workspaces/tests/fakes.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
