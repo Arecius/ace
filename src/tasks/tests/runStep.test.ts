@@ -203,6 +203,8 @@ Deno.test(
 
     assertEquals(events, [
       'Tasks.RunContainer started',
+      'Runs.RetrieveContainerLabels started',
+      'Runs.RetrieveContainerLabels completed',
       'Docker.WatchContainerCreates started',
       'Docker.WatchContainerCreates completed',
       'Docker.ComposeRun started',
@@ -257,6 +259,8 @@ Deno.test(
     assertEquals(notes, { cleanupComplete: false, cleanupPending: [name] });
     assertEquals(events, [
       'Tasks.RunContainer started',
+      'Runs.RetrieveContainerLabels started',
+      'Runs.RetrieveContainerLabels completed',
       'Docker.WatchContainerCreates started',
       'Docker.WatchContainerCreates completed',
       'Tasks.RunContainer rejected',

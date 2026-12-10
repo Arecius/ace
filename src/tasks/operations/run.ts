@@ -2,7 +2,6 @@ import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose, Docker, DockerInspection } from '@/docker/docker.ts';
 import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
-import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import { Acquire } from '@/slots/operations/acquire.ts';
 import type { SlotLease } from '@/slots/pool.ts';
@@ -16,7 +15,7 @@ import { notStarted } from '@/tasks/lib/notStarted.ts';
 import { RunShards } from '@/tasks/operations/runShards.ts';
 import { RunStep, type StepScope } from '@/tasks/operations/runStep.ts';
 import { StartPrerequisites } from '@/tasks/operations/startPrerequisites.ts';
-import { admissionLock } from '@/runs/lib/admission.ts';
+import { HoldAdmission } from '@/runs/operations/holdAdmission.ts';
 import { Open } from '@/runs/operations/open.ts';
 import { Recover } from '@/runs/operations/recover.ts';
 import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
@@ -158,19 +157,20 @@ async function process(
       state.notes.halted = order;
       state.notes.cleanupComplete = true;
 
-      const admission = await admissionLock(slotPoolDir(), context.composeProject);
+      await HoldAdmission.execute({
+        project: context.composeProject,
+        work: async () => {
+          state.owner = Open.execute({
+            registration: {
+              project: context.composeProject,
+              task,
+              cancel,
+              notice: hostOf(state).notice,
+            },
+          });
 
-      await withFolderMutex(admission, async () => {
-        state.owner = Open.execute({
-          registration: {
-            project: context.composeProject,
-            task,
-            cancel,
-            notice: hostOf(state).notice,
-          },
-        });
-
-        await state.owner;
+          await state.owner;
+        },
       });
 
       const scope = scopeOf(state, (await state.owner)!.path);

@@ -82,12 +82,15 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
   assertEquals(stack.trace.report, {});
   assertEquals(stack.events, [
     'Stacks.Down started',
+    'Runs.HoldAdmission started',
     'Stacks.Prepare started',
     'Docker.FetchComposeModel started',
     'Docker.FetchComposeModel completed',
     'Stacks.Prepare completed',
+    'Runs.ListLive started',
     'Docker.ListContainerIdsByLabel started',
     'Docker.ListContainerIdsByLabel completed',
+    'Runs.ListLive completed',
     'Runs.RemoveStandins started',
     'Docker.ListContainerIdsByLabel started',
     'Docker.ListContainerIdsByLabel completed',
@@ -100,6 +103,7 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
     'Docker.ComposeDown completed',
     'Docker.InspectVolume started',
     'Docker.InspectVolume completed',
+    'Runs.HoldAdmission completed',
     'Stacks.Down completed',
   ]);
 
@@ -183,14 +187,18 @@ Deno.test(
     assertEquals(stack.commands, []);
     assertEquals(stack.events, [
       'Stacks.Down started',
+      'Runs.HoldAdmission started',
       'Stacks.Prepare started',
       'Docker.FetchComposeModel started',
       'Docker.FetchComposeModel completed',
       'Stacks.Prepare completed',
+      'Runs.ListLive started',
       'Docker.ListContainerIdsByLabel started',
       'Docker.ListContainerIdsByLabel completed',
       'Docker.InspectContainer started',
       'Docker.InspectContainer completed',
+      'Runs.ListLive completed',
+      'Runs.HoldAdmission rejected',
       'Stacks.Down rejected',
     ]);
 
