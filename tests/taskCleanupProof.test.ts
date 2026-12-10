@@ -44,7 +44,7 @@ cleanTest('a silent events client exits when its owner is SIGKILLed', async () =
     import { createDocker } from ${JSON.stringify(dockerModule)};
     import { createProcessRunner } from ${JSON.stringify(processModule)};
     setTimeout(() => Deno.exit(0), 6000);
-    createDocker({ runner: createProcessRunner(), signal: new AbortController().signal }).watchCreates('app-web', WATCH_LABELS, { 'dev.ace.standin': 'true' });
+    createDocker({ runner: createProcessRunner(), signal: new AbortController().signal }).watchCreates('app-web', ${JSON.stringify(WATCH_LABELS)}, { 'dev.ace.standin': 'true' });
   `,
   );
 
