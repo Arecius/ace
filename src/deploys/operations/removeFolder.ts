@@ -3,8 +3,7 @@ import { reachableStrictly } from '@/infrastructure/paths.ts';
 import type { Git } from '@/git/git.ts';
 import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
 import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
-import type { ProcessRunner } from '@/infrastructure/process/request.ts';
-import { repairWorktreePermissions } from '@/infrastructure/process/supervisor.ts';
+import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import { RemoveDisposableFolder } from '@/stacks/operations/removeDisposableFolder.ts';
@@ -150,4 +149,21 @@ async function unregistered(git: Git, repository: string, worktree: string): Pro
 
     return false;
   }
+}
+
+function repairWorktreePermissions(
+  runner: ProcessRunner,
+  repository: string,
+  folder: string,
+): Promise<ProcessOutcome> {
+  return runner.run({
+    executable: '/bin/sh',
+    argv: ['-c', 'chmod -R u+rwx "$0"', folder],
+    cwd: repository,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'closed',
+    output: 'capture',
+    timeoutMs: 60000,
+    signal: new AbortController().signal,
+  });
 }

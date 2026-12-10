@@ -80,6 +80,12 @@ function checkedSource(source: string, path: string): string {
     'deploys/operations/deploy.ts': [
       `executable: '/bin/sh',\n        argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
     ],
+    'deploys/operations/removeFolder.ts': [
+      `executable: '/bin/sh',\n    argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
+    ],
+    'infrastructure/rootCleanup.ts': [
+      `new Deno.Command('/bin/sh', {\n    args: ['-c', linux ? 'exec cat /proc/self/mountinfo' : 'exec /sbin/mount'],`,
+    ],
     'deploys/operations/prepareWorktree.ts': [
       `executable: '/bin/sh',\n    argv: shellStart([probe]),`,
     ],
