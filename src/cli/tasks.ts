@@ -5,7 +5,6 @@ import { createCompose, createDocker, createDockerInspection } from '@/docker/do
 import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
-import { newRunCounters } from '@/tasks/lib/runState.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
 import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -85,7 +84,6 @@ export async function runTask(command: RunTaskCommand): Promise<OperationResult<
         signal: ending,
       },
       cancel: () => cancellation.abort(),
-      runs: newRunCounters(),
       context,
       task,
       forwarded: input.forwarded,

@@ -255,6 +255,8 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Stacks.AwaitReady completed',
         'Stacks.Up completed',
         'Workspaces.RunStartupTasks started',
+        'Tasks.CreateRunCounters started',
+        'Tasks.CreateRunCounters completed',
         'Tasks.Run started',
         'Stacks.Prepare started',
         'Docker.FetchComposeModel started',

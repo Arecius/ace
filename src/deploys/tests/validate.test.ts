@@ -88,6 +88,8 @@ Deno.test('Deploys.Validate gives what the checks found, with fetching or withou
       'Git.FetchDescription started',
       'Git.FetchDescription completed',
       'Deploys.CheckCommit completed',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
       'Deploys.Validate completed',
     ]);
 

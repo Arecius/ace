@@ -70,6 +70,8 @@ Deno.test('Ops.Run runs a read-only task from the checkout without asking', () =
     assertEquals(events, [
       'Ops.Run started',
       'Ops.Inspect started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
       'Ops.Inspect completed',
       'Ops.Run completed',
     ]);
@@ -91,6 +93,8 @@ Deno.test('Ops.Run runs a task that changes things only when the run is confirme
     assertEquals(confirmed.events, [
       'Ops.Run started',
       'Ops.Inspect started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
       'Ops.Inspect completed',
       'Ops.Run completed',
     ]);
@@ -108,6 +112,8 @@ Deno.test('Ops.Run runs a task that changes things only when the run is confirme
     assertEquals(unconfirmed.events, [
       'Ops.Run started',
       'Ops.Inspect started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
       'Ops.Inspect completed',
       'Ops.Run rejected',
     ]);
@@ -150,6 +156,8 @@ Deno.test('Ops.Run rejects a task that failed, was cancelled or ran out of time'
     assertEquals(failed.events, [
       'Ops.Run started',
       'Ops.Inspect started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
       'Ops.Inspect completed',
       'Ops.Run rejected',
     ]);

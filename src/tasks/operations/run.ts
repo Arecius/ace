@@ -26,6 +26,7 @@ import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.t
 import {
   addNotes,
   endOf,
+  newRunCounters,
   newRunState,
   renamed,
   reporting,
@@ -59,8 +60,8 @@ export type RunInput = {
   // Reuses images built by other copies of the project; without it every run builds.
   builds?: BuildDependencies;
   cancel?: () => void;
-  // The numbering the runs of one command share; the caller makes it once with `newRunCounters`.
-  runs: RunCounters;
+  // The numbering shared by the runs of one command. Omit for a command that runs one task.
+  runs?: RunCounters;
   context: DerivedContext;
   task: string;
   forwarded: string[];
@@ -144,7 +145,7 @@ async function process(
 
   const state = newRunState(
     { ...input, cleanupTimeoutMs: input.cleanupTimeoutMs ?? claimDeadlineMs },
-    input.runs,
+    input.runs ?? newRunCounters(),
     input.task,
   );
 

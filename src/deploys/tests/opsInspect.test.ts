@@ -41,7 +41,12 @@ Deno.test('Ops.Inspect gives the task, its command and the values it would get',
       refusals: [],
     });
 
-    assertEquals(events, ['Ops.Inspect started', 'Ops.Inspect completed']);
+    assertEquals(events, [
+      'Ops.Inspect started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
+      'Ops.Inspect completed',
+    ]);
   }),
 );
 
@@ -60,7 +65,14 @@ Deno.test('Ops.Inspect gives every refusal of a run in order instead of raising 
     ]);
 
     assertEquals(values, { LD_PRELOAD: '/lib/x.so' });
-    assertEquals(events, ['Ops.Inspect started', 'Ops.Inspect completed']);
+    assertEquals(events, [
+      'Ops.Inspect started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles rejected',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
+      'Ops.Inspect completed',
+    ]);
   }),
 );
 
