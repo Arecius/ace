@@ -871,6 +871,7 @@ Deno.test('Stacks.Down removes the shares before Compose removes the network', a
       docker: engine.docker,
       inspection: engine.inspection,
       context: sharedContext(),
+      own: () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() }),
     }),
   );
 
@@ -1289,6 +1290,7 @@ Deno.test('a share stop or down cannot remove is said, and the command goes on',
         inspection: engine.inspection,
         context: sharedContext(),
         services: [],
+        own: () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() }),
       }),
     );
 

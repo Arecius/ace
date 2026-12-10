@@ -20,6 +20,8 @@ const model = modelOf(
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };
 
+const noneOwn = () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() });
+
 const taskContainers = (argv: string[]) =>
   argv[0] === 'ps' && argv.includes('label=dev.ace.operation');
 
@@ -66,7 +68,7 @@ function downing({
     },
   });
 
-  return { deps: { compose, docker }, commands, calls, events, trace };
+  return { deps: { compose, docker, own: noneOwn }, commands, calls, events, trace };
 }
 
 Deno.test('Stacks.Down removes the stack and says which persistent volumes are there', async () => {
