@@ -97,8 +97,13 @@ export async function initCommand(call: Call): Promise<Outcome> {
     request.seed = answered.data;
   }
 
+  // The notes are read before the write: a read that is refused leaves no ace.yaml behind.
   return complete(
-    await attempt(trace, async () => withWorkspaceNotes(await Init.execute(request))),
+    await attempt(trace, async () => {
+      const plan = await withWorkspaceNotes(await PlanInit.execute(request));
+
+      return Init.execute({ plan });
+    }),
   );
 }
 

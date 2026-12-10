@@ -61,7 +61,9 @@ Deno.test(
     withFolder(async (root) => {
       await repository(root);
 
-      const written = await resultOf(() => Init.execute({ git, directory: root }));
+      const written = await resultOf(async () =>
+        Init.execute({ plan: await PlanInit.execute({ git, directory: root }) }),
+      );
 
       assertEquals(written.success && written.data.manifestPath, join(root, 'ace.yaml'));
       assertEquals(written.success && written.data.edits, []);
@@ -96,10 +98,15 @@ endpoints:
 
       assertEquals(loaded.success && loaded.data.manifest.project.id, 'shop');
 
-      assertEquals(await resultOf(() => Init.execute({ git, directory: root })), {
-        success: false,
-        errors: [{ id: 'manifest_exists' }],
-      });
+      assertEquals(
+        await resultOf(async () =>
+          Init.execute({ plan: await PlanInit.execute({ git, directory: root }) }),
+        ),
+        {
+          success: false,
+          errors: [{ id: 'manifest_exists' }],
+        },
+      );
     }),
 );
 
@@ -132,7 +139,9 @@ Deno.test('Projects.Init outside Git writes no repository and says so', () =>
     await Deno.writeTextFile(join(root, 'docker-compose.yml'), compose);
     await Deno.writeTextFile(join(root, '.env'), 'SECRET=1\n');
 
-    const written = await resultOf(() => Init.execute({ git, directory: root }));
+    const written = await resultOf(async () =>
+      Init.execute({ plan: await PlanInit.execute({ git, directory: root }) }),
+    );
 
     assertEquals(written.success && written.data.notes, [
       { id: 'init_volumes_not_seeded', volumes: ['data'] },
@@ -228,7 +237,9 @@ Deno.test('Projects.Init below the top of a repository plans and writes the same
     assertEquals(planned.success && planned.data.projectId, 'api');
     await assertRejects(() => Deno.stat(join(project, 'ace.yaml')), Deno.errors.NotFound);
 
-    const written = await resultOf(() => Init.execute({ git, directory: project }));
+    const written = await resultOf(async () =>
+      Init.execute({ plan: await PlanInit.execute({ git, directory: project }) }),
+    );
 
     assertEquals(written.success && written.data.notes, notes);
     assertEquals(
@@ -285,7 +296,9 @@ Deno.test('Projects.Init refuses a seed it cannot write, and writes nothing', ()
     );
 
     const refusal = (seed: string[]) =>
-      resultOf(() => Init.execute({ git, directory: root, seed }));
+      resultOf(async () =>
+        Init.execute({ plan: await PlanInit.execute({ git, directory: root, seed }) }),
+      );
 
     assertEquals(await refusal(['data', 'pgdata']), {
       success: false,

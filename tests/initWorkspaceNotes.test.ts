@@ -90,3 +90,26 @@ Deno.test('ace init --json carries the workspace notes in the plan it wrote', ()
     ]);
   }),
 );
+
+// A read that is refused must leave no ace.yaml behind, so nothing is read after the write.
+Deno.test('ace init reads for the workspace notes before it writes ace.yaml', () =>
+  withSharedFolder(async (_base, project) => {
+    const { code, stderr } = await ace(project, 'init', '--json');
+
+    const steps = stderr
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { operation: string; event: string })
+      .filter(({ operation }) => /^(Projects\.Init|Workspaces\.ListInitNotes)$/.test(operation))
+      .map(({ operation, event }) => `${operation} ${event}`);
+
+    assertEquals(code, 0);
+
+    assertEquals(steps, [
+      'Workspaces.ListInitNotes started',
+      'Workspaces.ListInitNotes completed',
+      'Projects.Init started',
+      'Projects.Init completed',
+    ]);
+  }),
+);

@@ -1,32 +1,26 @@
 import { operation, reject } from '@/core/operation.ts';
-import { fileFailure, type InitPlan, PlanInit, type PlanInitInput } from './planInit.ts';
+import { fileFailure, type InitPlan } from './planInit.ts';
+
+export type InitInput = { plan: InitPlan };
 
 /**
- * Projects.Init: writes the ace.yaml of `Projects.Init.Plan` in the folder. It never touches the
- * Compose file: the edits it needs are returned for the user to make.
+ * Projects.Init: writes the ace.yaml of a `Projects.Init.Plan` in its folder. It never touches the
+ * Compose file: the edits it needs are in the plan for the user to make. It takes the plan made
+ * so that whatever its caller reads for it is read before anything is written.
  *
- * @returns Where ace.yaml was written, its text, the project id, the Compose edits, the volumes
- *   with whether each is seeded, and the notes.
+ * @returns The plan it wrote: where ace.yaml is, its text, the project id, the Compose edits, the
+ *   volumes with whether each is seeded, and the notes.
  * @error `manifest_exists`: the folder already has an ace.yaml, also one made while this ran.
- * @error `permission_required`: the folder cannot be read or written.
+ * @error `permission_required`: the folder cannot be written.
  * @error `setup_file_failed`: the system refused to write the file in any other way.
- * @error Those of `Projects.Init.Plan` pass through.
  */
 export const Init = operation({
   name: 'Projects.Init',
-  validate,
 
   process,
 });
 
-function validate(input: PlanInitInput): Promise<InitPlan> {
-  return PlanInit.execute(input);
-}
-
-async function process(
-  _input: PlanInitInput,
-  plan: Awaited<ReturnType<typeof validate>>,
-): Promise<InitPlan> {
+async function process({ plan }: InitInput): Promise<InitPlan> {
   try {
     await Deno.writeTextFile(plan.manifestPath, plan.manifest, { createNew: true });
   } catch (error) {
