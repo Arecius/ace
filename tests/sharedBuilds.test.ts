@@ -3,14 +3,14 @@ import { join } from '@std/path';
 import type { Notice } from '@/core/notice.ts';
 import { fail, succeed } from '@/core/operation.ts';
 import { exitCode as exitCodeOf } from '@/cli/output.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process.ts';
+import type { Docker, ComposeModel } from '@/docker/docker.ts';
+import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process/request.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
-import { inputHash } from '@/stacks/lib/buildInputs.ts';
-import { readHolders } from '@/slots/pool.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
+import { inputHash } from '@/stacks/queries/inputHash.ts';
+import { readHolders } from '@/slots/queries/holders.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { runAce, testRoot } from './helpers/derivedProject.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
@@ -63,6 +63,7 @@ const contextOf = (root: string, workspace: string, buildCpus = 2): DerivedConte
     // A workspace's own folder is the project root Compose uses; projectRoot stays the primary's.
     project: { root },
     projectRoot: join(testRoot, 'primary-checkout'),
+    repositoryRoots: [],
     manifest: { project: { id: 'shop' }, services: { app: { buildCpus } } },
     composeProject: `ace-shop-${workspace}-0000abcd`,
     workspaceName: workspace,
@@ -427,6 +428,7 @@ cleanTest(
         docker,
         projectId: 'shop',
         composeProject: 'ace-shop-default-0000abcd',
+        legacySuffixPattern: workspaceNamePattern,
       }),
     );
 

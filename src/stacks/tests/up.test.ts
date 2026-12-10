@@ -2,8 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
-import { inputHash } from '@/stacks/lib/buildInputs.ts';
+import type { Inspection } from '@/docker/docker.ts';
+import { inputHash } from '@/stacks/queries/inputHash.ts';
 import { Up } from '@/stacks/operations/up.ts';
 import type { BuildDependencies } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -138,10 +138,28 @@ Deno.test(
     assertEquals(stack.trace.report, {});
     assertEquals(stack.events, [
       'Stacks.Up started',
+      'Stacks.Prepare started',
+      'Docker.FetchComposeModel started',
+      'Docker.FetchComposeModel completed',
+      'Stacks.Prepare completed',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
+      'Docker.ComposeBuild started',
+      'Docker.ComposeBuild completed',
       'Stacks.Launch started',
+      'Docker.ComposeUp started',
+      'Docker.ComposeUp completed',
       'Stacks.Launch completed',
       'Stacks.AwaitReady started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
       'Stacks.AwaitReady completed',
+      'Stacks.SyncDeclaredProxy started',
+      'Stacks.SyncDeclaredProxy completed',
       'Stacks.Up completed',
     ]);
   },

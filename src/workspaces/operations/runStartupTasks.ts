@@ -1,7 +1,7 @@
 import { operation, Rejection } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { newRunCounters } from '@/tasks/lib/runState.ts';
+import { CreateRunCounters } from '@/tasks/operations/createRunCounters.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
@@ -25,7 +25,7 @@ async function process(input: RunStartupTasksInput): Promise<void> {
   const { compose, inspection, lastingDocker, cancel } = input;
   const { docker, notice = ignored, signal } = input;
   const { report } = currentTrace();
-  const runs = newRunCounters();
+  const runs = await CreateRunCounters.execute();
   const builds = sharedBuilds({ docker, notice, signal });
 
   for (const task of context.manifest.startup.tasks) {

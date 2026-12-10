@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { reflinkProbeScript } from '@/volumes/helper.ts';
+import { reflinkProbeScript } from '@/volumes/lib/scripts.ts';
 import { PickSeedStrategy } from '@/volumes/operations/pickSeedStrategy.ts';
 import { fakeDocker, runs } from './fakeDocker.ts';
 

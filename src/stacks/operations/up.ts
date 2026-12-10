@@ -1,20 +1,27 @@
-import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
-import { checkNameConflicts, type ExistingResource } from '@/stacks/ownership.ts';
-import { type Plan, plan } from '@/stacks/plan.ts';
+import { ComposeBuild } from '@/docker/operations/composeBuild.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
+import { InspectNetwork } from '@/docker/operations/inspectNetwork.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
+import type {
+  Compose,
+  Docker,
+  DockerInspection,
+  ComposeModel,
+  ComposeInvocation,
+} from '@/docker/docker.ts';
+import { checkNameConflicts, type ExistingResource } from '@/stacks/lib/ownership.ts';
+import { type Plan, plan } from '@/stacks/lib/plan.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import { AwaitReady, type ServiceReadiness } from '@/stacks/operations/awaitReady.ts';
 import { Launch } from '@/stacks/operations/launch.ts';
-import { ProxySync } from '@/stacks/operations/proxySync.ts';
-import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
+import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
 import { inspectedLabels } from '@/stacks/lib/runningServices.ts';
 import { plannedResources, selectRoots, variantChanged } from '@/stacks/lib/upPlanning.ts';
-import { refuseRunningStack } from '@/stacks/runningStack.ts';
+import { refuseRunningStack } from '@/stacks/lib/runningStack.ts';
+import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
-import { type ComposeInvocation } from '@/infrastructure/compose.ts';
 
 export { UpCheck } from '@/stacks/operations/upCheck.ts';
 
@@ -88,7 +95,7 @@ async function validate(input: UpInput): Promise<Preflight> {
     return reject('arguments_invalid');
   }
 
-  const prepared = await compose.prepare({ context });
+  const prepared = await Prepare.execute({ compose, context });
   const { model } = prepared;
 
   const { roots, runtime, builds } = plan(context.manifest, model, selectRoots(context, services));
@@ -96,7 +103,7 @@ async function validate(input: UpInput): Promise<Preflight> {
   // --build rebuilds a running stack too; Compose then recreates what the new images changed.
   // Another variant re-renders it, and Compose recreates what that changed.
   if (!build && !variantChanged(context)) {
-    await refuseRunningStack({ context, inspection, model, runtime });
+    refuseRunningStack(await ownedContainers(inspection, context), { context, model, runtime });
   }
 
   await refuseForeignObjects(docker, { composeProject: context.composeProject, model, runtime });
@@ -135,13 +142,13 @@ async function buildImages(
       context,
       model: prepared.model,
       services: builds,
-      build: (services) => composeBuild(compose, prepared, services),
+      build: (services) => ComposeBuild.execute({ compose, invocation: prepared, services }),
       force: input.build ?? false,
     });
   }
 
   if (builds.length) {
-    await composeBuild(compose, prepared, builds);
+    await ComposeBuild.execute({ compose, invocation: prepared, services: builds });
   }
 
   return undefined;
@@ -164,11 +171,7 @@ async function startStack(input: UpInput, preflight: Preflight): Promise<Service
     pollIntervalMs,
   });
 
-  if (proxyRoutesOfContext(context).length > 0) {
-    const { composeProject, workspaceName: workspace } = context;
-
-    await ProxySync.execute({ docker, inspection, composeProject, workspace });
-  }
+  await SyncDeclaredProxy.execute({ docker, inspection, context });
 
   return ready;
 }
@@ -180,10 +183,7 @@ async function refuseForeignObjects(docker: Docker, check: ForeignObjectCheck): 
   const existing: ExistingResource[] = [];
 
   for (const resource of planned) {
-    const inspected = await docker.inspect(
-      resource.kind as 'container' | 'volume' | 'network',
-      resource.name,
-    );
+    const inspected = await inspectResource(docker, resource);
 
     if (inspected) {
       existing.push({ ...resource, labels: inspectedLabels(inspected) });
@@ -193,16 +193,14 @@ async function refuseForeignObjects(docker: Docker, check: ForeignObjectCheck): 
   checkNameConflicts(planned, existing, { 'com.docker.compose.project': composeProject });
 }
 
-async function composeBuild(
-  compose: Compose,
-  invocation: ComposeInvocation,
-  services: string[],
-): Promise<void> {
-  const built = await compose.command({ invocation, argv: ['build', ...services], steps: false });
-
-  if (!processSucceeded(built)) {
-    rejectTool('docker compose', 'compose_failed', built, { childExitCode: built.exitCode });
+async function inspectResource(docker: Docker, { kind, name }: { kind: string; name: string }) {
+  if (kind === 'container') {
+    return (await InspectContainer.execute({ docker, id: name })).inspection;
   }
+
+  const inspect = kind === 'volume' ? InspectVolume : InspectNetwork;
+
+  return inspect.execute({ docker, name });
 }
 
 // What `run` gives; a refusal of it goes on with the outcomes of the shared builds before its own

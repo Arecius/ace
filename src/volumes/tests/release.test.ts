@@ -1,8 +1,9 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import type { Docker } from '@/docker/docker.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import { unusedSnapshots, Release } from '@/volumes/operations/release.ts';
+import { ListUnusedSnapshots } from '@/volumes/operations/listUnusedSnapshots.ts';
+import { Release } from '@/volumes/operations/release.ts';
 
 const project = 'ace-cru-feature-2222bbbb';
 
@@ -45,8 +46,8 @@ function releasing({ listFails = false, undeletable = [] as string[] } = {}) {
     projectId: 'cru',
     workspaceId: 'feature',
     report: {},
-    emit: ({ event }) => {
-      events.push(event as string);
+    emit: ({ event, operation }) => {
+      events.push(event === 'notice' || event === 'change' ? event : `${operation} ${event}`);
     },
   };
 
@@ -76,7 +77,22 @@ Deno.test(
       ],
     );
 
-    assertEquals(events, ['started', 'notice', 'change', 'completed']);
+    assertEquals(events, [
+      'Volumes.Release started',
+      'Docker.ListVolumes started',
+      'Docker.ListVolumes completed',
+      'Projects.FetchComposeNameMatch started',
+      'Projects.FetchComposeNameMatch completed',
+      'Projects.FetchComposeNameMatch started',
+      'Projects.FetchComposeNameMatch completed',
+      'Docker.RemoveVolumes started',
+      'Docker.RemoveVolumes completed',
+      'Docker.RemoveVolumes started',
+      'Docker.RemoveVolumes completed',
+      'notice',
+      'change',
+      'Volumes.Release completed',
+    ]);
   },
 );
 
@@ -96,7 +112,12 @@ Deno.test(
     assertEquals(rejection.errors, [{ id: 'docker_inspect_failed' }]);
     assertEquals(rejection.details?.stderr, 'daemon down');
     assertEquals(calls.length, 1);
-    assertEquals(events, ['started', 'rejected']);
+    assertEquals(events, [
+      'Volumes.Release started',
+      'Docker.ListVolumes started',
+      'Docker.ListVolumes rejected',
+      'Volumes.Release rejected',
+    ]);
   },
 );
 
@@ -116,7 +137,22 @@ Deno.test('Volumes.Release names the volumes Docker refused to remove', async ()
   );
 
   assertEquals(calls.filter((argv) => argv[1] === 'rm').length, 2);
-  assertEquals(events, ['started', 'notice', 'change', 'completed']);
+  assertEquals(events, [
+    'Volumes.Release started',
+    'Docker.ListVolumes started',
+    'Docker.ListVolumes completed',
+    'Projects.FetchComposeNameMatch started',
+    'Projects.FetchComposeNameMatch completed',
+    'Projects.FetchComposeNameMatch started',
+    'Projects.FetchComposeNameMatch completed',
+    'Docker.RemoveVolumes started',
+    'Docker.RemoveVolumes completed',
+    'Docker.RemoveVolumes started',
+    'Docker.RemoveVolumes completed',
+    'notice',
+    'change',
+    'Volumes.Release completed',
+  ]);
 });
 
 Deno.test(
@@ -180,7 +216,7 @@ Deno.test(
       return Promise.resolve({ own: new Set(['mine']), gone: new Set(['lost']) });
     };
 
-    assertEquals(await unusedSnapshots({ docker, projectId: 'cru', own, going: [] }), {
+    assertEquals(await ListUnusedSnapshots.execute({ docker, projectId: 'cru', own, going: [] }), {
       own: ['mine'],
       unknown: [{ snapshot: 'lost', checkout: '/moved', command: 'docker volume rm lost' }],
     });
@@ -193,3 +229,34 @@ Deno.test(
     );
   },
 );
+
+Deno.test('Volumes.ListUnusedSnapshots rejects with docker_inspect_failed', async () => {
+  const { docker, trace, calls, events } = releasing({ listFails: true });
+
+  const rejection = await assertRejects(
+    () =>
+      runWithTrace(trace, () =>
+        ListUnusedSnapshots.execute({ docker, projectId: 'cru', own: all, going: [] }),
+      ),
+    Rejection,
+  );
+
+  assertEquals(rejection.errors, [{ id: 'docker_inspect_failed' }]);
+  assertEquals(calls, [
+    [
+      'volume',
+      'ls',
+      '--filter',
+      'label=dev.ace.seed-role',
+      '--format',
+      '{{.Name}}\t{{.Label "dev.ace.seed-role"}}\t{{.Label "dev.ace.seed-base"}}\t{{.Label "dev.ace.seed-stack"}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "dev.ace.seed-checkout"}}',
+    ],
+  ]);
+
+  assertEquals(events, [
+    'Volumes.ListUnusedSnapshots started',
+    'Docker.ListVolumes started',
+    'Docker.ListVolumes rejected',
+    'Volumes.ListUnusedSnapshots rejected',
+  ]);
+});

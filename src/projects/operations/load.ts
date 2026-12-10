@@ -2,10 +2,15 @@ import { parse } from '@std/yaml';
 import { dirname, resolve, isAbsolute } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
+import {
+  canonical,
+  containedPath,
+  contains,
+  leadsNowhere,
+  leadsTo,
+} from '@/infrastructure/paths.ts';
 import { ManifestSchema, type Manifest, type Project } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
-import { leadsNowhere, leadsTo } from '@/projects/definitionLinks.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 
 export type LoadInput = {
   manifestFile: string;

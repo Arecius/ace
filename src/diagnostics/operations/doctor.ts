@@ -1,37 +1,39 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { basename } from '@std/path';
 import { operation, Rejection } from '@/core/operation.ts';
 import { gitTooOld, minimumGitVersion, parseGitVersion } from '@/core/gitVersion.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { helpWarnings } from '@/deploys/lib/opsChecks.ts';
-import { gitConfigBase, workspacesRoot } from '@/projects/marker.ts';
+import type { Compose, Docker, DockerInspection } from '@/docker/docker.ts';
+import { FetchComposeVersion } from '@/docker/operations/fetchComposeVersion.ts';
+import { FetchVersion } from '@/docker/operations/fetchVersion.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import {
-  listHeldFolders,
-  listNamedWorkspaces,
-  workspaceFolder,
-} from '@/projects/namedWorkspaces.ts';
-import { checkoutOf } from '@/projects/ownCheckout.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
+  type ProcessOutcome,
+  type ProcessRunner,
+  processSucceeded,
+} from '@/infrastructure/process/request.ts';
+import { ListHelpWarnings } from '@/deploys/operations/listHelpWarnings.ts';
+import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
+import { ListNamed } from '@/workspaces/operations/listNamed.ts';
+import { FetchRoot } from '@/workspaces/operations/fetchRoot.ts';
+import { FetchFolder } from '@/workspaces/operations/fetchFolder.ts';
+import { FetchCheckout } from '@/workspaces/operations/fetchCheckout.ts';
+import { ListOtherCheckouts } from '@/workspaces/operations/listOtherCheckouts.ts';
+import { FetchSuggestedRoot } from '@/workspaces/operations/fetchSuggestedRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
-import { Select } from '@/projects/operations/select.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
-import { unusedSnapshots } from '@/volumes/operations/release.ts';
+import { Select } from '@/workspaces/operations/select.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
+import { ListUnusedSnapshots } from '@/volumes/operations/listUnusedSnapshots.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
-import { invalidMarkersIn } from '@/diagnostics/lib/invalidMarkers.ts';
-import { oldFolderWorkspaces } from '@/diagnostics/lib/oldFolderWorkspaces.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
-import {
-  leftoverStacks,
-  unownedStacks,
-  workingDirectories,
-  type Folder,
-  type Owners,
-} from '@/diagnostics/lib/stacks.ts';
+import { type Folder, type Owners, workingDirectories } from '@/diagnostics/lib/stacks.ts';
+import { invalidMarkersIn } from '@/diagnostics/queries/invalidMarkers.ts';
+import { leftoverStacks } from '@/diagnostics/queries/leftoverStacks.ts';
+import { oldFolderWorkspaces } from '@/diagnostics/queries/oldFolderWorkspaces.ts';
+import { unownedStacks } from '@/diagnostics/queries/unownedStacks.ts';
 
-import type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
+import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 
 export type DoctorInput = {
   docker: Docker;
@@ -43,7 +45,7 @@ export type DoctorInput = {
   directory: string;
 };
 
-export type { DoctorOutput } from '@/diagnostics/lib/doctorOutput.ts';
+export type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
 
@@ -71,15 +73,15 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   }
 
   const { manifest, projectRoot } = selected;
-  const listed = await refusalOr(listNamedWorkspaces({ manifest, projectRoot }));
+  const listed = await refusalOr(ListNamed.execute({ manifest, projectRoot }));
   const named = listed instanceof Rejection ? [] : listed;
-  const root = await workspacesRoot(manifest, projectRoot);
-  const others = await otherCheckouts({ manifest, projectRoot });
-  const { projectPath } = await checkoutOf(manifest, projectRoot);
+  const root = await FetchRoot.execute({ manifest, projectRoot });
+  const others = await ListOtherCheckouts.execute({ manifest, projectRoot });
+  const { projectPath } = await FetchCheckout.execute({ manifest, projectRoot });
 
   const folderOf = async (name: string) => ({
     name,
-    path: await workspaceFolder(root, name, projectPath),
+    path: await FetchFolder.execute({ root, name, projectPath }),
   });
 
   const folders = [
@@ -97,8 +99,11 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
 
   // Stacks whose working directory is a folder under the workspaces root that holds no workspace
   // any more. Compose records the directory on every container it starts.
-  const containers = await refusalOr(inspection.listByLabel('container', workingDirectoryLabel));
-  const held = await refusalOr(listHeldFolders({ manifest, projectRoot }));
+  const containers = await refusalOr(
+    ListContainersByLabel.execute({ inspection, label: workingDirectoryLabel }),
+  );
+
+  const held = await refusalOr(ListHeldFolders.execute({ manifest, projectRoot }));
 
   const owners: Owners = {
     project: manifest.project.id,
@@ -120,14 +125,15 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       ...(await Promise.all([...owners.heldFolders].map(folderOf))),
     ],
     owners,
+    selected,
   );
 
   // Without a listing of the seed volumes there is nothing to say about them.
   const seeds = await refusalOr(
-    unusedSnapshots({
+    ListUnusedSnapshots.execute({
       docker: input.docker,
       projectId: manifest.project.id,
-      own: (found) => snapshotOwners({ manifest, projectRoot }, found),
+      own: (found) => FetchSnapshotOwners.execute({ manifest, projectRoot, snapshots: found }),
       going: [],
     }),
   );
@@ -146,7 +152,6 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       manifest: { valid: true, error: null },
       workspaces,
       orphans,
-      leftoverVolumes: [],
       ownerUnknown,
       invalidMarkers,
       ...(unknownSnapshots.length ? { unknownSnapshots } : {}),
@@ -154,12 +159,16 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
         sharedWorkspaces: {
           folder: others.root,
           checkouts: others.checkouts,
-          suggested: ownWorkspacesRoot(await gitConfigBase(manifest, projectRoot), others.root),
+          suggested: await FetchSuggestedRoot.execute({
+            manifest,
+            projectRoot,
+            shared: others.root,
+          }),
         },
       }),
       ...(oldWorkspaces && { oldWorkspaces }),
       ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
-      helpWarnings: await helpWarnings(selected),
+      helpWarnings: await ListHelpWarnings.execute({ context: selected }),
       parallelTasks: parallelTasksOf(manifest.tasks),
     },
   };
@@ -169,8 +178,8 @@ async function checkTools(input: DoctorInput): Promise<DoctorOutput['tools']> {
   const { docker, runner, signal, directory } = input;
 
   return {
-    docker: await tool(docker.command(['version', '--format', '{{.Server.Version}}'])),
-    compose: await tool(docker.command(['compose', 'version', '--short'])),
+    docker: await tool(FetchVersion.execute({ docker })),
+    compose: await tool(FetchComposeVersion.execute({ docker })),
     git: withGitFinding(
       await tool(
         runner.run({
@@ -209,7 +218,7 @@ function withGitFinding(git: DoctorOutput['tools']['docker']): DoctorOutput['too
   return { ...git, finding: { id: 'git_too_old', installed, minimum, unavailable } };
 }
 
-async function tool(work: ReturnType<Docker['command']>): Promise<DoctorOutput['tools']['docker']> {
+async function tool(work: Promise<ProcessOutcome>): Promise<DoctorOutput['tools']['docker']> {
   let outcome;
 
   try {
@@ -258,17 +267,16 @@ async function prepareWorkspace(
   input: DoctorInput,
   projectRoot: string,
   name: string,
-): ReturnType<Compose['prepare']> {
+): ReturnType<typeof Prepare.execute> {
   const { inspection, compose, probe } = input;
 
   const context = await Derive.execute({
+    resolved: await Select.execute({ directory: projectRoot, workspace: name }),
     inspection,
     probe,
-    directory: projectRoot,
-    workspace: name,
   });
 
-  return compose.prepare({ context });
+  return Prepare.execute({ compose, context });
 }
 
 // The tasks that run as shards, with their parallel block as the manifest resolves it.

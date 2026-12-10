@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { copyScript, listingScript, reflinkScript } from '@/volumes/helper.ts';
+import { copyScript, listingScript, reflinkScript } from '@/volumes/lib/scripts.ts';
 import { Copy } from '@/volumes/operations/copy.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { fakeDocker, runs, verbs } from './fakeDocker.ts';
@@ -39,7 +39,30 @@ Deno.test('Volumes.Copy copies into a new labelled volume and checks both listin
     'ace-shop-feature_pgdata',
   ]);
 
-  assertEquals(fake.events, ['Volumes.Copy started', 'Volumes.Copy completed']);
+  assertEquals(fake.events, [
+    'Volumes.Copy started',
+    'Docker.InspectVolume started',
+    'Docker.InspectVolume completed',
+    'Docker.RemoveVolumes started',
+    'Docker.RemoveVolumes completed',
+    'Volumes.CreateSeedVolume started',
+    'Docker.CreateVolume started',
+    'Docker.CreateVolume completed',
+    'Volumes.CreateSeedVolume completed',
+    'Volumes.RunHelper started',
+    'Docker.RunHelperContainer started',
+    'Docker.RunHelperContainer completed',
+    'Volumes.RunHelper completed',
+    'Volumes.RunHelper started',
+    'Docker.RunHelperContainer started',
+    'Docker.RunHelperContainer completed',
+    'Volumes.RunHelper completed',
+    'Volumes.RunHelper started',
+    'Docker.RunHelperContainer started',
+    'Docker.RunHelperContainer completed',
+    'Volumes.RunHelper completed',
+    'Volumes.Copy completed',
+  ]);
 
   const cloning = fakeDocker();
 

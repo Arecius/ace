@@ -3,13 +3,13 @@ import { join } from '@std/path';
 import { parseArguments } from '@/cli/arguments.ts';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { Docker, ComposeModel } from '@/docker/docker.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
+import { contextOf, fakeCompose, modelOf } from '@/stacks/tests/fakes.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { Down } from '@/stacks/operations/down.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
@@ -55,7 +55,13 @@ function inventory(images: Image[], used: string[] = []) {
 
 async function prune(images: Image[], options = {}, used: string[] = []) {
   const fake = inventory(images, used);
-  const request = { projectId: 'shop', composeProject: own, ...options };
+
+  const request = {
+    projectId: 'shop',
+    composeProject: own,
+    legacySuffixPattern: workspaceNamePattern,
+    ...options,
+  };
 
   const result = await resultOf(() => PruneImages.execute({ docker: fake.docker, ...request }));
 
@@ -152,29 +158,19 @@ Deno.test('down --rmi local untags only this stack and leaves shared build tags'
     { id: 'shared', tags: [`${own}-app:latest`, `${other}-app:latest`, cache], stack: own },
   ]);
 
-  const composeCalls: string[][] = [];
-
-  const compose = {
-    prepare: () =>
-      Promise.resolve({ model: { services: { app: { build: '.' } }, volumes: {}, networks: {} } }),
-    command: ({ argv }: { argv: string[] }) => {
-      composeCalls.push(argv);
-
-      return Promise.resolve(outcome());
-    },
-  } as unknown as Compose;
+  const { compose, commands: composeCalls } = fakeCompose({
+    model: modelOf({ app: { build: '.' } }),
+  });
 
   // Admission/recovery queries are empty; only image inventory queries have results.
   const base = fake.docker.command;
   fake.docker.command = (argv: string[]) =>
     argv[0] === 'ps' ? Promise.resolve(outcome()) : base(argv);
 
-  const context = {
-    composeProject: own,
-    manifest: { resources: { volumes: {} } },
-  } as DerivedContext;
+  const context = contextOf({}, { composeProject: own });
 
-  const request = { context, rmi: 'local' as const };
+  const noSnapshots = () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() });
+  const request = { context, own: noSnapshots, rmi: 'local' as const };
 
   const result = await resultOf(() => Down.execute({ docker: fake.docker, compose, ...request }));
 
@@ -222,6 +218,7 @@ async function cacheBuild(name: string, value: string, reject = false) {
       composeProject: own,
       manifest: { project: { id: 'shop' }, services: { app: {} } },
       project: { root: dir },
+      repositoryRoots: [],
     } as unknown as DerivedContext,
     model: {
       services: { app: { build: 'https://example.test/build.git' } },
@@ -311,6 +308,7 @@ Deno.test('legacy ownership accounts for truncated project IDs and workspace hyp
       docker: fake.docker,
       projectId: 'abcdefghijklmnopqrst',
       composeProject: 'own',
+      legacySuffixPattern: workspaceNamePattern,
       legacy: true,
     }),
   );
@@ -333,6 +331,7 @@ Deno.test('legacy images with a container in the compose project are kept', asyn
       docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
+      legacySuffixPattern: workspaceNamePattern,
       legacy: true,
     }),
   );
@@ -407,6 +406,7 @@ Deno.test(
             composeProject: own,
             manifest: { project: { id: 'shop' }, services: { app: {} } },
             project: { root: dir },
+            repositoryRoots: [],
           } as unknown as DerivedContext,
           model: {
             services: { app: { build: 'https://example.test/build.git' } },
@@ -449,6 +449,7 @@ Deno.test('image inventory tolerates Docker images whose Config has no Labels ke
       docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
+      legacySuffixPattern: workspaceNamePattern,
       dryRun: true,
     }),
   );
@@ -468,6 +469,7 @@ Deno.test(
         docker: fake.docker,
         projectId: 'shop-foo',
         composeProject: 'ace-shop-foo-default-11111111',
+        legacySuffixPattern: workspaceNamePattern,
       }),
     );
 
@@ -490,6 +492,7 @@ Deno.test('truncated Docker inventory is refused before any tags are removed', a
       docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
+      legacySuffixPattern: workspaceNamePattern,
     }),
   );
 

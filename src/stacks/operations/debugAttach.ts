@@ -1,8 +1,9 @@
+import { ComposeAttach } from '@/docker/operations/composeAttach.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { ComposeInvocation, DockerInspection, Compose } from '@/docker/docker.ts';
 import {
   type Debugger,
   readyDebugger,
@@ -54,10 +55,11 @@ async function validate(input: DebugAttachInput): Promise<ValidatedAttach> {
     return reject({ id: 'debug_terminal_undeclared', service });
   }
 
-  const containers = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const containers = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   const found = readyDebugger({ context, service, containers });
 
@@ -65,7 +67,7 @@ async function validate(input: DebugAttachInput): Promise<ValidatedAttach> {
     return reject({ id: 'debug_index_unknown', service, index: input.index });
   }
 
-  const invocation = await compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose, context });
   const model = invocation.model.services[service];
 
   if (!model?.tty || !model.stdin_open) {
@@ -86,19 +88,13 @@ async function process(input: DebugAttachInput, loaded: ValidatedAttach) {
     address: address ? `${address.host}:${address.port}` : null,
   });
 
-  await compose.command({
-    invocation,
-    argv: ['attach', ...(index === null ? [] : ['--index', String(index)]), service],
-    output: 'inherit',
-    stdin: 'inherit',
-    // A debugging session has no deadline; it ends when the person detaches.
-    timeoutMs: null,
-  });
+  await ComposeAttach.execute({ compose, invocation, service, index });
 
-  const containers = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const containers = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   return { service, running: serviceRunning(containers, service) };
 }

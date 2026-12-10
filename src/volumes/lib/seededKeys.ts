@@ -1,5 +1,5 @@
 import type { Manifest } from '@/projects/schemas.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
+import type { ComposeModel } from '@/docker/docker.ts';
 
 // The volumes `ace up` must seed: those with a `seed` naming another workspace, which this
 // workspace does not have yet.

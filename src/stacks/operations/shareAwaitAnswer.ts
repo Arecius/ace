@@ -1,7 +1,8 @@
+import { RunContainer } from '@/docker/operations/runContainer.ts';
 import { operation } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
-import { helperImage } from '@/stacks/lib/rootCleanup.ts';
+import type { Docker } from '@/docker/docker.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
+import { helperImage } from '@/infrastructure/rootCleanup.ts';
 
 export type ShareAwaitAnswerInput = {
   docker: Docker;
@@ -46,11 +47,13 @@ async function process({
   const { hostname } = new URL(origin);
   const domain = hostname.split('.').slice(1).join('.');
 
-  const probed = await tryCommand(
+  const probed = await RunContainer.execute({
     docker,
-    ['run', '--rm', helperImage, 'sh', '-c', answerProbe, origin, hostname, domain],
-    now() + answerDeadlineMs,
-  );
+    image: helperImage,
+    command: ['sh', '-c', answerProbe, origin, hostname, domain],
+    bestEffort: true,
+    deadline: now() + answerDeadlineMs,
+  });
 
-  return probed !== null && processSucceeded(probed);
+  return probed !== null && processSucceeded(probed.outcome);
 }

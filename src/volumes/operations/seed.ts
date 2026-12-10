@@ -1,10 +1,10 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { SeedVolume } from '@/volumes/operations/seedVolume.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
+import type { Docker, ComposeModel } from '@/docker/docker.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { seededKeys } from '@/volumes/lib/seededKeys.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 
 export type SeedStrategy = 'reflink' | 'overlay' | 'copy';
 
@@ -104,7 +104,7 @@ async function process(input: SeedInput) {
   for (const [key, from] of seededKeys(input)) {
     const target = input.model.volumes[key].name ?? `${input.composeProject}_${key}`;
 
-    if ((await docker.inspect('volume', target)) === null) {
+    if ((await InspectVolume.execute({ docker, name: target })) === null) {
       seeded.push(await seedAfter({ docker, restartDocker, notice }, seeded, input, key, from));
     }
   }

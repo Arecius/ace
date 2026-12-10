@@ -1,10 +1,11 @@
 import { basename, join } from '@std/path';
-import { parse } from '@std/yaml';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import type { Git } from '@/infrastructure/git.ts';
-import { canonical } from '@/infrastructure/paths.ts';
+import type { Git } from '@/git/git.ts';
+import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
+import { ListUnignoredFiles } from '@/git/operations/listUnignoredFiles.ts';
+import { canonical, existsStrictly } from '@/infrastructure/paths.ts';
 import {
   activeServices,
   composeFileNames,
@@ -14,17 +15,13 @@ import {
   pickComposeFiles,
   plainVolumeNames,
   readCompose,
-} from '@/projects/composeFile.ts';
+} from '@/projects/lib/composeFile.ts';
 import {
   type ComposeEdit,
   draftManifest,
   type DraftVolume,
   type SeedChoice,
-} from '@/projects/initDraft.ts';
-import { gitConfigBase } from '@/projects/marker.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
-import { repositoryPlace } from '@/projects/ownCheckout.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+} from '@/projects/lib/initDraft.ts';
 
 export type PlanInitInput = {
   git: Git;
@@ -99,7 +96,7 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
   const { git, seed } = input;
   const manifestPath = join(root, 'ace.yaml');
 
-  if (await exists(manifestPath)) {
+  if (await existsStrictly(manifestPath)) {
     return reject('manifest_exists');
   }
 
@@ -127,10 +124,14 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
 
   refuseUnseedable(contents.volumes, seed);
 
-  const inRepository = (await git.checkoutTop(root)) !== null;
+  const inRepository = (await FetchCheckoutRoot.execute({ git, path: root })) !== null;
 
   const unignored = inRepository
-    ? await git.unignoredFiles(root, await presentFiles(root, environmentCandidates(contents)))
+    ? await ListUnignoredFiles.execute({
+        git,
+        path: root,
+        files: await presentFiles(root, environmentCandidates(contents)),
+      })
     : [];
 
   const { projectId, text, edits, volumes, notes } = draftManifest({
@@ -143,8 +144,6 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
     unignored,
     seed,
   });
-
-  await noteWorkspaces(root, text, (note) => notes.push(note));
 
   const composeVolumes = plainVolumeNames(sources, {
     folderName: basename(root),
@@ -195,42 +194,6 @@ async function environmentFileProjectName(root: string): Promise<string | undefi
   }
 }
 
-// Says where the workspaces the drafted ace.yaml gives this checkout go when the project is below
-// the top of its repository, and when that folder already holds the workspaces of another checkout,
-// which `ace up -w` would refuse to share.
-async function noteWorkspaces(
-  root: string,
-  text: string,
-  notice: (note: Notice) => void,
-): Promise<void> {
-  const manifest = ManifestSchema.safeParse(parse(text));
-
-  if (!manifest.success) {
-    return;
-  }
-
-  const others = await otherCheckouts({ manifest: manifest.data, projectRoot: root });
-  const place = await repositoryPlace(root);
-
-  if (place?.projectPath) {
-    notice({
-      id: 'init_project_below_top',
-      projectPath: place.projectPath,
-      top: place.top,
-      folder: others.root,
-    });
-  }
-
-  if (others.shared) {
-    notice({
-      id: 'init_workspaces_folder_shared',
-      checkout: others.checkouts.join(', '),
-      folder: others.root,
-      suggested: ownWorkspacesRoot(await gitConfigBase(manifest.data, root), others.root),
-    });
-  }
-}
-
 // Those of the files, relative to the folder, that are there as plain files (or links to them).
 async function presentFiles(root: string, files: string[]): Promise<string[]> {
   const found = await Promise.all(files.map((file) => plainFile(join(root, file))));
@@ -241,20 +204,6 @@ async function presentFiles(root: string, files: string[]): Promise<string[]> {
 async function plainFile(path: string): Promise<boolean> {
   try {
     return (await Deno.stat(path)).isFile;
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) {
-      return false;
-    }
-
-    throw error;
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await Deno.lstat(path);
-
-    return true;
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) {
       return false;

@@ -81,7 +81,22 @@ Deno.test('Tasks.Plan gives the tasks in order, what to build and what to start'
     },
   );
 
-  assertEquals(events, ['Tasks.Plan started', 'Tasks.Plan completed']);
+  assertEquals(events, [
+    'Tasks.Plan started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
+    'Tasks.Plan completed',
+  ]);
 
   const console = await runWithTrace(trace, () =>
     Plan.execute({ ...deps, ...{ context, task: 'console', forwarded: [] } }),
@@ -112,7 +127,15 @@ Deno.test('Tasks.Plan rejects a task it does not know and arguments it does not 
   );
 
   assertEquals(unknown.errors, [{ id: 'task_unknown' }]);
-  assertEquals(events, ['Tasks.Plan started', 'Tasks.Plan rejected']);
+  assertEquals(events, [
+    'Tasks.Plan started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Tasks.Plan rejected',
+  ]);
+
   assertEquals(await refusalOf(tasks, 'migrate'), [{ id: 'task_arguments_not_allowed' }]);
 
   const shardStepMissing = {

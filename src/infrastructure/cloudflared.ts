@@ -1,6 +1,10 @@
 import { Rejection } from '@/core/operation.ts';
 import { join } from '@std/path';
-import { hostEnvironment, type ProcessOutcome, type ProcessRunner } from './process.ts';
+import {
+  hostEnvironment,
+  type ProcessOutcome,
+  type ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 
 // The cloudflared the user installed and logged in with: Ace asks it for the tunnels of the
 // account, and runs none with it.

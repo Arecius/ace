@@ -1,5 +1,5 @@
 import { operation, reject } from '@/core/operation.ts';
-import { endpointVariableName } from '@/projects/validation.ts';
+import { FetchEndpointUrl } from '@/projects/operations/fetchEndpointUrl.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type ResolvedEndpoint = { endpoint: string; url: string };
@@ -36,29 +36,20 @@ export const Open = operation({
   process,
 });
 
-function validate({ context, endpoint: named }: OpenInput): ResolvedEndpoint {
+async function validate({ context, endpoint: named }: OpenInput): Promise<ResolvedEndpoint> {
   const endpoint = named ?? context.manifest.defaults.endpoint;
 
   if (!endpoint || !Object.hasOwn(context.manifest.endpoints, endpoint)) {
     return reject('endpoint_unknown');
   }
 
-  const url = endpointUrl(context, endpoint);
+  const url = await FetchEndpointUrl.execute({ environment: context.environment, endpoint });
 
   return url ? { endpoint, url } : reject('endpoint_unavailable');
 }
 
 function process(_input: OpenInput, resolved: ResolvedEndpoint): ResolvedEndpoint {
   return resolved;
-}
-
-// The URL of a declared endpoint, the one `ace open` and `ace status` give; undefined when the
-// derived environment has none.
-export function endpointUrl(
-  context: Pick<DerivedContext, 'environment'>,
-  endpoint: string,
-): string | undefined {
-  return context.environment[endpointVariableName(endpoint)];
 }
 
 // Platform-aware opener by absolute path, matching the launcher's run grant; never a PATH lookup.

@@ -1,5 +1,7 @@
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import {
   decodeContainerRoutes,
   proxyContainer,
@@ -34,8 +36,8 @@ export const ProxyStatus = operation({
 });
 
 async function process({ docker, inspection }: ProxyStatusInput): Promise<ProxyStatusOutput> {
-  const proxy = await docker.inspect('container', proxyContainer);
-  const containers = await inspection.listByLabel('container', proxyRouteLabel);
+  const proxy = (await InspectContainer.execute({ docker, id: proxyContainer })).inspection;
+  const containers = await ListContainersByLabel.execute({ inspection, label: proxyRouteLabel });
   const routes = decodeContainerRoutes(containers);
   const state = proxy?.State?.Status ?? 'absent';
 

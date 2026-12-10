@@ -1,7 +1,8 @@
+import { ComposeRestart } from '@/docker/operations/composeRestart.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
+import type { ComposeInvocation, Compose } from '@/docker/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type RestartInput = {
@@ -27,7 +28,7 @@ export const Restart = operation({
 });
 
 async function validate({ compose, context, services }: RestartInput): Promise<ValidatedRestart> {
-  const invocation = await compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose, context });
   const declared = Object.keys(invocation.model.services);
 
   if (services.some((service) => !declared.includes(service))) {
@@ -40,12 +41,7 @@ async function validate({ compose, context, services }: RestartInput): Promise<V
 async function process({ compose, services }: RestartInput, loaded: ValidatedRestart) {
   const { invocation, declared } = loaded;
 
-  // Single `docker compose restart [services]` command — no stop/rm/up recreation.
-  const restarted = await compose.command({
-    invocation,
-    argv: ['restart', ...services],
-    steps: true,
-  });
+  const restarted = await ComposeRestart.execute({ compose, invocation, services });
 
   if (!processSucceeded(restarted)) {
     return rejectTool('docker compose', 'compose_failed', restarted, {

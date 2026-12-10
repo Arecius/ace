@@ -1,14 +1,23 @@
+import { ExecContainer } from '@/docker/operations/execContainer.ts';
+import { RunContainer } from '@/docker/operations/runContainer.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { join } from '@std/path';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { hostEnvironment, processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import type { Docker } from '@/docker/docker.ts';
+import {
+  hostEnvironment,
+  type ProcessRunner,
+  processSucceeded,
+} from '@/infrastructure/process/request.ts';
 import {
   proxyContainer,
   proxyDataVolume,
   proxyImage,
   proxyRootCertContainerPath,
 } from '@/stacks/lib/proxyConfig.ts';
-import { ensureSecureProxyDir, proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';
+import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
 
 export type ProxyTrustInput = {
   docker: Docker;
@@ -43,7 +52,7 @@ export const ProxyTrust = operation({
 
 async function process(input: ProxyTrustInput): Promise<ProxyTrustOutput> {
   const { docker, runner, signal, print = false, os = Deno.build.os } = input;
-  const dir = await ensureSecureProxyDir(input.proxyDir ?? proxyRuntimeDir());
+  const dir = await EnsureProxyDir.execute({ dir: input.proxyDir ?? proxyRuntimeDir() });
   const cert = await exportPublicRootCert(docker);
   const certPath = join(dir, 'caddy-root-ca.crt');
 
@@ -74,29 +83,32 @@ async function process(input: ProxyTrustInput): Promise<ProxyTrustOutput> {
 }
 
 async function exportPublicRootCert(docker: Docker): Promise<string> {
-  const proxy = await docker.inspect('container', proxyContainer);
+  const proxy = (await InspectContainer.execute({ docker, id: proxyContainer })).inspection;
   const running = proxy?.State?.Status === 'running';
 
   let read;
 
   if (running) {
-    read = await docker.command(['exec', proxyContainer, 'cat', proxyRootCertContainerPath]);
+    read = await ExecContainer.execute({
+      docker,
+      container: proxyContainer,
+      command: ['cat', proxyRootCertContainerPath],
+    });
   } else {
-    const volume = await docker.inspect('volume', proxyDataVolume);
+    const volume = await InspectVolume.execute({ docker, name: proxyDataVolume });
 
     if (!volume) {
       return reject('proxy_ca_missing');
     }
 
-    read = await docker.command([
-      'run',
-      '--rm',
-      '-v',
-      `${proxyDataVolume}:/data:ro`,
-      proxyImage,
-      'cat',
-      proxyRootCertContainerPath,
-    ]);
+    read = (
+      await RunContainer.execute({
+        docker,
+        image: proxyImage,
+        mounts: [{ source: proxyDataVolume, destination: '/data', readOnly: true }],
+        command: ['cat', proxyRootCertContainerPath],
+      })
+    ).outcome;
   }
 
   if (!processSucceeded(read)) {

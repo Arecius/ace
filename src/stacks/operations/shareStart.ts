@@ -1,10 +1,15 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
+import { pause } from '@/infrastructure/localSockets.ts';
+import { RunContainer } from '@/docker/operations/runContainer.ts';
+import { FetchContainerLogs } from '@/docker/operations/fetchContainerLogs.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
+import type { ComposeModel, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import type { Cloudflared } from '@/infrastructure/cloudflared.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import { routedNetworkKey } from '@/stacks/lib/proxyMounts.ts';
 import { containerOfService } from '@/stacks/lib/runningServices.ts';
@@ -159,12 +164,13 @@ async function validate(input: ShareStartInput): Promise<PlannedShare[]> {
     return reject('share_hostname_one_endpoint');
   }
 
-  const { model } = await compose.prepare({ context });
+  const { model } = await Prepare.execute({ compose, context });
 
-  const owned = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const owned = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   const running = decodeShares(owned);
 
@@ -393,31 +399,16 @@ async function runGuard(
     rejectTool('docker', refused, hashed);
   }
 
-  const labels = Object.entries(shareAuthLabels(spec)).flatMap(([name, value]) => [
-    '--label',
-    `${name}=${value}`,
-  ]);
+  const started = await RunContainer.execute({
+    docker,
+    detached: { name: guard, network, labels: shareAuthLabels(spec) },
+    image: shareAuthImage(input.context.manifest.share.images),
+    command: ['sh', '-c', guardStart, shareAuthCaddyfile(spec, hashed.stdout.trim())],
+    deadline: now() + startDeadlineMs,
+  });
 
-  const started = await docker.command(
-    [
-      'run',
-      '-d',
-      '--name',
-      guard,
-      '--network',
-      network,
-      ...labels,
-      shareAuthImage(input.context.manifest.share.images),
-      'sh',
-      '-c',
-      guardStart,
-      shareAuthCaddyfile(spec, hashed.stdout.trim()),
-    ],
-    now() + startDeadlineMs,
-  );
-
-  if (!processSucceeded(started)) {
-    rejectTool('docker', refused, started);
+  if (!processSucceeded(started.outcome)) {
+    rejectTool('docker', refused, started.outcome);
   }
 }
 
@@ -430,19 +421,15 @@ async function passwordHash(input: ShareStartInput, password: string): Promise<P
   try {
     await Deno.writeTextFile(file, `${sharePasswordVariable}=${password}\n`);
 
-    return await docker.command(
-      [
-        'run',
-        '--rm',
-        '--env-file',
-        file,
-        shareAuthImage(input.context.manifest.share.images),
-        'sh',
-        '-c',
-        hashPassword,
-      ],
-      now() + startDeadlineMs,
-    );
+    return (
+      await RunContainer.execute({
+        docker,
+        envFile: file,
+        image: shareAuthImage(input.context.manifest.share.images),
+        command: ['sh', '-c', hashPassword],
+        deadline: now() + startDeadlineMs,
+      })
+    ).outcome;
   } finally {
     await Deno.remove(file).catch(missingAsNull);
   }
@@ -456,30 +443,18 @@ async function runClient(
   const { docker, now = Date.now } = input;
   const tokenFile = await writeTokenFile(input, spec);
 
-  const labels = Object.entries(shareLabels(spec)).flatMap(([name, value]) => [
-    '--label',
-    `${name}=${value}`,
-  ]);
-
   try {
-    const started = await docker.command(
-      [
-        'run',
-        '-d',
-        '--name',
-        container,
-        '--network',
-        network,
-        ...labels,
-        ...(tokenFile ? ['--env-file', tokenFile] : []),
-        shareClientImage(input.context.manifest.share.images, spec.provider),
-        ...shareArguments(spec),
-      ],
-      now() + startDeadlineMs,
-    );
+    const started = await RunContainer.execute({
+      docker,
+      detached: { name: container, network, labels: shareLabels(spec) },
+      envFile: tokenFile ?? undefined,
+      image: shareClientImage(input.context.manifest.share.images, spec.provider),
+      command: shareArguments(spec),
+      deadline: now() + startDeadlineMs,
+    });
 
-    if (!processSucceeded(started)) {
-      rejectTool('docker', { id: 'share_start_failed', endpoint: spec.endpoint }, started);
+    if (!processSucceeded(started.outcome)) {
+      rejectTool('docker', { id: 'share_start_failed', endpoint: spec.endpoint }, started.outcome);
     }
   } finally {
     if (tokenFile) {
@@ -575,7 +550,7 @@ async function awaitPublicOrigin(
       return origin;
     }
 
-    const inspected = await docker.inspect('container', container);
+    const inspected = (await InspectContainer.execute({ docker, id: container })).inspection;
 
     if (inspected?.State?.Status !== 'running') {
       return rejectTool(
@@ -605,14 +580,14 @@ function answerOf(
 }
 
 async function readLogs(docker: Docker, container: string): Promise<string> {
-  const logs = await docker.command(['logs', container]);
+  const logs = await FetchContainerLogs.execute({ docker, container });
 
   return `${logs.stdout}\n${logs.stderr}`;
 }
 
 async function removeContainer(docker: Docker, container: string): Promise<void> {
-  if (await docker.inspect('container', container)) {
-    await docker.command(['rm', '--force', container]);
+  if ((await InspectContainer.execute({ docker, id: container })).inspection) {
+    await RemoveContainers.execute({ docker, ids: [container], output: 'outcome' });
   }
 }
 
@@ -632,10 +607,4 @@ function shared(
     ...seen,
     auth: spec.auth ? { user: spec.auth, password } : null,
   };
-}
-
-function pause(ms: number): Promise<void> {
-  return new Promise((done) => {
-    setTimeout(done, ms);
-  });
 }

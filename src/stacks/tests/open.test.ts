@@ -27,7 +27,12 @@ Deno.test('Stacks.Open gives the URL of the named endpoint, or of the default on
     url: 'http://127.0.0.1:20001/',
   });
 
-  assertEquals(events, ['Stacks.Open started', 'Stacks.Open completed']);
+  assertEquals(events, [
+    'Stacks.Open started',
+    'Projects.FetchEndpointUrl started',
+    'Projects.FetchEndpointUrl completed',
+    'Stacks.Open completed',
+  ]);
 
   assertEquals(await Open.execute({ context, endpoint: 'web' }), {
     endpoint: 'web',

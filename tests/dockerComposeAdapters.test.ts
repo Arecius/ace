@@ -1,17 +1,19 @@
+import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { fail, succeed } from '@/core/operation.ts';
+import { fail } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import {
   DockerReadCaptureBytes,
   type ProcessOutcome,
   type ProcessRequest,
   type ProcessRunner,
-} from '@/infrastructure/process.ts';
+} from '@/infrastructure/process/request.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import type { Project } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { testRoot } from './helpers/testRoot.ts';
@@ -78,6 +80,7 @@ async function fixture(name: string) {
     project,
     manifest,
     projectRoot,
+    repositoryRoots: [],
     workspaceName: 'adapters',
     workspaceRoot,
     composeProject,
@@ -144,7 +147,7 @@ Deno.test(
         signal: new AbortController().signal,
       });
 
-      const result = await resultOf(() => compose.prepare({ context }));
+      const result = await resultOf(() => Prepare.execute({ compose, context }));
 
       assert(result.success);
       assertEquals(requests.length, 1);
@@ -200,7 +203,7 @@ Deno.test('compose normalize failure reports compose_failed with the child exit 
   });
 
   // The exit code is a field of the refusal, which the bridge puts in the report.
-  const result = await attempt(t, () => compose.prepare({ context }));
+  const result = await attempt(t, () => Prepare.execute({ compose, context }));
 
   assertEquals(result, {
     success: false,
@@ -220,7 +223,7 @@ Deno.test('compose normalize rejects unparseable output with compose_output_inva
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result, fail('compose_output_invalid'));
 });
@@ -237,7 +240,7 @@ Deno.test('compose normalize reads the model whole and rejects a cut one', async
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result, fail('compose_output_invalid'));
   assertEquals(requests.length, 1);
@@ -260,9 +263,9 @@ Deno.test('compose command surfaces cancellation and timeout as specific identif
     });
 
     const result = await resultOf(() =>
-      compose.command({
-        invocation: { prefix: ['compose'], environment: {}, directory: project.root },
-        argv: ['config', '--format', 'json'],
+      FetchComposeModel.execute({
+        compose,
+        invocation: { environment: {}, directory: project.root },
       }),
     );
 
@@ -291,7 +294,7 @@ Deno.test('an unmanaged published port is rejected', async () => {
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result.success, false);
 
@@ -324,7 +327,7 @@ Deno.test('a bind-mount source outside the workspace root is rejected', async ()
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result.success, false);
 
@@ -352,7 +355,7 @@ Deno.test('a build image tag outside the workspace namespace is rejected', async
     signal: new AbortController().signal,
   });
 
-  const result = await resultOf(() => compose.prepare({ context }));
+  const result = await resultOf(() => Prepare.execute({ compose, context }));
 
   assertEquals(result.success, false);
 
@@ -399,12 +402,6 @@ Deno.test('inspecting an image without labels reads them as null', async () => {
 
 // ── (c) Read-only label-based inspection ────────────────────────────
 
-function containerOutcome(state: Record<string, unknown>): ProcessOutcome {
-  return outcome({
-    stdout: JSON.stringify([{ Id: 'container-fixture', Name: '/fixture', State: state }]),
-  });
-}
-
 Deno.test('listByLabel inspects each identifier returned by the filtered listing', async () => {
   const requests: ProcessRequest[] = [];
 
@@ -435,7 +432,10 @@ Deno.test('listByLabel inspects each identifier returned by the filtered listing
   const { signal } = new AbortController();
   const docker = createDocker({ runner, signal });
   const inspection = createDockerInspection({ docker, signal });
-  const result = await resultOf(() => inspection.listByLabel('container', 'dev.ace.managed=true'));
+
+  const result = await resultOf(() =>
+    ListContainersByLabel.execute({ inspection, label: 'dev.ace.managed', value: 'true' }),
+  );
 
   assert(result.success);
   assertEquals(
@@ -456,167 +456,6 @@ Deno.test('listByLabel inspects each identifier returned by the filtered listing
     ['id-one', 'id-two'],
   );
 });
-
-// ── (c) Bounded readiness waiting ───────────────────────────────────
-
-Deno.test('a healthy container reports ready', async () => {
-  const { runner } = recordingRunner(() =>
-    containerOutcome({ Status: 'running', ExitCode: 0, Health: { Status: 'healthy' } }),
-  );
-
-  const { signal } = new AbortController();
-  const docker = createDocker({ runner, signal });
-  const inspection = createDockerInspection({ docker, signal });
-
-  const result = await resultOf(() =>
-    inspection.waitForReady({
-      containerId: 'container-fixture',
-      expectation: 'daemon',
-      timeoutMs: 1000,
-      pollIntervalMs: 10,
-    }),
-  );
-
-  assertEquals(result, succeed({ state: 'ready' as const, exitCode: 0 }));
-});
-
-Deno.test(
-  'a running daemon with no healthcheck reports readiness unverified, never ready',
-  async () => {
-    const { runner } = recordingRunner(() => containerOutcome({ Status: 'running', ExitCode: 0 }));
-
-    const { signal } = new AbortController();
-    const docker = createDocker({ runner, signal });
-    const inspection = createDockerInspection({ docker, signal });
-
-    const result = await resultOf(() =>
-      inspection.waitForReady({
-        containerId: 'container-fixture',
-        expectation: 'daemon',
-        timeoutMs: 1000,
-        pollIntervalMs: 10,
-      }),
-    );
-
-    assertEquals(result, succeed({ state: 'unverified' as const, exitCode: 0 }));
-  },
-);
-
-Deno.test('an unhealthy container fails with a specific identifier', async () => {
-  const { runner } = recordingRunner(() =>
-    containerOutcome({ Status: 'running', ExitCode: 0, Health: { Status: 'unhealthy' } }),
-  );
-
-  const { signal } = new AbortController();
-  const docker = createDocker({ runner, signal });
-  const inspection = createDockerInspection({ docker, signal });
-
-  const result = await resultOf(() =>
-    inspection.waitForReady({
-      containerId: 'container-fixture',
-      expectation: 'daemon',
-      timeoutMs: 1000,
-      pollIntervalMs: 10,
-    }),
-  );
-
-  assertEquals(result, fail('readiness_unhealthy'));
-});
-
-Deno.test('a required one-shot exiting zero reports exited', async () => {
-  const { runner } = recordingRunner(() => containerOutcome({ Status: 'exited', ExitCode: 0 }));
-
-  const { signal } = new AbortController();
-  const docker = createDocker({ runner, signal });
-  const inspection = createDockerInspection({ docker, signal });
-
-  const result = await resultOf(() =>
-    inspection.waitForReady({
-      containerId: 'container-fixture',
-      expectation: 'oneshot',
-      timeoutMs: 1000,
-      pollIntervalMs: 10,
-    }),
-  );
-
-  assertEquals(result, succeed({ state: 'exited' as const, exitCode: 0 }));
-});
-
-Deno.test('a required one-shot exiting nonzero reports task_failed', async () => {
-  const { runner } = recordingRunner(() => containerOutcome({ Status: 'exited', ExitCode: 7 }));
-
-  const { signal } = new AbortController();
-  const docker = createDocker({ runner, signal });
-  const inspection = createDockerInspection({ docker, signal });
-
-  const result = await resultOf(() =>
-    inspection.waitForReady({
-      containerId: 'container-fixture',
-      expectation: 'oneshot',
-      timeoutMs: 1000,
-      pollIntervalMs: 10,
-    }),
-  );
-
-  assertEquals(result, fail('task_failed'));
-});
-
-Deno.test(
-  'readiness waiting times out with readiness_timeout after polling repeatedly',
-  async () => {
-    let calls = 0;
-
-    const { runner } = recordingRunner(() => {
-      calls += 1;
-
-      return containerOutcome({ Status: 'created', ExitCode: 0 });
-    });
-
-    const { signal } = new AbortController();
-    const docker = createDocker({ runner, signal });
-    const inspection = createDockerInspection({ docker, signal });
-
-    const result = await resultOf(() =>
-      inspection.waitForReady({
-        containerId: 'container-fixture',
-        expectation: 'daemon',
-        timeoutMs: 60,
-        pollIntervalMs: 10,
-      }),
-    );
-
-    assertEquals(result, fail('readiness_timeout'));
-    assert(calls > 1, `expected multiple polls, got ${calls}`);
-  },
-);
-
-Deno.test(
-  'readiness waiting honours an already-aborted signal with operation_cancelled',
-  async () => {
-    const { runner, requests } = recordingRunner(() =>
-      containerOutcome({ Status: 'created', ExitCode: 0 }),
-    );
-
-    const controller = new AbortController();
-    controller.abort();
-
-    const { signal } = controller;
-    const docker = createDocker({ runner, signal });
-    const inspection = createDockerInspection({ docker, signal });
-
-    const result = await resultOf(() =>
-      inspection.waitForReady({
-        containerId: 'container-fixture',
-        expectation: 'daemon',
-        timeoutMs: 1000,
-        pollIntervalMs: 10,
-      }),
-    );
-
-    assertEquals(result, fail('operation_cancelled'));
-    assertEquals(requests.length, 0);
-  },
-);
 
 // ── (d) Inspect missing-object detection for network/volume/container errors ──
 

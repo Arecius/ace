@@ -1,16 +1,14 @@
+import { ComposeExec } from '@/docker/operations/composeExec.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { environmentArguments } from '@/tasks/lib/environment.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
-import { type ComposeInvocation } from '@/infrastructure/compose.ts';
+import type { Compose, DockerInspection, ComposeTarget } from '@/docker/docker.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-
-type Invocation = Omit<ComposeInvocation, 'model'>;
 
 // Where the command runs: a Compose invocation already prepared (a task's), or the workspace,
 // which is prepared here and must declare the service.
-type Target = { invocation: Invocation; composeProject: string } | { context: DerivedContext };
+type Target = { invocation: ComposeTarget; composeProject: string } | { context: DerivedContext };
 
 export type ExecInput = Target & {
   compose: Compose;
@@ -51,14 +49,15 @@ export const Exec = operation({
   process,
 });
 
-async function validate(input: ExecInput): Promise<{ invocation: Invocation }> {
+async function validate(input: ExecInput): Promise<{ invocation: ComposeTarget }> {
   const { inspection, service } = input;
   const { invocation, composeProject } = await prepared(input);
 
-  const listed = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${composeProject}`,
-  );
+  const listed = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: composeProject,
+  });
 
   const running = listed.some(
     (container) =>
@@ -77,31 +76,24 @@ async function process(
   input: ExecInput,
   { invocation }: Awaited<ReturnType<typeof validate>>,
 ): Promise<void> {
-  const { compose } = input;
-  const environment = environmentArguments(input.environment);
+  const { compose, service, argv, environment, interactive, stdin, timeoutMs, linePrefix, until } =
+    input;
 
   let outcome: ProcessOutcome;
 
   try {
-    outcome = await compose.command(
-      input.interactive
-        ? {
-            invocation,
-            argv: ['exec', ...environment, input.service, ...input.argv],
-            stdin: 'inherit',
-            output: 'inherit',
-            timeoutMs: null,
-          }
-        : {
-            invocation,
-            argv: ['exec', '-T', ...environment, input.service, ...input.argv],
-            stream: true,
-            stdin: input.stdin ?? 'closed',
-            timeoutMs: input.timeoutMs,
-            linePrefix: input.linePrefix,
-            until: input.until,
-          },
-    );
+    outcome = await ComposeExec.execute({
+      compose,
+      invocation,
+      service,
+      command: argv,
+      environment,
+      interactive,
+      stdin,
+      timeoutMs,
+      linePrefix,
+      until,
+    });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;
@@ -131,13 +123,13 @@ async function process(
 
 async function prepared(
   input: ExecInput,
-): Promise<{ invocation: Invocation; composeProject: string }> {
+): Promise<{ invocation: ComposeTarget; composeProject: string }> {
   if ('invocation' in input) {
     return input;
   }
 
   const { compose, context, service } = input;
-  const { model, ...invocation } = await compose.prepare({ context });
+  const { model, ...invocation } = await Prepare.execute({ compose, context });
 
   if (!model.services[service]) {
     return reject('service_unknown');

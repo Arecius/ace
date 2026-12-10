@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import {
   createProject,

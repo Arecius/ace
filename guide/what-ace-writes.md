@@ -149,5 +149,4 @@ output passes through Ace needs no such file.
   `measured` is the newest creation time Docker gives among its volumes and networks; Docker keeps
   no last-use time. Ace cannot tell the stack is unused or that it is yours (another clone of the
   project may own it), so check the names first: `ace workspace prune` (with `--volumes` when it
-  holds volumes) shows what it would remove and asks; removing volumes **deletes their data**. The
-  old `leftoverVolumes` key stays and is always empty.
+  holds volumes) shows what it would remove and asks; removing volumes **deletes their data**.

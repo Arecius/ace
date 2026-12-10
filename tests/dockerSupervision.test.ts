@@ -1,8 +1,14 @@
+import { ComposeDown } from '@/docker/operations/composeDown.ts';
+import { ComposeExec } from '@/docker/operations/composeExec.ts';
+import { ComposeLogs } from '@/docker/operations/composeLogs.ts';
+import { ComposeRun } from '@/docker/operations/composeRun.ts';
+import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
-import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
+import { createCompose, createDocker } from '@/docker/docker.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
@@ -66,14 +72,19 @@ function checkedSource(source: string, path: string): string {
   // Static host commands have fixed arguments; accept their exact construction, never a whole
   // file or a shell executable alone. Changes to those commands need another guard review.
   const staticCommands: Record<string, string[]> = {
-    'cli/stacks.ts': ['executable: opener.executable,'],
-    'deploys/lib/opsChecks.ts': [
+    'stacks/operations/openBrowser.ts': ['executable: opener.executable,'],
+    'deploys/operations/ops/inspect.ts': [
       `new Deno.Command('/bin/sh', {\n    args: ['-c', 'test -r "$0" && test -x "$0"', path],`,
     ],
-    'cli/ops.ts': [`new Deno.Command('/bin/sh', {\n    args: ['-c', terminalGroups],`],
     'cli/question.ts': [`executable: '/bin/sh',\n        argv: ['-c', readLine],`],
     'deploys/operations/deploy.ts': [
       `executable: '/bin/sh',\n        argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
+    ],
+    'deploys/operations/removeFolder.ts': [
+      `executable: '/bin/sh',\n    argv: ['-c', 'chmod -R u+rwx "$0"', folder],`,
+    ],
+    'infrastructure/rootCleanup.ts': [
+      `new Deno.Command('/bin/sh', {\n    args: ['-c', linux ? 'exec cat /proc/self/mountinfo' : 'exec /sbin/mount'],`,
     ],
     'deploys/operations/prepareWorktree.ts': [
       `executable: '/bin/sh',\n    argv: shellStart([probe]),`,
@@ -275,7 +286,7 @@ Deno.test('the supervision guard rejects shell and environment wrappers', () => 
 Deno.test('the supervision guard reads the product sources, not the tests kept beside them', () => {
   assertEquals(
     [
-      'stacks/compose.ts',
+      'docker/lib/compose.ts',
       'stacks/tests/up.test.ts',
       'stacks/tests/fakes.ts',
       'deploys/lib/checks.ts',
@@ -289,6 +300,13 @@ Deno.test('Docker spawns and requests have one supervised construction boundary'
   const root = new URL('../src/', import.meta.url).pathname;
   const violations: string[] = [];
 
+  const processBoundary = new Set([
+    join(root, 'infrastructure/process/groups.ts'),
+    join(root, 'infrastructure/process/runner.ts'),
+    join(root, 'infrastructure/process/supervisor.ts'),
+    join(root, 'infrastructure/process/terminal.ts'),
+  ]);
+
   async function scan(folder: string): Promise<void> {
     for await (const entry of Deno.readDir(folder)) {
       const path = join(folder, entry.name);
@@ -297,7 +315,7 @@ Deno.test('Docker spawns and requests have one supervised construction boundary'
         await scan(path);
       } else if (
         entry.name.endsWith('.ts') &&
-        path !== join(root, 'infrastructure/process.ts') &&
+        !processBoundary.has(path) &&
         isGuardedSource(path.slice(root.length))
       ) {
         const source = await Deno.readTextFile(path);
@@ -345,14 +363,18 @@ Deno.test(
     await resultOf(() => docker.command(['info']));
     await resultOf(() => docker.command(['rm', '--force', 'app']));
 
-    for (const verb of ['config', 'up', 'down', 'run', 'exec', 'logs']) {
-      await resultOf(() =>
-        compose.command({
-          invocation: { prefix: ['compose'], environment: {}, directory: Deno.cwd() },
-          argv: [verb],
-        }),
-      );
-    }
+    const invocation = { environment: {}, directory: Deno.cwd() };
+    const input = { compose, invocation };
+    const step = { ...input, service: 'web', command: ['true'], environment: {}, timeoutMs: 1000 };
+
+    await resultOf(() => FetchComposeModel.execute(input));
+    await resultOf(() => ComposeUp.execute({ ...input, services: [], detached: true }));
+    await resultOf(() => ComposeDown.execute(input));
+    await resultOf(() => ComposeRun.execute({ ...step, labels: {}, container: 'step' }));
+    await resultOf(() => ComposeExec.execute(step));
+    await resultOf(() =>
+      ComposeLogs.execute({ ...input, follow: false, tail: 12, timeoutMs: 1000 }),
+    );
 
     assert(stack.requests.length >= 8);
 
@@ -372,7 +394,7 @@ for (const delayed of [false, true]) {
       }
 
       const { testRoot } = await import('./helpers/testRoot.ts');
-      const { shellQuote } = await import('@/infrastructure/process.ts');
+      const { shellQuote } = await import('@/infrastructure/process/request.ts');
       const root = await Deno.makeTempDir({ dir: testRoot });
       const bin = join(root, 'bin');
       await Deno.mkdir(bin);
@@ -384,21 +406,37 @@ for (const delayed of [false, true]) {
           { mode: 0o755 },
         );
 
-        let processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+        let processModule = new URL('../src/infrastructure/process/runner.ts', import.meta.url)
+          .href;
 
         if (delayed) {
-          const source = await Deno.readTextFile(new URL(processModule));
-          const marker = "  'ace_child=$!',";
-          assert(source.includes(marker));
+          const supervisorSource = await Deno.readTextFile(
+            new URL('../src/infrastructure/process/supervisor.ts', import.meta.url),
+          );
 
-          const instrumented = source.replace(
+          const marker = "  'ace_child=$!',";
+          assert(supervisorSource.includes(marker));
+
+          const instrumentedSupervisor = supervisorSource.replace(
             marker,
             `${marker}\n  'PATH=/usr/bin:/bin sleep 0.05',`,
           );
 
-          const module = join(root, 'delayed-process.ts');
-          await Deno.writeTextFile(module, instrumented);
-          processModule = new URL(`file://${module}`).href;
+          const supervisorFile = join(root, 'delayed-supervisor.ts');
+          await Deno.writeTextFile(supervisorFile, instrumentedSupervisor);
+
+          const runnerSource = await Deno.readTextFile(new URL(processModule));
+          const supervisorImport = "'@/infrastructure/process/supervisor.ts'";
+          assert(runnerSource.includes(supervisorImport));
+
+          const instrumentedRunner = runnerSource.replace(
+            supervisorImport,
+            JSON.stringify(new URL(`file://${supervisorFile}`).href),
+          );
+
+          const runnerFile = join(root, 'delayed-runner.ts');
+          await Deno.writeTextFile(runnerFile, instrumentedRunner);
+          processModule = new URL(`file://${runnerFile}`).href;
         }
 
         const owner = join(root, 'owner.ts');
@@ -451,7 +489,7 @@ Deno.test('a controlling-terminal owner death still ends the Docker process grou
   }
 
   const { testRoot } = await import('./helpers/testRoot.ts');
-  const { shellQuote } = await import('@/infrastructure/process.ts');
+  const { shellQuote } = await import('@/infrastructure/process/request.ts');
   const root = await Deno.makeTempDir({ dir: testRoot });
   const bin = join(root, 'bin');
   await Deno.mkdir(bin);
@@ -486,7 +524,7 @@ Deno.test('a controlling-terminal owner death still ends the Docker process grou
   await Deno.writeTextFile(
     ownerFile,
     `import { createProcessRunner } from ${JSON.stringify(
-      new URL('../src/infrastructure/process.ts', import.meta.url).href,
+      new URL('../src/infrastructure/process/runner.ts', import.meta.url).href,
     )};
     await Deno.writeTextFile('owner.pid', String(Deno.pid));
     setTimeout(() => Deno.exit(0), 6000);
@@ -585,17 +623,20 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
     await Deno.writeTextFile(
       ownerFile,
       `import { createCompose } from ${JSON.stringify(
-        new URL('../src/stacks/compose.ts', import.meta.url).href,
+        new URL('../src/docker/docker.ts', import.meta.url).href,
+      )};
+      import { ComposeUp } from ${JSON.stringify(
+        new URL('../src/docker/operations/composeUp.ts', import.meta.url).href,
       )};
       import { createProcessRunner } from ${JSON.stringify(
-        new URL('../src/infrastructure/process.ts', import.meta.url).href,
+        new URL('../src/infrastructure/process/runner.ts', import.meta.url).href,
       )};
       import { resultOf } from ${JSON.stringify(new URL('./helpers/result.ts', import.meta.url).href)};
       setTimeout(() => Deno.exit(12), 5000);
       const controller = new AbortController();
       if (Deno.env.get('INPUT_MODE') === 'abort') setTimeout(() => controller.abort(), 1);
-      const compose = createCompose({ runner: createProcessRunner(), signal: controller.signal, trace: { invocationId: 'app', report: {}, emit() {} } });
-      const result = await resultOf(() => compose.command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['up', 'web'], stdin: 'inherit', timeoutMs: null }));
+      const compose = createCompose({ runner: createProcessRunner({ sink: { write: () => Promise.resolve() } }), signal: controller.signal });
+      const result = await resultOf(() => ComposeUp.execute({ compose, invocation: { environment: Deno.env.toObject(), directory: Deno.cwd() }, services: ['web'], detached: false }));
       console.log(JSON.stringify(result));
       Deno.exit(0);`,
     );

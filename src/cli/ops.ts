@@ -1,10 +1,11 @@
 import { fail, type OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { type ProcessRunner, terminalGroups } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Plan } from '@/deploys/operations/ops/plan.ts';
+import { writesTerminalItself } from '@/infrastructure/terminalStreams.ts';
 import { Run } from '@/deploys/operations/ops/run.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import type { Arguments } from './arguments.ts';
 import { untilHangup } from './deploys.ts';
 import { createQuestion } from './question.ts';
@@ -28,27 +29,6 @@ type OpsRun = OpsCommand & {
 
 // One run of the task: whether it was confirmed, and whether it takes the terminal.
 type OpsAttempt = { run: OpsRun; cancelled: AbortSignal; foreground: boolean };
-
-// Whether stdin is the terminal and Ace is its foreground job. Not when Ace was started in the
-// background, or under `setsid`: a shell taking the terminal then would stop, or find none.
-export async function foregroundOnTerminal(): Promise<boolean> {
-  if (!Deno.stdin.isTerminal()) {
-    return false;
-  }
-
-  const { success, stdout } = await new Deno.Command('/bin/sh', {
-    args: ['-c', terminalGroups],
-    clearEnv: true,
-    env: { PATH: '/usr/bin:/bin' },
-    stdin: 'null',
-    stdout: 'piped',
-    stderr: 'null',
-  }).output();
-
-  const [group, foreground] = new TextDecoder().decode(stdout).trim().split(/\s+/);
-
-  return success && group === foreground;
-}
 
 // Runs the task once. The exit code of a task that succeeded is in the report too, as that of one
 // that failed.
@@ -119,11 +99,13 @@ async function runAfterAsking(attempted: OpsAttempt): Promise<OperationResult<un
 export async function runOps(run: OpsRun): Promise<OperationResult<unknown>> {
   const { input, signal, holdsTerminal } = run;
 
-  // The task takes the terminal only when both streams are the terminal and it writes them itself.
-  // Output that passes through Ace keeps Ace in the foreground, because with `stty tostop` it would
-  // be stopped on its first write from outside it. /dev/tty does not open for such a task.
-  const relays = input.json || !Deno.stdout.isTerminal() || !Deno.stderr.isTerminal();
-  const foreground = !relays && (await holdsTerminal());
+  const streams = {
+    json: input.json,
+    outputIsTerminal: Deno.stdout.isTerminal(),
+    errorsAreTerminal: Deno.stderr.isTerminal(),
+  };
+
+  const foreground = writesTerminalItself(streams) && (await holdsTerminal());
 
   return untilHangup(signal, (cancelled) => runAfterAsking({ run, cancelled, foreground }));
 }

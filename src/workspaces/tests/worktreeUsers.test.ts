@@ -1,11 +1,11 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { dirname, join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
-import { usersAmong, worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
+import type { Inspection } from '@/docker/docker.ts';
+import { createGit } from '@/git/git.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { usersAmong, worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { fakeDocker, named, testRoot } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -135,7 +135,7 @@ async function withRepository(
 }
 
 const stackOf = (worktreeRoot: string, project: string, path = project) =>
-  composeProjectName({ project, workspace: 'fix', folder: join(worktreeRoot, path) });
+  FetchComposeName.execute({ project, workspace: 'fix', folder: join(worktreeRoot, path) });
 
 function reading(
   folders: { top: string; worktreeRoot: string },
@@ -280,7 +280,7 @@ Deno.test('usersAmong gives a project whose ace.yaml cannot be read with no id',
 Deno.test('usersAmong looks for every id a path has, the first one found first', async () => {
   const site = { projectId: 'site', projectPath: 'web' };
 
-  const siteStack = await composeProjectName({
+  const siteStack = await FetchComposeName.execute({
     project: 'site',
     workspace: 'fix',
     folder: '/srv/acme-workspaces/fix/web',

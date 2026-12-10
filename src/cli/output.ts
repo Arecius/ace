@@ -21,6 +21,14 @@ export type Envelope = {
   report: Record<string, unknown>;
 };
 
+export function shareConfirmationQuestion(endpoints: RejectionError['endpoints']): string {
+  return `Publish ${endpoints} on the internet? Anyone with the URL reaches it. [y/N] `;
+}
+
+export function shareProviderProblem(variable: string, value: string): string {
+  return `${variable} needs cloudflare or ngrok, not ${value}.`;
+}
+
 // What a person reads for each identifier. `{error.<parameter>}` is filled from the error's
 // parameter of that name; a message under `<id>:<reason>` goes with that `reason` of the error.
 const messages: Record<string, string> = {

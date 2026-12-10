@@ -6,9 +6,12 @@ const { join } = require('node:path');
 const layers = [
   'core',
   'infrastructure',
+  'git',
+  'docker',
   'skills',
   'projects',
   'slots',
+  'runs',
   'volumes',
   'stacks',
   'tasks',

@@ -2,14 +2,14 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { dirname, join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
-import { Select } from '@/projects/operations/select.ts';
+import type { Inspection } from '@/docker/docker.ts';
+import { createGit } from '@/git/git.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Prune } from '@/workspaces/operations/prune.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
-import { worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
+import { worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { fakeDocker, named, testRoot } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -83,7 +83,7 @@ async function withRepository(
 }
 
 const stackOf = (worktree: string, project: string, path = project) =>
-  composeProjectName({ project, workspace: 'fix', folder: join(worktree, path) });
+  FetchComposeName.execute({ project, workspace: 'fix', folder: join(worktree, path) });
 
 // The objects each stack has: a container running from its folder, a network and a volume.
 function objectsOf(stack: string, folder: string, prefix: string): Record<string, Inspection[]> {

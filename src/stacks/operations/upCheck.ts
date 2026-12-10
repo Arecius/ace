@@ -1,9 +1,11 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
+import type { Compose, DockerInspection } from '@/docker/docker.ts';
 import { selectRoots } from '@/stacks/lib/upPlanning.ts';
-import { plan } from '@/stacks/plan.ts';
-import { listOwned, refuseOnlyRunning, refuseRunningStack } from '@/stacks/runningStack.ts';
+import { plan } from '@/stacks/lib/plan.ts';
+import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/lib/runningStack.ts';
+import { listOwned } from '@/stacks/queries/listOwned.ts';
+import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type UpCheckInput = {
@@ -54,8 +56,8 @@ function process(_input: UpCheckInput, unanswered: UpCheckOutput): UpCheckOutput
 // Refuses when every service `up` would start is already settled.
 async function findRunning(input: UpCheckInput): Promise<void> {
   const { compose, inspection, context, services } = input;
-  const { model } = await compose.prepare({ context });
+  const { model } = await Prepare.execute({ compose, context });
   const { runtime } = plan(context.manifest, model, selectRoots(context, services));
 
-  await refuseRunningStack({ context, inspection, model, runtime });
+  refuseRunningStack(await ownedContainers(inspection, context), { context, model, runtime });
 }

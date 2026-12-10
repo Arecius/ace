@@ -1,6 +1,7 @@
+import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { ComposeInvocation, Compose } from '@/docker/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type ComposeCommandInput = { compose: Compose; context: DerivedContext; argv: string[] };
@@ -20,17 +21,11 @@ export const ComposeCommand = operation({
 });
 
 function validate({ compose, context }: ComposeCommandInput): Promise<ComposeInvocation> {
-  return compose.prepare({ context });
+  return Prepare.execute({ compose, context });
 }
 
 async function process({ compose, argv }: ComposeCommandInput, invocation: ComposeInvocation) {
-  const ran = await compose.command({
-    invocation,
-    argv,
-    output: 'inherit',
-    stdin: 'inherit',
-    timeoutMs: null,
-  });
+  const ran = await ComposePassthrough.execute({ compose, invocation, argv });
 
   if (ran.exitCode !== 0) {
     return rejectTool(

@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { fakeDocker, markerOf, named, testRoot, withProject } from '@/workspaces/tests/fakes.ts';
@@ -21,7 +21,7 @@ Deno.test('Workspaces.List gives default and the named workspaces with what Dock
     }
 
     const stackOf = (workspace: string, folder: string) =>
-      composeProjectName({ project: 'shop', workspace, folder });
+      FetchComposeName.execute({ project: 'shop', workspace, folder });
 
     const holds: Record<string, string[] | null> = {
       [await stackOf('default', primary)]: ['running', 'exited'],

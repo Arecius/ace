@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
-import { cancelTaskRuns, openRunOwner } from '@/stacks/runOwner.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { Cancel } from '@/runs/operations/cancel.ts';
+import { Open } from '@/runs/operations/open.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { createProject, runAce, testRoot } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
@@ -152,10 +153,13 @@ cleanTest('down excludes run admission until teardown ends', async () => {
 });
 
 cleanTest('owner cancellation reports a live owner that exceeds its deadline', async () => {
-  const owner = await openRunOwner();
+  const owner = await Open.execute({});
 
   try {
-    const result = await resultOf(() => cancelTaskRuns([{ path: owner.path, task: 'test' }], 10));
+    const result = await resultOf(() =>
+      Cancel.execute({ runs: [{ path: owner.path, task: 'test' }], timeoutMs: 10 }),
+    );
+
     assertEquals(result, {
       success: false,
       errors: [{ id: 'cleanup_incomplete' }, { id: 'stack_task_cancel_timeout', task: 'test' }],

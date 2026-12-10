@@ -1,9 +1,11 @@
 import { assert, assertEquals } from '@std/assert';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createDocker } from '@/docker/docker.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
+
+const WATCH_LABELS = { 'dev.ace.operation': 'run', 'com.docker.compose.project': 'app' };
 
 cleanTest('a natural no-create failure needs no post-exit grace', async () => {
   const { project } = await createProject('app-natural', [
@@ -30,7 +32,7 @@ cleanTest('the events subscription confirms readiness without a host clock', asy
   const watch = createDocker({
     runner: stack.runner,
     signal: new AbortController().signal,
-  }).watchCreates('app', 'run', 'app-web');
+  }).watchCreates('app-web', WATCH_LABELS, { 'dev.ace.standin': 'true' });
 
   try {
     assert('ready' in watch, 'no subscription readiness acknowledgement');

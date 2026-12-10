@@ -2,11 +2,16 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
-import { Prune, type PruneOutput, type PrunedStack } from '@/workspaces/operations/prune.ts';
+import {
+  Prune,
+  type PruneOutput,
+  type PrunedStack,
+  prunesAnything,
+} from '@/workspaces/operations/prune.ts';
 import { fakeDocker, named, withProject } from '@/workspaces/tests/fakes.ts';
 
 const stackLabel = 'com.docker.compose.project';
@@ -24,7 +29,11 @@ const of = (stack: string, name: string, labels: Record<string, string> = {}) =>
 // gone and another whose workspace is gone (both under this checkout's workspaces root), what is
 // left of a stack with no container (owner unknown, never taken), and a stack of another project.
 async function holdings(feature: string, root: string): Promise<Record<string, Inspection[]>> {
-  const own = await composeProjectName({ project: 'shop', workspace: 'feature', folder: feature });
+  const own = await FetchComposeName.execute({
+    project: 'shop',
+    workspace: 'feature',
+    folder: feature,
+  });
 
   return {
     container: [
@@ -338,7 +347,7 @@ Deno.test('Workspaces.Prune removes nothing from a listing without a yes', () =>
 
 Deno.test('Workspaces.Prune says which seed snapshots Docker refused to remove', () =>
   withProject(async ({ root, primary, feature }) => {
-    const own = await composeProjectName({
+    const own = await FetchComposeName.execute({
       project: 'shop',
       workspace: 'default',
       folder: primary,
@@ -433,7 +442,7 @@ Deno.test('Workspaces.Prune keeps the volumes of a stack of unknown owner unless
 
 Deno.test('Workspaces.Prune lists the seed snapshots of this checkout that nothing will use', () =>
   withProject(async ({ root, primary, feature }) => {
-    const own = await composeProjectName({
+    const own = await FetchComposeName.execute({
       project: 'shop',
       workspace: 'default',
       folder: primary,
@@ -499,7 +508,7 @@ Deno.test('Workspaces.Prune lists the seed snapshots of this checkout that nothi
 
 Deno.test('Workspaces.Prune asks about snapshots even when no stack is left over', () =>
   withProject(async ({ primary }) => {
-    const own = await composeProjectName({
+    const own = await FetchComposeName.execute({
       project: 'shop',
       workspace: 'default',
       folder: primary,
@@ -567,3 +576,25 @@ Deno.test('Workspaces.Prune lists a snapshot whose checkout is gone, and leaves 
     ]);
   }),
 );
+
+Deno.test('a prune listing removes something when it has a stack or a seed snapshot', () => {
+  const stack: PrunedStack = {
+    composeProject: 'ace-shop-gone-12345678',
+    owner: 'leftover',
+    folder: '/work/shop-workspaces/gone',
+    containers: ['c1'],
+    networks: [],
+    volumes: [],
+    images: [],
+  };
+
+  assertEquals(
+    [
+      prunesAnything({ stacks: [] }),
+      prunesAnything({ stacks: [], snapshots: [] }),
+      prunesAnything({ stacks: [stack] }),
+      prunesAnything({ stacks: [], snapshots: ['ace-seed-shop-pgdata'] }),
+    ],
+    [false, false, true, true],
+  );
+});

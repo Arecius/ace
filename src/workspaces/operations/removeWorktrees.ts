@@ -1,12 +1,13 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/git.ts';
+import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
+import { reachableStrictly } from '@/infrastructure/paths.ts';
 import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { definitionCopies } from '@/projects/definitionFiles.ts';
-import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
-import { foreignContents } from '@/workspaces/contents.ts';
-import { exists } from '@/workspaces/lib/exists.ts';
-import { rejectWithWords } from '@/workspaces/refusal.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
+import { definitionCopies } from '@/workspaces/lib/definitionCopies.ts';
+import { RemoveDisposableFolder } from '@/stacks/operations/removeDisposableFolder.ts';
+import { foreignContents } from '@/workspaces/queries/contents.ts';
+import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
 
 type Worktree = { key: string; primaryPath: string; path: string };
 
@@ -45,7 +46,7 @@ async function process(input: RemoveWorktreesInput): Promise<void> {
   // What is left is Ace's own (the `.ace` folder, copied definition files); the folder goes
   // only when nothing else is in it, or when the user discarded it.
   const left =
-    discardSource || !(await exists(workspaceRoot))
+    discardSource || !(await reachableStrictly(workspaceRoot))
       ? []
       : await foreignContents({
           workspaceRoot,
@@ -71,7 +72,12 @@ async function removeWorktrees(input: RemoveWorktreesInput): Promise<Worktree[]>
 
   for (const worktree of worktrees) {
     try {
-      await git.removeWorktree(worktree.primaryPath, worktree.path, { force: true });
+      await RemoveWorktree.execute({
+        git,
+        repository: worktree.primaryPath,
+        path: worktree.path,
+        force: true,
+      });
     } catch (error) {
       if (!(error instanceof Rejection)) {
         throw error;
@@ -112,7 +118,13 @@ async function removeBlocked(input: RemoveWorktreesInput, blocked: Worktree[]): 
 
   for (const { primaryPath, path } of blocked) {
     try {
-      await git.removeWorktree(primaryPath, path, { force: true, locked: true });
+      await RemoveWorktree.execute({
+        git,
+        repository: primaryPath,
+        path,
+        force: true,
+        locked: true,
+      });
     } catch (error) {
       if (!(error instanceof Rejection)) {
         throw error;
@@ -125,7 +137,7 @@ async function removeBlocked(input: RemoveWorktreesInput, blocked: Worktree[]): 
 
 // Deletes the folder, through the helper that can remove what a container left as another user.
 async function emptyFolder(runner: ProcessRunner, folder: string, project: string): Promise<void> {
-  const cleared = await removeDisposableFolder({ folder, project, runner });
+  const cleared = await RemoveDisposableFolder.execute({ folder, project, runner });
 
   if (!cleared.complete) {
     rejectWithWords(

@@ -1,6 +1,7 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { z } from 'zod';
 import { operation, reject } from '@/core/operation.ts';
-import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
+import type { DockerInspection, Inspection } from '@/docker/docker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 type ResolvePortsInput = {
@@ -83,7 +84,11 @@ async function validate(input: ResolvePortsInput): Promise<ValidatedPorts> {
   return {
     containers:
       containers ??
-      (await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`)),
+      (await ListContainersByLabel.execute({
+        inspection,
+        label: 'com.docker.compose.project',
+        value: composeProject,
+      })),
   };
 }
 

@@ -1,17 +1,21 @@
-import { operation, rejectWith } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { workspacesRoot } from '@/projects/marker.ts';
-import { otherCheckouts } from '@/projects/otherCheckouts.ts';
+import { operation, Rejection, rejectWith } from '@/core/operation.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
+import { canonical } from '@/infrastructure/paths.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
+import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import { otherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
+import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import {
-  type OwnSnapshots,
-  Release,
+  ListUnusedSnapshots,
   type UnknownSnapshot,
-  unusedSnapshots,
-} from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
-import { Select } from '@/projects/operations/select.ts';
+} from '@/volumes/operations/listUnusedSnapshots.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
-import { ownStacks, unusedStacks } from '@/workspaces/lib/unusedStacks.ts';
+import { unusedStacks } from '@/workspaces/queries/unusedStacks.ts';
 import { RemoveDockerObjects } from '@/workspaces/operations/removeDockerObjects.ts';
 
 type PruneInput = {
@@ -117,9 +121,12 @@ export const Prune = operation({
 async function validate(input: PruneInput): Promise<Planned> {
   const { inspection, directory, volumes, images } = input;
   const { apply, confirmed, shown, listed } = input;
-  const { manifest, projectRoot } = await Select.execute({ directory });
+  const selected = await Select.execute({ directory });
+  const { manifest, projectRoot } = selected;
   const project = manifest.project.id;
-  const ownership: OwnSnapshots = (found) => snapshotOwners({ manifest, projectRoot }, found);
+
+  const ownership: OwnSnapshots = (found) =>
+    FetchSnapshotOwners.execute({ manifest, projectRoot, snapshots: found });
 
   if (apply && listed) {
     const { stacks, snapshots = [], unknownSnapshots = [], onlyVolumes = [] } = listed;
@@ -131,7 +138,7 @@ async function validate(input: PruneInput): Promise<Planned> {
     return { project, stacks, skipped: [], onlyVolumes, ...kept };
   }
 
-  const own = await ownStacks({ manifest, projectRoot });
+  const own = await ownStacks(selected);
 
   const { unused, onlyVolumes } = await unusedStacks({
     inspection,
@@ -148,7 +155,7 @@ async function validate(input: PruneInput): Promise<Planned> {
     apply && shown ? onlyShown(shown, unused) : { stacks: unused, skipped: [] };
 
   const { own: snapshots, unknown: unknownSnapshots } = volumes
-    ? await unusedSnapshots({
+    ? await ListUnusedSnapshots.execute({
         docker: input.docker,
         projectId: project,
         own: ownership,
@@ -165,6 +172,14 @@ async function validate(input: PruneInput): Promise<Planned> {
   return { project, stacks, skipped, onlyVolumes, ...kept };
 }
 
+// Whether a listing has anything to remove: a stack or a seed snapshot.
+export function prunesAnything({
+  stacks,
+  snapshots = [],
+}: Pick<PruneOutput, 'stacks' | 'snapshots'>): boolean {
+  return stacks.length > 0 || snapshots.length > 0;
+}
+
 function refuseUnconfirmed(
   confirmed: boolean,
   {
@@ -173,7 +188,7 @@ function refuseUnconfirmed(
     unknownSnapshots,
   }: Pick<Planned, 'stacks' | 'snapshots' | 'unknownSnapshots'>,
 ): void {
-  if ((stacks.length || snapshots.length) && !confirmed) {
+  if (prunesAnything({ stacks, snapshots }) && !confirmed) {
     rejectWith('confirmation_required', {
       prune: stacks,
       ...(snapshots.length ? { pruneSnapshots: snapshots } : {}),
@@ -215,4 +230,59 @@ async function process(input: PruneInput, planned: Planned): Promise<PruneResult
     ...(released.removed.length ? { snapshots: released.removed } : {}),
     ...(released.notRemoved.length ? { volumesNotRemoved: released.notRemoved } : {}),
   };
+}
+
+type OwnStacksInput = Pick<Awaited<ReturnType<typeof Select.execute>>, 'manifest' | 'projectRoot'>;
+
+// The stacks never pruned: this checkout's default workspace and every folder under its workspaces
+// root that still holds a workspace.
+async function ownStacks(input: Awaited<ReturnType<typeof Select.execute>>): Promise<{
+  stacks: Set<string>;
+  heldFolders: Set<string>;
+}> {
+  const { manifest, projectRoot } = input;
+  const held = await ListHeldFolders.execute({ manifest, projectRoot });
+  const own = new Set<string>();
+
+  for (const [workspace, path] of await workspaceFolders(input, held)) {
+    try {
+      const folder = await canonical(path);
+
+      const composeProject =
+        workspace === input.workspaceName && folder === input.workspaceRoot
+          ? input.composeProject
+          : await FetchComposeName.execute({ project: manifest.project.id, workspace, folder });
+
+      own.add(composeProject);
+    } catch (error) {
+      // A workspace whose name gives no stack name has no stack to protect.
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
+    }
+  }
+
+  return { stacks: own, heldFolders: new Set(held) };
+}
+
+// The default workspace and each held folder, with its path.
+async function workspaceFolders(
+  input: OwnStacksInput,
+  held: string[],
+): Promise<[string, string][]> {
+  const { manifest, projectRoot } = input;
+  const root = await workspacesRoot(manifest, projectRoot);
+  const { projectPath } = await checkoutOf(manifest, projectRoot);
+
+  return [
+    ['default', projectRoot],
+    ...(await Promise.all(
+      held.map(
+        async (name): Promise<[string, string]> => [
+          name,
+          await workspaceFolder(root, name, projectPath),
+        ],
+      ),
+    )),
+  ];
 }

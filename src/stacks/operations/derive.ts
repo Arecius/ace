@@ -1,28 +1,23 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
-import type { Manifest, Project } from '@/projects/schemas.ts';
-import { endpointVariableName } from '@/projects/validation.ts';
-import { resolveVariables } from '@/projects/variables.ts';
-import {
-  endpointHostVariables,
-  resolveEndpoints,
-  type ResolvedEndpointInfo,
-} from '@/stacks/endpointUrls.ts';
+import type { DockerInspection } from '@/docker/docker.ts';
+import type { Manifest, Project, ResolveOutput } from '@/projects/schemas.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import {
   describeVariant,
   noVariant,
-  readVariant,
   runningVariant,
   sameVariant,
+  savedVariant,
   type StackVariant,
-  variantVariables,
-} from '@/stacks/variants.ts';
+  variantFile,
+} from '@/stacks/lib/variants.ts';
 import { type Probe, ResolvePorts } from '@/stacks/operations/resolvePorts.ts';
-import { Select, type SelectInput } from '@/projects/operations/select.ts';
 
-type SelectedWorkspace = Awaited<ReturnType<typeof Select.execute>>;
-
-type DeriveInput = SelectInput & {
+type DeriveInput = {
+  // The selected workspace, as its caller resolved it.
+  resolved: ResolveOutput;
   inspection: DockerInspection;
   probe?: Probe;
   // The variant asked for with --variant/--set; absent means the one the stack runs, or none.
@@ -32,7 +27,7 @@ type DeriveInput = SelectInput & {
   changeVariant?: boolean;
 };
 
-// Everything a stack operation needs, derived from the directory, ace.yaml, Git and Docker.
+// Everything a stack operation needs, derived from the resolved workspace, ace.yaml and Docker.
 export type DerivedContext = {
   project: Project;
   manifest: Manifest;
@@ -40,6 +35,7 @@ export type DerivedContext = {
   workspaceName: string;
   workspaceRoot: string;
   composeProject: string;
+  repositoryRoots: string[];
   ports: { key: string; port: number }[];
   // Resolved endpoints with URLs, hostnames and proxy flags.
   endpoints?: ResolvedEndpointInfo[];
@@ -53,8 +49,8 @@ export type DerivedContext = {
 };
 
 /**
- * Stacks.Derive: everything a stack operation needs for the selected workspace, from the
- * directory, ace.yaml, Git and Docker: its Compose project, ports, variant and environment.
+ * Stacks.Derive: everything a stack operation needs for the workspace its caller resolved, from
+ * ace.yaml and Docker: its Compose project, ports, variant and environment.
  *
  * @returns The derived context.
  * @error `variant_unknown`: ace.yaml does not declare the variant asked for.
@@ -69,24 +65,21 @@ export const Derive = operation({
   process,
 });
 
-async function validate(input: DeriveInput): Promise<SelectedWorkspace> {
-  const selected = await Select.execute(input);
+async function validate(input: DeriveInput) {
+  const selected = input.resolved;
 
   if (input.variant?.name && !selected.manifest.variants[input.variant.name]) {
     return reject('variant_unknown');
   }
 
-  return selected;
-}
-
-async function process(input: DeriveInput, selected: SelectedWorkspace): Promise<DerivedContext> {
   const { inspection, probe, variant: asked, changeVariant = false } = input;
-  const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } = selected;
+  const { manifest, workspaceName, workspaceRoot, composeProject } = selected;
 
-  const containers = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${composeProject}`,
-  );
+  const containers = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: composeProject,
+  });
 
   const running = runningVariant(containers, await readVariant(workspaceRoot, composeProject));
   const variant = asked ?? running ?? noVariant;
@@ -102,25 +95,13 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       })
     : { ports: [], environment: {} };
 
-  const endpoints = resolveEndpoints(manifest, ports, workspaceName);
-
-  const urls = Object.fromEntries(
-    endpoints.map((endpoint) => [endpointVariableName(endpoint.key), endpoint.url]),
-  );
-
-  const hostEnvironment = endpointHostVariables(endpoints);
-
-  const variables = resolveVariables(
-    { ...manifest.variables, ...variantVariables(manifest, variant) },
-    {
-      namespace: composeProject,
-      workspace: workspaceName,
-      project: manifest.project.id,
-      ports: Object.fromEntries(ports.map(({ key, port }) => [key, String(port)])),
-      urls: Object.fromEntries(endpoints.map((endpoint) => [endpoint.key, endpoint.url])),
-      hosts: Object.fromEntries(endpoints.map((endpoint) => [endpoint.key, endpoint.host])),
-    },
-  );
+  const environment = await FetchWorkspaceEnvironment.execute({
+    manifest,
+    ports,
+    workspaceName,
+    composeProject,
+    variantName: variant.name,
+  });
 
   // Known only once Docker said what runs, and refused after everything else, as before.
   if (!changeVariant && running && !sameVariant(variant, running)) {
@@ -131,6 +112,17 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
     });
   }
 
+  return { selected, ports, portEnvironment, environment, variant, running };
+}
+
+function process(
+  _input: DeriveInput,
+  loaded: Awaited<ReturnType<typeof validate>>,
+): DerivedContext {
+  const { selected, ports, portEnvironment, environment, variant, running } = loaded;
+  const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } = selected;
+  const { endpoints, urlVariables, hostVariables, projectVariables } = environment;
+
   return {
     project,
     manifest,
@@ -138,6 +130,7 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
     workspaceName,
     workspaceRoot,
     composeProject,
+    repositoryRoots: selected.repositoryRoots,
     ports,
     endpoints,
     variant,
@@ -148,10 +141,30 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       ACE_NAMESPACE: composeProject,
       ACE_WORKSPACE_ROOT: project.root,
       ...portEnvironment,
-      ...urls,
-      ...hostEnvironment,
-      ...variables,
+      ...urlVariables,
+      ...hostVariables,
+      ...projectVariables,
       ...variant.set,
     },
   };
+}
+
+// The variant saved for the stack, or null when none is (or the file is for another stack).
+async function readVariant(
+  workspaceRoot: string,
+  composeProject: string,
+): Promise<StackVariant | null> {
+  let text: string;
+
+  try {
+    text = await Deno.readTextFile(variantFile(workspaceRoot));
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) {
+      return null;
+    }
+
+    throw error;
+  }
+
+  return savedVariant(text, composeProject);
 }

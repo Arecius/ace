@@ -1,9 +1,9 @@
 import { operation, reject, Rejection, rejectWith } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
+import type { Git } from '@/git/git.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { Select } from '@/projects/operations/select.ts';
-import { unfinished } from '@/projects/worktreeWorkspaces.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
+import { Select } from '@/workspaces/operations/select.ts';
+import { unfinished } from '@/workspaces/queries/unfinished.ts';
 import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 
 type CreateInput = {
@@ -34,7 +34,7 @@ type Found = { existing: ResolveOutput } | { project: ResolveOutput };
  * @error `arguments_invalid`: branches were given for a workspace that already exists.
  * @error `workspace_default_protected`: `default` is the project's own checkout, never a named
  *   workspace.
- * @error Those of `Projects.Select` other than `workspace_not_found`, and those of
+ * @error Those of `Workspaces.Select` other than `workspace_not_found`, and those of
  *   `Workspaces.Ensure`, pass through.
  */
 export const Create = operation({

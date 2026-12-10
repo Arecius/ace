@@ -1,6 +1,11 @@
 import { isAbsolute, join } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
-import { readHostMountTable } from '@/infrastructure/process.ts';
+
+// A known toolset, independent of service entrypoints, shells and users. Pull only on the
+// exceptional path; a cached digest works offline and a missing image fails closed.
+// The small pinned image Ace's own short-lived helper containers run.
+export const helperImage =
+  'alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f';
 
 // Read the host's mount namespace, not Docker's. Device numbers alone miss bind mounts
 // on the same filesystem. Use a fixed read-only shell command because Deno requires --allow-all
@@ -83,4 +88,24 @@ async function walk(path: string, paths: string[], boundaries: string[]): Promis
       paths.push(path);
     }
   }
+}
+
+async function readHostMountTable(): Promise<string | null> {
+  const linux = Deno.build.os === 'linux';
+
+  if (!linux && Deno.build.os !== 'darwin') {
+    return null;
+  }
+
+  const output = await new Deno.Command('/bin/sh', {
+    args: ['-c', linux ? 'exec cat /proc/self/mountinfo' : 'exec /sbin/mount'],
+    env: { PATH: '/usr/bin:/bin' },
+    clearEnv: true,
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'null',
+    signal: AbortSignal.timeout(5000),
+  }).output();
+
+  return output.success ? new TextDecoder().decode(output.stdout) : null;
 }

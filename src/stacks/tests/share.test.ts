@@ -1,10 +1,15 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
-import { resolveEndpoints } from '@/stacks/endpointUrls.ts';
+import {
+  type ComposeModel,
+  createDocker,
+  createDockerInspection,
+  type Docker,
+  type Inspection,
+} from '@/docker/docker.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import {
   decodeShares,
   hostnameUnder,
@@ -24,6 +29,7 @@ import { ShareStop } from '@/stacks/operations/shareStop.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import { Stop } from '@/stacks/operations/stop.ts';
 import { runWithTrace } from '@/core/trace.ts';
+import { outcome } from '../../../tests/helpers/fakeDocker.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
 import { composeProject, container, contextOf, fakeCompose, modelOf, tracing } from './fakes.ts';
 
@@ -59,11 +65,22 @@ const ports = [
   { key: 'admin', port: 8081 },
 ];
 
-function sharedContext() {
-  const context = contextOf(manifest, { ports });
+const { endpoints: sharedEndpoints } = await FetchWorkspaceEnvironment.execute({
+  manifest: contextOf(manifest).manifest,
+  ports,
+  workspaceName: 'feature',
+  composeProject,
+  variantName: null,
+});
 
-  return { ...context, endpoints: resolveEndpoints(context.manifest, ports, 'feature') };
+function sharedContext() {
+  return contextOf(manifest, { ports, endpoints: structuredClone(sharedEndpoints) });
 }
+
+const sharedModel = modelOf({
+  web: { ports: [{ target: 80, published: '8080', host_ip: '127.0.0.1' }] },
+  admin: { ports: [{ target: 3000, published: '8081', host_ip: '127.0.0.1' }] },
+});
 
 const webSpec: ShareSpec = {
   composeProject,
@@ -113,59 +130,83 @@ function fakeEngine({
 
   const nameOf = (inspected: Inspection) => (inspected.Name ?? '').replace(/^\//, '');
 
-  const docker = {
-    command(argv: string[]) {
-      calls.push(argv);
+  const { signal } = new AbortController();
 
-      if (argv[0] === 'run' && !argv.includes('--name')) {
-        const envFile = argv.indexOf('--env-file');
-
-        if (envFile > 0) {
-          state.passwordFiles.push(Deno.readTextFileSync(argv[envFile + 1]));
+  const docker = createDocker({
+    signal,
+    runner: {
+      run({ argv }) {
+        if (argv[0] === 'ps') {
+          return Promise.resolve(
+            outcome({ stdout: state.containers.map(({ Id }) => Id).join('\n') }),
+          );
         }
 
-        return Promise.resolve({
-          stdout: envFile > 0 ? '$2a$14$hashOfThePassword\n' : '',
-          stderr: '',
-          exitCode: answers ? 0 : 1,
-          truncated: false,
-        });
-      }
+        if (argv[0] === 'container' && argv[1] === 'inspect') {
+          const ref = argv.at(-1);
+          const found = state.containers.find((entry) => entry.Id === ref || nameOf(entry) === ref);
 
-      if (argv[0] === 'run' && runExitCode === 0) {
-        const name = argv[argv.indexOf('--name') + 1];
-        const envFile = argv.indexOf('--env-file');
-
-        if (envFile > 0) {
-          state.tokenFiles.push(Deno.readTextFileSync(argv[envFile + 1]));
+          return Promise.resolve(
+            outcome(
+              found
+                ? { stdout: JSON.stringify([found]) }
+                : { exitCode: 1, stderr: 'No such container' },
+            ),
+          );
         }
 
-        state.containers.push({
-          Id: `id-${name}`,
-          Name: `/${name}`,
-          Config: { Labels: {} },
-          State: { Status: startedStatus, ExitCode: startedStatus === 'running' ? 0 : 1 },
-        } as Inspection);
-      }
+        calls.push(argv);
 
-      if (argv[0] === 'rm') {
-        state.containers = state.containers.filter((entry) => nameOf(entry) !== argv[2]);
-      }
+        if (argv[0] === 'run' && !argv.includes('--name')) {
+          const envFile = argv.indexOf('--env-file');
 
-      return Promise.resolve({
-        stdout: argv[0] === 'logs' ? logs(argv[1]) : '',
-        stderr: argv[0] === 'run' && runExitCode ? 'pull access denied' : '',
-        exitCode: argv[0] === 'run' ? runExitCode : 0,
-        truncated: false,
-      });
+          if (envFile > 0) {
+            state.passwordFiles.push(Deno.readTextFileSync(argv[envFile + 1]));
+          }
+
+          return Promise.resolve(
+            outcome({
+              stdout: envFile > 0 ? '$2a$14$hashOfThePassword\n' : '',
+              stderr: '',
+              exitCode: answers ? 0 : 1,
+              truncated: false,
+            }),
+          );
+        }
+
+        if (argv[0] === 'run' && runExitCode === 0) {
+          const name = argv[argv.indexOf('--name') + 1];
+          const envFile = argv.indexOf('--env-file');
+
+          if (envFile > 0) {
+            state.tokenFiles.push(Deno.readTextFileSync(argv[envFile + 1]));
+          }
+
+          state.containers.push({
+            Id: `id-${name}`,
+            Name: `/${name}`,
+            Config: { Labels: {} },
+            State: { Status: startedStatus, ExitCode: startedStatus === 'running' ? 0 : 1 },
+          } as Inspection);
+        }
+
+        if (argv[0] === 'rm') {
+          state.containers = state.containers.filter((entry) => nameOf(entry) !== argv[2]);
+        }
+
+        return Promise.resolve(
+          outcome({
+            stdout: argv[0] === 'logs' ? logs(argv[1]) : '',
+            stderr: argv[0] === 'run' && runExitCode ? 'pull access denied' : '',
+            exitCode: argv[0] === 'run' ? runExitCode : 0,
+            truncated: false,
+          }),
+        );
+      },
     },
-    inspect: (_kind: string, name: string) =>
-      Promise.resolve(state.containers.find((entry) => nameOf(entry) === name) ?? null),
-  } as unknown as Docker;
+  });
 
-  const inspection = {
-    listByLabel: () => Promise.resolve(state.containers),
-  } as unknown as DockerInspection;
+  const inspection = createDockerInspection({ docker, signal });
 
   return { docker, inspection, calls, state };
 }
@@ -184,14 +225,13 @@ function startInput(overrides: Partial<ShareStartInput> = {}): ShareStartInput {
   const engine = fakeEngine();
 
   return {
-    compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+    compose: fakeCompose({ model: sharedModel }).compose,
     docker: engine.docker,
     inspection: engine.inspection,
     context: sharedContext(),
     endpoints: [],
     confirmed: true,
     wait: { attempts: 3, pause: () => Promise.resolve() },
-    now: () => 1000,
     ...overrides,
   };
 }
@@ -573,9 +613,12 @@ Deno.test('Share.Start refuses before Docker is asked to do anything', async () 
   const stopped = fakeEngine({ containers: [container('web', { Status: 'exited', ExitCode: 0 })] });
 
   const internal = {
-    services: { web: { networks: { back: {} } }, admin: {} },
-    volumes: {},
-    networks: { back: { internal: true } },
+    ...sharedModel,
+    services: {
+      ...sharedModel.services,
+      web: { ...sharedModel.services.web, networks: { back: {} } },
+    },
+    networks: { back: { name: `${composeProject}_back`, internal: true } },
   } as unknown as ComposeModel;
 
   const cases: [Partial<ShareStartInput>, unknown[]][] = [
@@ -765,7 +808,7 @@ Deno.test('Stacks.Stop ends the shares of the services it stops and keeps the ot
   const one = fakeEngine({ containers: both() });
 
   await Stop.execute({
-    compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+    compose: fakeCompose({ model: sharedModel }).compose,
     docker: one.docker,
     inspection: one.inspection,
     context,
@@ -779,7 +822,7 @@ Deno.test('Stacks.Stop ends the shares of the services it stops and keeps the ot
 
   await runWithTrace(trace, () =>
     Stop.execute({
-      compose: fakeCompose({ model: modelOf({ web: {}, admin: {} }) }).compose,
+      compose: fakeCompose({ model: sharedModel }).compose,
       docker: all.docker,
       inspection: all.inspection,
       context,
@@ -812,7 +855,7 @@ Deno.test('Stacks.Down removes the shares before Compose removes the network', a
   };
 
   const { compose } = fakeCompose({
-    model: modelOf({ web: {} }),
+    model: sharedModel,
     answer: (argv) => {
       order.push(`compose ${argv.join(' ')}`);
 
@@ -828,6 +871,7 @@ Deno.test('Stacks.Down removes the shares before Compose removes the network', a
       docker: engine.docker,
       inspection: engine.inspection,
       context: sharedContext(),
+      own: () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() }),
     }),
   );
 
@@ -1101,7 +1145,12 @@ Deno.test('a share with a password keeps it when run again, and goes with its gu
   const containers = [
     container('web'),
     shareContainer(guarded),
-    { Id: 'id-guard', Name: `/${guard}`, Config: { Labels: {} }, State: { Status: 'running' } },
+    {
+      Id: 'id-guard',
+      Name: `/${guard}`,
+      Config: { Labels: {} },
+      State: { Status: 'running', ExitCode: 0 },
+    },
   ] as Inspection[];
 
   const kept = fakeEngine({ containers });
@@ -1164,11 +1213,19 @@ Deno.test('Share.Start runs the images ace.yaml names in place of its own', asyn
 
   const context = contextOf({ ...manifest, share: { images } }, { ports });
 
+  const { endpoints } = await FetchWorkspaceEnvironment.execute({
+    manifest: context.manifest,
+    ports,
+    workspaceName: 'feature',
+    composeProject: context.composeProject,
+    variantName: null,
+  });
+
   await ShareStart.execute(
     startInput({
       docker: engine.docker,
       inspection: engine.inspection,
-      context: { ...context, endpoints: resolveEndpoints(context.manifest, ports, 'feature') },
+      context: { ...context, endpoints },
       auth: { user: 'ace', password: 'correct horse' },
     }),
   );
@@ -1220,7 +1277,7 @@ function refusingRemovals({ docker }: ReturnType<typeof fakeEngine>): Docker {
 
 Deno.test('a share stop or down cannot remove is said, and the command goes on', async () => {
   const failure = { endpoint: 'web', provider: 'cloudflare', stderr: 'device busy' };
-  const compose = () => fakeCompose({ model: modelOf({ web: {} }) }).compose;
+  const compose = () => fakeCompose({ model: sharedModel }).compose;
 
   for (const work of [Stop, Down]) {
     const engine = fakeEngine({ containers: [container('web'), shareContainer(webSpec)] });
@@ -1233,6 +1290,7 @@ Deno.test('a share stop or down cannot remove is said, and the command goes on',
         inspection: engine.inspection,
         context: sharedContext(),
         services: [],
+        own: () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() }),
       }),
     );
 

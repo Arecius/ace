@@ -1,37 +1,34 @@
-import { decodeShares } from '@/stacks/lib/shareConfig.ts';
-import { sayShareRemoved } from '@/stacks/operations/shareStop.ts';
 import { join, relative, resolve } from '@std/path';
 import { announce, recordChange } from '@/core/changes.ts';
-import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
-import { foreignContents, sameBytes } from '@/workspaces/contents.ts';
-import { rejectWithWords } from '@/workspaces/refusal.ts';
-import type { CopiedFile } from '@/projects/definitionFiles.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import type { Git } from '@/infrastructure/git.ts';
-import { canonical, contains, containedPath } from '@/infrastructure/paths.ts';
-import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
-import { listNamedWorkspaces } from '@/projects/namedWorkspaces.ts';
-import { checkoutAnchor, usesOwnCheckout } from '@/projects/ownCheckout.ts';
+import { foreignContents } from '@/workspaces/queries/contents.ts';
+import { sameBytes } from '@/infrastructure/fileCopies.ts';
+import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
+import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/docker.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
+import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
+import type { Git } from '@/git/git.ts';
+import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
+import { FetchStatus } from '@/git/operations/fetchStatus.ts';
+import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
+import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
+import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
+import { checkoutAnchor, usesOwnCheckout } from '@/workspaces/lib/ownCheckout.ts';
+import type { Manifest, ResolvedWorkspace, ResolveOutput } from '@/projects/schemas.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
-import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
-import {
-  disconnectProxyFromStack,
-  trySyncProxy,
-  withProxyLock,
-} from '@/stacks/operations/proxySync.ts';
-import type { ResolvedWorkspace, ResolveOutput } from '@/projects/operations/resolve.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
+import { RemoveStackResources } from '@/stacks/operations/removeStackResources.ts';
+import { SyncProxyAfterTeardown } from '@/stacks/operations/syncProxyAfterTeardown.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
-import {
-  environmentFilesRead,
-  notInCommit,
-  workspaceCopies,
-} from '@/workspaces/lib/environmentCopies.ts';
-import { exists } from '@/workspaces/lib/exists.ts';
-import { unsavedWork } from '@/workspaces/lib/unsavedWork.ts';
-import { holdsOtherProjects, worktreeUsers } from '@/workspaces/lib/worktreeUsers.ts';
+import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
+import { notInCommit } from '@/workspaces/queries/notInCommit.ts';
+import { workspaceCopies } from '@/workspaces/queries/workspaceCopies.ts';
+import { holdsOtherProjects, worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { RemoveWorktrees } from '@/workspaces/operations/removeWorktrees.ts';
 
 type RemoveInput = {
@@ -88,7 +85,6 @@ type Loaded = Source & {
   containers: Inspection[];
   networks: Inspection[];
   volumes: Inspection[];
-  hadProxyRoutes: boolean;
 };
 
 // The worktrees a workspace has and what they hold that no branch or remote does.
@@ -147,14 +143,14 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   const selected = await Select.execute({ directory, workspace: name });
   const { manifest, worktreeRoot, composeProject } = selected;
   const primaryRoot = project.projectRoot;
-  const label = `${composeProjectLabel}=${composeProject}`;
+  const label = { label: composeProjectLabel, value: composeProject };
 
   // The folder must be a workspace folder next to the project, never the project itself.
   if (worktreeRoot === primaryRoot || contains(worktreeRoot, primaryRoot)) {
     return reject('workspace_root_invalid');
   }
 
-  const volumes = await inspection.listByLabel('volume', label);
+  const volumes = await ListVolumesByLabel.execute({ inspection, ...label });
 
   if (holdsData(manifest, volumes) && !deleteData) {
     return reject('data_deletion_not_authorized');
@@ -166,12 +162,8 @@ async function validate(input: RemoveInput): Promise<Loaded> {
     ? await ownSource(input, selected, project, kept)
     : await wholeSource(input, selected, primaryRoot);
 
-  const containers = await inspection.listByLabel('container', label);
-  const networks = await inspection.listByLabel('network', label);
-
-  const hadProxyRoutes = containers.some((container) =>
-    Boolean(container.Config?.Labels?.[proxyRouteLabel]),
-  );
+  const containers = await ListContainersByLabel.execute({ inspection, ...label });
+  const networks = await ListNetworksByLabel.execute({ inspection, ...label });
 
   return {
     projectId: manifest.project.id,
@@ -183,7 +175,6 @@ async function validate(input: RemoveInput): Promise<Loaded> {
     containers,
     networks,
     volumes,
-    hadProxyRoutes,
   };
 }
 
@@ -191,7 +182,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   const { docker, inspection, runner, git, name, discardSource } = input;
   const { projectId, worktreeRoot, projectDirectory, composeProject } = loaded;
   const { worktrees, copies, kept, ownFiles } = loaded;
-  const { containers, networks, volumes, branchesLeft, hadProxyRoutes } = loaded;
+  const { containers, networks, volumes, branchesLeft } = loaded;
 
   const removed: RemoveOutput = {
     name,
@@ -203,19 +194,18 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     branchesLeft,
   };
 
-  if (hadProxyRoutes) {
-    // The proxy is on the networks of a stack that routes and Docker will not remove those with it
-    // on; no sync may join it again until they are gone.
-    await withProxyLock(docker, async () => {
-      await disconnectProxyFromStack(docker, composeProject, name);
-      await removeDockerObjects(docker, loaded);
-    });
-  } else {
-    await removeDockerObjects(docker, loaded);
-  }
+  const { hadProxyRoutes } = await RemoveStackResources.execute({
+    docker,
+    composeProject,
+    workspace: name,
+    containers,
+    names: removed,
+  });
 
   // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-  const own: OwnSnapshots = (snapshots) => snapshotOwners(loaded.main, snapshots);
+  const own: OwnSnapshots = (snapshots) =>
+    FetchSnapshotOwners.execute({ ...loaded.main, snapshots });
+
   const released = await Release.execute({ docker, projectId, own });
 
   removed.volumes.push(...released.removed);
@@ -241,7 +231,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   }
 
   if (hadProxyRoutes) {
-    await trySyncProxy({ docker, inspection, workspace: name });
+    await SyncProxyAfterTeardown.execute({ docker, inspection, workspace: name });
   }
 
   return removed;
@@ -352,7 +342,7 @@ async function ownSource(
   const present: string[] = [];
 
   for (const file of read) {
-    if (await exists(join(folder, file))) {
+    if (await reachableStrictly(join(folder, file))) {
       present.push(file);
     }
   }
@@ -449,7 +439,7 @@ async function checkedWorktrees(
   for (const [key, repository] of Object.entries(manifest.repositories)) {
     const path = await containedPath(worktreeRoot, repository.path);
 
-    if (path && (await exists(join(path, '.git')))) {
+    if (path && (await reachableStrictly(join(path, '.git')))) {
       worktrees.push({ key, primaryPath: resolve(anchor, repository.path), path });
 
       unsaved.push(...(await unsavedWork({ git, path, workspaceRoot: worktreeRoot, repository })));
@@ -467,7 +457,7 @@ async function leftBranches(
   const branchesLeft: RemoveOutput['branchesLeft'] = [];
 
   for (const { key, path } of worktrees) {
-    const branch = await git.currentBranch(path);
+    const branch = await FetchCurrentBranch.execute({ git, path });
 
     if (branch) {
       branchesLeft.push({ repository: key, branch });
@@ -477,46 +467,29 @@ async function leftBranches(
   return branchesLeft;
 }
 
-async function removeDockerObjects(
-  docker: Docker,
-  { containers, networks, volumes }: Loaded,
-): Promise<void> {
-  const shares = new Map(decodeShares(containers).map((share) => [share.container, share]));
+type UnsavedWorkInput = {
+  git: Git;
+  path: string;
+  workspaceRoot: string;
+  repository: Manifest['repositories'][string];
+};
 
-  for (const [kind, objects] of [
-    ['container', containers],
-    ['network', networks],
-    ['volume', volumes],
-  ] as const) {
-    await removeObjects(docker, kind, objects.map(identity), (id) => {
-      const share = shares.get(id);
+// What a worktree holds that no branch or remote does: uncommitted or untracked changes, except
+// the environment files Ace copied into it, and commits that only this checkout has.
+async function unsavedWork(input: UnsavedWorkInput): Promise<string[]> {
+  const { git, path, workspaceRoot, repository } = input;
 
-      if (share) {
-        sayShareRemoved(share);
-      }
-    });
-  }
-}
+  const status = await FetchStatus.execute({
+    git,
+    path,
+    ignore: repository.environmentFiles.map((file) => file.destination),
+  });
 
-async function removeObjects(
-  docker: Docker,
-  kind: 'container' | 'network' | 'volume',
-  ids: string[],
-  gone: (id: string) => void,
-): Promise<void> {
-  const argv = {
-    container: ['rm', '--force'],
-    network: ['network', 'rm'],
-    volume: ['volume', 'rm'],
-  }[kind];
+  const unpublished = await FetchUnpublishedCount.execute({ git, path });
+  const place = relative(workspaceRoot, path) || '.';
 
-  for (const id of ids) {
-    const removed = await docker.command([...argv, id]);
-
-    if (!processSucceeded(removed)) {
-      rejectTool('docker', 'docker_remove_failed', removed);
-    }
-
-    gone(id);
-  }
+  return [
+    ...status.map((entry) => `${entry.slice(0, 3)}${join(place, entry.slice(3))}`),
+    ...(unpublished > 0 ? [`${place}: ${unpublished} unpublished commit(s)`] : []),
+  ];
 }

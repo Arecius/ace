@@ -1,8 +1,5 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { checkIsolation } from '@/stacks/lib/isolation.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import {
   createMultiRepositoryProject,
@@ -101,44 +98,5 @@ Deno.test(
         args.join(' '),
       );
     }
-  },
-);
-
-const manifest = ManifestSchema.parse({
-  schemaVersion: 1,
-  project: { id: 'shop' },
-  compose: { files: ['compose.yaml'], projectDirectory: '..' },
-  repositories: { app: { path: 'app' } },
-  defaults: { services: ['web'] },
-  ports: { web: { service: 'web', target: 80, variable: 'ACE_PORT_WEB' } },
-});
-
-function isolation(source: string) {
-  return checkIsolation({
-    manifest,
-    projectRoot: '/work/shop',
-    composeProject: 'ace-shop-default-abcd1234',
-    model: ComposeSchema.parse({
-      services: {
-        web: {
-          image: 'nginx',
-          ports: [{ target: 80, published: '20000', host_ip: '127.0.0.1', protocol: 'tcp' }],
-          volumes: [{ type: 'bind', source, target: '/mnt' }],
-        },
-      },
-    }),
-    reservations: [{ key: 'web', host: '127.0.0.1', port: 20000 }],
-  });
-}
-
-Deno.test(
-  'binds inside the project directory or a repository pass; others are refused',
-  async () => {
-    assertEquals(await isolation('/work/shop'), []);
-    assertEquals(await isolation('/work/shop/app/src'), []);
-    assertEquals(await isolation('/work/shop/other'), []);
-    assertEquals(await isolation('/work'), ['resource_ownership_unknown']);
-    assertEquals(await isolation('/work/shop-sibling'), ['resource_ownership_unknown']);
-    assertEquals(await isolation('/etc'), ['resource_ownership_unknown']);
   },
 );

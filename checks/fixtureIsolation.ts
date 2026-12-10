@@ -1,9 +1,9 @@
 import { assert, assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join, resolve } from '@std/path';
 import { parse } from '@std/yaml';
-import { checkIsolation } from '@/stacks/lib/isolation.ts';
+import { isolationOf } from '@/stacks/queries/isolationOf.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { ComposeSchema } from '@/docker/lib/composeModel.ts';
 import { Load } from '@/projects/operations/load.ts';
 
 const fixtures = join(dirname(dirname(fromFileUrl(import.meta.url))), 'fixtures');
@@ -123,10 +123,14 @@ Deno.test('every fixture with a manifest passes the isolation check', async () =
       volumes?: Record<string, unknown>;
     };
 
+    const repositoryRoots = Object.values(manifest.repositories).map(({ path }) =>
+      resolve(root, path),
+    );
+
     assertEquals(
-      await checkIsolation({
+      await isolationOf({
         manifest,
-        projectRoot: root,
+        bindRoots: [root, ...repositoryRoots],
         composeProject,
         model: model(raw, root, variables),
         reservations,

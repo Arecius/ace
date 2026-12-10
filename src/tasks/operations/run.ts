@@ -1,32 +1,43 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import { type Docker, type DockerInspection } from '@/infrastructure/docker.ts';
-import { removeStandins } from '@/stacks/standins.ts';
-import { planTask } from '@/tasks/plan.ts';
+import type { Compose, Docker, DockerInspection } from '@/docker/docker.ts';
+import { FetchCapacity } from '@/slots/operations/fetchCapacity.ts';
+import { Acquire } from '@/slots/operations/acquire.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
+import type { SlotLease } from '@/slots/pool.ts';
+import { waitNotice } from '@/tasks/lib/slotNotices.ts';
+import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
 import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
-import { sweep } from '@/tasks/lib/ownedContainers.ts';
-import { notStarted, runShards } from '@/tasks/lib/shardRun.ts';
-import { runTask } from '@/tasks/lib/step.ts';
-import { startPrerequisites } from '@/tasks/lib/prerequisites.ts';
-import { holdSlots } from '@/tasks/lib/slotHold.ts';
-import { openRunOwner, recoverTaskRuns, withRunAdmission } from '@/stacks/runOwner.ts';
-import { requiresTerminal } from '@/tasks/validation.ts';
+import { SweepContainers } from '@/tasks/operations/sweepContainers.ts';
+import { notStarted } from '@/tasks/lib/notStarted.ts';
+import { RunShards } from '@/tasks/operations/runShards.ts';
+import { RunStep, type StepScope } from '@/tasks/operations/runStep.ts';
+import { StartPrerequisites } from '@/tasks/operations/startPrerequisites.ts';
+import { HoldAdmission } from '@/runs/operations/holdAdmission.ts';
+import { Open } from '@/runs/operations/open.ts';
+import { Recover } from '@/runs/operations/recover.ts';
+import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
+import { requiresTerminal } from '@/tasks/lib/validation.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { BuildDependencies, BuildResult } from '@/stacks/operations/build.ts';
 import {
   addNotes,
   endOf,
-  hostOf,
+  newRunCounters,
   newRunState,
   renamed,
   reporting,
-  type RunCounters,
-  type RunNotes,
-  type ShardHost,
-  type StepEnd,
   withNotes,
 } from '@/tasks/lib/runState.ts';
+import type {
+  PlannedTask,
+  RunCounters,
+  RunNotes,
+  RunState,
+  ShardHost,
+  StepEnd,
+} from '@/tasks/runState.ts';
 
 export { addNotes };
 
@@ -47,8 +58,8 @@ export type RunInput = {
   // Reuses images built by other copies of the project; without it every run builds.
   builds?: BuildDependencies;
   cancel?: () => void;
-  // The numbering the runs of one command share; the caller makes it once with `newRunCounters`.
-  runs: RunCounters;
+  // The numbering shared by the runs of one command. Omit for a command that runs one task.
+  runs?: RunCounters;
   context: DerivedContext;
   task: string;
   forwarded: string[];
@@ -101,8 +112,9 @@ export type SlotWait = { task: string; waitedMs: number };
  *   failed first, with that task's identifiers and the field `shards`.
  * @error `cleanup_incomplete`: alone or beside the step's own identifiers, a container of the run
  *   could not be proven gone; the field `cleanupPending` says which.
- * @error What the Compose model, the plan, the environment files, the builds, the slot pool, the
- *   recovery of earlier runs, `Tasks.Exec` and Docker refuse passes through.
+ * @error What the Compose model, the plan, the slot pool, the recovery of earlier runs and Docker
+ *   refuse passes through, as do the refusals of `Tasks.StartPrerequisites`, `Tasks.RunStep` (the
+ *   environment files, `Tasks.Exec`, `Tasks.RunContainer`) and `Tasks.RunShards`.
  */
 export const Run = operation({
   name: 'Tasks.Run',
@@ -115,9 +127,12 @@ async function validate(input: RunInput) {
   refuseInput(input);
 
   const { compose, context, task, forwarded } = input;
-  const invocation = await compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose, context });
 
-  return { invocation, planned: planTask(context.manifest, invocation.model, task, forwarded) };
+  return {
+    invocation,
+    planned: await planTask(context.manifest, invocation.model, task, forwarded),
+  };
 }
 
 async function process(
@@ -128,7 +143,7 @@ async function process(
 
   const state = newRunState(
     { ...input, cleanupTimeoutMs: input.cleanupTimeoutMs ?? claimDeadlineMs },
-    input.runs,
+    input.runs ?? newRunCounters(),
     input.task,
   );
 
@@ -145,32 +160,62 @@ async function process(
       state.notes.halted = order;
       state.notes.cleanupComplete = true;
 
-      await withRunAdmission(context.composeProject, async () => {
-        state.owner = openRunOwner({
-          project: context.composeProject,
-          task,
-          cancel,
-          notice: hostOf(state).notice,
-        });
+      await HoldAdmission.execute({
+        project: context.composeProject,
+        work: async () => {
+          state.owner = Open.execute({
+            registration: {
+              project: context.composeProject,
+              task,
+              cancel,
+              notice: hostOf(state).notice,
+            },
+          });
 
-        await state.owner;
+          await state.owner;
+        },
       });
 
-      await reporting(state, () =>
-        removeStandins(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+      const scope = scopeOf(state, (await state.owner)!.path);
+
+      await reporting(state.notes, () =>
+        RemoveStandins.execute({
+          docker: state.cleanupDocker,
+          project: context.composeProject,
+          earlier: pendingOf(state.notes),
+        }),
       );
 
-      await reporting(state, () =>
-        recoverTaskRuns(state.cleanupDocker, context.composeProject, pendingOf(state.notes)),
+      await reporting(state.notes, () =>
+        Recover.execute({
+          docker: state.cleanupDocker,
+          project: context.composeProject,
+          earlier: pendingOf(state.notes),
+        }),
       );
 
-      const started = await startPrerequisites(state, { context, invocation, planned, waits });
+      const started = await StartPrerequisites.execute({
+        compose: state.compose,
+        docker: state.cleanupDocker,
+        builds: state.builds,
+        context,
+        invocation,
+        planned,
+        waits,
+        notes: state.notes,
+      });
+
       const built = started.length ? { taskBuilds: started } : {};
       const target = planned.tasks.find(({ id }) => id === task);
 
       for (const entry of planned.tasks) {
         if (entry.id === task && entry.parallel) {
-          const sharded = await runShards(state, {
+          const sharded = await RunShards.execute({
+            scope,
+            live: state.live,
+            lasting: state.lasting,
+            operationId: state.operationId,
+            host: hostOf(state),
             context,
             invocation,
             planned,
@@ -201,19 +246,21 @@ async function process(
         const held =
           context.manifest.tasks[entry.id].cpus === undefined
             ? null
-            : await holdSlots(state, context, entry, waits).catch((error) => {
-                if (!(error instanceof Rejection)) {
+            : await holdSlots(state.cleanupDocker, hostOf(state), context, entry, waits).catch(
+                (error) => {
+                  if (!(error instanceof Rejection)) {
+                    throw error;
+                  }
+
+                  state.notes.halted = order.slice(order.indexOf(entry.id));
+
+                  if (target?.parallel) {
+                    return notStarted(target, entry.id, shards, forwarded, error);
+                  }
+
                   throw error;
-                }
-
-                state.notes.halted = order.slice(order.indexOf(entry.id));
-
-                if (target?.parallel) {
-                  return notStarted(target, entry.id, shards, forwarded, error);
-                }
-
-                throw error;
-              });
+                },
+              );
 
         if (held) {
           slotWaits.push({ task: entry.id, waitedMs: held.waitedMs });
@@ -223,7 +270,16 @@ async function process(
         let failure: StepEnd;
 
         try {
-          failure = await endOf(state, () => runTask(state, context, invocation, entry));
+          failure = await endOf(state.notes, () =>
+            RunStep.execute({
+              ...scope,
+              steps: state.live,
+              operationLabel: state.operationId,
+              context,
+              invocation,
+              step: entry,
+            }),
+          );
         } finally {
           await held?.release();
         }
@@ -234,7 +290,13 @@ async function process(
           // Every step of a plain run carries the run's own label, so one look finds them all.
           const swept =
             entry.mode === 'run'
-              ? await sweep(state, context.composeProject, [state.operationId])
+              ? await SweepContainers.execute({
+                  docker: state.cleanupDocker,
+                  composeProject: context.composeProject,
+                  labels: [state.operationId],
+                  cleanup: state.cleanup,
+                  notes: state.notes,
+                })
               : new Set<string>();
 
           const result =
@@ -266,6 +328,18 @@ async function process(
   });
 }
 
+function scopeOf(state: RunState, owner: string): StepScope {
+  return {
+    docker: state.cleanupDocker,
+    cleanup: state.cleanup,
+    names: state.names,
+    notes: state.notes,
+    owner,
+    task: state.task,
+    temporaryFolder: hostOf(state).temporaryFolder,
+  };
+}
+
 function pendingOf(notes: RunNotes): string[] {
   return (notes.cleanupPending as string[] | undefined) ?? [];
 }
@@ -291,4 +365,64 @@ function refuseInput(input: RunInput): void {
   if (json && requiresTerminal(manifest, task)) {
     reject('interactive_json_not_allowed');
   }
+}
+
+// A step that declares cpus holds them from the machine's pool while it runs, waiting first while
+// other runs hold too much; its timeout starts once it holds them.
+async function holdSlots(
+  docker: Docker,
+  host: ShardHost,
+  context: DerivedContext,
+  task: PlannedTask,
+  waits: boolean,
+): Promise<{ waitedMs: number; release: () => Promise<void> }> {
+  const definition = context.manifest.tasks[task.id];
+  const cpus = definition.cpus!;
+  const memoryBytes = definition.memoryBytes ?? null;
+  const capacity = await FetchCapacity.execute({ docker });
+  const started = performance.now();
+  let lease: SlotLease;
+
+  try {
+    lease = await Acquire.execute({
+      dir: host.slotsDir ?? (await FetchFolder.execute({})),
+      cpus,
+      ...(memoryBytes === null ? {} : { memoryBytes }),
+      capacity: {
+        cpus: capacity.cpus,
+        ...(memoryBytes === null ? {} : { memoryBytes: capacity.memoryBytes }),
+      },
+      signal: host.signal,
+      owner: { stack: context.composeProject, task: task.id },
+      wait: waits,
+      onWait: (others, holders) =>
+        host.notice(waitNotice(task.id, others, holders, capacity, memoryBytes !== null)),
+    });
+  } catch (error) {
+    if (error instanceof Rejection && error.errors.some(({ id }) => id === 'slot_wait_cancelled')) {
+      return reject('operation_cancelled');
+    }
+
+    throw error;
+  }
+
+  const waitedMs = Math.round(performance.now() - started);
+
+  if (lease.waitedMs) {
+    host.notice({ id: 'slot_acquired', task: task.id, seconds: Math.round(waitedMs / 1000) });
+  }
+
+  return { waitedMs: lease.waitedMs ? waitedMs : 0, release: lease.release };
+}
+
+function defaultShardHost(): ShardHost {
+  return {
+    temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
+    notice: () => {},
+  };
+}
+
+// The default host leaves the slot pool's folder to the steps that take slots.
+function hostOf(state: RunState): ShardHost {
+  return state.shardHost ?? defaultShardHost();
 }

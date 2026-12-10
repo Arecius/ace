@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { ResolvePorts } from '@/stacks/operations/resolvePorts.ts';
 import { composeProject, contextOf, fakeInspection, tracing } from './fakes.ts';
@@ -41,7 +41,12 @@ Deno.test(
       environment: { ACE_PORT_WEB: '24567' },
     });
 
-    assertEquals(events, ['Stacks.ResolvePorts started', 'Stacks.ResolvePorts completed']);
+    assertEquals(events, [
+      'Stacks.ResolvePorts started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Stacks.ResolvePorts completed',
+    ]);
   },
 );
 

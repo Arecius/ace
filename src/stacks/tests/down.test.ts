@@ -1,22 +1,26 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/docker.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { Down } from '@/stacks/operations/down.ts';
+import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
 import { composeProject, contextOf, fakeCompose, fakeDocker, modelOf, tracing } from './fakes.ts';
 
-// The run admission keeps its lock in the slot folder.
-Deno.env.set('ACE_SLOTS_DIR', join(Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests', 'slots'));
-
-const context = contextOf({ resources: { volumes: { cache: { persistent: false } } } });
+const context = contextOf({
+  resources: { volumes: { cache: { persistent: false }, shared: { scope: 'external' } } },
+});
 
 const model = modelOf(
   { web: { build: '.' }, db: {} },
-  { data: {}, cache: {}, shared: { external: true, name: 'shared' } },
+  {
+    data: { name: `${composeProject}_data` },
+    cache: { name: `${composeProject}_cache` },
+    shared: { external: true, name: 'shared' },
+  },
 );
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number };
+
+const noneOwn = () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() });
 
 const taskContainers = (argv: string[]) =>
   argv[0] === 'ps' && argv.includes('label=dev.ace.operation');
@@ -64,7 +68,7 @@ function downing({
     },
   });
 
-  return { deps: { compose, docker }, commands, calls, events, trace };
+  return { deps: { compose, docker, own: noneOwn }, commands, calls, events, trace };
 }
 
 Deno.test('Stacks.Down removes the stack and says which persistent volumes are there', async () => {
@@ -78,7 +82,36 @@ Deno.test('Stacks.Down removes the stack and says which persistent volumes are t
 
   assertEquals(stack.commands, [['down', '--remove-orphans']]);
   assertEquals(stack.trace.report, {});
-  assertEquals(stack.events, ['Stacks.Down started', 'Stacks.Down completed']);
+  assertEquals(stack.events, [
+    'Stacks.Down started',
+    'Runs.HoldAdmission started',
+    'Slots.FetchFolder started',
+    'Slots.FetchFolder completed',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Runs.ListLive started',
+    'Slots.FetchFolder started',
+    'Slots.FetchFolder completed',
+    'Docker.ListContainerIdsByLabel started',
+    'Docker.ListContainerIdsByLabel completed',
+    'Runs.ListLive completed',
+    'Runs.RemoveStandins started',
+    'Docker.ListContainerIdsByLabel started',
+    'Docker.ListContainerIdsByLabel completed',
+    'Runs.RemoveStandins completed',
+    'Runs.Recover started',
+    'Docker.ListContainerIdsByLabel started',
+    'Docker.ListContainerIdsByLabel completed',
+    'Runs.Recover completed',
+    'Docker.ComposeDown started',
+    'Docker.ComposeDown completed',
+    'Docker.InspectVolume started',
+    'Docker.InspectVolume completed',
+    'Runs.HoldAdmission completed',
+    'Stacks.Down completed',
+  ]);
 
   const without = downing({ volumes: [] });
 
@@ -158,7 +191,26 @@ Deno.test(
 
     assertEquals(running.errors, [{ id: 'stack_task_running', task: 'test' }]);
     assertEquals(stack.commands, []);
-    assertEquals(stack.events, ['Stacks.Down started', 'Stacks.Down rejected']);
+    assertEquals(stack.events, [
+      'Stacks.Down started',
+      'Runs.HoldAdmission started',
+      'Slots.FetchFolder started',
+      'Slots.FetchFolder completed',
+      'Stacks.Prepare started',
+      'Docker.FetchComposeModel started',
+      'Docker.FetchComposeModel completed',
+      'Stacks.Prepare completed',
+      'Runs.ListLive started',
+      'Slots.FetchFolder started',
+      'Slots.FetchFolder completed',
+      'Docker.ListContainerIdsByLabel started',
+      'Docker.ListContainerIdsByLabel completed',
+      'Docker.InspectContainer started',
+      'Docker.InspectContainer completed',
+      'Runs.ListLive completed',
+      'Runs.HoldAdmission rejected',
+      'Stacks.Down rejected',
+    ]);
 
     const forced = downing(live);
 
@@ -281,3 +333,12 @@ Deno.test(
     assertEquals(remove.details?.stderr, 'image is in use');
   },
 );
+
+Deno.test('each missing volume of a down is one volume_missing diagnostic, in order', () => {
+  assertEquals(missingVolumeDiagnostics(['shop_db', 'shop_cache']), [
+    { id: 'volume_missing', volume: 'shop_db' },
+    { id: 'volume_missing', volume: 'shop_cache' },
+  ]);
+
+  assertEquals(missingVolumeDiagnostics([]), []);
+});

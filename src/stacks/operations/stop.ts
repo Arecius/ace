@@ -1,8 +1,8 @@
+import { ComposeStop } from '@/docker/operations/composeStop.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import type { ComposeInvocation, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { trySyncProxy } from '@/stacks/operations/proxySync.ts';
@@ -34,7 +34,7 @@ export const Stop = operation({
 });
 
 async function validate({ compose, context, services }: StopInput): Promise<ValidatedStop> {
-  const invocation = await compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose, context });
   const declared = Object.keys(invocation.model.services);
 
   if (services.some((service) => !declared.includes(service))) {
@@ -50,11 +50,7 @@ async function process(
 ) {
   const { invocation, declared } = loaded;
 
-  const stopped = await compose.command({
-    invocation,
-    argv: ['stop', ...services],
-    steps: true,
-  });
+  const stopped = await ComposeStop.execute({ compose, invocation, services });
 
   if (!processSucceeded(stopped)) {
     return rejectTool('docker compose', 'compose_failed', stopped, {

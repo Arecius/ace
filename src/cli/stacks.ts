@@ -1,22 +1,23 @@
-import { fail, failWithDetails, type OperationResult } from '@/core/operation.ts';
+import type { OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
+import { createGit } from '@/git/git.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Trace } from '@/core/trace.ts';
-import { Down } from '@/stacks/operations/down.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { Logs } from '@/stacks/operations/logs.ts';
-import { Open, resolveOpener } from '@/stacks/operations/open.ts';
+import { Open } from '@/stacks/operations/open.ts';
+import { OpenBrowser } from '@/stacks/operations/openBrowser.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Restart } from '@/stacks/operations/restart.ts';
 import { Start as StackStart } from '@/stacks/operations/start.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import { Stop } from '@/stacks/operations/stop.ts';
-import type { StackVariant } from '@/stacks/variants.ts';
+import type { StackVariant } from '@/stacks/lib/variants.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import { refuseArguments } from './refusal.ts';
 import type { Arguments } from './arguments.ts';
@@ -68,12 +69,11 @@ export function deriveContext(options: DeriveCommand): Promise<OperationResult<D
     signal,
   });
 
-  return attempt(trace, () =>
+  return attempt(trace, async () =>
     Derive.execute({
+      resolved: await Select.execute({ directory: cwd, workspace: input.workspace }),
       inspection,
       probe,
-      directory: cwd,
-      workspace: input.workspace,
       variant: requestedVariant(input),
     }),
   );
@@ -123,20 +123,17 @@ export async function runStack(command: StackCommand): Promise<OperationResult<u
         docker,
         inspection,
         context,
+        own: (snapshots) => FetchSnapshotOwners.execute({ ...context, snapshots }),
         force: input.force,
         volumes: input.volumes,
         rmi: input.rmi,
       }),
     );
 
-    // A missing persistent volume is a diagnostic of the report, beside the result that lists it.
     if (removed.success && removed.data.missingVolumes.length) {
       const { report } = trace;
 
-      report.diagnostics = removed.data.missingVolumes.map((volume) => ({
-        id: 'volume_missing',
-        volume,
-      }));
+      report.diagnostics = missingVolumeDiagnostics(removed.data.missingVolumes);
     }
 
     return removed;
@@ -174,46 +171,11 @@ export async function runOpen(command: StackCommand): Promise<OperationResult<un
     return resolved;
   }
 
-  const opener = resolveOpener();
-
-  if (!opener) {
-    return fail('unsupported_platform');
-  }
-
-  // The URL is the opener's only argument; no shell is involved.
-  const opened = await attempt(null, () =>
-    runner.run({
-      executable: opener.executable,
-      argv: [resolved.data.url],
-      cwd: context.projectRoot,
-      env: opener.env,
-      stdin: 'closed',
-      output: 'capture',
-      timeoutMs: 10000,
-      signal,
-    }),
+  const opened = await attempt(trace, () =>
+    OpenBrowser.execute({ runner, signal, url: resolved.data.url, cwd: context.projectRoot }),
   );
 
-  // A spawn failure keeps the runner's own error (process_unavailable, permission_required).
-  if (!opened.success) {
-    return opened;
-  }
-
-  const { cancelled, timedOut, stderr, exitCode } = opened.data;
-
-  if (cancelled) {
-    return fail('operation_cancelled');
-  }
-
-  if (timedOut) {
-    return fail('operation_timeout');
-  }
-
-  if (!processSucceeded(opened.data)) {
-    return failWithDetails('opener_failed', { stderr, exitCode }, 'browser opener');
-  }
-
-  return resolved;
+  return opened.success ? resolved : opened;
 }
 
 export function runRestart(command: StackCommand): Promise<OperationResult<unknown>> {

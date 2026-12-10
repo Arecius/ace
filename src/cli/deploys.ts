@@ -2,13 +2,13 @@ import type { NoticeSink } from '@/core/notice.ts';
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { Deploy } from '@/deploys/operations/deploy.ts';
-import { type DeployHistory, List } from '@/deploys/operations/list.ts';
+import type { DeployHistory } from '@/deploys/operations/list.ts';
+import { ListWithStatus } from '@/deploys/operations/listWithStatus.ts';
 import { Plan } from '@/deploys/operations/plan.ts';
-import { Status } from '@/deploys/operations/status.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { createGit } from '@/git/git.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type DeployCommand = {
   context: ResolveOutput;
@@ -122,39 +122,22 @@ async function listUntilCancelled(
   const { context, trace, runner, environment, show, warn } = command;
   const git = createGit({ runner, signal: cancelled });
 
-  const history = await attempt(trace, () => List.execute({ git, context, environment }));
-
-  if (!history.success) {
-    return history;
-  }
-
-  const status = environment ? context.manifest.deploy[environment].status : undefined;
-
-  if (!environment || status === undefined) {
-    return succeed({ ...history.data, status: null });
-  }
-
-  show(history.data);
-
-  const ran = await attempt(trace, () =>
-    Status.execute({
+  const listed = await attempt(trace, () =>
+    ListWithStatus.execute({
+      git,
       runner,
       signal: cancelled,
       context,
       environment,
-      status,
+      historyReady: show,
     }),
   );
 
-  if (!ran.success) {
-    return ran;
+  if (listed.success && listed.data.status?.warning) {
+    warn(listed.data.status.warning);
   }
 
-  if (ran.data.warning) {
-    warn(ran.data.warning);
-  }
-
-  return succeed({ ...history.data, status: ran.data });
+  return listed;
 }
 
 // The history, then the environment's status script. The history is handed to `show` first when a

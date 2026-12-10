@@ -1,7 +1,9 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, tryCommand } from '@/infrastructure/docker.ts';
-import { reflinkProbeScript, runHelper } from '@/volumes/helper.ts';
-import { createOverlay, createVolume, removeVolumes } from '@/volumes/overlaySupport.ts';
+import type { Docker } from '@/docker/docker.ts';
+import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
+import { CreateSeedVolume } from '@/volumes/operations/createSeedVolume.ts';
+import { RunHelper } from '@/volumes/operations/runHelper.ts';
+import { reflinkProbeScript } from '@/volumes/lib/scripts.ts';
 import { upperScript } from '@/volumes/operations/layerOverlay.ts';
 import type { SeedStrategy } from '@/volumes/operations/seed.ts';
 
@@ -60,15 +62,20 @@ async function probeReflink(
 ): Promise<boolean> {
   const scratch = `${composeProject}_seedprobe`;
 
-  await createVolume({ docker }, scratch, [
-    '--label',
-    `com.docker.compose.project=${composeProject}`,
-  ]);
+  await CreateSeedVolume.execute({
+    docker,
+    name: scratch,
+    labels: { 'com.docker.compose.project': composeProject },
+  });
 
   try {
-    const probed = await runHelper(docker, {
+    const probed = await RunHelper.execute({
+      docker,
       image,
-      mounts: [`${source}:/from:ro`, `${scratch}:/to`],
+      mounts: [
+        { volume: source, destination: '/from', readOnly: true },
+        { volume: scratch, destination: '/to' },
+      ],
       script: reflinkProbeScript,
     });
 
@@ -80,7 +87,7 @@ async function probeReflink(
 
     throw error;
   } finally {
-    await tryCommand(docker, ['volume', 'rm', scratch]);
+    await RemoveVolumes.execute({ docker, names: [scratch], bestEffort: true });
   }
 }
 
@@ -94,34 +101,43 @@ async function probeOverlay(
   const lower = `${composeProject}_seedprobe_lower`;
   const upper = `${composeProject}_seedprobe_upper`;
   const merged = `${composeProject}_seedprobe`;
-  const owned = ['--label', `com.docker.compose.project=${composeProject}`];
+  const labels = { 'com.docker.compose.project': composeProject };
 
   try {
     for (const name of [lower, upper]) {
-      await createVolume({ docker }, name, owned);
+      await CreateSeedVolume.execute({ docker, name, labels });
     }
   } catch (error) {
-    await removeVolumes({ docker }, [upper, lower]);
+    await RemoveVolumes.execute({ docker, names: [upper, lower], bestEffort: true });
 
     throw error;
   }
 
   try {
-    await runHelper(docker, {
+    await RunHelper.execute({
+      docker,
       image,
-      mounts: [`${lower}:/b:ro`, `${upper}:/u`],
+      mounts: [
+        { volume: lower, destination: '/b', readOnly: true },
+        { volume: upper, destination: '/u' },
+      ],
       script: upperScript,
     });
 
-    await createOverlay(
-      { docker },
-      merged,
-      lower,
-      upper,
-      Object.fromEntries([owned[1].split('=')]),
-    );
+    await CreateSeedVolume.execute({
+      docker,
+      name: merged,
+      overlay: { base: lower, upper },
+      // The merged probe used the first value from the existing label assignment.
+      labels: { 'com.docker.compose.project': composeProject.split('=')[0] },
+    });
 
-    await runHelper(docker, { image, mounts: [`${merged}:/v`], script: 'true' });
+    await RunHelper.execute({
+      docker,
+      image,
+      mounts: [{ volume: merged, destination: '/v' }],
+      script: 'true',
+    });
 
     return true;
   } catch (error) {
@@ -131,6 +147,6 @@ async function probeOverlay(
 
     throw error;
   } finally {
-    await removeVolumes({ docker }, [merged, upper, lower]);
+    await RemoveVolumes.execute({ docker, names: [merged, upper, lower], bestEffort: true });
   }
 }

@@ -1,5 +1,4 @@
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { ComposeModel, Inspection } from '@/docker/docker.ts';
 
 // A service another service waits on with service_completed_successfully is a one-shot.
 export function oneShotServices(model: ComposeModel): Set<string> {

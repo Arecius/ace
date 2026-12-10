@@ -1,13 +1,14 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import type { DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { onSystemError } from '@/core/systemError.ts';
-import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
-import { workspacesRoot } from '@/projects/marker.ts';
-import { listNamedWorkspaces, workspaceFolder } from '@/projects/namedWorkspaces.ts';
-import { checkoutOf } from '@/projects/ownCheckout.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { Select } from '@/projects/operations/select.ts';
+import type { DockerInspection, Inspection } from '@/docker/docker.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { canonical, exists } from '@/infrastructure/paths.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
+import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 
 type ListInput = { inspection: DockerInspection; directory: string };
 
@@ -18,9 +19,9 @@ export type WorkspaceEntry = {
   stack: 'running' | 'stopped' | 'none' | 'unknown';
 };
 
-// What the validation found: the manifest and the folder of each workspace, `default` first.
+// The selected workspace and the folder of each workspace, `default` first.
 type Loaded = {
-  manifest: ResolveOutput['manifest'];
+  selected: ResolveOutput;
   folders: { name: string; path: string }[];
 };
 
@@ -40,7 +41,8 @@ export const List = operation({
 
 async function validate(input: ListInput): Promise<Loaded> {
   const { directory } = input;
-  const { manifest, projectRoot } = await Select.execute({ directory });
+  const selected = await Select.execute({ directory });
+  const { manifest, projectRoot } = selected;
   const named = await listNamedWorkspaces({ manifest, projectRoot });
   const root = await workspacesRoot(manifest, projectRoot);
   const { projectPath } = await checkoutOf(manifest, projectRoot);
@@ -57,20 +59,22 @@ async function validate(input: ListInput): Promise<Loaded> {
     }
   }
 
-  return { manifest, folders };
+  return { selected, folders };
 }
 
 async function process(input: ListInput, loaded: Loaded): Promise<WorkspaceEntry[]> {
   const { inspection } = input;
-  const { manifest, folders } = loaded;
+  const { selected, folders } = loaded;
+  const project = selected.manifest.project.id;
   const entries: WorkspaceEntry[] = [];
 
   for (const { name, path } of folders) {
-    const composeProject = await composeProjectName({
-      project: manifest.project.id,
-      workspace: name,
-      folder: await canonical(path),
-    });
+    const folder = await canonical(path);
+
+    const composeProject =
+      name === selected.workspaceName && folder === selected.workspaceRoot
+        ? selected.composeProject
+        : await FetchComposeName.execute({ project, workspace: name, folder });
 
     const containers = await containersOf(inspection, composeProject);
 
@@ -78,10 +82,6 @@ async function process(input: ListInput, loaded: Loaded): Promise<WorkspaceEntry
   }
 
   return entries;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await Deno.lstat(path).catch(onSystemError(null))) !== null;
 }
 
 // What Docker holds for a stack, from its containers; unknown when Docker could not be asked.
@@ -105,10 +105,11 @@ async function containersOf(
   composeProject: string,
 ): Promise<Inspection[] | null> {
   try {
-    return await inspection.listByLabel(
-      'container',
-      `com.docker.compose.project=${composeProject}`,
-    );
+    return await ListContainersByLabel.execute({
+      inspection,
+      label: 'com.docker.compose.project',
+      value: composeProject,
+    });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;

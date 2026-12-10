@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { createProcessRunner, hostEnvironment } from '@/infrastructure/process.ts';
+import { hostEnvironment } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { testRoot } from './helpers/testRoot.ts';
 
 Deno.test(

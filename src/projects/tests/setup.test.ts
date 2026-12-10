@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { Setup } from '@/projects/operations/setup.ts';
 import type { Project } from '@/projects/schemas.ts';
 
@@ -110,6 +110,8 @@ Deno.test('Projects.Setup clones what is missing and copies the environment file
       'Projects.Setup.Plan started',
       'Projects.Setup.Plan completed',
       'Projects.Setup planned',
+      'Git.Clone started',
+      'Git.Clone completed',
       'Projects.Setup completed',
     ]);
 

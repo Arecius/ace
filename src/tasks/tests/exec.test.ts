@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import type { DockerInspection } from '@/docker/docker.ts';
+import { createCompose } from '@/docker/docker.ts';
 import {
   container,
   contextOf,
@@ -11,9 +11,10 @@ import {
   tracing,
 } from '@/stacks/tests/fakes.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
+import { outcome } from '../../../tests/helpers/fakeDocker.ts';
 
 const input = {
-  invocation: { directory: '/work/shop', prefix: [], environment: {} },
+  invocation: { directory: '/work/shop', environment: {} },
   composeProject: 'ace-shop-feature-abcd1234',
   service: 'web',
   argv: ['ls', '-la'],
@@ -37,7 +38,15 @@ Deno.test('Tasks.Exec runs the command in the running service, with its environm
   );
 
   assertEquals(plain.commands, [['exec', '-T', '-e', 'RAILS_ENV=test', 'web', 'ls', '-la']]);
-  assertEquals(plain.events, ['Tasks.Exec started', 'Tasks.Exec completed']);
+  assertEquals(plain.events, [
+    'Tasks.Exec started',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
+    'Docker.ComposeExec started',
+    'Docker.ComposeExec completed',
+    'Tasks.Exec completed',
+  ]);
+
   assertEquals(plain.trace.report, {});
 
   const interactive = executing();
@@ -63,7 +72,12 @@ Deno.test(
 
     assertEquals(exited.errors, [{ id: 'target_not_running' }]);
     assertEquals(stopped.commands, []);
-    assertEquals(stopped.events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
+    assertEquals(stopped.events, [
+      'Tasks.Exec started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Tasks.Exec rejected',
+    ]);
 
     const other = executing({ containers: [container('db')] });
 
@@ -88,7 +102,14 @@ Deno.test('Tasks.Exec rejects a command that exits with an error, with its exit 
   assertEquals(rejection.errors, [{ id: 'task_failed' }]);
   assertEquals(rejection.fields, { childExitCode: 3 });
   assertEquals(rejection.details, { stderr: '', exitCode: 3, truncated: false });
-  assertEquals(events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
+  assertEquals(events, [
+    'Tasks.Exec started',
+    'Docker.ListContainersByLabel started',
+    'Docker.ListContainersByLabel completed',
+    'Docker.ComposeExec started',
+    'Docker.ComposeExec completed',
+    'Tasks.Exec rejected',
+  ]);
 });
 
 Deno.test(
@@ -96,7 +117,35 @@ Deno.test(
   async () => {
     const refusing = (error: string) =>
       Exec.execute({
-        compose: { command: () => Promise.reject(new Rejection([error])) } as unknown as Compose,
+        compose: createCompose({
+          signal: new AbortController().signal,
+          runner: {
+            run({ argv }) {
+              assertEquals(argv, [
+                'compose',
+                'exec',
+                '-T',
+                '-e',
+                'RAILS_ENV=test',
+                'web',
+                'ls',
+                '-la',
+              ]);
+
+              if (error === 'docker_unavailable') {
+                return Promise.reject(new Rejection([error]));
+              }
+
+              return Promise.resolve(
+                outcome({
+                  cancelled: error === 'operation_cancelled',
+                  timedOut: error === 'operation_timeout',
+                  exitCode: null,
+                }),
+              );
+            },
+          },
+        }),
         inspection: fakeInspection([container('web')]),
         ...input,
       });
@@ -167,7 +216,14 @@ Deno.test(
     assertEquals(unknown.errors, [{ id: 'service_unknown' }]);
     assertEquals(unknown.fields, {});
     assertEquals(ghost.commands, []);
-    assertEquals(ghost.events, ['Tasks.Exec started', 'Tasks.Exec rejected']);
+    assertEquals(ghost.events, [
+      'Tasks.Exec started',
+      'Stacks.Prepare started',
+      'Docker.FetchComposeModel started',
+      'Docker.FetchComposeModel completed',
+      'Stacks.Prepare completed',
+      'Tasks.Exec rejected',
+    ]);
 
     // What Compose refuses of the workspace comes before the service is looked at.
     const { trace } = tracing();
@@ -176,11 +232,13 @@ Deno.test(
       () =>
         runWithTrace(trace, () =>
           Exec.execute({
-            compose: fakeCompose({ refusal: { id: 'definition_missing', file: 'compose.yaml' } })
-              .compose,
+            compose: fakeCompose({ refusal: 'compose_must_not_run' }).compose,
             inspection: fakeInspection([container('web')]),
             ...command,
-            context,
+            context: {
+              ...context,
+              project: { ...context.project, unresolvedDefinitions: ['compose.yaml'] },
+            },
             service: 'ghost',
           }),
         ),

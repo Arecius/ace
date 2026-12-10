@@ -2,14 +2,14 @@ import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { fail } from '@/core/operation.ts';
 import { exitCode, renderEnvelope } from '@/cli/output.ts';
-import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
 import {
   proxyContainer,
   proxyDataVolume,
   proxyProject,
   proxyRouteLabel,
 } from '@/stacks/lib/proxyConfig.ts';
-import { stackOwner } from '@/workspaces/stackOwner.ts';
+import { stackOwner } from '@/workspaces/lib/stackOwner.ts';
 import { composeProjectOf, composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import {
   createProject,
@@ -572,10 +572,10 @@ Deno.test('ace proxy CLI validates actions, flags, extra operands and rejects -w
 
 Deno.test(
   'stackOwner never treats ace-proxy as leftover or unknown, even for project proxy',
-  () => {
+  async () => {
     for (const project of ['shop', 'proxy', 'ace']) {
       assertEquals(
-        stackOwner({
+        await stackOwner({
           project,
           stack: proxyProject,
           workingDirectories: [],

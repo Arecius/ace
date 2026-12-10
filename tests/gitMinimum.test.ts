@@ -1,6 +1,6 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import {

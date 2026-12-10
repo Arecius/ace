@@ -6,7 +6,7 @@ import { createQuestion } from '@/cli/question.ts';
 import { runCli } from '@/cli/run.ts';
 import { plainStyle } from '@/cli/style.ts';
 import { createWorking } from '@/cli/working.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { createProject, testRoot } from './helpers/derivedProject.ts';
 

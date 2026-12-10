@@ -1,14 +1,23 @@
+import { ComposeDown } from '@/docker/operations/composeDown.ts';
+import { Prepare } from '@/stacks/operations/prepare.ts';
+import { ListImageIds } from '@/docker/operations/listImageIds.ts';
+import { RemoveImages } from '@/docker/operations/removeImages.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
-import {
-  cancelTaskRuns,
-  liveTaskRuns,
-  recoverTaskRuns,
-  withRunAdmission,
-} from '@/stacks/runOwner.ts';
+import type {
+  Compose,
+  Docker,
+  DockerInspection,
+  ComposeModel,
+  ComposeInvocation,
+} from '@/docker/docker.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
+import { HoldAdmission } from '@/runs/operations/holdAdmission.ts';
+import { Cancel } from '@/runs/operations/cancel.ts';
+import { Recover } from '@/runs/operations/recover.ts';
+import { RemoveStandins } from '@/runs/operations/removeStandins.ts';
+import { ListLive } from '@/runs/operations/listLive.ts';
 import { builtImageName } from '@/stacks/lib/buildNames.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import {
@@ -17,19 +26,17 @@ import {
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
 import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
-import { removeStandins } from '@/stacks/standins.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { Release } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/projects/snapshotOwners.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
+import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 
-// `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
+// `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does; `own` says
+// which seed snapshots left unused are this checkout's, which only the caller knows.
 type DownInput = {
   compose: Compose;
   docker: Docker;
   inspection?: DockerInspection;
   context: DerivedContext;
+  own: OwnSnapshots;
   force?: boolean;
   volumes?: boolean;
   rmi?: 'local';
@@ -44,7 +51,6 @@ type DownOutput = {
 };
 
 // Down removes containers and networks; volumes only on request, and never external ones.
-const downArguments = ['down', '--remove-orphans'];
 
 /**
  * Stacks.Down: removes the stack's containers and networks, and on request its own volumes and
@@ -70,8 +76,11 @@ export const Down = operation({
   process,
 });
 
-function process(input: DownInput): Promise<DownOutput> {
-  return withRunAdmission(input.context.composeProject, () => takeDown(input));
+async function process(input: DownInput): Promise<DownOutput> {
+  return HoldAdmission.execute({
+    project: input.context.composeProject,
+    work: () => takeDown(input),
+  });
 }
 
 // A stack that routes has the proxy leave its networks before Compose removes them, which Docker
@@ -80,7 +89,7 @@ function process(input: DownInput): Promise<DownOutput> {
 // routes never touches the proxy.
 async function takeDown(input: DownInput): Promise<DownOutput> {
   const { docker, inspection, context } = input;
-  const invocation = await input.compose.prepare({ context });
+  const invocation = await Prepare.execute({ compose: input.compose, context });
 
   await endTaskRuns(docker, context, input.force);
 
@@ -103,7 +112,7 @@ function hasProxyRoutes(context: DerivedContext): boolean {
 }
 
 async function removeStack(input: DownInput, invocation: ComposeInvocation): Promise<DownOutput> {
-  const { docker, context, volumes, rmi } = input;
+  const { docker, context, volumes, rmi, own } = input;
   const { model } = invocation;
 
   // The volumes there before, so the result can say which ones went.
@@ -122,7 +131,7 @@ async function removeStack(input: DownInput, invocation: ComposeInvocation): Pro
     ? await Release.execute({
         docker,
         projectId: context.manifest.project.id,
-        own: (snapshots) => snapshotOwners(context, snapshots),
+        own,
         composeProject: context.composeProject,
       })
     : { removed: [], notRemoved: [] };
@@ -167,11 +176,7 @@ async function composeDown(input: DownInput, invocation: ComposeInvocation) {
 }
 
 function runComposeDown({ compose, volumes }: DownInput, invocation: ComposeInvocation) {
-  return compose.command({
-    invocation,
-    argv: volumes ? [...downArguments, '--volumes'] : downArguments,
-    steps: true,
-  });
+  return ComposeDown.execute({ compose, invocation, volumes });
 }
 
 // Refuses while a task run is live, or with `force` cancels it; then removes what dead runs left.
@@ -180,21 +185,21 @@ async function endTaskRuns(
   context: DerivedContext,
   force?: boolean,
 ): Promise<void> {
-  const live = await liveTaskRuns(docker, context.composeProject);
+  const live = await ListLive.execute({ docker, project: context.composeProject });
 
   if (live.length && !force) {
     reject(...live.map(({ task }) => ({ id: 'stack_task_running', task })));
   }
 
   if (force) {
-    await cancelTaskRuns(live);
+    await Cancel.execute({ runs: live });
   }
 
   // Both add to the pending cleanup the report already holds, as Tasks.Run's do to its notes.
   const earlier = (currentTrace().report.cleanupPending as string[] | undefined) ?? [];
 
-  await removeStandins(docker, context.composeProject, earlier);
-  await recoverTaskRuns(docker, context.composeProject, earlier);
+  await RemoveStandins.execute({ docker, project: context.composeProject, earlier });
+  await Recover.execute({ docker, project: context.composeProject, earlier });
 }
 
 // Which of these volumes exist now, and which do not.
@@ -206,7 +211,7 @@ async function presence(
   const absent: string[] = [];
 
   for (const name of names) {
-    ((await docker.inspect('volume', name)) ? present : absent).push(name);
+    ((await InspectVolume.execute({ docker, name })) ? present : absent).push(name);
   }
 
   return { present, absent };
@@ -224,20 +229,27 @@ async function removeBuiltImages(
   for (const tag of new Set(tags)) {
     // Inspect by tag; never remove an ID or use --force. Docker atomically refuses the last
     // tag of an image a container still uses, and preserves all its other tags.
-    const listed = await docker.command(['image', 'ls', '--quiet', tag]);
+    const listed = await ListImageIds.execute({ docker, selection: { reference: tag } });
 
-    if (!processSucceeded(listed)) {
-      rejectTool('docker', 'image_list_failed', listed);
+    if (!processSucceeded(listed.outcome)) {
+      rejectTool('docker', 'image_list_failed', listed.outcome);
     }
 
-    if (listed.stdout.trim()) {
-      const removedImage = await docker.command(['image', 'rm', tag]);
+    if (listed.ids.length) {
+      const removedImage = await RemoveImages.execute({ docker, ids: [tag], output: 'outcome' });
 
       if (!processSucceeded(removedImage)) {
         rejectTool('docker', 'image_remove_failed', removedImage);
       }
     }
   }
+}
+
+// A missing persistent volume as a diagnostic of the report, beside the result that lists it.
+export function missingVolumeDiagnostics(
+  missing: string[],
+): { id: 'volume_missing'; volume: string }[] {
+  return missing.map((volume) => ({ id: 'volume_missing', volume }));
 }
 
 // Every volume of the stack Compose would delete: those it declares that are not external.

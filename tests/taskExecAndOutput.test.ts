@@ -3,8 +3,13 @@ import { dirname, fromFileUrl, join } from '@std/path';
 import { fail } from '@/core/operation.ts';
 import { renderEnvelope } from '@/cli/output.ts';
 import { notices } from '@/cli/notices.ts';
-import { createProcessRunner, hostEnvironment } from '@/infrastructure/process.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import {
+  hostEnvironment,
+  type ProcessOutcome,
+  type ProcessRequest,
+  type ProcessRunner,
+} from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';
 

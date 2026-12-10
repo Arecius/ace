@@ -1,10 +1,10 @@
+import { ComposeUp } from '@/docker/operations/composeUp.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
-import { type Compose, tryCompose } from '@/stacks/compose.ts';
-import type { DockerInspection } from '@/infrastructure/docker.ts';
-import type { ComposeInvocation } from '@/infrastructure/compose.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import type { Compose, DockerInspection, ComposeInvocation } from '@/docker/docker.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { isNameConflict } from '@/stacks/lib/upPlanning.ts';
-import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/runningStack.ts';
+import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/lib/runningStack.ts';
+import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type LaunchInput = {
@@ -39,8 +39,8 @@ export const Launch = operation({
 
 async function process(request: LaunchInput): Promise<void> {
   const { compose, prepared, roots, conflictRetryMs } = request;
-  const command = { invocation: prepared, argv: ['up', '-d', ...roots], steps: true };
-  const result = await compose.command(command);
+  const command = { compose, invocation: prepared, services: roots, detached: true, steps: true };
+  const result = (await ComposeUp.execute(command))!;
 
   if (processSucceeded(result)) {
     return;
@@ -53,7 +53,7 @@ async function process(request: LaunchInput): Promise<void> {
       setTimeout(resolve, conflictRetryMs);
     });
 
-    const again = await tryCompose(compose, command);
+    const again = await ComposeUp.execute({ ...command, bestEffort: true });
 
     if (again && processSucceeded(again)) {
       return;
@@ -74,8 +74,12 @@ async function process(request: LaunchInput): Promise<void> {
 }
 
 // Refuses when the other `up` has brought the stack up.
-function findRunning(request: LaunchInput): Promise<void> {
+async function findRunning(request: LaunchInput): Promise<void> {
   const { context, inspection, prepared, runtime } = request;
 
-  return refuseRunningStack({ context, inspection, model: prepared.model, runtime });
+  refuseRunningStack(await ownedContainers(inspection, context), {
+    context,
+    model: prepared.model,
+    runtime,
+  });
 }

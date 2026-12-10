@@ -30,7 +30,15 @@ Deno.test('Stacks.Plan gives what the default services, or the named ones, need'
     expected,
   );
 
-  assertEquals(events, ['Stacks.Plan started', 'Stacks.Plan completed']);
+  assertEquals(events, [
+    'Stacks.Plan started',
+    'Stacks.Prepare started',
+    'Docker.FetchComposeModel started',
+    'Docker.FetchComposeModel completed',
+    'Stacks.Prepare completed',
+    'Stacks.Plan completed',
+  ]);
+
   assertEquals(await Plan.execute({ compose, context, services: ['all'] }), expected);
 
   assertEquals(await Plan.execute({ compose, context, services: ['worker'] }), {

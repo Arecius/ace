@@ -1,11 +1,8 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { renderEnvelope } from '@/cli/output.ts';
-import {
-  createProcessRunner,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import {
   createMultiRepositoryProject,
   createRepositoryProject,
@@ -272,7 +269,7 @@ Deno.test('workspace helper failure lists the exact remaining paths', async () =
 });
 
 Deno.test('cleanup rejects a symlink root and a symlink ancestor before deletion', async () => {
-  const { removeDisposableFolder } = await import('@/stacks/lib/rootCleanup.ts');
+  const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
   const { base } = await createRepositoryProject('root-cleanup-alias');
   const outside = join(base, 'outside');
   await Deno.mkdir(outside);
@@ -288,9 +285,10 @@ Deno.test('cleanup rejects a symlink root and a symlink ancestor before deletion
 
   try {
     for (const folder of [join(base, 'alias'), join(base, 'alias', 'child'), '/', 'relative']) {
-      assertEquals((await removeDisposableFolder({ folder, project: 'test', runner })).remaining, [
-        folder,
-      ]);
+      assertEquals(
+        (await RemoveDisposableFolder.execute({ folder, project: 'test', runner })).remaining,
+        [folder],
+      );
     }
 
     assertEquals(await Deno.readTextFile(join(outside, 'child', 'sentinel')), 'keep');
@@ -300,7 +298,7 @@ Deno.test('cleanup rejects a symlink root and a symlink ancestor before deletion
 });
 
 Deno.test('a running writer prevents the helper from starting', async () => {
-  const { removeDisposableFolder } = await import('@/stacks/lib/rootCleanup.ts');
+  const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
   const { base } = await createRepositoryProject('root-cleanup-writer');
   const folder = join(base, 'disposable');
   await Deno.mkdir(folder);
@@ -331,10 +329,10 @@ Deno.test('a running writer prevents the helper from starting', async () => {
   };
 
   try {
-    assertEquals((await removeDisposableFolder({ folder, project: 'test', runner })).remaining, [
-      folder,
-      join(folder, 'file'),
-    ]);
+    assertEquals(
+      (await RemoveDisposableFolder.execute({ folder, project: 'test', runner })).remaining,
+      [folder, join(folder, 'file')],
+    );
 
     assertEquals(requests.filter((r) => r.argv[0] === 'run').length, 0);
     assertEquals(await Deno.readTextFile(join(folder, 'file')), 'keep');
@@ -421,7 +419,7 @@ Deno.test('one helper cleans a workspace with multiple blocked worktrees', async
 });
 
 Deno.test('a timed-out helper remains incomplete even if it emptied the folder', async () => {
-  const { removeDisposableFolder } = await import('@/stacks/lib/rootCleanup.ts');
+  const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
   const { base } = await createRepositoryProject('root-cleanup-timeout-empty');
   const folder = join(base, 'disposable');
   await Deno.mkdir(folder);
@@ -442,7 +440,7 @@ Deno.test('a timed-out helper remains incomplete even if it emptied the folder',
   };
 
   try {
-    assertEquals(await removeDisposableFolder({ folder, project: 'test', runner }), {
+    assertEquals(await RemoveDisposableFolder.execute({ folder, project: 'test', runner }), {
       complete: false,
       remaining: [],
     });
@@ -453,9 +451,9 @@ Deno.test('a timed-out helper remains incomplete even if it emptied the folder',
 });
 
 Deno.test('existing dead-owner recovery removes a labelled cleanup helper', async () => {
-  const { removeDisposableFolder } = await import('@/stacks/lib/rootCleanup.ts');
-  const { createDocker } = await import('@/infrastructure/docker.ts');
-  const { recoverTaskRuns } = await import('@/stacks/runOwner.ts');
+  const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
+  const { createDocker } = await import('@/docker/docker.ts');
+  const { Recover } = await import('@/runs/operations/recover.ts');
   const { base } = await createRepositoryProject('root-cleanup-recovery');
   const folder = join(base, 'disposable');
   const project = 'root-helper-recovery';
@@ -511,11 +509,19 @@ Deno.test('existing dead-owner recovery removes a labelled cleanup helper', asyn
   };
 
   try {
-    assertEquals((await removeDisposableFolder({ folder, project, runner })).complete, false);
+    assertEquals(
+      (await RemoveDisposableFolder.execute({ folder, project, runner })).complete,
+      false,
+    );
+
     assertEquals(labels['dev.ace.root-cleanup'], 'true');
     recovering = true;
     const docker = createDocker({ runner, signal: new AbortController().signal });
-    assertEquals((await resultOf(() => recoverTaskRuns(docker, project, []))).success, true);
+    assertEquals(
+      (await resultOf(() => Recover.execute({ docker, project, earlier: [] }))).success,
+      true,
+    );
+
     assertEquals(recovered, 1);
     assertEquals(await Deno.lstat(labels['dev.ace.owner']).catch(() => null), null);
   } finally {
@@ -601,9 +607,10 @@ async function nestedMount(source: string, target: string): Promise<() => Promis
 
 Deno.test('nested bind mount blocks host deletion and Git worktree removal', async () => {
   const { remainingPaths } = await import('@/infrastructure/rootCleanup.ts');
-  const { removeDisposableFolder } = await import('@/stacks/lib/rootCleanup.ts');
+  const { RemoveDisposableFolder } = await import('@/stacks/operations/removeDisposableFolder.ts');
 
-  const { createGit } = await import('@/infrastructure/git.ts');
+  const { createGit } = await import('@/git/git.ts');
+  const { RemoveWorktree } = await import('@/git/operations/removeWorktree.ts');
   const { base, project } = await createRepositoryProject('root-nested-mount');
   const folder = join(base, 'disposable');
   const source = join(base, 'outside');
@@ -624,7 +631,7 @@ Deno.test('nested bind mount blocks host deletion and Git worktree removal', asy
   };
 
   try {
-    const result = await removeDisposableFolder({ folder, project: 'test', runner });
+    const result = await RemoveDisposableFolder.execute({ folder, project: 'test', runner });
     assertEquals(result.complete, false);
     assert(result.remaining.includes(target));
     assertEquals(await Deno.readTextFile(join(target, 'sentinel')), 'mounted sentinel');
@@ -636,10 +643,12 @@ Deno.test('nested bind mount blocks host deletion and Git worktree removal', asy
     );
 
     const removed = await resultOf(() =>
-      createGit({
-        runner,
-        signal: new AbortController().signal,
-      }).removeWorktree(project, folder, { force: true }),
+      RemoveWorktree.execute({
+        git: createGit({ runner, signal: new AbortController().signal }),
+        repository: project,
+        path: folder,
+        force: true,
+      }),
     );
 
     assertEquals(removed.success, false);

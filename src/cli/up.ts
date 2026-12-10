@@ -1,10 +1,9 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { createCompose } from '@/stacks/compose.ts';
+import { createDocker, createDockerInspection, createCompose } from '@/docker/docker.ts';
+import { createGit } from '@/git/git.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
@@ -114,25 +113,19 @@ export async function runUp(
     return fail('volume_seed_declined');
   }
 
-  // The refused call seeded some volumes first; the second one skips those, so they are added to
-  // its answer and leave the report, where the refusal put them.
+  // The refused call seeded some volumes first and the refusal put them in the report; the second
+  // call skips those and gives them back in its answer.
   const { report } = trace;
-  const earlier = (report.seeded as SeededVolume[] | undefined) ?? [];
+  const seededBefore = (report.seeded as SeededVolume[] | undefined) ?? [];
 
   delete report.seeded;
 
-  const done = noted(
+  return noted(
     trace,
     await attempt(trace, () =>
-      Up.execute({ ...request, confirmSeedCopy: true, resume: progress.reached }),
+      Up.execute({ ...request, confirmSeedCopy: true, resume: progress.reached, seededBefore }),
     ),
   );
-
-  if (done.success && 'seeded' in done.data) {
-    return succeed({ ...done.data, seeded: [...earlier, ...done.data.seeded] });
-  }
-
-  return done;
 }
 
 // The workspace `Up` reached, kept so a second call after the seed question can resume from it.

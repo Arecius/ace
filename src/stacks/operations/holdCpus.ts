@@ -1,12 +1,16 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { type Docker, type EngineCapacity, engineCapacity } from '@/infrastructure/docker.ts';
-import { acquireSlots, hostCapacity, type SlotOwner } from '@/slots/pool.ts';
+import type { Docker } from '@/docker/docker.ts';
+import { Acquire } from '@/slots/operations/acquire.ts';
+import { FetchCapacity } from '@/slots/operations/fetchCapacity.ts';
+import type { SlotAmount, SlotOwner } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
+import { slotsFolder } from '@/stacks/queries/slotsFolder.ts';
 
 type HoldCpusInput = {
   docker: Docker;
-  slotsDir: () => string;
+  // The slot pool's folder; without it, the machine's.
+  slotsDir?: () => string;
   notice: NoticeSink;
   signal?: AbortSignal;
   context: DerivedContext;
@@ -17,12 +21,24 @@ type HoldCpusInput = {
   wait: boolean;
 };
 
+// What Docker rejects with when it cannot say its cpus and memory: the pool is then not sized.
+const engineUnknown = new Set([
+  'docker_info_failed',
+  'docker_output_invalid',
+  'permission_denied',
+  'permission_required',
+  'process_unavailable',
+  'operation_timeout',
+  'operation_cancelled',
+]);
+
 /**
  * Stacks.HoldCpus: holds the cpus a build wants from the machine's pool, waiting for them to be
  * free. A pool Docker cannot size is not waited for.
  *
  * @returns What releases the cpus; hold it until the build is done.
  * @error `operation_cancelled`: the run was cancelled while it waited.
+ * @error `host_cpus_invalid`: ACE_HOST_CPUS is not a number of cpus above zero.
  * @error What the slot pool refuses.
  */
 export const HoldCpus = operation({
@@ -32,18 +48,17 @@ export const HoldCpus = operation({
 
 async function process(request: HoldCpusInput): Promise<() => Promise<void>> {
   const { docker, slotsDir, notice, signal, context, services, owner, wait } = request;
-  const engine = await engineCapacityIfKnown(docker);
+  const pool = await capacityIfKnown(docker);
 
-  if (!engine) {
+  if (!pool) {
     return async () => {};
   }
-
-  const pool = hostCapacity(engine);
 
   const wanted = wantedCpus(context, services);
 
   try {
-    const lease = await acquireSlots(slotsDir(), {
+    const lease = await Acquire.execute({
+      dir: await slotsFolder(slotsDir),
       cpus: Math.min(wanted, pool.cpus),
       capacity: { cpus: pool.cpus },
       ...(signal ? { signal } : {}),
@@ -62,12 +77,12 @@ async function process(request: HoldCpusInput): Promise<() => Promise<void>> {
   }
 }
 
-// The engine's capacity; null when Docker refuses to say.
-async function engineCapacityIfKnown(docker: Docker): Promise<EngineCapacity | null> {
+// The pool's capacity; null when Docker refuses to say its own. A bad ACE_HOST_CPUS still rejects.
+async function capacityIfKnown(docker: Docker): Promise<SlotAmount | null> {
   try {
-    return await engineCapacity(docker);
+    return await FetchCapacity.execute({ docker });
   } catch (error) {
-    if (error instanceof Rejection) {
+    if (error instanceof Rejection && error.errors.every(({ id }) => engineUnknown.has(id))) {
       return null;
     }
 

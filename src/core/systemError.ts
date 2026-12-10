@@ -23,3 +23,12 @@ export function onSystemError<T>(fallback: T): (error: unknown) => T {
     return fallback;
   };
 }
+
+// The standard permission identifier, or the caller's identifier for another system refusal.
+export function systemErrorId(error: unknown, fallback: string): string {
+  if (error instanceof Deno.errors.PermissionDenied) {
+    return 'permission_required';
+  }
+
+  return onSystemError(fallback)(error);
+}

@@ -1,9 +1,17 @@
 import { reject } from '@/core/operation.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Inspection } from '@/docker/docker.ts';
+import { acceptsConnection } from '@/infrastructure/tcpPorts.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { describeVariant, noVariant } from '@/stacks/variants.ts';
+import { describeVariant, noVariant } from '@/stacks/lib/variants.ts';
 
 export const debugHost = '127.0.0.1';
+
+const reachTimeoutMs = 1000;
+
+// Whether something accepts a connection on a debug port of this machine, within a second.
+export function reachesDebugPort(port: number): Promise<boolean> {
+  return acceptsConnection(debugHost, port, reachTimeoutMs);
+}
 
 // How one service is debugged in this workspace, and whether it can be now.
 export type Debugger = {

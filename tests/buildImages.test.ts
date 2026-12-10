@@ -2,12 +2,11 @@ import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { pruneBuildImages } from '@/stacks/buildImages.ts';
+import type { Docker, ComposeModel } from '@/docker/docker.ts';
+import { PruneBuildImages } from '@/stacks/operations/pruneBuildImages.ts';
 import { runWithTrace, silentTrace } from '@/core/trace.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
@@ -132,7 +131,13 @@ async function prune(name: string, images: FakeImage[], options: FakeOptions & {
   const notices: Notice[] = [];
 
   const run = () =>
-    pruneBuildImages(fake.docker, dir, repository, (notice) => notices.push(notice), now);
+    PruneBuildImages.execute({
+      docker: fake.docker,
+      dir,
+      repository,
+      notice: (notice) => notices.push(notice),
+      now,
+    });
 
   try {
     await run();
@@ -277,6 +282,7 @@ async function rebuild(name: string, contents: [string, string], force = false) 
         composeProject: 'ace-shop-default-11111111',
         manifest: { project: { id: 'shop' }, services: { app: {} } },
         project: { root: dir },
+        repositoryRoots: [],
       } as unknown as DerivedContext,
       model: {
         services: { app: { build: 'https://example.test/build.git' } },

@@ -1,8 +1,8 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runWithTrace, silentTrace } from '@/core/trace.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { pruneBuildCache } from '@/stacks/buildCache.ts';
+import type { Docker } from '@/docker/docker.ts';
+import { PruneBuildCache } from '@/stacks/operations/pruneBuildCache.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
 
 async function pruned(name: string, exitCode: number) {
@@ -15,7 +15,7 @@ async function pruned(name: string, exitCode: number) {
 
   const trace = { ...silentTrace(), report: {} as Record<string, unknown> };
 
-  await runWithTrace(trace, () => pruneBuildCache(docker, dir, () => {}));
+  await runWithTrace(trace, () => PruneBuildCache.execute({ docker, dir, notice: () => {} }));
 
   return trace.report;
 }

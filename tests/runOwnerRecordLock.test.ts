@@ -1,9 +1,10 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { createDocker } from '@/infrastructure/docker.ts';
+import { createDocker } from '@/docker/docker.ts';
 import { lockHeld } from '@/infrastructure/localSockets.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
-import { openRunOwner, recoverTaskRuns } from '@/stacks/runOwner.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
+import { Open } from '@/runs/operations/open.ts';
+import { Recover } from '@/runs/operations/recover.ts';
 import { testRoot } from './helpers/derivedProject.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
@@ -98,7 +99,7 @@ cleanTest('an owner that refuses while it holds its record keeps its containers'
     const { removed, docker } = dockerWithRun(owner);
 
     try {
-      await recoverTaskRuns(docker, project, []);
+      await Recover.execute({ docker, project, earlier: [] });
 
       assertEquals(removed, []);
       assertEquals([await present(owner), await present(record)], [true, true]);
@@ -106,7 +107,7 @@ cleanTest('an owner that refuses while it holds its record keeps its containers'
       holder.close();
     }
 
-    await recoverTaskRuns(docker, project, []);
+    await Recover.execute({ docker, project, earlier: [] });
 
     assertEquals(removed, ['run-id']);
     assertEquals([await present(owner), await present(record)], [false, false]);
@@ -118,7 +119,7 @@ cleanTest('an owner that refuses and has no record has its containers removed', 
     const owner = refusingSocket(slots);
     const { removed, docker } = dockerWithRun(owner);
 
-    await recoverTaskRuns(docker, project, []);
+    await Recover.execute({ docker, project, earlier: [] });
 
     assertEquals(removed, ['run-id']);
     assertEquals(await present(owner), false);
@@ -127,7 +128,7 @@ cleanTest('an owner that refuses and has no record has its containers removed', 
 
 cleanTest('a run holds its record until it ends, also when it leaves things to recover', () =>
   withSlots(async () => {
-    const owner = await openRunOwner({ project, task: 'test', cancel: () => {} });
+    const owner = await Open.execute({ registration: { project, task: 'test', cancel: () => {} } });
     const record = `${owner.path}.${encodeURIComponent(project)}.json`;
 
     assertEquals(JSON.parse(await Deno.readTextFile(record)), { project, task: 'test' });
@@ -139,7 +140,7 @@ cleanTest('a run holds its record until it ends, also when it leaves things to r
     assertEquals(await present(record), true);
 
     const { removed, docker } = dockerWithRun(owner.path);
-    await recoverTaskRuns(docker, project, []);
+    await Recover.execute({ docker, project, earlier: [] });
 
     assertEquals(removed, ['run-id']);
     assertEquals([await present(owner.path), await present(record)], [false, false]);

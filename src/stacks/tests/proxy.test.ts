@@ -1,11 +1,18 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createDocker, createDockerInspection, type Inspection } from '@/infrastructure/docker.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import {
+  createDocker,
+  createDockerInspection,
+  type Inspection,
+  ComposeModel,
+} from '@/docker/docker.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import {
   decodeContainerRoutes,
   edgeAlias,
@@ -17,9 +24,9 @@ import {
   proxyRouteLabel,
   renderCaddyfile,
 } from '@/stacks/lib/proxyConfig.ts';
-import { ensureSecureProxyDir } from '@/stacks/lib/proxyDir.ts';
-import { writeProxyMounts } from '@/stacks/lib/proxyMounts.ts';
-import { resolveEndpoints } from '@/stacks/endpointUrls.ts';
+import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
+import { proxyMountsOverride } from '@/stacks/lib/proxyMounts.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
 import { ProxyStatus } from '@/stacks/operations/proxyStatus.ts';
 import {
@@ -29,6 +36,9 @@ import {
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
 import { ProxyTrust } from '@/stacks/operations/proxyTrust.ts';
+import { RemoveStackResources } from '@/stacks/operations/removeStackResources.ts';
+import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
+import { SyncProxyAfterTeardown } from '@/stacks/operations/syncProxyAfterTeardown.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { runAce, symlink } from '../../../tests/helpers/derivedProject.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
@@ -226,118 +236,6 @@ function createFakeProxyEnv(initial: Partial<FakeProxyState> = {}) {
   return { state, runner, docker, inspection };
 }
 
-Deno.test('manifest domain validation accepts valid configs and rejects invalid ones', () => {
-  const base = {
-    schemaVersion: 1,
-    project: { id: 'shop' },
-    compose: { files: ['compose.yaml'] },
-    defaults: { services: ['web'], endpoint: 'web' },
-    ports: {
-      web: { service: 'web', target: 3000, variable: 'ACE_PORT_WEB', preferred: 38080 },
-      api: { service: 'web', target: 4000, variable: 'ACE_PORT_API', preferred: 38081 },
-    },
-    endpoints: {
-      web: { service: 'web', port: 'web', domain: { wildcard: true } },
-      api: { service: 'web', port: 'api', domain: true },
-    },
-    variables: {
-      APP_HOST: '{host.web}',
-      API_URL: '{url.api}',
-    },
-  };
-
-  const valid = ManifestSchema.safeParse(base);
-  assert(valid.success);
-  assertEquals(validateReferences(valid.data), []);
-
-  const defaultEndpoints = resolveEndpoints(
-    valid.data,
-    [
-      { key: 'web', port: 38080 },
-      { key: 'api', port: 38081 },
-    ],
-    'default',
-  );
-
-  assertEquals(
-    defaultEndpoints.map(({ key, host, url, wildcard, tls, proxy }) => ({
-      key,
-      host,
-      url,
-      wildcard,
-      tls,
-      proxy,
-    })),
-    [
-      {
-        key: 'web',
-        host: 'shop.localhost',
-        url: 'https://shop.localhost/',
-        wildcard: true,
-        tls: true,
-        proxy: true,
-      },
-      {
-        key: 'api',
-        host: 'api.shop.localhost',
-        url: 'https://api.shop.localhost/',
-        wildcard: false,
-        tls: true,
-        proxy: true,
-      },
-    ],
-  );
-
-  const featureEndpoints = resolveEndpoints(
-    valid.data,
-    [
-      { key: 'web', port: 38080 },
-      { key: 'api', port: 38081 },
-    ],
-    'feature',
-  );
-
-  assertEquals(featureEndpoints[0].host, 'shop-feature.localhost');
-  assertEquals(featureEndpoints[1].host, 'api.shop-feature.localhost');
-
-  // tls with proxy: false is rejected
-  const badTls = ManifestSchema.safeParse({
-    ...base,
-    endpoints: {
-      web: { service: 'web', port: 'web', domain: { proxy: false, tls: true } },
-    },
-    variables: {},
-  });
-
-  assert(badTls.success);
-  assertEquals(validateReferences(badTls.data), ['endpoint_invalid']);
-
-  // conflicting scheme and tls is rejected
-  const badScheme = ManifestSchema.safeParse({
-    ...base,
-    endpoints: {
-      web: { service: 'web', port: 'web', scheme: 'http', domain: { tls: true } },
-    },
-    variables: {},
-  });
-
-  assert(badScheme.success);
-  assertEquals(validateReferences(badScheme.data), ['endpoint_invalid']);
-
-  // duplicate host across endpoints is rejected
-  const duplicateHost = ManifestSchema.safeParse({
-    ...base,
-    endpoints: {
-      web: { service: 'web', port: 'web', domain: '{base}' },
-      api: { service: 'web', port: 'api', domain: '{base}' },
-    },
-    variables: {},
-  });
-
-  assert(duplicateHost.success);
-  assertEquals(validateReferences(duplicateHost.data), ['endpoint_invalid']);
-});
-
 Deno.test('Caddyfile rendering and conflict detection handle wildcards and tls', () => {
   const routeA = sampleRoute({ host: 'shop.localhost', wildcard: true, tls: true });
 
@@ -457,7 +355,16 @@ async function mountsContext(name: string, endpointsDomain = true) {
 
   assert(manifest.success);
 
-  const endpoints = resolveEndpoints(manifest.data, [{ key: 'web', port: 38080 }], 'default');
+  const ports = [{ key: 'web', port: 38080 }];
+  const composeProject = 'ace-shop-default-11111111';
+
+  const { endpoints } = await FetchWorkspaceEnvironment.execute({
+    manifest: manifest.data,
+    ports,
+    workspaceName: 'default',
+    composeProject,
+    variantName: null,
+  });
 
   return {
     project: {
@@ -469,10 +376,11 @@ async function mountsContext(name: string, endpointsDomain = true) {
     },
     manifest: manifest.data,
     projectRoot: workspaceRoot,
+    repositoryRoots: [],
     workspaceName: 'default',
     workspaceRoot,
-    composeProject: 'ace-shop-default-11111111',
-    ports: [{ key: 'web', port: 38080 }],
+    composeProject,
+    ports,
     endpoints,
     variant: { name: null, set: {} },
     runningVariant: null,
@@ -495,7 +403,7 @@ function routeLabelOf(written: { services: Record<string, { labels: Record<strin
 }
 
 Deno.test(
-  'writeProxyMounts puts the alias on the service own open network, never a shared one',
+  'proxyMountsOverride puts the alias on the service own open network, never a shared one',
   async () => {
     const context = await mountsContext('proxy-mounts');
 
@@ -509,10 +417,7 @@ Deno.test(
       },
     } as ComposeModel;
 
-    const file = await writeProxyMounts({ context, model });
-    assertEquals(file, join(context.workspaceRoot, '.ace', 'proxy-routes.json'));
-
-    const written = JSON.parse(await Deno.readTextFile(file!));
+    const written = proxyMountsOverride({ context, model })!;
     const alias = edgeAlias(context.composeProject, 'web');
 
     assertEquals(Object.keys(written), ['services']);
@@ -535,18 +440,15 @@ Deno.test(
       },
     ]);
 
-    // Removing routes cleans up the override file.
-    const removed = await writeProxyMounts({ context: { ...context, endpoints: [] }, model });
-    assertEquals(removed, null);
-    assertEquals(await Deno.stat(file!).catch(() => null), null);
+    // Without routes there is no override.
+    assertEquals(proxyMountsOverride({ context: { ...context, endpoints: [] }, model }), null);
   },
 );
 
-Deno.test('writeProxyMounts falls back to default when the model names no network', async () => {
+Deno.test('proxyMountsOverride falls back to default when the model names no network', async () => {
   const context = await mountsContext('proxy-mounts-default');
   const model = { services: { web: {} }, volumes: {}, networks: {} } as ComposeModel;
-  const file = await writeProxyMounts({ context, model });
-  const written = JSON.parse(await Deno.readTextFile(file!));
+  const written = proxyMountsOverride({ context, model })!;
 
   assertEquals(written.services.web.networks, {
     default: { aliases: [edgeAlias(context.composeProject, 'web')] },
@@ -996,7 +898,7 @@ Deno.test('withProxyLock runs one holder at a time and releases after a failure'
 });
 
 Deno.test(
-  'ensureSecureProxyDir makes a private folder and refuses one it cannot trust',
+  'Stacks.EnsureProxyDir makes a private folder and rejects with proxy_dir_untrusted one it cannot trust',
   async () => {
     const base = join(testRoot, 'proxy-secure-dir');
     await Deno.remove(base, { recursive: true }).catch(() => {});
@@ -1004,12 +906,12 @@ Deno.test(
 
     const dir = join(base, 'nested', 'proxy');
 
-    assertEquals(await ensureSecureProxyDir(dir), dir);
+    assertEquals(await EnsureProxyDir.execute({ dir }), dir);
     assertEquals((await Deno.lstat(dir)).mode! % 0o1000, 0o700);
 
     // A loose folder of the user's own is closed to the others.
     await Deno.chmod(dir, 0o755);
-    await ensureSecureProxyDir(dir);
+    await EnsureProxyDir.execute({ dir });
 
     assertEquals((await Deno.lstat(dir)).mode! % 0o1000, 0o700);
 
@@ -1018,14 +920,14 @@ Deno.test(
     await Deno.mkdir(target);
     await symlink(target, link);
 
-    const viaLink = await assertRejects(() => ensureSecureProxyDir(link), Rejection);
+    const viaLink = await assertRejects(() => EnsureProxyDir.execute({ dir: link }), Rejection);
 
     assertEquals(viaLink.errors, [{ id: 'proxy_dir_untrusted' }]);
 
     const file = join(base, 'file');
     await Deno.writeTextFile(file, '');
 
-    const notFolder = await assertRejects(() => ensureSecureProxyDir(file), Rejection);
+    const notFolder = await assertRejects(() => EnsureProxyDir.execute({ dir: file }), Rejection);
 
     assertEquals(notFolder.errors, [{ id: 'proxy_dir_untrusted' }]);
 
@@ -1033,7 +935,7 @@ Deno.test(
     const mine = (await Deno.lstat(dir)).uid;
 
     const foreign = await assertRejects(
-      () => ensureSecureProxyDir(dir, () => (mine ?? 0) + 1),
+      () => EnsureProxyDir.execute({ dir, uid: () => (mine ?? 0) + 1 }),
       Rejection,
     );
 
@@ -1247,7 +1149,7 @@ Deno.test(
       argv[0] === 'run' && argv.includes('-d') ? failOutcome('no space left') : null;
 
     const { said, report } = await saying(() =>
-      trySyncProxy({
+      SyncProxyAfterTeardown.execute({
         docker: env.docker,
         inspection: env.inspection,
         proxyDir,
@@ -1292,3 +1194,57 @@ Deno.test('a replacement that does not start says no proxy is running', async ()
   assertEquals(said[0], { id: 'proxy_replacement_failed', workspace: null });
   assertEquals(report.proxyChanges, [{ action: 'removed', network: null, workspace: null }]);
 });
+
+Deno.test(
+  'Stacks.SyncDeclaredProxy only reconciles the proxy for a stack with routes',
+  async () => {
+    const route = sampleRoute();
+    const env = createFakeProxyEnv({ containers: [routedContainer('c1', [route])] });
+    const { docker, inspection } = env;
+    const unrouted = await mountsContext('proxy-sync-unrouted', false);
+
+    await SyncDeclaredProxy.execute({ docker, inspection, context: unrouted });
+
+    assertEquals(env.state.requests, []);
+
+    const context = await mountsContext('proxy-sync-routed');
+
+    await SyncDeclaredProxy.execute({ docker, inspection, context });
+
+    assertEquals(env.state.proxyNetworks, [route.network]);
+    assertEquals(
+      env.state.requests.filter(({ argv }) => argv[1] === 'connect').map(({ argv }) => argv),
+      [['network', 'connect', route.network, 'ace-proxy']],
+    );
+  },
+);
+
+Deno.test(
+  'Stacks.RemoveStackResources disconnects the proxy before removing its network',
+  async () => {
+    const route = sampleRoute();
+    const container = routedContainer('web', [route]);
+    const env = createFakeProxyEnv({ proxyStatus: 'running', proxyNetworks: [route.network] });
+
+    assertEquals(
+      await RemoveStackResources.execute({
+        docker: env.docker,
+        composeProject: route.composeProject,
+        workspace: route.workspace,
+        containers: [container],
+        names: { containers: ['web'], networks: [route.network], volumes: ['data'] },
+      }),
+      { hadProxyRoutes: true },
+    );
+
+    assertEquals(
+      env.state.requests.filter(({ argv }) => argv[1] !== 'inspect').map(({ argv }) => argv),
+      [
+        ['network', 'disconnect', route.network, 'ace-proxy'],
+        ['rm', '--force', 'web'],
+        ['network', 'rm', route.network],
+        ['volume', 'rm', 'data'],
+      ],
+    );
+  },
+);

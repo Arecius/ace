@@ -1,9 +1,8 @@
 import { assertEquals } from '@std/assert';
 import { runWithTrace } from '@/core/trace.ts';
 import { Status } from '@/stacks/operations/status.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { endpointVariableName } from '@/projects/validation.ts';
-import { resolveEndpoints } from '@/stacks/endpointUrls.ts';
+import type { Docker } from '@/docker/docker.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import { Open } from '@/stacks/operations/open.ts';
 import { composeProject, container, contextOf, fakeInspection, tracing } from './fakes.ts';
 
@@ -30,7 +29,12 @@ Deno.test(
       ],
     });
 
-    assertEquals(events, ['Stacks.Status started', 'Stacks.Status completed']);
+    assertEquals(events, [
+      'Stacks.Status started',
+      'Docker.ListContainersByLabel started',
+      'Docker.ListContainersByLabel completed',
+      'Stacks.Status completed',
+    ]);
   },
 );
 
@@ -58,23 +62,21 @@ const declared = {
 };
 
 // A context whose endpoints and variables are resolved as `Stacks.Derive` does.
-function serving() {
+async function serving() {
   const context = contextOf(declared);
 
-  const endpoints = resolveEndpoints(
-    context.manifest,
-    [
+  const { endpoints, urlVariables } = await FetchWorkspaceEnvironment.execute({
+    manifest: context.manifest,
+    ports: [
       { key: 'web', port: 8080 },
       { key: 'admin', port: 8081 },
     ],
-    'feature',
-  );
+    workspaceName: 'feature',
+    composeProject,
+    variantName: null,
+  });
 
-  const environment = Object.fromEntries(
-    endpoints.map(({ key, url }) => [endpointVariableName(key), url]),
-  );
-
-  return { ...context, endpoints, environment };
+  return { ...context, endpoints, environment: urlVariables };
 }
 
 const proxyOn = (network: string) =>
@@ -89,7 +91,7 @@ const proxyOn = (network: string) =>
 Deno.test(
   'Stacks.Status gives the URL of each endpoint whose service runs, as open does',
   async () => {
-    const context = serving();
+    const context = await serving();
 
     const inspection = fakeInspection([
       container('web'),

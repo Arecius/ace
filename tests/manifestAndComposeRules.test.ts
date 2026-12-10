@@ -1,11 +1,20 @@
 import { assertEquals } from '@std/assert';
-import { checkIsolation } from '@/stacks/lib/isolation.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
-import { endpointUrlVariables } from '@/stacks/endpointUrls.ts';
-import { plan } from '@/stacks/plan.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
+import { type Manifest, ManifestSchema } from '@/projects/schemas.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
+import { plan } from '@/stacks/lib/plan.ts';
+import { ComposeSchema } from '@/docker/docker.ts';
 import { resultOf } from './helpers/result.ts';
+
+function workspaceInput(value: Manifest, ports: { key: string; port: number }[]) {
+  return {
+    manifest: value,
+    ports,
+    workspaceName: 'default',
+    composeProject: 'ace-shop-default-4a8ec259',
+    variantName: null,
+  };
+}
 
 function manifest(values: Record<string, unknown> = {}) {
   return ManifestSchema.parse({
@@ -36,11 +45,21 @@ Deno.test('an endpoint path must start with a slash', () => {
 Deno.test('https on port 443 drops the default port from the URL', async () => {
   const value = manifest({ endpoints: { web: { service: 'web', port: 'web', scheme: 'https' } } });
 
-  assertEquals(await resultOf(() => endpointUrlVariables(value, [{ key: 'web', port: 443 }])), {
-    success: true,
-    data: { ACE_URL_WEB: 'https://127.0.0.1/' },
-    errors: [],
-  });
+  assertEquals(
+    await resultOf(
+      async () =>
+        (
+          await FetchWorkspaceEnvironment.execute(
+            workspaceInput(value, [{ key: 'web', port: 443 }]),
+          )
+        ).urlVariables,
+    ),
+    {
+      success: true,
+      data: { ACE_URL_WEB: 'https://127.0.0.1/' },
+      errors: [],
+    },
+  );
 });
 
 Deno.test('a percent-encoded path stays encoded in the URL', async () => {
@@ -48,82 +67,20 @@ Deno.test('a percent-encoded path stays encoded in the URL', async () => {
     endpoints: { web: { service: 'web', port: 'web', path: '/api%2Fv1' } },
   });
 
-  assertEquals(await resultOf(() => endpointUrlVariables(value, [{ key: 'web', port: 20001 }])), {
-    success: true,
-    data: { ACE_URL_WEB: 'http://127.0.0.1:20001/api%2Fv1' },
-    errors: [],
-  });
-});
-
-// ── Isolation refusals ────────────────────────────────────────────────────
-
-const published = { target: 80, published: '20000', host_ip: '127.0.0.1', protocol: 'tcp' };
-
-function isolation(services: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return checkIsolation({
-    manifest: manifest(),
-    projectRoot: '/work/shop',
-    composeProject: 'ace-shop-default-abcd1234',
-    model: ComposeSchema.parse({
-      services: { web: { image: 'nginx', ports: [published], ...services } },
-      ...extra,
-    }),
-    reservations: [{ key: 'web', host: '127.0.0.1', port: 20000 }],
-  });
-}
-
-Deno.test('a clean model has no isolation errors', async () => {
-  assertEquals(await isolation({}), []);
-});
-
-Deno.test('a fixed container_name is refused', async () => {
-  assertEquals(await isolation({ container_name: 'shared-web' }), ['compose_feature_unsupported']);
-});
-
-Deno.test('host networking and shared namespaces are refused', async () => {
-  for (const sharing of [
-    { network_mode: 'host' },
-    { network_mode: 'service:db' },
-    { pid: 'host' },
-    { pid: 'service:db' },
-    { ipc: 'service:db' },
-  ]) {
-    assertEquals(
-      await isolation(sharing),
-      ['compose_feature_unsupported'],
-      JSON.stringify(sharing),
-    );
-  }
-});
-
-Deno.test('volumes_from is refused', async () => {
-  assertEquals(await isolation({ volumes_from: ['db'] }), ['compose_feature_unsupported']);
-});
-
-Deno.test('an external volume where the manifest says workspace scope is refused', async () => {
-  assertEquals(await isolation({}, { volumes: { records: { name: 'shared', external: true } } }), [
-    'resource_scope_invalid',
-  ]);
-});
-
-Deno.test('a volume or network outside the workspace namespace is refused', async () => {
-  assertEquals(await isolation({}, { volumes: { records: { name: 'shared_records' } } }), [
-    'resource_ownership_unknown',
-  ]);
-
-  assertEquals(await isolation({}, { networks: { default: { name: 'bridge' } } }), [
-    'resource_ownership_unknown',
-  ]);
-
   assertEquals(
-    await isolation(
-      {},
-      {
-        volumes: { records: { name: 'ace-shop-default-abcd1234_records' } },
-        networks: { default: { name: 'ace-shop-default-abcd1234_default' } },
-      },
+    await resultOf(
+      async () =>
+        (
+          await FetchWorkspaceEnvironment.execute(
+            workspaceInput(value, [{ key: 'web', port: 20001 }]),
+          )
+        ).urlVariables,
     ),
-    [],
+    {
+      success: true,
+      data: { ACE_URL_WEB: 'http://127.0.0.1:20001/api%2Fv1' },
+      errors: [],
+    },
   );
 });
 

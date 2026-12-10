@@ -2,16 +2,13 @@ import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
 import { type Envelope, exitCode, renderEnvelope } from '@/cli/output.ts';
 import { fail } from '@/core/operation.ts';
-import { resolveRef } from '@/deploys/lib/checks.ts';
-import { loadEnvironmentFiles } from '@/tasks/lib/environment.ts';
-import { createGit } from '@/infrastructure/git.ts';
+import { resolveRef } from '@/deploys/queries/resolveRef.ts';
+import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
+import { createGit } from '@/git/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
-import {
-  createProcessRunner,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { createProject, envelope, git, runAce, testRoot } from './helpers/derivedProject.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';

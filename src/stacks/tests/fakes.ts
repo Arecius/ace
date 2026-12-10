@@ -1,22 +1,28 @@
-import { Rejection, type RejectionError } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
-import type { Compose } from '@/stacks/compose.ts';
+import {
+  type ComposeModel,
+  createCompose,
+  createDocker,
+  createDockerInspection,
+  type Inspection,
+} from '@/docker/docker.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { noVariant } from '@/stacks/variants.ts';
+import { noVariant } from '@/stacks/lib/variants.ts';
+import { assertEquals } from '@std/assert';
+import { join, resolve } from '@std/path';
+import type { ProcessOutcome } from '@/infrastructure/process/request.ts';
+import {
+  composeProjectOf,
+  composeTail,
+  outcome as processOutcome,
+} from '../../../tests/helpers/fakeDocker.ts';
+
+import { testRoot } from '../../../tests/helpers/testRoot.ts';
 
 export const composeProject = 'ace-shop-feature-abcd1234';
 
 type Answer = { stdout?: string; stderr?: string; exitCode?: number; truncated?: boolean };
-
-const outcome = ({ stdout = '', stderr = '', exitCode = 0, truncated = false }: Answer = {}) => ({
-  stdout,
-  stderr,
-  exitCode,
-  truncated,
-});
 
 // A trace that keeps each log line as `<operation> <event>`.
 export function tracing() {
@@ -44,18 +50,27 @@ export function contextOf(
   manifest: Record<string, unknown> = {},
   overrides: Partial<DerivedContext> = {},
 ): DerivedContext {
-  return {
-    project: { root: '/work/shop', directory: '/work/shop' },
-    manifest: ManifestSchema.parse({
+  const project = overrides.project ?? { root: '/work/shop', directory: '/work/shop' };
+
+  const parsed =
+    overrides.manifest ??
+    ManifestSchema.parse({
       schemaVersion: 1,
       project: { id: 'shop' },
       compose: { files: ['compose.yaml'] },
       defaults: { services: ['web'] },
       ...manifest,
-    }),
+    });
+
+  return {
+    project,
+    manifest: parsed,
     projectRoot: '/work/shop',
+    repositoryRoots: Object.values(parsed.repositories).map(({ path }) =>
+      resolve(project.root, path),
+    ),
     workspaceName: 'feature',
-    workspaceRoot: '/work/shop-workspaces/feature',
+    workspaceRoot: join(testRoot, 'stack-contexts', crypto.randomUUID()),
     composeProject,
     ports: [],
     variant: noVariant,
@@ -65,28 +80,51 @@ export function contextOf(
   } as DerivedContext;
 }
 
-// Compose with a model already rendered: `prepare` gives it, or rejects with `refusal`; `command`
-// records the argv and answers with success unless `answer` says otherwise.
+// Records the requested Compose actions after the global options. Model requests have their own
+// reply so callers can still assert the action sequence when an operation renders first.
 export function fakeCompose({
   model = modelOf({ web: {}, db: {} }),
   refusal = null,
+  modelExitCode = 1,
   answer = () => undefined,
 }: {
-  model?: ComposeModel;
-  refusal?: string | RejectionError | null;
-  answer?: (argv: string[]) => Answer | undefined;
+  model?: ComposeModel | ((project: string) => ComposeModel);
+  refusal?: string | null;
+  modelExitCode?: number;
+  answer?: (argv: string[]) => Partial<ProcessOutcome> | undefined;
 } = {}) {
   const commands: string[][] = [];
 
-  const compose = {
-    prepare: () =>
-      refusal ? Promise.reject(new Rejection([refusal])) : Promise.resolve({ model }),
-    command: ({ argv }: { argv: string[] }) => {
-      commands.push(argv);
+  const compose = createCompose({
+    signal: new AbortController().signal,
+    runner: {
+      run({ argv }) {
+        assertEquals(argv[0], 'compose');
+        const action = composeTail(argv);
 
-      return Promise.resolve(outcome(answer(argv)));
+        if (action.join(' ') === 'config --format json') {
+          if (refusal === 'compose_must_not_run') {
+            throw new Error('Compose was asked to render the model');
+          }
+
+          if (refusal === 'compose_failed') {
+            return Promise.resolve(processOutcome({ exitCode: modelExitCode }));
+          }
+
+          const rendered = typeof model === 'function' ? model(composeProjectOf(argv)) : model;
+
+          const stdout =
+            refusal === 'compose_output_invalid' ? 'not JSON' : JSON.stringify(rendered);
+
+          return Promise.resolve(processOutcome({ stdout }));
+        }
+
+        commands.push(action);
+
+        return Promise.resolve(processOutcome(answer(action)));
+      },
     },
-  } as unknown as Compose;
+  });
 
   return { compose, commands };
 }
@@ -102,12 +140,35 @@ export function container(
   } as Inspection;
 }
 
-// The inspection of a stack that has these containers; every one of them is ready.
+// The stack listing shows the supplied containers. A subsequent readiness inspection is healthy.
 export function fakeInspection(containers: Inspection[] = []) {
-  return {
-    listByLabel: () => Promise.resolve(containers),
-    waitForReady: () => Promise.resolve({ state: 'ready', exitCode: 0 }),
-  } as unknown as DockerInspection;
+  const { signal } = new AbortController();
+
+  const docker = createDocker({
+    signal,
+    runner: {
+      run({ argv }) {
+        if (argv[0] === 'ps') {
+          return Promise.resolve(
+            processOutcome({
+              stdout: containers.map((_entry, index) => `listed-${index}`).join('\n'),
+            }),
+          );
+        }
+
+        const reference = argv.at(-1) ?? '';
+        const listed = Number(/^listed-(\d+)$/.exec(reference)?.[1]);
+
+        const inspected = containers[listed] ?? {
+          State: { Status: 'running', ExitCode: 0, Health: { Status: 'healthy' } },
+        };
+
+        return Promise.resolve(processOutcome({ stdout: JSON.stringify([inspected]) }));
+      },
+    },
+  });
+
+  return createDockerInspection({ docker, signal });
 }
 
 // A Docker that answers every command with success and knows no object, unless told otherwise.
@@ -120,14 +181,31 @@ export function fakeDocker({
 } = {}) {
   const calls: string[][] = [];
 
+  const { signal } = new AbortController();
+
+  const client = createDocker({
+    signal,
+    runner: {
+      run({ argv }) {
+        const found = inspect(argv[0], argv.at(-1)!);
+
+        return Promise.resolve(
+          processOutcome(
+            found ? { stdout: JSON.stringify([found]) } : { exitCode: 1, stderr: 'No such object' },
+          ),
+        );
+      },
+    },
+  });
+
   const docker = {
+    ...client,
     command(argv: string[]) {
       calls.push(argv);
 
-      return Promise.resolve(outcome(answer(argv)));
+      return Promise.resolve(processOutcome(answer(argv)));
     },
-    inspect: (kind: string, name: string) => Promise.resolve(inspect(kind, name)),
-  } as unknown as Docker;
+  };
 
   return { docker, calls };
 }

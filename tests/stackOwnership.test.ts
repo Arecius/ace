@@ -22,7 +22,6 @@ const container = (project: string, folder: string) => ({
 type Doctor = {
   project: {
     orphans: { composeProject: string }[];
-    leftoverVolumes: { composeProject: string; deleteDataCommand: string }[];
   };
 };
 
@@ -47,7 +46,6 @@ Deno.test({
 
     const { project: report } = await doctorOf(project, stack.runner);
 
-    assertEquals(report.leftoverVolumes, []);
     assertEquals(report.orphans, []);
 
     const human = await runAce({ args: ['doctor'], cwd: project, runner: stack.runner });

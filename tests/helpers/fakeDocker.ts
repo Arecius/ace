@@ -1,5 +1,9 @@
 import { assertEquals } from '@std/assert';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 
 // Fake Docker for one single-service project (`web`), shared by the P7 `ace up` tests.
 

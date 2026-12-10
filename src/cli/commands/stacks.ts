@@ -1,11 +1,9 @@
-import { succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
-import { PlanSetup } from '@/projects/operations/planSetup.ts';
-import { createCompose } from '@/stacks/compose.ts';
+import { createDocker, createCompose } from '@/docker/docker.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
 import { ComposeCommand } from '@/stacks/operations/composeCommand.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
-import { Plan } from '@/stacks/operations/plan.ts';
+import { PlanUp } from '@/stacks/operations/planUp.ts';
 import {
   restoreCopies,
   runOpen,
@@ -156,6 +154,7 @@ export async function imagesCommand(call: Call): Promise<Outcome> {
         docker: createDocker({ runner, signal }),
         projectId: derived.data.manifest.project.id,
         composeProject: derived.data.composeProject,
+        legacySuffixPattern: workspaceNamePattern,
         legacy: input.legacy,
         dryRun: input['dry-run'],
       }),
@@ -175,24 +174,13 @@ export async function planUpCommand(call: Call): Promise<Outcome> {
     return complete(derived);
   }
 
-  const planned = await attempt(trace, () =>
-    Plan.execute({
-      compose: createCompose({ runner, signal }),
-      context: derived.data,
-      services: operands,
-    }),
+  return complete(
+    await attempt(trace, () =>
+      PlanUp.execute({
+        compose: createCompose({ runner, signal }),
+        context: derived.data,
+        services: operands,
+      }),
+    ),
   );
-
-  if (!planned.success) {
-    return complete(planned);
-  }
-
-  // What `ace up` would clone and copy before Compose reads the files.
-  const setup = await attempt(trace, () =>
-    PlanSetup.execute({
-      project: derived.data.project,
-    }),
-  );
-
-  return complete(setup.success ? succeed({ ...planned.data, setup: setup.data }) : setup);
 }

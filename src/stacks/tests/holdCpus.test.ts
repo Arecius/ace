@@ -3,7 +3,8 @@ import { join } from '@std/path';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { readHolders, type SlotOwner } from '@/slots/pool.ts';
+import type { SlotOwner } from '@/slots/pool.ts';
+import { readHolders } from '@/slots/queries/holders.ts';
 import { HoldCpus } from '@/stacks/operations/holdCpus.ts';
 import { contextOf, fakeDocker, tracing } from './fakes.ts';
 import { until, within } from '../../../tests/helpers/deadline.ts';
@@ -57,7 +58,16 @@ Deno.test('Stacks.HoldCpus holds the cpus the services want from the pool, until
       }),
     );
 
-    assertEquals(events, ['Stacks.HoldCpus started', 'Stacks.HoldCpus completed']);
+    assertEquals(events, [
+      'Stacks.HoldCpus started',
+      'Slots.FetchCapacity started',
+      'Docker.FetchEngineCapacity started',
+      'Docker.FetchEngineCapacity completed',
+      'Slots.FetchCapacity completed',
+      'Slots.Acquire started',
+      'Slots.Acquire completed',
+      'Stacks.HoldCpus completed',
+    ]);
 
     // web wants 1 and api the default of 2.
     assertEquals(
@@ -115,6 +125,69 @@ Deno.test('Stacks.HoldCpus waits for nothing when Docker cannot size the pool', 
       false,
     );
   }),
+);
+
+Deno.test('Stacks.HoldCpus rejects an ACE_HOST_CPUS that is not above zero', () =>
+  withSlots(async (slotsDir) => {
+    Deno.env.set('ACE_HOST_CPUS', '0');
+
+    try {
+      const refused = await assertRejects(
+        () =>
+          HoldCpus.execute({
+            docker: engineOf(8),
+            slotsDir: () => slotsDir,
+            notice: () => {},
+            context,
+            services: ['web'],
+            owner,
+            wait: true,
+          }),
+        Rejection,
+      );
+
+      assertEquals(refused.errors, [{ id: 'host_cpus_invalid' }]);
+    } finally {
+      Deno.env.delete('ACE_HOST_CPUS');
+    }
+  }),
+);
+
+Deno.test(
+  'Stacks.HoldCpus waits for nothing when Docker cannot answer, whatever ACE_HOST_CPUS says',
+  () =>
+    withSlots(async (slotsDir) => {
+      Deno.env.set('ACE_HOST_CPUS', '0');
+
+      try {
+        const { trace, events } = tracing();
+
+        const release = await runWithTrace(trace, () =>
+          HoldCpus.execute({
+            docker: engineOf(),
+            slotsDir: () => slotsDir,
+            notice: () => {},
+            context,
+            services: ['web'],
+            owner,
+            wait: true,
+          }),
+        );
+
+        await release();
+
+        assertEquals(events, [
+          'Stacks.HoldCpus started',
+          'Slots.FetchCapacity started',
+          'Docker.FetchEngineCapacity started',
+          'Docker.FetchEngineCapacity rejected',
+          'Slots.FetchCapacity rejected',
+          'Stacks.HoldCpus completed',
+        ]);
+      } finally {
+        Deno.env.delete('ACE_HOST_CPUS');
+      }
+    }),
 );
 
 Deno.test(
@@ -224,7 +297,16 @@ Deno.test('Stacks.HoldCpus rejects when cancelled while it waits', () =>
     const rejection = await cancelled;
 
     assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
-    assertEquals(events, ['Stacks.HoldCpus started', 'Stacks.HoldCpus rejected']);
+    assertEquals(events, [
+      'Stacks.HoldCpus started',
+      'Slots.FetchCapacity started',
+      'Docker.FetchEngineCapacity started',
+      'Docker.FetchEngineCapacity completed',
+      'Slots.FetchCapacity completed',
+      'Slots.Acquire started',
+      'Slots.Acquire rejected',
+      'Stacks.HoldCpus rejected',
+    ]);
 
     await full();
   }),

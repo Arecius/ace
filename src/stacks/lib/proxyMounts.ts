@@ -1,7 +1,6 @@
-import { dirname, join } from '@std/path';
-import type { ComposeModel } from '@/infrastructure/composeModel.ts';
+import { join } from '@std/path';
+import type { ComposeModel } from '@/docker/docker.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import {
   encodeServiceRoutes,
   proxyRouteLabel,
@@ -9,7 +8,7 @@ import {
   type DeclaredRoute,
 } from '@/stacks/lib/proxyConfig.ts';
 
-type WriteProxyMountsRequest = {
+type ProxyMountsRequest = {
   context: DerivedContext;
   model: ComposeModel;
 };
@@ -19,29 +18,14 @@ export function proxyMountsFile(workspaceRoot: string): string {
   return join(workspaceRoot, '.ace', 'proxy-routes.json');
 }
 
-async function readText(path: string): Promise<string | null> {
-  try {
-    return await Deno.readTextFile(path);
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound || error instanceof Deno.errors.IsADirectory) {
-      return null;
-    }
-
-    throw error;
-  }
-}
-
-// Writes the Compose override that gives each routed service its unique alias on one of its own
-// networks and attaches its `ace.proxy.routes` label, or removes it when no endpoint is proxied.
-// The proxy joins that network when it syncs; no network is shared between stacks.
-export async function writeProxyMounts(request: WriteProxyMountsRequest): Promise<string | null> {
+// The Compose override that gives each routed service its unique alias on one of its own networks
+// and attaches its `ace.proxy.routes` label; null when no endpoint is proxied. The proxy joins
+// that network when it syncs; no network is shared between stacks.
+export function proxyMountsOverride(request: ProxyMountsRequest) {
   const { context, model } = request;
-  const file = proxyMountsFile(context.workspaceRoot);
   const declared = proxyRoutesOfContext(context);
 
   if (!declared.length) {
-    await Deno.remove(file).catch(missingAsNull);
-
     return null;
   }
 
@@ -52,14 +36,7 @@ export async function writeProxyMounts(request: WriteProxyMountsRequest): Promis
     ]),
   );
 
-  const text = `${JSON.stringify({ services }, null, 2)}\n`;
-
-  if ((await readText(file)) !== text) {
-    await Deno.mkdir(dirname(file), { recursive: true });
-    await Deno.writeTextFile(file, text);
-  }
-
-  return file;
+  return { services };
 }
 
 function groupByService(routes: DeclaredRoute[]): Record<string, DeclaredRoute[]> {

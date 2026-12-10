@@ -1,6 +1,6 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { probeFreeOnAllInterfaces } from '@/stacks/operations/resolvePorts.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { bindsEverywhere } from './helpers/ports.ts';

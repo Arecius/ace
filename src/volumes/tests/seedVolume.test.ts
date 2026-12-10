@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { ComposeSchema } from '@/infrastructure/composeModel.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ComposeSchema } from '@/docker/docker.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import { SeedVolume } from '@/volumes/operations/seedVolume.ts';
 import { fakeDocker } from './fakeDocker.ts';
 

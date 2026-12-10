@@ -1,10 +1,12 @@
 import { operation, Rejection } from '@/core/operation.ts';
-import { exists } from '@/deploys/lib/checks.ts';
-import type { Git } from '@/infrastructure/git.ts';
-import { type ProcessRunner, repairWorktreePermissions } from '@/infrastructure/process.ts';
+import { reachableStrictly } from '@/infrastructure/paths.ts';
+import type { Git } from '@/git/git.ts';
+import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
+import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
+import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { removeDisposableFolder } from '@/stacks/lib/rootCleanup.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
+import { RemoveDisposableFolder } from '@/stacks/operations/removeDisposableFolder.ts';
 
 type RemoveFolderInput = {
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.
@@ -91,7 +93,7 @@ async function removeOwnFolder(input: RemoveFolderInput, found: Found): Promise<
     }
   }
 
-  const remaining = await removeDisposableFolder({
+  const remaining = await RemoveDisposableFolder.execute({
     folder,
     project: context.composeProject,
     runner,
@@ -106,7 +108,7 @@ async function removeOwnFolder(input: RemoveFolderInput, found: Found): Promise<
   // Asked whatever the helper found, as before.
   const unlisted = await unregistered(cleanupGit, repository, worktree);
 
-  return remaining.complete && unlisted && !(await exists(folder));
+  return remaining.complete && unlisted && !(await reachableStrictly(folder));
 }
 
 async function blocked(folder: string, found: Found): Promise<boolean> {
@@ -120,8 +122,8 @@ async function blocked(folder: string, found: Found): Promise<boolean> {
 }
 
 async function removeWorktree(git: Git, repository: string, worktree: string): Promise<void> {
-  await tolerated(
-    git.removeWorktree.bind(git, repository, worktree, { force: true, locked: true }),
+  await tolerated(() =>
+    RemoveWorktree.execute({ git, repository, path: worktree, force: true, locked: true }),
   );
 }
 
@@ -139,7 +141,7 @@ async function tolerated(step: () => Promise<unknown>): Promise<void> {
 // Whether Git no longer lists the worktree; false when it cannot say.
 async function unregistered(git: Git, repository: string, worktree: string): Promise<boolean> {
   try {
-    return !(await git.worktrees(repository)).includes(worktree);
+    return !(await ListWorktrees.execute({ git, repository })).includes(worktree);
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;
@@ -147,4 +149,21 @@ async function unregistered(git: Git, repository: string, worktree: string): Pro
 
     return false;
   }
+}
+
+function repairWorktreePermissions(
+  runner: ProcessRunner,
+  repository: string,
+  folder: string,
+): Promise<ProcessOutcome> {
+  return runner.run({
+    executable: '/bin/sh',
+    argv: ['-c', 'chmod -R u+rwx "$0"', folder],
+    cwd: repository,
+    env: { PATH: '/usr/bin:/bin' },
+    stdin: 'closed',
+    output: 'capture',
+    timeoutMs: 60000,
+    signal: new AbortController().signal,
+  });
 }

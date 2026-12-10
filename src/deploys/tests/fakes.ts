@@ -1,7 +1,10 @@
-import { dirname, join } from '@std/path';
-import { type OperationResult, Rejection, succeed } from '@/core/operation.ts';
-import type { Git } from '@/infrastructure/git.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import { basename, dirname, join } from '@std/path';
+import { createGit } from '@/git/git.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 import { contextOf } from '@/stacks/tests/fakes.ts';
 
 export const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
@@ -35,64 +38,163 @@ export async function withProject<T>(
   }
 }
 
-type Answer = OperationResult<unknown> | ((...args: string[]) => OperationResult<unknown>);
+// What Git prints for a request whose arguments hold `argv`, in order (the `-C <path>` every call
+// starts with left out). The first that matches answers.
+export type GitReply = {
+  argv: string[];
+  outcome: Partial<ProcessOutcome> | ((argv: string[]) => Partial<ProcessOutcome>);
+};
+
+export type GitAnswers = { git?: GitReply[] };
 
 // A Git over a clean checkout at `root` whose every ref means the published commit `commit`,
-// version `v1`, with no tags anywhere. `answers` replaces what a method answers.
-export function fakeGit(root: string, answers: Record<string, Answer> = {}) {
+// version `v1`, with no tags anywhere. `answers.git` replaces what a Git command prints. `calls`
+// names each Git command run by what it does (see `readOf`), and `requests` holds the exact argv
+// of each.
+export function fakeGit(root: string, answers: GitAnswers = {}) {
   const calls: string[] = [];
+  const requests: string[][] = [];
 
-  const defaults: Record<string, unknown> = {
-    checkoutTop: root,
-    status: [],
-    fetchOrigin: '',
-    originTags: new Map(),
-    originUrl: 'git@example.com:shop.git',
-    refFormatValid: true,
-    refExists: false,
-    branchOnOrigin: false,
-    commitOf: commit,
-    onOrigin: true,
-    reachableFrom: false,
-    localTagsHolding: [],
-    describe: 'v1',
-    folderExists: true,
-    fileMode: '100755',
-    detachedWorktree: undefined,
-    removeWorktree: undefined,
-    worktrees: [],
-    pushTag: undefined,
-    createLocalTag: undefined,
-    recordPendingTag: undefined,
-    deployTags: new Map(),
-    localDeployTags: new Map(),
-    pendingTags: new Map(),
-    dropPendingTag: undefined,
+  const runner: ProcessRunner = {
+    run(request) {
+      const argv = request.argv[0] === '-C' ? request.argv.slice(2) : request.argv;
+
+      if (argv[0] !== '--version') {
+        calls.push(readOf(argv));
+        requests.push(request.argv);
+      }
+
+      const reply = (answers.git ?? []).find((rule) => holds(argv, rule.argv));
+      let outcome = gitDefault(root, argv);
+
+      if (reply) {
+        outcome = typeof reply.outcome === 'function' ? reply.outcome(argv) : reply.outcome;
+      }
+
+      return Promise.resolve(processOutcome(outcome));
+    },
   };
 
-  const git = Object.fromEntries(
-    Object.keys(defaults).map((method) => [
-      method,
-      // The answers are written as results; the fake gives what the real Git does with one: its
-      // data, or the same failure as a rejection.
-      // eslint-disable-next-line require-await -- a refusal must be a rejected promise
-      async (...args: string[]) => {
-        const answer = answers[method] ?? succeed(defaults[method]);
+  const git = createGit({ runner, signal: new AbortController().signal });
 
-        calls.push(method);
+  return { git, calls, requests };
+}
 
-        const result = typeof answer === 'function' ? answer(...args) : answer;
+// What the clean checkout prints: its top, no changes, `commit` for every revision, `v1` for
+// `describe`, `origin` holding every commit, and at a commit a folder for a name with no dot and
+// an executable file for one with a dot.
+function gitDefault(root: string, argv: string[]): Partial<ProcessOutcome> {
+  const [command] = argv;
+  const last = argv.at(-1) ?? '';
 
-        if (!result.success) {
-          throw new Rejection(result.errors, { details: result.details });
-        }
+  if (command === '--version') {
+    return { stdout: 'git version 2.45.0\n' };
+  }
 
-        return result.data;
-      },
-    ]),
-  ) as unknown as Git;
+  if (command === 'rev-parse' && argv.includes('--show-toplevel')) {
+    return { stdout: `${root}\n` };
+  }
 
-  return { git, calls };
+  if (command === 'rev-parse') {
+    return { stdout: `${commit}\n` };
+  }
+
+  if (command === 'ls-tree') {
+    const listed = basename(last).includes('.') ? '100755 blob' : '040000 tree';
+
+    return { stdout: `${listed} ${commit}\t${last}\n` };
+  }
+
+  if (command === 'remote' && argv[1] === 'get-url') {
+    return { stdout: 'git@example.com:shop.git\n' };
+  }
+
+  if (command === 'show-ref') {
+    return { exitCode: 1 };
+  }
+
+  if (command === 'for-each-ref' && argv.includes('--count=1')) {
+    return { stdout: `${commit} commit\trefs/remotes/origin/main\n` };
+  }
+
+  if (command === 'rev-list') {
+    return { stdout: '1\n' };
+  }
+
+  if (command === 'describe') {
+    return { stdout: 'v1\n' };
+  }
+
+  return {};
+}
+
+// The name of what a Git command reads, as the tests call it; its subcommand for any other.
+function readOf(argv: string[]): string {
+  const [command] = argv;
+
+  if (command === 'rev-parse') {
+    return argv.includes('--show-toplevel') ? 'checkoutTop' : 'commitOf';
+  }
+
+  if (command === 'ls-tree') {
+    return basename(argv.at(-1) ?? '').includes('.') ? 'fileMode' : 'folderExists';
+  }
+
+  if (command === 'worktree') {
+    if (argv[1] === 'remove') {
+      return 'removeWorktree';
+    }
+
+    return argv[1] === 'add' ? 'detachedWorktree' : 'worktrees';
+  }
+
+  if (command === 'fetch') {
+    return 'fetchOrigin';
+  }
+
+  if (command === 'ls-remote') {
+    return argv.includes('refs/tags/deploy/*') ? 'deployTags' : 'originTags';
+  }
+
+  if (command === 'push') {
+    return 'pushTag';
+  }
+
+  if (command === 'tag') {
+    return 'createLocalTag';
+  }
+
+  if (command === 'update-ref') {
+    return argv.includes('-d') ? 'dropPendingTag' : 'recordPendingTag';
+  }
+
+  return command;
+}
+
+// Whether `argv` holds every one of `wanted`, in that order.
+function holds(argv: string[], wanted: string[]): boolean {
+  let at = 0;
+
+  for (const arg of argv) {
+    if (arg === wanted[at]) {
+      at += 1;
+    }
+  }
+
+  return at === wanted.length;
+}
+
+function processOutcome(outcome: Partial<ProcessOutcome>): ProcessOutcome {
+  return {
+    exitCode: 0,
+    signal: null,
+    timedOut: false,
+    cancelled: false,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    ...outcome,
+  };
 }
 
 // A runner that starts nothing and answers every request with this outcome.

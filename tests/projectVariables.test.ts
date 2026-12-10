@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { ManifestSchema } from '@/projects/schemas.ts';
-import { validateReferences } from '@/projects/validation.ts';
+import { validateReferences } from '@/projects/lib/validation.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import {
   createProject,

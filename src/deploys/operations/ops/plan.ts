@@ -1,5 +1,7 @@
 import { operation, Rejection, type RejectionError } from '@/core/operation.ts';
-import { inspectTask, summaryOf, type TaskInput } from '@/deploys/lib/opsChecks.ts';
+import type { TaskInput } from '@/deploys/lib/opsChecks.ts';
+import { summaryOf } from '@/deploys/queries/summaryOf.ts';
+import { Inspect } from '@/deploys/operations/ops/inspect.ts';
 
 // `canAsk`: this invocation has a terminal to put the question on.
 type PlanInput = TaskInput & { yes: boolean; canAsk: boolean };
@@ -42,7 +44,7 @@ export const Plan = operation({
 
 async function validate(input: PlanInput): Promise<OpsPlan> {
   const { definition, folder, command, environmentFiles, values, refusals } =
-    await inspectTask(input);
+    await Inspect.execute(input);
 
   const confirms = !definition.readOnly && !input.yes;
   const unconfirmable = confirms && !input.canAsk;

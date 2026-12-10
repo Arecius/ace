@@ -1,12 +1,9 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { checkoutRun } from '@/deploys/lib/checks.ts';
-import {
-  foregroundStart,
-  type ProcessRunner,
-  processSucceeded,
-  unusableRecordFolder,
-} from '@/infrastructure/process.ts';
-import { inspectTask, type Inspection, type TaskInput } from '@/deploys/lib/opsChecks.ts';
+import { type ProcessRunner, processSucceeded } from '@/infrastructure/process/request.ts';
+import { foregroundStart, unusableRecordFolder } from '@/infrastructure/process/terminal.ts';
+import type { Inspection, TaskInput } from '@/deploys/lib/opsChecks.ts';
+import { Inspect } from '@/deploys/operations/ops/inspect.ts';
 
 // `foreground`: the task takes Ace's place as the terminal's foreground job and writes to the
 // terminal itself. Otherwise it runs in a session of its own and its output passes through Ace.
@@ -52,7 +49,7 @@ export const Run = operation({
 // Every other refusal comes before the confirmation: nobody is asked about what cannot start.
 async function validate(input: RunInput): Promise<Inspection> {
   const { confirmed, foreground } = input;
-  const inspection = await inspectTask(input);
+  const inspection = await Inspect.execute(input);
 
   if (inspection.refusals.length) {
     return reject(inspection.refusals[0]);
@@ -81,6 +78,7 @@ async function process(input: RunInput, inspection: Inspection): Promise<OpsRun>
     environment,
     folder,
     command,
+    host: Deno.env.toObject(),
     values,
     variables: { ACE_OPS_TASK: task },
     // An interactive or following command reads the terminal itself.

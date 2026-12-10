@@ -3,7 +3,7 @@ import { createPresenter, formatLogLine, formatProgress } from '@/cli/present.ts
 import { colorWanted, createStyle, plainStyle, visibleLength } from '@/cli/style.ts';
 import { renderEnvelope } from '@/cli/output.ts';
 import { failWithDetails, succeed } from '@/core/operation.ts';
-import type { OutputSink } from '@/infrastructure/process.ts';
+import type { OutputSink } from '@/infrastructure/process/output.ts';
 
 const color = createStyle(true);
 const encode = (text: string) => new TextEncoder().encode(text);

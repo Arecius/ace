@@ -1,14 +1,11 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import { createCompose } from '@/stacks/compose.ts';
-import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
-import { newRunCounters } from '@/tasks/lib/runState.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
-import { slotPoolDir } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 
@@ -60,11 +57,7 @@ export async function runTask(command: RunTaskCommand): Promise<OperationResult<
     signal: abandon,
   });
 
-  // Read only when the task runs in shards: finding the pool folder may write a probe file.
   const shardHost = {
-    get slotsDir() {
-      return slotPoolDir();
-    },
     temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
     signal: ending,
     notice,
@@ -81,12 +74,10 @@ export async function runTask(command: RunTaskCommand): Promise<OperationResult<
       shardHost,
       builds: {
         docker: createDocker({ runner, signal: ending }),
-        slotsDir: () => slotPoolDir(),
         notice,
         signal: ending,
       },
       cancel: () => cancellation.abort(),
-      runs: newRunCounters(),
       context,
       task,
       forwarded: input.forwarded,

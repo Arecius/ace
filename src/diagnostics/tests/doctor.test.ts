@@ -1,9 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { Inspection } from '@/infrastructure/docker.ts';
+import type { Compose, Inspection } from '@/docker/docker.ts';
 import { Doctor } from '@/diagnostics/operations/doctor.ts';
 import { fakeCompose, tracing } from '@/stacks/tests/fakes.ts';
 import { fakeDocker, fakeRunner, markerOf, named, withProject } from '@/workspaces/tests/fakes.ts';
@@ -69,7 +67,6 @@ Deno.test('Diagnostics.Doctor reports a manifest it cannot read instead of faili
             manifest: { valid: false, error: { id: 'manifest_invalid' } },
             workspaces: [],
             orphans: [],
-            leftoverVolumes: [],
             ownerUnknown: [],
             invalidMarkers: [],
             helpWarnings: [],
@@ -85,103 +82,110 @@ Deno.test('Diagnostics.Doctor reports a manifest it cannot read instead of faili
 );
 
 Deno.test('Diagnostics.Doctor reports what is wrong with the workspaces as data', () =>
-  withProject(async ({ primary, workspaces, feature }) => {
-    await Deno.mkdir(join(workspaces, 'broken', '.ace'), { recursive: true });
-    await Deno.writeTextFile(join(workspaces, 'broken', '.ace', 'workspace.json'), '{');
-    await Deno.mkdir(join(workspaces, 'renamed', '.ace'), { recursive: true });
+  withProject(
+    async ({ primary, workspaces, feature }) => {
+      await Deno.mkdir(join(workspaces, 'broken', '.ace'), { recursive: true });
+      await Deno.writeTextFile(join(workspaces, 'broken', '.ace', 'workspace.json'), '{');
+      await Deno.mkdir(join(workspaces, 'renamed', '.ace'), { recursive: true });
 
-    await Deno.writeTextFile(
-      join(workspaces, 'renamed', '.ace', 'workspace.json'),
-      markerOf(primary, 'original'),
-    );
+      await Deno.writeTextFile(
+        join(workspaces, 'renamed', '.ace', 'workspace.json'),
+        markerOf(primary, 'original'),
+      );
 
-    const orphan = named('/old-web-1', {
-      [stackLabel]: 'ace-shop-old-11111111',
-      [directoryLabel]: join(workspaces, 'old'),
-    });
+      const orphan = named('/old-web-1', {
+        [stackLabel]: 'ace-shop-old-11111111',
+        [directoryLabel]: join(workspaces, 'old'),
+      });
 
-    const { events, deps, trace } = diagnosing({
-      refusal: 'compose_output_invalid',
-      objects: {
-        container: [orphan, orphan],
-        volume: [named('old_db')],
-      },
-    });
+      const { events, deps, trace } = diagnosing({
+        refusal: 'compose_output_invalid',
+        objects: {
+          container: [orphan, orphan],
+          volume: [named('old_db')],
+        },
+      });
 
-    const { project } = await runWithTrace(trace, () =>
-      Doctor.execute({ ...deps, ...{ directory: primary } }),
-    );
+      const { project } = await runWithTrace(trace, () =>
+        Doctor.execute({ ...deps, ...{ directory: primary } }),
+      );
 
-    assertEquals(project?.id, 'shop');
-    assertEquals(project?.manifest, { valid: true, error: null });
+      assertEquals(project?.id, 'shop');
+      assertEquals(project?.manifest, { valid: true, error: null });
 
-    assertEquals(project?.workspaces, [
-      { name: 'default', path: primary, isolation: [{ id: 'compose_output_invalid' }] },
-      { name: 'feature', path: feature, isolation: [{ id: 'compose_output_invalid' }] },
-    ]);
+      assertEquals(project?.workspaces, [
+        { name: 'default', path: primary, isolation: [{ id: 'compose_output_invalid' }] },
+        { name: 'feature', path: feature, isolation: [{ id: 'compose_output_invalid' }] },
+      ]);
 
-    assertEquals(project?.orphans, [
-      {
-        composeProject: 'ace-shop-old-11111111',
-        containers: 2,
-        command: 'docker compose --project-name ace-shop-old-11111111 down --remove-orphans',
-        volumes: ['old_db'],
-        deleteDataCommand: 'docker volume rm old_db',
-      },
-    ]);
+      assertEquals(project?.orphans, [
+        {
+          composeProject: 'ace-shop-old-11111111',
+          containers: 2,
+          command: 'docker compose --project-name ace-shop-old-11111111 down --remove-orphans',
+          volumes: ['old_db'],
+          deleteDataCommand: 'docker volume rm old_db',
+        },
+      ]);
 
-    assertEquals(
-      project?.invalidMarkers.sort((left, right) => left.folder.localeCompare(right.folder)),
-      [
-        { folder: join(workspaces, 'broken'), error: { id: 'workspace_marker_invalid' } },
-        { folder: join(workspaces, 'renamed'), error: { id: 'workspace_marker_mismatch' } },
-      ],
-    );
+      assertEquals(
+        project?.invalidMarkers.sort((left, right) => left.folder.localeCompare(right.folder)),
+        [
+          { folder: join(workspaces, 'broken'), error: { id: 'workspace_marker_invalid' } },
+          { folder: join(workspaces, 'renamed'), error: { id: 'workspace_marker_mismatch' } },
+        ],
+      );
 
-    assertEquals(project?.leftoverVolumes, []);
-    assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
+      assertEquals(project && 'leftoverVolumes' in project, false);
+      assertEquals(events.at(-1), 'Diagnostics.Doctor completed');
 
-    // A stack that can be prepared is isolated.
-    const soundRun = diagnosing();
+      // A stack that can be prepared is isolated.
+      const soundRun = diagnosing();
 
-    const sound = await runWithTrace(soundRun.trace, () =>
-      runWithTrace(soundRun.trace, () => Doctor.execute({ ...soundRun.deps, directory: primary })),
-    );
+      const sound = await runWithTrace(soundRun.trace, () =>
+        runWithTrace(soundRun.trace, () =>
+          Doctor.execute({ ...soundRun.deps, directory: primary }),
+        ),
+      );
 
-    assertEquals(
-      sound.project?.workspaces.map(({ isolation }) => isolation),
-      ['ok', 'ok'],
-    );
-  }),
+      assertEquals(
+        sound.project?.workspaces.map(({ isolation }) => isolation),
+        ['ok', 'ok'],
+      );
+    },
+    { composeFiles: true },
+  ),
 );
 
 Deno.test('Diagnostics.Doctor gives the exit code of a Compose that refused, and only then', () =>
-  withProject(async ({ primary }) => {
-    const compose = {
-      prepare: () =>
-        Promise.reject(new Rejection(['compose_failed'], { fields: { childExitCode: 14 } })),
-    } as unknown as Compose;
+  withProject(
+    async ({ primary }) => {
+      const { compose } = fakeCompose({ refusal: 'compose_failed', modelExitCode: 14 });
 
-    const refusedRun = diagnosing({ compose });
+      const refusedRun = diagnosing({ compose });
 
-    const refused = await runWithTrace(refusedRun.trace, () =>
-      runWithTrace(refusedRun.trace, () =>
-        Doctor.execute({ ...refusedRun.deps, directory: primary }),
-      ),
-    );
+      const refused = await runWithTrace(refusedRun.trace, () =>
+        runWithTrace(refusedRun.trace, () =>
+          Doctor.execute({ ...refusedRun.deps, directory: primary }),
+        ),
+      );
 
-    assertEquals(refused.composeExitCode, 14);
-    assertEquals(Object.keys(refused), ['composeExitCode', 'tools', 'project']);
+      assertEquals(refused.composeExitCode, 14);
+      assertEquals(Object.keys(refused), ['composeExitCode', 'tools', 'project']);
 
-    const soundRun = diagnosing();
+      const soundRun = diagnosing();
 
-    const sound = await runWithTrace(soundRun.trace, () =>
-      runWithTrace(soundRun.trace, () => Doctor.execute({ ...soundRun.deps, directory: primary })),
-    );
+      const sound = await runWithTrace(soundRun.trace, () =>
+        runWithTrace(soundRun.trace, () =>
+          Doctor.execute({ ...soundRun.deps, directory: primary }),
+        ),
+      );
 
-    assertEquals('composeExitCode' in sound, false);
-    assertEquals(Object.keys(sound), ['tools', 'project']);
-  }),
+      assertEquals('composeExitCode' in sound, false);
+      assertEquals(Object.keys(sound), ['tools', 'project']);
+    },
+    { composeFiles: true },
+  ),
 );
 
 Deno.test('Diagnostics.Doctor carries a refused workspace listing and names no orphans then', () =>

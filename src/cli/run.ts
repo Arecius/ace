@@ -1,11 +1,12 @@
 import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { failureOf } from '@/cli/attempt.ts';
-import {
-  createProcessRunner,
-  type ProcessOutcome,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
+import { foregroundOnTerminal } from '@/infrastructure/process/terminal.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { Notice } from '@/core/notice.ts';
@@ -30,7 +31,6 @@ import { volumeCommand } from './commands/volumes.ts';
 import { workspaceCommand } from './commands/workspaces.ts';
 import { repairWorkspaceLinks } from './workspaces.ts';
 import { renderDeployHistory } from './human.ts';
-import { foregroundOnTerminal } from './ops.ts';
 import { type Envelope, exitCode, renderEnvelope } from './output.ts';
 import { createPresenter, formatProgress } from './present.ts';
 import { stackOperations } from './stacks.ts';

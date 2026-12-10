@@ -1,7 +1,11 @@
+import { FetchContainerLogs } from '@/docker/operations/fetchContainerLogs.ts';
+import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
+import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import type { Docker, DockerInspection } from '@/docker/docker.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import {
   decodeShares,
   publicOriginFromLogs,
@@ -73,7 +77,11 @@ export async function sharesOfStack(
   composeProject: string,
 ): Promise<RunningShare[]> {
   return decodeShares(
-    await inspection.listByLabel('container', `com.docker.compose.project=${composeProject}`),
+    await ListContainersByLabel.execute({
+      inspection,
+      label: 'com.docker.compose.project',
+      value: composeProject,
+    }),
   );
 }
 
@@ -105,7 +113,8 @@ async function removeContainer(
   container: string,
   telling?: Telling,
 ): Promise<boolean> {
-  const removed = await docker.command(['rm', '--force', container]);
+  const removed = (await RemoveContainers.execute({ docker, ids: [container], output: 'outcome' }))
+    .outcome;
 
   if (processSucceeded(removed)) {
     return true;
@@ -127,7 +136,7 @@ async function removeAuthContainer(
 ): Promise<void> {
   const container = shareAuthContainerName(share.composeProject, share.endpoint);
 
-  if (await docker.inspect('container', container)) {
+  if ((await InspectContainer.execute({ docker, id: container })).inspection) {
     await removeContainer(docker, share, container, telling);
   }
 }
@@ -190,7 +199,10 @@ export async function shareStatuses(
   const statuses: ShareStatus[] = [];
 
   for (const share of shares) {
-    const logs = share.running ? await docker.command(['logs', share.container]) : null;
+    const logs = share.running
+      ? await FetchContainerLogs.execute({ docker, container: share.container })
+      : null;
+
     const origin = logs && publicOriginFromLogs(share, `${logs.stdout}\n${logs.stderr}`);
 
     statuses.push({

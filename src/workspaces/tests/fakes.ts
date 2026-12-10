@@ -1,7 +1,7 @@
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/docker.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 
 export const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
@@ -24,7 +24,15 @@ export function markerOf(primaryRoot: string, workspace: string, project = 'shop
 // repositories or workspaces.
 export async function withProject(
   run: (folders: Folders) => Promise<void>,
-  { manifest = [], prefix = 'workspaces-' }: { manifest?: string[]; prefix?: string } = {},
+  {
+    manifest = [],
+    prefix = 'workspaces-',
+    composeFiles = false,
+  }: {
+    manifest?: string[];
+    prefix?: string;
+    composeFiles?: boolean;
+  } = {},
 ): Promise<void> {
   await Deno.mkdir(testRoot, { recursive: true });
 
@@ -41,6 +49,12 @@ export async function withProject(
     await Deno.writeTextFile(join(primary, 'ace.yaml'), lines.join('\n'));
     await Deno.mkdir(join(feature, '.ace'), { recursive: true });
     await Deno.writeTextFile(join(feature, '.ace', 'workspace.json'), markerOf(primary, 'feature'));
+
+    if (composeFiles) {
+      const definition = 'services: { web: { image: nginx } }\n';
+      await Deno.writeTextFile(join(primary, 'compose.yaml'), definition);
+      await Deno.writeTextFile(join(feature, 'compose.yaml'), definition);
+    }
 
     await run({ root, primary, workspaces, feature });
   } finally {

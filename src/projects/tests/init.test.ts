@@ -1,8 +1,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { dirname, join } from '@std/path';
 import type { Notice } from '@/core/notice.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createGit } from '@/git/git.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { Init } from '@/projects/operations/init.ts';
 import { Load } from '@/projects/operations/load.ts';
 import { PlanInit } from '@/projects/operations/planInit.ts';
@@ -20,8 +20,6 @@ const compose = `services:
 volumes:
   data:
 `;
-
-const identity = ['-c', 'user.name=acme', '-c', 'user.email=acme@example.com'];
 
 async function gitIn(cwd: string, ...args: string[]): Promise<void> {
   const { success, stderr } = await new Deno.Command('git', {
@@ -63,7 +61,9 @@ Deno.test(
     withFolder(async (root) => {
       await repository(root);
 
-      const written = await resultOf(() => Init.execute({ git, directory: root }));
+      const written = await resultOf(async () =>
+        Init.execute({ plan: await PlanInit.execute({ git, directory: root }) }),
+      );
 
       assertEquals(written.success && written.data.manifestPath, join(root, 'ace.yaml'));
       assertEquals(written.success && written.data.edits, []);
@@ -98,10 +98,15 @@ endpoints:
 
       assertEquals(loaded.success && loaded.data.manifest.project.id, 'shop');
 
-      assertEquals(await resultOf(() => Init.execute({ git, directory: root })), {
-        success: false,
-        errors: [{ id: 'manifest_exists' }],
-      });
+      assertEquals(
+        await resultOf(async () =>
+          Init.execute({ plan: await PlanInit.execute({ git, directory: root }) }),
+        ),
+        {
+          success: false,
+          errors: [{ id: 'manifest_exists' }],
+        },
+      );
     }),
 );
 
@@ -134,7 +139,9 @@ Deno.test('Projects.Init outside Git writes no repository and says so', () =>
     await Deno.writeTextFile(join(root, 'docker-compose.yml'), compose);
     await Deno.writeTextFile(join(root, '.env'), 'SECRET=1\n');
 
-    const written = await resultOf(() => Init.execute({ git, directory: root }));
+    const written = await resultOf(async () =>
+      Init.execute({ plan: await PlanInit.execute({ git, directory: root }) }),
+    );
 
     assertEquals(written.success && written.data.notes, [
       { id: 'init_volumes_not_seeded', volumes: ['data'] },
@@ -210,25 +217,18 @@ async function belowTop(base: string) {
   await gitIn(top, 'init', '--quiet', '--initial-branch=trunk');
   await gitIn(top, 'add', 'services/api/config/web.env');
 
-  const note = {
-    id: 'init_project_below_top',
-    projectPath: join('services', 'api'),
-    top,
-    folder: join(base, 'acme-workspaces'),
-  };
-
-  return { top, project, note };
+  return { top, project };
 }
 
-Deno.test('Projects.Init below the top of a repository says where its workspaces go', () =>
+// What it says about its workspaces is `Workspaces.ListInitNotes`'s.
+Deno.test('Projects.Init below the top of a repository plans and writes the same ace.yaml', () =>
   withFolder(async (root) => {
-    const { top, project, note } = await belowTop(dirname(root));
+    const { top, project } = await belowTop(dirname(root));
 
     const notes: Notice[] = [
       { id: 'init_volumes_not_seeded', volumes: ['data'] },
       { id: 'init_environment_file_unignored', files: ['.env'] },
       { id: 'init_commit_needed', files: ['compose.yaml'] },
-      note,
     ];
 
     const planned = await resultOf(() => PlanInit.execute({ git, directory: project }));
@@ -237,7 +237,9 @@ Deno.test('Projects.Init below the top of a repository says where its workspaces
     assertEquals(planned.success && planned.data.projectId, 'api');
     await assertRejects(() => Deno.stat(join(project, 'ace.yaml')), Deno.errors.NotFound);
 
-    const written = await resultOf(() => Init.execute({ git, directory: project }));
+    const written = await resultOf(async () =>
+      Init.execute({ plan: await PlanInit.execute({ git, directory: project }) }),
+    );
 
     assertEquals(written.success && written.data.notes, notes);
     assertEquals(
@@ -251,7 +253,7 @@ Deno.test('Projects.Init below the top of a repository says where its workspaces
 
 Deno.test('Projects.Init.Plan below the top reads the ignore file of the repository top', () =>
   withFolder(async (root) => {
-    const { top, project, note } = await belowTop(dirname(root));
+    const { top, project } = await belowTop(dirname(root));
 
     await Deno.writeTextFile(join(top, '.gitignore'), '.env\n');
 
@@ -260,33 +262,6 @@ Deno.test('Projects.Init.Plan below the top reads the ignore file of the reposit
     assertEquals(planned.success && planned.data.notes, [
       { id: 'init_volumes_not_seeded', volumes: ['data'] },
       { id: 'init_commit_needed', files: ['compose.yaml'] },
-      note,
-    ]);
-  }),
-);
-
-Deno.test('Projects.Init.Plan below the top suggests a folder of its own from the top', () =>
-  withFolder(async (root) => {
-    const base = dirname(root);
-    const { top, project, note } = await belowTop(base);
-    const other = join(base, 'acme-old');
-
-    // Another clone given this checkout's workspaces folder, with a workspace in it.
-    await gitIn(top, 'add', '.');
-    await gitIn(top, ...identity, 'commit', '--quiet', '-m', 'init');
-    await gitIn(base, 'clone', '--quiet', top, other);
-    await gitIn(other, 'worktree', 'add', '--quiet', '-b', 'fix', join(note.folder, 'fix'));
-
-    const planned = await resultOf(() => PlanInit.execute({ git, directory: project }));
-
-    assertEquals(planned.success && planned.data.notes.slice(-2), [
-      note,
-      {
-        id: 'init_workspaces_folder_shared',
-        checkout: join(other, 'services', 'api'),
-        folder: note.folder,
-        suggested: '../acme-own-workspaces',
-      },
     ]);
   }),
 );
@@ -321,7 +296,9 @@ Deno.test('Projects.Init refuses a seed it cannot write, and writes nothing', ()
     );
 
     const refusal = (seed: string[]) =>
-      resultOf(() => Init.execute({ git, directory: root, seed }));
+      resultOf(async () =>
+        Init.execute({ plan: await PlanInit.execute({ git, directory: root, seed }) }),
+      );
 
     assertEquals(await refusal(['data', 'pgdata']), {
       success: false,

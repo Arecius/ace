@@ -1,22 +1,21 @@
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, rejectWith } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
-import type { Docker, DockerInspection } from '@/infrastructure/docker.ts';
-import type { Git } from '@/infrastructure/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { Docker, DockerInspection, Compose } from '@/docker/docker.ts';
+import type { Git } from '@/git/git.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';
 import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
-import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
-import { ProxySync } from '@/stacks/operations/proxySync.ts';
+import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
-import type { StackVariant } from '@/stacks/variants.ts';
-import { type DefinitionChanged, definitionChange } from '@/workspaces/lib/definitionChange.ts';
-import { derivedIfExists } from '@/workspaces/lib/derivedIfExists.ts';
+import type { StackVariant } from '@/stacks/lib/variants.ts';
+import { FetchDefinitionChanges } from '@/stacks/operations/fetchDefinitionChanges.ts';
+import { derivedIfExists } from '@/workspaces/queries/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
 import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress.ts';
@@ -24,7 +23,7 @@ import { RunStartupTasks } from '@/workspaces/operations/runStartupTasks.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
 import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
-import { unfinished } from '@/projects/worktreeWorkspaces.ts';
+import { unfinished } from '@/workspaces/queries/unfinished.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
 
 export type UpInput = {
@@ -62,6 +61,8 @@ export type UpInput = {
   // What an earlier call of the same command reached before the seed needed a yes: this call
   // goes on from the seed, without finding, creating, checking or setting up the workspace again.
   resume?: Reached;
+  // The volumes the earlier call seeded before it was refused; they lead `seeded` in the answer.
+  seededBefore?: SeededVolume[];
 };
 
 // The workspace a call works on, and whether that call created it.
@@ -79,6 +80,8 @@ export type Started = {
   // Resolved endpoints when at least one endpoint declares a domain.
   endpoints?: ResolvedEndpointInfo[];
 } & Partial<WorkspaceStart>;
+
+export type DefinitionChanged = { services: string[]; command: string };
 
 // As `docker compose up` on a running stack: nothing to do is not a refusal.
 export type AlreadyRunning = {
@@ -136,7 +139,7 @@ export const Up = operation({
 
 // The workspace as it is, or the project a named workspace that does not exist is created in.
 async function validate(input: UpInput): Promise<Selected> {
-  const { inspection, probe, located = ignored } = input;
+  const { located = ignored } = input;
   const { directory, workspace, variant, resume } = input;
 
   if (resume) {
@@ -146,22 +149,11 @@ async function validate(input: UpInput): Promise<Selected> {
   const named = workspace !== undefined && workspace !== 'default';
   const asked = { directory, workspace, variant, changeVariant: true };
 
-  const context = named
-    ? await derivedIfExists(input, asked)
-    : await Derive.execute({ inspection, probe, ...asked });
+  const context = named ? await derivedIfExists(input, asked) : await derived(input, workspace);
 
   // A workspace whose creation stopped half way is created again, which finishes it.
   if (!context || (named && (await unfinished(context.workspaceRoot)))) {
-    return {
-      project: await Derive.execute({
-        inspection,
-        probe,
-        directory,
-        workspace: undefined,
-        variant,
-        changeVariant: true,
-      }),
-    };
+    return { project: await derived(input, undefined) };
   }
 
   located({ context, created: false });
@@ -191,7 +183,8 @@ async function process(
     return alreadyUp(input, context, prepared);
   }
 
-  const seeded = await withNotes(prepared, SeedWorkspaceVolumes.execute({ ...input, context }));
+  const seededNow = await withNotes(prepared, SeedWorkspaceVolumes.execute({ ...input, context }));
+  const seeded = [...(input.seededBefore ?? []), ...seededNow];
 
   const started = await withNotes(
     prepared,
@@ -253,21 +246,19 @@ async function alreadyUp(
   context: DerivedContext,
   answer: AlreadyRunning & UpNotes,
 ): Promise<AlreadyRunning & UpNotes> {
-  await healProxy(input, context);
+  const { compose, docker, inspection, services } = input;
 
-  return { ...answer, ...(await definitionChange({ ...input, context })) };
-}
+  await SyncDeclaredProxy.execute({ docker, inspection, context });
 
-// A stack that is already up still has its routes in the proxy: a proxy that was stopped or
-// restarted since is brought back by the `up` that has nothing else to do.
-async function healProxy(input: UpInput, context: DerivedContext): Promise<void> {
-  const { docker, inspection } = input;
+  const changed = await FetchDefinitionChanges.execute({ compose, inspection, context, services });
 
-  if (proxyRoutesOfContext(context).length > 0) {
-    const { composeProject, workspaceName: workspace } = context;
-
-    await ProxySync.execute({ docker, inspection, composeProject, workspace });
+  if (!changed.length) {
+    return answer;
   }
+
+  const flag = context.workspaceName === 'default' ? '' : ` -w ${context.workspaceName}`;
+
+  return { ...answer, definitionChanged: { services: changed, command: `ace up --build${flag}` } };
 }
 
 // Gives a named workspace that was there what it lacks, before anything runs Compose, which
@@ -287,17 +278,8 @@ async function repaired(
     return { context, restored };
   }
 
-  const { inspection, probe, located = ignored } = input;
-  const { directory, workspace, variant } = input;
-
-  const anew = await Derive.execute({
-    inspection,
-    probe,
-    directory,
-    workspace,
-    variant,
-    changeVariant: true,
-  });
+  const { located = ignored } = input;
+  const anew = await derived(input, input.workspace);
 
   located({ context: anew, created: false });
 
@@ -313,8 +295,8 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
     return { context, created, start, resumed };
   }
 
-  const { git, inspection, probe, located = ignored } = input;
-  const { directory, workspace, variant, branches, notice } = input;
+  const { git, located = ignored } = input;
+  const { workspace, branches, notice } = input;
   const name = workspace as string;
 
   const { start } = await Ensure.execute({
@@ -326,14 +308,7 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   });
 
   const reached = {
-    context: await Derive.execute({
-      inspection,
-      probe,
-      directory,
-      workspace,
-      variant,
-      changeVariant: true,
-    }),
+    context: await derived(input, workspace),
     created: true,
     start,
   };
@@ -341,4 +316,12 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   located(reached);
 
   return { ...reached, resumed: false };
+}
+
+// The workspace of the directory, or the one named, derived to be brought up.
+async function derived(input: UpInput, workspace: string | undefined): Promise<DerivedContext> {
+  const { inspection, probe, directory, variant } = input;
+  const resolved = await Select.execute({ directory, workspace });
+
+  return Derive.execute({ resolved, inspection, probe, variant, changeVariant: true });
 }

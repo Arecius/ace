@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import { listingScript } from '@/volumes/helper.ts';
+import { listingScript } from '@/volumes/lib/scripts.ts';
 import { LayerOverlay } from '@/volumes/operations/layerOverlay.ts';
 import { fakeDocker, runs } from './fakeDocker.ts';
 

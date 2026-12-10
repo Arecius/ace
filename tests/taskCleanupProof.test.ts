@@ -1,19 +1,21 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createDocker } from '@/infrastructure/docker.ts';
-import { openRunOwner } from '@/stacks/runOwner.ts';
+import { createDocker } from '@/docker/docker.ts';
+import { Open } from '@/runs/operations/open.ts';
 import {
-  createProcessRunner,
   type ProcessRequest,
   type ProcessRunner,
   shellQuote,
-} from '@/infrastructure/process.ts';
+} from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { within } from './helpers/deadline.ts';
+
+const WATCH_LABELS = { 'dev.ace.operation': 'run', 'com.docker.compose.project': 'app' };
 
 async function project(name: string) {
   return (await createProject(`proof-${name}`, ['tasks: { test: { service: web, argv: [test] } }']))
@@ -34,15 +36,15 @@ cleanTest('a silent events client exits when its owner is SIGKILLed', async () =
     { mode: 0o755 },
   );
 
-  const dockerModule = new URL('../src/infrastructure/docker.ts', import.meta.url).href;
-  const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+  const dockerModule = new URL('../src/docker/lib/client.ts', import.meta.url).href;
+  const processModule = new URL('../src/infrastructure/process/runner.ts', import.meta.url).href;
   await Deno.writeTextFile(
     join(root, 'owner.ts'),
     `
     import { createDocker } from ${JSON.stringify(dockerModule)};
     import { createProcessRunner } from ${JSON.stringify(processModule)};
     setTimeout(() => Deno.exit(0), 6000);
-    createDocker({ runner: createProcessRunner(), signal: new AbortController().signal }).watchCreates('app', 'run', 'app-web');
+    createDocker({ runner: createProcessRunner(), signal: new AbortController().signal }).watchCreates('app-web', WATCH_LABELS, { 'dev.ace.standin': 'true' });
   `,
   );
 
@@ -159,13 +161,13 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
       { mode: 0o755 },
     );
 
-    const composeModule = new URL('../src/stacks/compose.ts', import.meta.url).href;
-    const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+    const composeModule = new URL('../src/docker/docker.ts', import.meta.url).href;
+    const processModule = new URL('../src/infrastructure/process/runner.ts', import.meta.url).href;
     await Deno.writeTextFile(
       join(root, 'owner.ts'),
       `
-    import { createCompose } from ${JSON.stringify(composeModule)};
-    import { createDocker } from ${JSON.stringify(new URL('../src/infrastructure/docker.ts', import.meta.url).href)};
+    import { createCompose, createDocker } from ${JSON.stringify(composeModule)};
+    import { ComposeRun } from ${JSON.stringify(new URL('../src/docker/operations/composeRun.ts', import.meta.url).href)};
     import { createProcessRunner } from ${JSON.stringify(processModule)};
     import { resultOf } from ${JSON.stringify(new URL('./helpers/result.ts', import.meta.url).href)};
     setTimeout(() => Deno.exit(0), 6000);
@@ -173,7 +175,7 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
     if (${JSON.stringify(phase)} === 'pre-create') setTimeout(() => controller.abort(), 100);
     if (${JSON.stringify(phase)} === 'cleanup') resultOf(() => createDocker({ runner: createProcessRunner(), signal: controller.signal }).command(['rm', '--force', 'app']));
     else if (${JSON.stringify(phase)} === 'direct') createProcessRunner().run({ executable: ${JSON.stringify(join(bin, 'docker'))}, argv: ['info'], cwd: Deno.cwd(), env: Deno.env.toObject(), stdin: 'closed', output: 'capture', timeoutMs: 5000, signal: controller.signal, parentBound: false, group: false });
-    else resultOf(() => createCompose({ runner: createProcessRunner(), signal: controller.signal, trace: { invocationId: 'app', report: {}, emit() {} } }).command({ invocation: { prefix: ['compose'], environment: Deno.env.toObject(), directory: Deno.cwd() }, argv: ['run', 'web'], stdin: ${JSON.stringify(phase)} === 'inherited' ? 'inherit' : 'closed', beforeInterrupt: async () => { await Deno.writeTextFile('waiting', 'yes'); await new Promise(done => setTimeout(done, 3000)); } }));
+    else resultOf(() => ComposeRun.execute({ compose: createCompose({ runner: createProcessRunner(), signal: controller.signal }), invocation: { environment: Deno.env.toObject(), directory: Deno.cwd() }, service: 'web', command: [], environment: {}, labels: {}, container: 'step', interactive: ${JSON.stringify(phase)} === 'inherited', timeoutMs: 120000, beforeInterrupt: async () => { await Deno.writeTextFile('waiting', 'yes'); await new Promise(done => setTimeout(done, 3000)); } }));
   `,
     );
 
@@ -390,9 +392,9 @@ cleanTest('cleanup proof promptly reaps an events client that ignores TERM', asy
   };
 
   const watch = createDocker({ runner, signal: new AbortController().signal }).watchCreates(
-    'app',
-    'run',
     'app-web',
+    WATCH_LABELS,
+    { 'dev.ace.standin': 'true' },
   );
 
   const start = Date.now();
@@ -447,9 +449,9 @@ cleanTest('the events watch reads a chunked response', async () => {
   };
 
   const watch = createDocker({ runner, signal: new AbortController().signal }).watchCreates(
-    'app',
-    'run',
     'app-web',
+    WATCH_LABELS,
+    { 'dev.ace.standin': 'true' },
   );
 
   try {
@@ -795,13 +797,15 @@ for (const command of ['run', 'down']) {
       Deno.env.set('ACE_SLOTS_DIR', root);
       let cancelled = false;
 
-      const live = await openRunOwner({
-        project: 'app-unused',
-        task: 'test',
-        cancel: () => {
-          cancelled = true;
-          stack.containers.delete('app-live');
-          live.close(false);
+      const live = await Open.execute({
+        registration: {
+          project: 'app-unused',
+          task: 'test',
+          cancel: () => {
+            cancelled = true;
+            stack.containers.delete('app-live');
+            live.close(false);
+          },
         },
       });
 
@@ -1271,7 +1275,8 @@ cleanTest('a run owner rejects a slot folder too long for a socket path', async 
 
   try {
     const rejection = await assertRejects(
-      () => openRunOwner({ project: 'app-unused', task: 'test', cancel: () => {} }),
+      () =>
+        Open.execute({ registration: { project: 'app-unused', task: 'test', cancel: () => {} } }),
       Rejection,
     );
 

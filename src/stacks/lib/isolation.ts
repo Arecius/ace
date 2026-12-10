@@ -1,32 +1,24 @@
-import { checkoutAnchor, checkoutOf } from '@/projects/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { resolve } from '@std/path';
-import { contains, canonical } from '@/infrastructure/paths.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
+import { contains } from '@/infrastructure/paths.ts';
+import { type ComposeModel } from '@/docker/docker.ts';
 
 type IsolationCheck = {
   manifest: Manifest;
-  // The workspace's project directory: where its manifest's relative paths resolve from.
-  projectRoot: string;
   composeProject: string;
   model: ComposeModel;
   reservations: { key: string; host: string; port: number }[];
+  // The folders a bind source may be in: the workspace's project directory and the checkout of
+  // each of its repositories.
+  bindRoots: string[];
+  // Each service's bind sources as real paths, in the order of its bind mounts; null for a bind
+  // without a source.
+  bindSources: Record<string, (string | null)[]>;
 };
 
-// Reports what would break isolation between workspaces; it changes nothing.
-export async function checkIsolation(check: IsolationCheck): Promise<string[]> {
-  const { manifest, projectRoot, composeProject, model, reservations } = check;
+// What would break isolation between workspaces, as error identifiers; empty when nothing would.
+export function isolationErrors(check: IsolationCheck): string[] {
+  const { manifest, composeProject, model, reservations, bindRoots, bindSources } = check;
   const errors: string[] = [];
-
-  // A bind source belongs to the workspace when it is in its project directory or in the checkout
-  // of one of its repositories: all of the repository for a project below its top.
-  const { projectPath } = await checkoutOf(manifest, projectRoot);
-  const anchor = projectPath ? checkoutAnchor(manifest, projectRoot, projectPath) : projectRoot;
-
-  const bindRoots = [
-    projectRoot,
-    ...Object.values(manifest.repositories).map((repository) => resolve(anchor, repository.path)),
-  ];
 
   for (const [name, service] of Object.entries(model.services)) {
     if (service.container_name || service.volumes_from) {
@@ -39,9 +31,11 @@ export async function checkIsolation(check: IsolationCheck): Promise<string[]> {
       errors.push('compose_feature_unsupported');
     }
 
+    const sources = [...(bindSources[name] ?? [])];
+
     for (const mount of service.volumes ?? []) {
       if (mount.type === 'bind') {
-        const source = mount.source ? await canonical(mount.source) : null;
+        const source = sources.shift() ?? null;
 
         if (!source || !bindRoots.some((root) => contains(root, source))) {
           errors.push('resource_ownership_unknown');

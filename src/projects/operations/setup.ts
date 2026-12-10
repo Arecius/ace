@@ -2,9 +2,10 @@ import { basename, dirname, join } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { currentTrace } from '@/core/trace.ts';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/git.ts';
+import { Clone } from '@/git/operations/clone.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Project } from '@/projects/schemas.ts';
 import { PlanSetup, fileFailure, type SetupPlan, validateRepositoryPath } from './planSetup.ts';
 
@@ -83,7 +84,7 @@ async function process(
 
       if (plan.repositories.includes(key)) {
         await Deno.mkdir(dirname(destination), { recursive: true });
-        await git.clone({ remote: repository.remote!, destination });
+        await Clone.execute({ git, remote: repository.remote!, destination });
 
         destination = await validateRepositoryPath({
           projectRoot: project.root,

@@ -1,9 +1,10 @@
 import { resolve } from '@std/path';
 import { operation, reject, Rejection, type RejectionError } from '@/core/operation.ts';
-import { checkoutRun, readEnvironment, scriptProblem, sourceFolder } from '@/deploys/lib/checks.ts';
-import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
-import { scriptCommand } from '@/tasks/plan.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import { checkoutRun, sourceFolder } from '@/deploys/lib/checks.ts';
+import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
+import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { scriptCommand } from '@/infrastructure/scriptCommand.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type StatusInput = {
   runner: ProcessRunner;
@@ -14,7 +15,7 @@ type StatusInput = {
 };
 
 // A warning names a file or a variable, never a value.
-type DeployStatus = { exitCode: number | null; warning?: string };
+export type DeployStatus = { exitCode: number | null; warning?: string };
 
 /**
  * Deploys.Status: runs the environment's status script from the primary checkout as it is now,
@@ -71,6 +72,7 @@ async function process(input: StatusInput): Promise<DeployStatus> {
         environment,
         folder,
         command: [scriptCommand(status)],
+        host: Deno.env.toObject(),
         values,
         stdin: 'closed',
         timeoutMs: timeoutSeconds * 1000,
@@ -126,4 +128,20 @@ function warningOf(
   }
 
   return exitCode ? `the status script exited with code ${exitCode}` : null;
+}
+
+// What a script of the checkout has to pass before it is started.
+async function scriptProblem(path: string): Promise<'missing' | 'not_executable' | null> {
+  try {
+    const { isFile, mode } = await Deno.stat(path);
+
+    if (!isFile) {
+      return 'missing';
+    }
+
+    // Any of the three execute bits, as a digit of the mode in octal.
+    return /[1357]/.test((mode ?? 0).toString(8).slice(-3)) ? null : 'not_executable';
+  } catch {
+    return 'missing';
+  }
 }

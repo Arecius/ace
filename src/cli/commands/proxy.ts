@@ -1,5 +1,5 @@
 import { attempt } from '@/cli/attempt.ts';
-import { createDocker, createDockerInspection } from '@/infrastructure/docker.ts';
+import { createDocker, createDockerInspection } from '@/docker/docker.ts';
 import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
 import { ProxyStatus } from '@/stacks/operations/proxyStatus.ts';
 import { ProxySync } from '@/stacks/operations/proxySync.ts';

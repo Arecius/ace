@@ -1,4 +1,4 @@
-import type { ComposeEdit } from '@/projects/initDraft.ts';
+import type { ComposeEdit } from '@/projects/lib/initDraft.ts';
 import type { InitPlan, InitVolume } from '@/projects/operations/planInit.ts';
 import type { Notice } from '@/core/notice.ts';
 import type { Style } from '@/cli/style.ts';

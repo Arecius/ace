@@ -1,7 +1,9 @@
 import { recordChange } from '@/core/changes.ts';
-import { operation, reject, rejectTool } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { operation, reject } from '@/core/operation.ts';
+import type { Docker } from '@/docker/docker.ts';
+import { FetchImagePresence } from '@/docker/operations/fetchImagePresence.ts';
+import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
+import { ListVolumeContainers } from '@/docker/operations/listVolumeContainers.ts';
 import { CopyPaused } from '@/volumes/operations/copyPaused.ts';
 import { LayerOverlay } from '@/volumes/operations/layerOverlay.ts';
 import { PickSeedStrategy } from '@/volumes/operations/pickSeedStrategy.ts';
@@ -22,7 +24,6 @@ type SeedVolumeInput = SeedInput & {
   key: string;
   from: string;
 };
-type Holder = { id: string; running: boolean; task: boolean; service: string };
 
 /** Seeds one volume from its source.
  * @returns The seeded volume.
@@ -67,20 +68,21 @@ async function validate(input: SeedVolumeInput) {
 
   const image = imageFor(model, key);
 
-  if (!image || !(await imageExists({ docker }, image))) {
+  if (!image || !(await FetchImagePresence.execute({ docker, image }))) {
     return reject('volume_copy_image_missing');
   }
 
-  const holding = await holders({ docker }, source);
+  const holding = await ListVolumeContainers.execute({ docker, volume: source });
 
   // A task of the source writing to the volume cannot be paused the way a service can.
-  if (holding.some((holder) => holder.task && holder.running)) {
+  if (holding.some((holder) => holder.oneoff && holder.running)) {
     return reject('volume_in_use');
   }
 
   const stopping = holding.filter((holder) => holder.running);
   const running = stopping.map((holder) => holder.id);
-  const services = [...new Set(stopping.map((holder) => holder.service))];
+  // A container Compose did not make has no service name to say: its id is the name then.
+  const services = [...new Set(stopping.map(({ id, service }) => service || id))];
 
   return { entry, sourceProject, source, image, running, services };
 }
@@ -183,34 +185,5 @@ async function process(
 }
 
 async function exists({ docker }: { docker: Docker }, volume: string): Promise<boolean> {
-  return (await docker.inspect('volume', volume)) !== null;
-}
-
-async function holders({ docker }: { docker: Docker }, volume: string): Promise<Holder[]> {
-  const listed = await docker.command([
-    'ps',
-    '--all',
-    '--filter',
-    `volume=${volume}`,
-    '--format',
-    '{{.ID}}\t{{.State}}\t{{.Label "com.docker.compose.oneoff"}}\t{{.Label "com.docker.compose.service"}}',
-  ]);
-
-  if (!processSucceeded(listed)) {
-    return rejectTool('docker', 'docker_inspect_failed', listed);
-  }
-
-  return listed.stdout
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [id, state, oneoff, service] = line.split('\t');
-
-      // A container Compose did not make has no service name to say: its id is the name then.
-      return { id, running: state === 'running', task: oneoff === 'True', service: service || id };
-    });
-}
-
-async function imageExists({ docker }: { docker: Docker }, image: string): Promise<boolean> {
-  return processSucceeded(await docker.command(['image', 'inspect', '--format', '{{.Id}}', image]));
+  return (await InspectVolume.execute({ docker, name: volume })) !== null;
 }

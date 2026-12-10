@@ -3,6 +3,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { tracing, contextOf, fakeCompose, modelOf } from '@/stacks/tests/fakes.ts';
 import { dependencies } from '@/workspaces/tests/childOperationFakes.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import { withProject } from '@/workspaces/tests/fakes.ts';
 import { SeedWorkspaceVolumes } from '@/workspaces/operations/seedVolumes.ts';
@@ -41,14 +42,18 @@ Deno.test('SeedVolumes uses the selected source and passes seed validation', () 
     async ({ primary }) => {
       const deps = dependencies();
 
-      const context = await runWithTrace(tracing().trace, () =>
-        Derive.execute({ inspection: deps.inspection, directory: primary, workspace: 'feature' }),
+      const context = await runWithTrace(tracing().trace, async () =>
+        Derive.execute({
+          inspection: deps.inspection,
+          resolved: await Select.execute({ directory: primary, workspace: 'feature' }),
+        }),
       );
 
       const input = {
         ...deps,
-        compose: fakeCompose({ model: modelOf({ web: {} }, { data: { name: 'feature_data' } }) })
-          .compose,
+        compose: fakeCompose({
+          model: (project) => modelOf({ web: {} }, { data: { name: `${project}_data` } }),
+        }).compose,
         context,
         directory: primary,
         confirmSeedCopy: false,
@@ -58,7 +63,7 @@ Deno.test('SeedVolumes uses the selected source and passes seed validation', () 
       assertEquals(seeded, [
         {
           key: 'data',
-          target: 'feature_data',
+          target: `${context.composeProject}_data`,
           from: 'default',
           source: null,
           strategy: null,
@@ -76,6 +81,6 @@ Deno.test('SeedVolumes uses the selected source and passes seed validation', () 
 
       assertEquals(error.errors, [{ id: 'volume_seed_invalid' }]);
     },
-    { manifest: ['resources: { volumes: { data: { seed: default } } }'] },
+    { manifest: ['resources: { volumes: { data: { seed: default } } }'], composeFiles: true },
   ),
 );

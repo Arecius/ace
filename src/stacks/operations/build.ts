@@ -1,23 +1,20 @@
+import { TagImage } from '@/docker/operations/tagImage.ts';
+import { RemoveImages } from '@/docker/operations/removeImages.ts';
+import { FetchImageContent } from '@/docker/operations/fetchImageContent.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import { operation } from '@/core/operation.ts';
-import type { Docker } from '@/infrastructure/docker.ts';
-import { pruneBuildCache } from '@/stacks/buildCache.ts';
-import { pruneBuildImages } from '@/stacks/buildImages.ts';
+import { operation, reject, Rejection } from '@/core/operation.ts';
+import type { Docker, ComposeModel } from '@/docker/docker.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
+import { PruneBuildCache } from '@/stacks/operations/pruneBuildCache.ts';
+import { PruneBuildImages } from '@/stacks/operations/pruneBuildImages.ts';
 import type { SlotOwner } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { HoldBuilds } from '@/stacks/operations/holdBuilds.ts';
 import { HoldCpus } from '@/stacks/operations/holdCpus.ts';
 import { ListBuilds } from '@/stacks/operations/listBuilds.ts';
-import { type ComposeModel } from '@/infrastructure/composeModel.ts';
-import {
-  type BuiltImages,
-  cachedBuildsIfListed,
-  imageContents,
-  reportUnchanged,
-  tagBuilt,
-  tagImage,
-} from '@/stacks/lib/builtImages.ts';
-import { inputHash } from '@/stacks/lib/buildInputs.ts';
+import type { BuiltImages, BuiltServices } from '@/stacks/lib/builtImages.ts';
+import { inputHash } from '@/stacks/queries/inputHash.ts';
+import { slotsFolder } from '@/stacks/queries/slotsFolder.ts';
 import { buildCacheRepository, builtImageName } from '@/stacks/lib/buildNames.ts';
 import type { CachedBuilds } from '@/stacks/lib/cachedBuilds.ts';
 
@@ -35,7 +32,8 @@ export type BuildResult = {
 // them hands them to every build, one that has none builds without sharing.
 export type BuildDependencies = {
   docker: Docker;
-  slotsDir: () => string;
+  // The slot pool's folder; without it, the machine's.
+  slotsDir?: () => string;
   notice: NoticeSink;
   signal?: AbortSignal;
 };
@@ -81,6 +79,8 @@ type Reuse = { reused: BuildResult[]; pending: string[] };
  *
  * The locks and the cpus are held by `Stacks.HoldBuilds` and `Stacks.HoldCpus`, the listing of
  * cached builds is `Stacks.ListBuilds`; each raises its own refusals, listed above.
+ * The machine's build maintenance, `Stacks.PruneBuildCache` and `Stacks.PruneBuildImages`, runs
+ * beside the build and never fails it.
  */
 export const Build = operation({
   name: 'Stacks.Build',
@@ -177,9 +177,11 @@ async function buildHoldingCpus(run: BuildRun, pending: string[]): Promise<Build
     wait,
   });
 
+  const dir = await slotsFolder(slotsDir);
+
   const maintenance = Promise.all([
-    pruneBuildCache(docker, slotsDir(), notice),
-    pruneBuildImages(docker, slotsDir(), repository, notice),
+    PruneBuildCache.execute({ docker, dir, notice }),
+    PruneBuildImages.execute({ docker, dir, repository, notice }),
   ]);
 
   try {
@@ -280,4 +282,95 @@ function builtResult(
 
 function isHash(hash: string | null | undefined): hash is string {
   return !!hash;
+}
+
+async function tagImage(docker: Docker, source: string, target: string): Promise<void> {
+  const tagged = await TagImage.execute({ docker, source, target });
+
+  if (!processSucceeded(tagged)) {
+    reject('image_tag_failed');
+  }
+}
+
+// After a forced build a listing Docker refuses only means no older build is replaced.
+async function cachedBuildsIfListed(
+  docker: Docker,
+  repository: string,
+): Promise<CachedBuilds | null> {
+  try {
+    return await ListBuilds.execute({ docker, repository });
+  } catch (error) {
+    if (error instanceof Rejection) {
+      return null;
+    }
+
+    throw error;
+  }
+}
+
+// What each service's image holds now.
+async function imageContents(
+  images: BuiltImages,
+  services: string[],
+): Promise<Map<string, string | null>> {
+  const { docker, model, composeProject } = images;
+  const contents = new Map<string, string | null>();
+
+  for (const service of services) {
+    const name = builtImageName(model, composeProject, service);
+    contents.set(service, await imageContent(docker, name));
+  }
+
+  return contents;
+}
+
+// A build that left an image as it was, which the user is told.
+async function reportUnchanged(
+  images: BuiltImages,
+  notice: NoticeSink,
+  before: Map<string, string | null>,
+): Promise<void> {
+  const { docker, model, composeProject } = images;
+
+  for (const [service, content] of before) {
+    const name = builtImageName(model, composeProject, service);
+
+    if (content && content === (await imageContent(docker, name))) {
+      notice({ id: 'build_image_rebuilt_same', service });
+    }
+  }
+}
+
+async function tagBuilt(images: BuiltImages, built: BuiltServices): Promise<void> {
+  const { docker, model, composeProject, repository } = images;
+  const { hashes, services, seconds, previous } = built;
+
+  for (const service of services.filter((name) => hashes.get(name))) {
+    const hash = hashes.get(service) as string;
+
+    await tagImage(
+      docker,
+      builtImageName(model, composeProject, service),
+      `${repository}:${hash}-${seconds}s`,
+    );
+
+    // A forced build replaces the cached one of the same inputs. The old image may still run
+    // in a container, so its tag goes with --force; Docker keeps what a container uses.
+    const old = previous?.get(hash);
+
+    if (old && old.tag !== `${hash}-${seconds}s`) {
+      await RemoveImages.execute({
+        docker,
+        ids: [`${repository}:${old.tag}`],
+        output: 'outcome',
+        force: true,
+        bestEffort: true,
+      });
+    }
+  }
+}
+
+// What an image holds, apart from its id and dates: null when there is no such image.
+function imageContent(docker: Docker, name: string): Promise<string | null> {
+  return FetchImageContent.execute({ docker, name, bestEffort: true });
 }

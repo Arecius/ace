@@ -1,12 +1,12 @@
 import { assertEquals } from '@std/assert';
 import { dirname, join } from '@std/path';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import { createGit } from '@/infrastructure/git.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
-import { workspacesRoot } from '@/projects/marker.ts';
-import { Resolve } from '@/projects/operations/resolve.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { createGit } from '@/git/git.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
+import { Resolve } from '@/workspaces/operations/resolve.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { fakeDocker, named } from '@/workspaces/tests/fakes.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';

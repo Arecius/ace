@@ -1,7 +1,8 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { createDocker } from '@/infrastructure/docker.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createDocker } from '@/docker/docker.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
@@ -76,6 +77,7 @@ Deno.test('images prune dry run reads a host with more image IDs than 64 KB hold
         docker,
         projectId: 'shop',
         composeProject: 'ace-shop-default-11111111',
+        legacySuffixPattern: workspaceNamePattern,
         dryRun: true,
       }),
     );

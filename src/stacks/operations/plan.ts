@@ -1,6 +1,7 @@
+import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject } from '@/core/operation.ts';
-import type { Compose } from '@/stacks/compose.ts';
-import { plan } from '@/stacks/plan.ts';
+import type { Compose } from '@/docker/docker.ts';
+import { plan } from '@/stacks/lib/plan.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 type PlanInput = {
@@ -59,7 +60,7 @@ async function process(input: PlanInput, { roots }: ValidatedPlan) {
   }
 
   // A look at what `up` would do leaves nothing in the workspace: no variant, no proxy override.
-  const { model } = await compose.prepare({ context, saveVariant: false });
+  const { model } = await Prepare.execute({ compose, context, saveVariant: false });
 
   return { ...plan(manifest, model, roots), ports, ...(endpoints ? { endpoints } : {}) };
 }

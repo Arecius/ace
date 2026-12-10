@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
-import { createGit } from '@/infrastructure/git.ts';
+import { createGit } from '@/git/git.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Create } from '@/workspaces/operations/create.ts';
@@ -42,19 +42,55 @@ Deno.test(
 
       assertEquals(events, [
         'Workspaces.Create started',
-        'Projects.Select started',
-        'Projects.Resolve started',
+        'Workspaces.Select started',
+        'Workspaces.Resolve started',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Projects.Load started',
         'Projects.Load completed',
-        'Projects.Resolve completed',
-        'Projects.Select rejected',
-        'Projects.Select started',
-        'Projects.Resolve started',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
+        'Workspaces.Resolve completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Workspaces.Select rejected',
+        'Workspaces.Select started',
+        'Workspaces.Resolve started',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Git.ListCheckoutsBehind started',
+        'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
         'Projects.Load started',
         'Projects.Load completed',
-        'Projects.Resolve completed',
-        'Projects.Select completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
+        'Workspaces.Resolve completed',
+        'Workspaces.Select completed',
         'Workspaces.Ensure started',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Git.FetchLocalSetting started',
+        'Git.FetchLocalSetting completed',
+        'Projects.FetchComposeEnvironmentFiles started',
+        'Projects.FetchComposeEnvironmentFiles completed',
         'Workspaces.Ensure completed',
         'Workspaces.Create completed',
       ]);
@@ -77,7 +113,10 @@ Deno.test(
       );
 
       assertEquals(await Deno.readTextFile(join(feature, '.ace', 'workspace.json')), marker);
-      assertEquals(events.slice(-2), ['Projects.Select completed', 'Workspaces.Create completed']);
+      assertEquals(events.slice(-2), [
+        'Workspaces.Select completed',
+        'Workspaces.Create completed',
+      ]);
 
       assertEquals(events.filter((event) => event.startsWith('Workspaces.Ensure')).length, 2);
     }),

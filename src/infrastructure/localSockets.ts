@@ -1,3 +1,5 @@
+import { dirname } from '@std/path';
+
 // What processes of one user on one machine use to coordinate without a daemon: a lock file held
 // for a moment, and Unix sockets that live exactly as long as the process that listens on them.
 
@@ -57,7 +59,7 @@ self.onmessage = async ({ data }) => {
 
 // How long a probe may take to start, and how long a free lock may take to be given.
 const probeStartMs = 10000;
-const lockAnswerMs = 500;
+const lockAnswerMs = 2000;
 
 // Whether a process holds the lock on the file. The system drops a lock when its process ends, by
 // whatever means, and keeps it while the process is stopped or too busy to answer; a machine too
@@ -90,6 +92,13 @@ export function lockHeld(path: string, answerMs = lockAnswerMs): Promise<boolean
 
     worker.postMessage(path);
   }).finally(() => worker.terminate());
+}
+
+// Like withFileMutex, in a folder of the user's own that is made first when it is missing.
+export async function withFolderMutex<T>(path: string, work: () => Promise<T>): Promise<T> {
+  await Deno.mkdir(dirname(path), { recursive: true, mode: 0o700 });
+
+  return withFileMutex(path, work);
 }
 
 // Holds a lock file for the moment `work` takes; the system drops it when the process ends.

@@ -1,11 +1,12 @@
+import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
-import type { Docker, DockerInspection, Inspection } from '@/infrastructure/docker.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/endpointUrls.ts';
+import type { Docker, DockerInspection, Inspection } from '@/docker/docker.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 import { proxyContainer } from '@/stacks/lib/proxyConfig.ts';
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
-import { endpointUrl } from '@/stacks/operations/open.ts';
+import { FetchEndpointUrl } from '@/projects/operations/fetchEndpointUrl.ts';
 import { shareStatuses, type ShareStatus } from '@/stacks/operations/shareStop.ts';
-import { noVariant, type StackVariant } from '@/stacks/variants.ts';
+import { noVariant, type StackVariant } from '@/stacks/lib/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 // Without `docker` the shares are not read, which no command line does.
@@ -55,10 +56,11 @@ export const Status = operation({
 
 async function process({ inspection, context, docker }: StatusInput): Promise<StatusOutput> {
   // A container belongs to the workspace when its Compose project label is the derived name.
-  const owned = await inspection.listByLabel(
-    'container',
-    `com.docker.compose.project=${context.composeProject}`,
-  );
+  const owned = await ListContainersByLabel.execute({
+    inspection,
+    label: 'com.docker.compose.project',
+    value: context.composeProject,
+  });
 
   const names = [...new Set([...context.manifest.defaults.services, ...observedServices(owned)])];
   const services = names.map((service) => statusOf(service, owned));
@@ -90,11 +92,22 @@ async function runningEndpoints(
   const served = (context.endpoints ?? []).filter(({ service }) => running.has(service));
   const routed = served.some(({ proxy }) => proxy) && (await proxyRoutes(context, docker));
 
-  return served.map((endpoint) => ({
-    ...endpoint,
-    url: endpointUrl(context, endpoint.key) ?? endpoint.url,
-    domain: endpoint.proxy && routed ? endpoint.host : null,
-  }));
+  const endpoints: StatusEndpoint[] = [];
+
+  for (const endpoint of served) {
+    const url = await FetchEndpointUrl.execute({
+      environment: context.environment,
+      endpoint: endpoint.key,
+    });
+
+    endpoints.push({
+      ...endpoint,
+      url: url ?? endpoint.url,
+      domain: endpoint.proxy && routed ? endpoint.host : null,
+    });
+  }
+
+  return endpoints;
 }
 
 // Whether the shared proxy runs and is on a network of this stack.

@@ -3,7 +3,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { Status } from '@/deploys/operations/status.ts';
 import { fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
-import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
 
 const deploy = {
@@ -50,7 +50,12 @@ Deno.test('Deploys.Status runs the status script from the checkout and gives its
     );
 
     assertEquals([env?.REGION, env?.ACE_DEPLOY_ENV], ['mx', 'production']);
-    assertEquals(events, ['Deploys.Status started', 'Deploys.Status completed']);
+    assertEquals(events, [
+      'Deploys.Status started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
+      'Deploys.Status completed',
+    ]);
   }),
 );
 
@@ -107,6 +112,11 @@ Deno.test('Deploys.Status rejects only the cancel of the person', () =>
     const rejection = await assertRejects(() => run(), Rejection);
 
     assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
-    assertEquals(events, ['Deploys.Status started', 'Deploys.Status rejected']);
+    assertEquals(events, [
+      'Deploys.Status started',
+      'Tasks.FetchEnvironmentFiles started',
+      'Tasks.FetchEnvironmentFiles completed',
+      'Deploys.Status rejected',
+    ]);
   }),
 );

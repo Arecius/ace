@@ -1,12 +1,9 @@
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/composeName.ts';
-import {
-  createProcessRunner,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import { composeProjectName } from '@/projects/lib/composeName.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { watchFolder } from './fixtureProcesses.ts';
 import { testRoot } from './testRoot.ts';

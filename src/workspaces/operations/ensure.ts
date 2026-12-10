@@ -2,43 +2,43 @@ import { recordChange } from '@/core/changes.ts';
 import { join, relative, resolve } from '@std/path';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
-import type { Git, GitRepository } from '@/infrastructure/git.ts';
-import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
+import type { Git } from '@/git/git.ts';
+import { AddWorktree, type GitRepository } from '@/git/operations/addWorktree.ts';
+import { ValidateVersion } from '@/git/operations/validateVersion.ts';
+import { copyIfMissing, linkIfMissing } from '@/infrastructure/fileCopies.ts';
+import { canonical, containedPath, contains, lstat } from '@/infrastructure/paths.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { foreignContents } from '@/workspaces/contents.ts';
-import {
-  copyIfMissing,
-  linkIfMissing,
-  lstat,
-  markerFolderSafe,
-} from '@/workspaces/lib/folderFiles.ts';
-import { rejectWithWords } from '@/workspaces/refusal.ts';
-import type { CopiedFile } from '@/projects/definitionFiles.ts';
+import { foreignContents } from '@/workspaces/queries/contents.ts';
+import { rejectWithWords } from '@/workspaces/lib/refusal.ts';
+import type { CopiedFile } from '@/workspaces/lib/definitionCopies.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import {
-  environmentFilesRead,
-  insideCheckout,
-  notInCommit,
-  workspaceCopies,
-} from '@/workspaces/lib/environmentCopies.ts';
+import { insideCheckout } from '@/workspaces/lib/environmentCopies.ts';
+import { environmentFilesRead } from '@/workspaces/queries/environmentFilesRead.ts';
+import { notInCommit } from '@/workspaces/queries/notInCommit.ts';
+import { workspaceCopies } from '@/workspaces/queries/workspaceCopies.ts';
 import {
   checkoutAnchor,
-  checkoutOf,
   ownCheckoutKey,
   usesOwnCheckout,
   withOwnCheckoutCopies,
-} from '@/projects/ownCheckout.ts';
-import {
-  gitConfigBase,
-  readWorkspaceMarker,
-  WorkspaceMarkerSchema,
-  workspacesRoot,
-} from '@/projects/marker.ts';
-import { checkoutsBehind, recordedWorktrees } from '@/projects/worktreeLinks.ts';
-import { otherCheckouts, ownWorkspacesRoot } from '@/projects/otherCheckouts.ts';
-import { worktreeLinks } from '@/projects/worktreeWorkspaces.ts';
-import { checkoutProjects } from '@/workspaces/lib/worktreeUsers.ts';
+} from '@/workspaces/lib/ownCheckout.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import { gitConfigBase } from '@/workspaces/queries/gitConfigBase.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
+import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
+import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
+import { ListRecordedWorktrees } from '@/git/operations/listRecordedWorktrees.ts';
+import { FetchCheckoutRoot } from '@/git/operations/fetchCheckoutRoot.ts';
+import { FetchCommit } from '@/git/operations/fetchCommit.ts';
+import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
+import { FetchFolderExists } from '@/git/operations/fetchFolderExists.ts';
+import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
+import { otherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
+import { ownWorkspacesRoot } from '@/workspaces/lib/ownWorkspacesRoot.ts';
+import { worktreeLinks } from '@/workspaces/queries/worktreeLinks.ts';
+import { checkoutProjects } from '@/workspaces/queries/worktreeUsers.ts';
 
 export type EnsureInput = {
   git: Git;
@@ -162,7 +162,7 @@ async function validate(input: EnsureInput): Promise<Loaded> {
 
   // The folder is made before the first worktree, so Git is asked about before that.
   if (Object.keys(manifest.repositories).length) {
-    await input.git.requireSupported(input.context.projectRoot);
+    await ValidateVersion.execute({ git: input.git, path: input.context.projectRoot });
   }
 
   const located = await refusingSystemErrors(locate(asked));
@@ -214,7 +214,8 @@ async function workspaceManifest(input: EnsureInput): Promise<Chosen> {
   return {
     manifest,
     projectPath,
-    gitMissing: folderUnasked && (await git.checkoutTop(projectRoot)) === null,
+    gitMissing:
+      folderUnasked && (await FetchCheckoutRoot.execute({ git, path: projectRoot })) === null,
   };
 }
 
@@ -258,8 +259,8 @@ async function existingWorktree(input: Placed, located: Located): Promise<Existi
   }
 
   return {
-    branch: await git.currentBranch(worktreeRoot),
-    commit: await git.commitOf(worktreeRoot, 'HEAD'),
+    branch: await FetchCurrentBranch.execute({ git, path: worktreeRoot }),
+    commit: await FetchCommit.execute({ git, path: worktreeRoot, revision: 'HEAD' }),
   };
 }
 
@@ -301,9 +302,13 @@ async function sourceCommit(input: Placed): Promise<{ branch: string; commit: st
   const branch = branches[ownCheckoutKey] ?? `${manifest.workspaces.branchPrefix}${name}`;
 
   const commit =
-    (await git.commitOf(directory, `refs/heads/${branch}`)) ??
-    (await git.commitOf(directory, `refs/remotes/origin/${branch}`)) ??
-    (await git.commitOf(directory, 'HEAD'));
+    (await FetchCommit.execute({ git, path: directory, revision: `refs/heads/${branch}` })) ??
+    (await FetchCommit.execute({
+      git,
+      path: directory,
+      revision: `refs/remotes/origin/${branch}`,
+    })) ??
+    (await FetchCommit.execute({ git, path: directory, revision: 'HEAD' }));
 
   return { branch, commit };
 }
@@ -318,7 +323,7 @@ async function refuseMissingFolder(input: Placed, located: Located): Promise<voi
 
   const present = existing
     ? (await Deno.stat(located.workspaceRoot).catch(onSystemError(null)))?.isDirectory
-    : commit && (await git.folderExists(top, commit, projectPath));
+    : commit && (await FetchFolderExists.execute({ git, path: top, commit, folder: projectPath }));
 
   if (present) {
     return;
@@ -492,9 +497,9 @@ async function addWorktree(
 
     // Git refuses a path it still records a deleted worktree at, so making one has it forget
     // every worktree whose folder is gone.
-    const recorded = await recordedWorktrees(primaryPath);
+    const recorded = await ListRecordedWorktrees.execute({ checkout: primaryPath });
 
-    added = await git.worktree({ primaryPath, workspacePath, branch, baseRef });
+    added = await AddWorktree.execute({ git, primaryPath, workspacePath, branch, baseRef });
     notice({ id: 'workspace_branch_checked_out', branch, folder: workspacePath });
     recordChange('branchesCheckedOut', { branch, folder: workspacePath });
     await sayForgotten(primaryPath, recorded, notice);
@@ -515,7 +520,7 @@ async function sayForgotten(
   before: string[],
   notice: NoticeSink,
 ): Promise<void> {
-  const after = new Set(await recordedWorktrees(repository));
+  const after = new Set(await ListRecordedWorktrees.execute({ checkout: repository }));
 
   for (const folder of before.filter((recorded) => !after.has(recorded))) {
     notice({ id: 'worktree_forgotten', folder });
@@ -623,8 +628,8 @@ async function inspectFolder(input: InspectInput): Promise<void> {
 // Refuses a folder holding the worktree of another repository: a second clone's workspace.
 async function refuseOtherRepository(repositories: Repository[]): Promise<void> {
   for (const { primaryPath, workspacePath } of repositories) {
-    const [owner] = await checkoutsBehind(workspacePath);
-    const ours = owner ? await checkoutsBehind(primaryPath) : [];
+    const [owner] = await ListCheckoutsBehind.execute({ folder: workspacePath });
+    const ours = owner ? await ListCheckoutsBehind.execute({ folder: primaryPath }) : [];
 
     if (owner && owner !== (await canonical(primaryPath)) && !ours.includes(owner)) {
       rejectWithWords('workspace_owned_elsewhere', `The workspace belongs to ${owner}`);
@@ -666,7 +671,7 @@ async function refusingSystemErrors<T>(work: Promise<T>): Promise<T> {
 // The worktrees Git lists for a repository; none when Git cannot say.
 async function registeredWorktrees(git: Git, primaryPath: string): Promise<string[]> {
   try {
-    return await git.worktrees(primaryPath);
+    return await ListWorktrees.execute({ git, repository: primaryPath });
   } catch (error) {
     if (!(error instanceof Rejection)) {
       throw error;
@@ -674,4 +679,22 @@ async function registeredWorktrees(git: Git, primaryPath: string): Promise<strin
 
     return [];
   }
+}
+
+// Refuses to write the marker through a link: a checked-out `.ace` could point anywhere.
+async function markerFolderSafe(workspaceRoot: string): Promise<boolean> {
+  const folder = join(workspaceRoot, '.ace');
+  const found = await lstat(folder);
+
+  if (found && !found.isDirectory) {
+    return false;
+  }
+
+  for (const file of ['.gitignore', 'workspace.json']) {
+    if ((await lstat(join(folder, file)))?.isSymlink) {
+      return false;
+    }
+  }
+
+  return true;
 }
