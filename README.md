@@ -291,22 +291,26 @@ guide/                     the documentation this README links to
 src/cli.ts                 entry point
 src/cli/                   parse arguments, call one operation per command, ask, render output and messages
 src/core/                  the operation base, rejections, the log line, pure helpers
-src/infrastructure/        process, Docker, Compose, Git, file locks and local sockets
+src/infrastructure/        processes, terminals, file locks, local sockets and paths
+src/git/                   every Git command and what its output means
+src/docker/                every Docker and Compose command and what its output means
 src/skills/                install the skill for coding agents
-src/projects/              ace.yaml: find it, load it, validate it; which workspace the current folder is
+src/projects/              ace.yaml: find it, load it, validate it, draft it
 src/slots/                 the machine's pool of CPUs and memory that heavy tasks, shards and builds hold
+src/runs/                  the runs alive on the machine and their admission
 src/volumes/               seed a workspace's volumes, import the volumes of an older stack
 src/stacks/                the Compose stack of one workspace: context, ports, image builds, up/stop/down/status/logs
 src/tasks/                 run and exec tasks, shards, environment files and variable precedence
 src/deploys/               deploy checks, the deploy script, tags and history, and ops tasks
-src/workspaces/            the life of a workspace: create, up, list, remove, prune
+src/workspaces/            where workspaces live and which one a folder is in; their life: create, up, list, remove, prune
 src/diagnostics/           `ace doctor`
 fixtures/                  example projects used by tests and by hand
-checks/                    checks of the fixtures' files, run by `deno task lint`
+checks/                    checks of the fixtures' files and of the domain boundaries, run by `deno task lint`
 ```
 
-Each folder of `src` imports only from the ones listed above it; `deno task lint` fails on an import
-the other way. Business logic lives in `src/<domain>/operations/`, one operation per file, each with
+Each folder of `src` imports only from the ones listed above it, and reaches another domain only
+through its operations; `deno task lint` fails on anything else. The rules are in
+[AGENTS.md](AGENTS.md). Business logic lives in `src/<domain>/operations/`, one operation per file, each with
 its tests in `src/<domain>/tests/`. An operation refuses by raising a rejection that carries error
 identifiers; only `src/cli` turns those into messages and exit codes.
 
