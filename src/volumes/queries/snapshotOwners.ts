@@ -3,7 +3,8 @@
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeNamePrefix, composeProjectName, slug } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -56,15 +57,17 @@ async function checkoutStacks(
   const own = new Set<string>();
 
   for (const stack of stacks.filter((name) => !others.stacks.has(name))) {
-    // The workspace part of the name, which is the workspace's name cut to a length.
-    const part = stack.slice(composeNamePrefix(project).length).replace(/-[0-9a-f]{8}$/, '');
-    const names = [...new Set([part, ...held, ...others.recorded])];
+    const { workspacePart, matchingWorkspaces } = await FetchComposeNameMatch.execute({
+      project,
+      stack,
+      workspaces: [...held, ...others.recorded],
+      tryWorkspacePart: true,
+    });
 
     const folders =
-      part === 'default'
+      workspacePart === 'default'
         ? [['default', projectRoot]]
-        : names
-            .filter((name) => slug(name) === part)
+        : matchingWorkspaces
             .filter((name) => !others.shared || held.includes(name) || others.recorded.has(name))
             .map((name) => [name, join(others.root, name)]);
 
@@ -80,7 +83,7 @@ async function checkoutStacks(
 
 async function stackName(project: string, workspace: string, folder: string) {
   try {
-    return await composeProjectName({ project, workspace, folder });
+    return await FetchComposeName.execute({ project, workspace, folder });
   } catch (error) {
     if (error instanceof Rejection) {
       return null;

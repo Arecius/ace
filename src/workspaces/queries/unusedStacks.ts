@@ -4,7 +4,7 @@ import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel
 import { ListImagesByLabel } from '@/docker/operations/listImagesByLabel.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
-import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
+import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
 import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
 import type { OnlyVolumes, PrunedStack } from '@/workspaces/operations/prune.ts';
@@ -55,7 +55,7 @@ export async function unusedStacks(
   ]);
 
   for (const composeProject of [...names].sort()) {
-    const owner = ownerOf(input, held, composeProject);
+    const owner = await ownerOf(input, held, composeProject);
 
     if (owner === 'leftover') {
       leftovers.push(leftoverStack(input, held, composeProject));
@@ -95,7 +95,11 @@ async function heldObjects(
 }
 
 // A stack of a held folder is never listed, whatever its containers say.
-function ownerOf(input: UnusedStacksInput, held: Held, composeProject: string): StackOwner {
+async function ownerOf(
+  input: UnusedStacksInput,
+  held: Held,
+  composeProject: string,
+): Promise<StackOwner> {
   const { project, own, heldFolders, workspacesRoot: root, others } = input;
 
   if (own.has(composeProject)) {
@@ -174,7 +178,7 @@ async function byStack(
 
     const stack = labels[stackLabel];
 
-    if (stack && hasComposeNameShape(project, stack)) {
+    if (stack && (await FetchComposeNameMatch.execute({ project, stack })).workspacePart !== null) {
       grouped.set(stack, [...(grouped.get(stack) ?? []), object]);
     }
   }

@@ -6,7 +6,7 @@ import { ListVolumes } from '@/docker/operations/listVolumes.ts';
 import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import { baseLabel, checkoutLabel, roleLabel, stackLabel } from '@/volumes/operations/seed.ts';
 import type { Ownership, Snapshot } from '@/volumes/queries/snapshotOwners.ts';
-import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
+import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
 
 // Whose these snapshots are (`snapshotOwners`).
 export type OwnSnapshots = (snapshots: Snapshot[]) => Promise<Ownership>;
@@ -107,12 +107,18 @@ async function unused(
       .map((volume) => volume.base),
   );
 
-  const bases = listed.filter(
-    (volume) =>
-      volume.role === 'base' &&
-      hasComposeNameShape(projectId, volume.stack) &&
-      !used.has(volume.name),
-  );
+  const bases: SeedVolume[] = [];
+
+  for (const volume of listed.filter(({ role }) => role === 'base')) {
+    const { workspacePart } = await FetchComposeNameMatch.execute({
+      project: projectId,
+      stack: volume.stack,
+    });
+
+    if (workspacePart !== null && !used.has(volume.name)) {
+      bases.push(volume);
+    }
+  }
 
   if (!bases.length) {
     return { own: [], gone: [] };

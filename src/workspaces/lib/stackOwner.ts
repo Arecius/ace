@@ -1,6 +1,6 @@
 import { relative, SEPARATOR } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
-import { composeNamePrefix, hasComposeNameShape, slug } from '@/projects/lib/composeName.ts';
+import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
 
 // `leftover`: this checkout's own, left by a workspace that is gone. `foreign`: not this
 // checkout's to list or remove (another project or checkout, or running where it should).
@@ -32,15 +32,11 @@ export type StackOwnerInput = {
  *     removed workspace is `leftover` only to the one whose Git records it.
  *   - Any other stack with containers is `foreign`.
  */
-export function stackOwner(input: StackOwnerInput): StackOwner {
+export async function stackOwner(input: StackOwnerInput): Promise<StackOwner> {
   const { project, stack, workingDirectories, workspacesRoot, heldFolders, others } = input;
 
-  if (!hasComposeNameShape(project, stack) || others?.stacks.has(stack)) {
+  if (others?.stacks.has(stack)) {
     return 'foreign';
-  }
-
-  if (!workingDirectories.length) {
-    return 'unknown';
   }
 
   const workspaceParts = workingDirectories.map((directory) =>
@@ -49,13 +45,25 @@ export function stackOwner(input: StackOwnerInput): StackOwner {
 
   const [workspace] = workspaceParts;
 
+  const { workspacePart, matchingWorkspaces } = await FetchComposeNameMatch.execute({
+    project,
+    stack,
+    workspaces: workspace ? [workspace] : [],
+  });
+
+  if (workspacePart === null) {
+    return 'foreign';
+  }
+
+  if (!workingDirectories.length) {
+    return 'unknown';
+  }
+
   if (!workspace || workspaceParts.some((part) => part !== workspace)) {
     return 'foreign';
   }
 
-  const named = stack.slice(composeNamePrefix(project).length).replace(/-[0-9a-f]{8}$/, '');
-
-  const gone = slug(workspace) === named && !heldFolders.has(workspace);
+  const gone = matchingWorkspaces.includes(workspace) && !heldFolders.has(workspace);
   const ours = !others?.shared || others.recorded.has(workspace);
 
   return gone && ours ? 'leftover' : 'foreign';
