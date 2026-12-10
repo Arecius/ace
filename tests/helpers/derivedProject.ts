@@ -181,7 +181,19 @@ export function envelope(stdout: string): {
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
   const result = await new Deno.Command('git', {
-    args: ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+    // Git's background upkeep after a commit leaves a lock file behind for a moment, which a
+    // test that lists the tree right after would see.
+    args: [
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'maintenance.auto=false',
+      '-c',
+      'gc.auto=0',
+      ...args,
+    ],
     cwd,
     stdout: 'piped',
     stderr: 'piped',
