@@ -12,7 +12,7 @@ import {
   type ProcessRunner,
   processSucceeded,
 } from '@/infrastructure/process/request.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 // What the validation found, with what a deploy cannot start without.
 export type Prepared = Inspection & { commit: string; version: string; command: string[] };

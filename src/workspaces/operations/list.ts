@@ -7,7 +7,7 @@ import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import { Select } from '@/projects/operations/select.ts';
 
 type ListInput = { inspection: DockerInspection; directory: string };

@@ -3,7 +3,8 @@ import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import { Resolve, type ResolvedWorkspace } from '@/projects/operations/resolve.ts';
+import { Resolve } from '@/projects/operations/resolve.ts';
+import type { ResolvedWorkspace } from '@/projects/schemas.ts';
 
 export type SelectInput = {
   directory: string;

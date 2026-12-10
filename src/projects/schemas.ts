@@ -270,3 +270,24 @@ export type Project = {
   hash: string;
   unresolvedDefinitions?: string[];
 };
+
+export type ResolveOutput = {
+  project: Project;
+  manifest: Manifest;
+  projectRoot: string;
+  workspaceName: string;
+  // The project's folder in the workspace.
+  workspaceRoot: string;
+  composeProject: string;
+  repositoryRoots: string[];
+};
+
+// What `Projects.Resolve` gives: that, and where the project is in its repository and workspace.
+export type ResolvedWorkspace = ResolveOutput & {
+  // The folder of the project's ace.yaml from the top of its repository; `''` at the top, and for a
+  // project that is not its own checkout.
+  projectPath: string;
+  // The workspace's folder: the top of its worktree, which holds `workspaceRoot`; the same folder
+  // when `projectPath` is `''`.
+  worktreeRoot: string;
+};

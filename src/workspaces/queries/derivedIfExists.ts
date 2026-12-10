@@ -1,6 +1,6 @@
 import { Rejection } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/docker.ts';
-import type { ResolvedWorkspace } from '@/projects/operations/resolve.ts';
+import type { ResolvedWorkspace } from '@/projects/schemas.ts';
 import { Select, type SelectInput } from '@/projects/operations/select.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';

@@ -5,7 +5,7 @@ import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
 import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { cleanupMounts, remainingPaths } from '@/infrastructure/rootCleanup.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import { RemoveDisposableFolder } from '@/stacks/operations/removeDisposableFolder.ts';
 
 type RemoveFolderInput = {

@@ -3,7 +3,7 @@ import { operation, reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import { canonical, linksOut, reachableStrictly } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
-import type { Manifest, Project } from '@/projects/schemas.ts';
+import type { Project, ResolvedWorkspace } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import {
@@ -25,27 +25,6 @@ type ResolveInput = {
   // workspace's name.
   primaryRoot?: string;
   workspace?: string;
-};
-
-export type ResolveOutput = {
-  project: Project;
-  manifest: Manifest;
-  projectRoot: string;
-  workspaceName: string;
-  // The project's folder in the workspace.
-  workspaceRoot: string;
-  composeProject: string;
-  repositoryRoots: string[];
-};
-
-// What `Projects.Resolve` gives: that, and where the project is in its repository and workspace.
-export type ResolvedWorkspace = ResolveOutput & {
-  // The folder of the project's ace.yaml from the top of its repository; `''` at the top, and for a
-  // project that is not its own checkout.
-  projectPath: string;
-  // The workspace's folder: the top of its worktree, which holds `workspaceRoot`; the same folder
-  // when `projectPath` is `''`.
-  worktreeRoot: string;
 };
 
 type Located = {

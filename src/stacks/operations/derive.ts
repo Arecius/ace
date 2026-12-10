@@ -1,8 +1,7 @@
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/docker.ts';
-import type { Manifest, Project } from '@/projects/schemas.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { Manifest, Project, ResolveOutput } from '@/projects/schemas.ts';
 import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import {

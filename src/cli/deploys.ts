@@ -8,7 +8,7 @@ import { Plan } from '@/deploys/operations/plan.ts';
 import { createGit } from '@/git/git.ts';
 import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type DeployCommand = {
   context: ResolveOutput;

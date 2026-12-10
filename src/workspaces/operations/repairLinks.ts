@@ -4,7 +4,7 @@ import { operation } from '@/core/operation.ts';
 import { linkIfMissing } from '@/infrastructure/fileCopies.ts';
 import type { Git } from '@/git/git.ts';
 import { RepairWorktree } from '@/git/operations/repairWorktree.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import type { BrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
 import { brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
 

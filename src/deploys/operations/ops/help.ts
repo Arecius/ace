@@ -4,7 +4,7 @@ import { sourceFolder } from '@/deploys/lib/checks.ts';
 import { findEnvironment, findTask } from '@/deploys/lib/opsChecks.ts';
 import { printable } from '@/core/text.ts';
 import { readHeader } from '@/deploys/queries/readHeader.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type ScriptEntry = { script: string | null; summary: string | null; text: string | null };
 

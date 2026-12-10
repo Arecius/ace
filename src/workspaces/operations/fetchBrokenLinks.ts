@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import { type BrokenLinks, hasBrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
 import { brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
 

@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { Load } from '@/projects/operations/load.ts';
 import { Derive } from '@/stacks/operations/derive.ts';

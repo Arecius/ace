@@ -1,6 +1,5 @@
 import { reject, type RejectionError } from '@/core/operation.ts';
-import type { Manifest } from '@/projects/schemas.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { Manifest, ResolveOutput } from '@/projects/schemas.ts';
 
 export type Environment = Manifest['deploy'][string];
 

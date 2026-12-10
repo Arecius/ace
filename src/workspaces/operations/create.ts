@@ -1,7 +1,7 @@
 import { operation, reject, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Git } from '@/git/git.ts';
 import type { NoticeSink } from '@/core/notice.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { unfinished } from '@/workspaces/queries/unfinished.ts';
 import { Ensure, type WorkspaceStart } from '@/workspaces/operations/ensure.ts';

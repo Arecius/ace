@@ -5,7 +5,7 @@ import type { Trace } from '@/core/trace.ts';
 import { Plan } from '@/deploys/operations/ops/plan.ts';
 import { writesTerminalItself } from '@/infrastructure/terminalStreams.ts';
 import { Run } from '@/deploys/operations/ops/run.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 import type { Arguments } from './arguments.ts';
 import { untilHangup } from './deploys.ts';
 import { createQuestion } from './question.ts';
