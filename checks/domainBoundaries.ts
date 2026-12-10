@@ -40,6 +40,50 @@ export type BoundaryReport = {
 
 type LocatedImport = BoundaryImport & { caller: string };
 
+// Which domain talks to which. A domain knows the ones below it and never one above: a fact a
+// higher domain owns reaches it as an argument of its caller. A new arrow is a design decision,
+// made here.
+export const DOMAIN_MAP: Record<string, readonly string[]> = {
+  cli: [
+    'deploys',
+    'diagnostics',
+    'docker',
+    'git',
+    'projects',
+    'skills',
+    'slots',
+    'stacks',
+    'tasks',
+    'volumes',
+    'workspaces',
+  ],
+  deploys: ['git', 'projects', 'stacks', 'tasks'],
+  diagnostics: ['deploys', 'docker', 'projects', 'stacks', 'volumes', 'workspaces'],
+  projects: ['docker', 'git'],
+  runs: ['docker', 'slots'],
+  slots: ['docker'],
+  stacks: ['docker', 'projects', 'runs', 'slots', 'volumes'],
+  tasks: ['docker', 'projects', 'runs', 'slots', 'stacks'],
+  volumes: ['docker', 'projects'],
+  workspaces: ['docker', 'git', 'projects', 'stacks', 'tasks', 'volumes'],
+};
+
+/**
+ * What breaks the boundaries: a domain reaching inside another, past its operations, types and
+ * public file, and a domain talking to one the map does not give it.
+ *
+ * @returns One line per break, empty when there is none.
+ */
+export function boundaryBreaks(
+  report: BoundaryReport,
+  map: Record<string, readonly string[]> = DOMAIN_MAP,
+): string[] {
+  return report.pairs.flatMap(({ caller, target, insidePaths }) => [
+    ...insidePaths.map((path) => `${caller} reaches inside ${target}: ${path}`),
+    ...(map[caller]?.includes(target) ? [] : [`${caller} -> ${target} is not in the domain map`]),
+  ]);
+}
+
 /**
  * Classify cross-domain `@/<folder>/...` import statements in one TypeScript source file.
  *
@@ -334,6 +378,13 @@ async function main(): Promise<void> {
   const output = Deno.args.includes('--json') ? JSON.stringify(report) : formatTextReport(report);
 
   Deno.stdout.writeSync(new TextEncoder().encode(`${output}\n`));
+
+  const breaks = boundaryBreaks(report);
+
+  if (breaks.length) {
+    Deno.stderr.writeSync(new TextEncoder().encode(`${breaks.join('\n')}\n`));
+    Deno.exit(1);
+  }
 }
 
 if (import.meta.main) {
@@ -442,5 +493,25 @@ Deno.test(
         'total: operations 2, types 1, public 1, inside 3 (40% through operations)',
       ].join('\n'),
     );
+  },
+);
+
+Deno.test('boundaryBreaks names each reach inside a domain and each arrow the map lacks', () => {
+  const report = summarizeBoundaries([
+    { caller: 'stacks', target: 'volumes', path: 'operations/seed.ts', kind: 'operations' },
+    { caller: 'stacks', target: 'volumes', path: 'queries/owners.ts', kind: 'inside' },
+    { caller: 'volumes', target: 'workspaces', path: 'operations/list.ts', kind: 'operations' },
+  ]);
+
+  assertEquals(boundaryBreaks(report, { stacks: ['volumes'], volumes: ['docker'] }), [
+    'stacks reaches inside volumes: queries/owners.ts',
+    'volumes -> workspaces is not in the domain map',
+  ]);
+});
+
+Deno.test(
+  'the domains of src talk only through operations, types and public files, as the map says',
+  async () => {
+    assertEquals(boundaryBreaks(await scanBoundaries('src')), []);
   },
 );
