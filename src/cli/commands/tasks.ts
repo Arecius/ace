@@ -3,7 +3,6 @@ import { attempt } from '@/cli/attempt.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { createDocker, createCompose } from '@/docker/docker.ts';
 import { List as SlotsList } from '@/slots/operations/list.ts';
-import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import { Plan as TaskPlan } from '@/tasks/operations/plan.ts';
 import { runExec, runTask } from '../tasks.ts';
 import type { Call, Outcome } from './call.ts';
@@ -94,11 +93,6 @@ export async function slotsCommand(call: Call): Promise<Outcome> {
   }
 
   return complete(
-    await attempt(trace, () =>
-      SlotsList.execute({
-        docker: createDocker({ runner, signal }),
-        slotsDir: () => slotPoolDir(),
-      }),
-    ),
+    await attempt(trace, () => SlotsList.execute({ docker: createDocker({ runner, signal }) })),
   );
 }

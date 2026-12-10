@@ -1,5 +1,6 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { FetchCapacity } from '@/slots/operations/fetchCapacity.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 import { FetchHeld } from '@/slots/operations/fetchHeld.ts';
 import type { SlotAmount } from '@/slots/pool.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -34,7 +35,7 @@ type RunShardsInput = {
 };
 
 // What the engine has and what other runs hold at the start.
-type Loaded = { capacity: SlotAmount; held: SlotAmount };
+type Loaded = { capacity: SlotAmount; held: SlotAmount; slotsDir: string };
 
 /**
  * Tasks.RunShards: runs a task with a parallel block as `count` shards at once, each in a one-off
@@ -72,18 +73,19 @@ async function validate({ scope, host, task, waits }: RunShardsInput): Promise<L
     return reject('slot_request_exceeds_capacity');
   }
 
-  const held = await FetchHeld.execute({ dir: host.slotsDir });
+  const slotsDir = host.slotsDir ?? (await FetchFolder.execute({}));
+  const held = await FetchHeld.execute({ dir: slotsDir });
 
-  return { capacity, held };
+  return { capacity, held, slotsDir };
 }
 
-async function process(input: RunShardsInput, { capacity, held }: Loaded): Promise<ShardRun> {
+async function process(input: RunShardsInput, loaded: Loaded): Promise<ShardRun> {
   const { scope, live, lasting, operationId, host } = input;
   const { context, invocation, planned, task, flag, forwarded, waits } = input;
   const { notes } = scope;
   const parallel = task.parallel!;
   const timeoutMs = context.manifest.tasks[task.id].timeoutSeconds * 1000;
-  const { slotsDir } = host;
+  const { capacity, held, slotsDir } = loaded;
   const { cpus, memoryBytes } = parallel;
 
   const { count, choice } = chooseShards({ parallel, flag, forwarded, capacity, held });
