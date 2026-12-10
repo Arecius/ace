@@ -1,7 +1,12 @@
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { operation } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/docker.ts';
-import { type Debugger, describeDebugger, readyDebugger } from '@/stacks/lib/debuggers.ts';
+import {
+  type Debugger,
+  describeDebugger,
+  reachesDebugPort,
+  readyDebugger,
+} from '@/stacks/lib/debuggers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 // Whether something accepts a connection on a port of this machine.
@@ -12,7 +17,7 @@ type DebugFetchInput = {
   context: DerivedContext;
   // The service to debug now, or null for every debugger ace.yaml declares.
   service: string | null;
-  reaches: Reaches;
+  reaches?: Reaches;
 };
 
 export type DebugFetchOutput = { debuggers: Debugger[] };
@@ -50,7 +55,10 @@ async function validate({ inspection, context, service }: DebugFetchInput): Prom
   );
 }
 
-async function process({ reaches }: DebugFetchInput, found: Debugger[]): Promise<DebugFetchOutput> {
+async function process(
+  { reaches = reachesDebugPort }: DebugFetchInput,
+  found: Debugger[],
+): Promise<DebugFetchOutput> {
   const debuggers = await Promise.all(
     found.map(async (entry) => ({
       ...entry,

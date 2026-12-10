@@ -1,14 +1,13 @@
 import { relative, SEPARATOR } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
 import { composeNamePrefix, hasComposeNameShape, slug } from '@/projects/lib/composeName.ts';
-import { proxyProject } from '@/stacks/lib/proxyConfig.ts';
 
 // `leftover`: this checkout's own, left by a workspace that is gone. `foreign`: not this
 // checkout's to list or remove (another project or checkout, or running where it should).
 // `unknown`: no container says where it ran, so nothing says whose it is.
 export type StackOwner = 'leftover' | 'foreign' | 'unknown';
 
-type StackOwnerInput = {
+export type StackOwnerInput = {
   project: string;
   stack: string;
   // The Compose working-directory label of each container of the stack.
@@ -36,7 +35,7 @@ type StackOwnerInput = {
 export function stackOwner(input: StackOwnerInput): StackOwner {
   const { project, stack, workingDirectories, workspacesRoot, heldFolders, others } = input;
 
-  if (stack === proxyProject || !hasComposeNameShape(project, stack) || others?.stacks.has(stack)) {
+  if (!hasComposeNameShape(project, stack) || others?.stacks.has(stack)) {
     return 'foreign';
   }
 
@@ -62,27 +61,9 @@ export function stackOwner(input: StackOwnerInput): StackOwner {
   return gone && ours ? 'leftover' : 'foreign';
 }
 
-/**
- * The newest creation time among an unowned stack's volumes and networks, as an ISO date, or null
- * when no object gave a readable time. Docker gives them a creation time and no last-use time, so
- * this is all that can honestly be said about how long a stack has sat there.
- */
-export function newestCreation(created: (string | null | undefined)[]): string | null {
-  const times = created.flatMap(readableTime);
-
-  return times.length ? new Date(Math.max(...times)).toISOString() : null;
-}
-
 // The workspace folder a working directory lies in, under the workspaces root; null elsewhere.
 function workspaceOf(workspacesRoot: string, directory: string): string | null {
   return directory !== workspacesRoot && contains(workspacesRoot, directory)
     ? relative(workspacesRoot, directory).split(SEPARATOR)[0]
     : null;
-}
-
-// A creation time as milliseconds, or nothing when there is none or it cannot be read.
-function readableTime(text: string | null | undefined): number[] {
-  const time = text ? Date.parse(text) : Number.NaN;
-
-  return Number.isNaN(time) ? [] : [time];
 }

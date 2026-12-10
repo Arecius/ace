@@ -2,20 +2,18 @@ import { fail, type OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createCloudflared } from '@/infrastructure/cloudflared.ts';
 import { createDocker, createDockerInspection, createCompose } from '@/docker/docker.ts';
-import { isShareProvider, shareAuth, type ShareProvider } from '@/stacks/lib/shareConfig.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { FetchShareCredentials } from '@/stacks/operations/fetchShareCredentials.ts';
+import { FetchShareProvider } from '@/stacks/operations/fetchShareProvider.ts';
+import { shareConfirmationQuestion, shareProviderProblem } from '@/cli/output.ts';
 import { ShareStart, type ShareStartInput } from '@/stacks/operations/shareStart.ts';
 import { ShareStop } from '@/stacks/operations/shareStop.ts';
-import { ngrokToken } from '@/stacks/queries/ngrokToken.ts';
 import type { Call, Outcome } from './call.ts';
 
 // The provider every share on this machine uses when --provider does not say.
 const providerVariable = 'ACE_SHARE_PROVIDER';
 // The domain of the Cloudflare account every share on this machine gets a hostname under.
 const domainVariable = 'ACE_SHARE_DOMAIN';
-
-// The credentials of every share started with --auth on this machine, as user:password. Without
-// it Ace makes a password for each share.
-const authVariable = 'ACE_SHARE_AUTH';
 
 // The operation never asks: it refuses to publish until the run is confirmed, after every other
 // refusal. Only then is the person asked. With no terminal, or with --json, the refusal stands.
@@ -29,9 +27,7 @@ async function startAfterAsking(
     return refused;
   }
 
-  const answer = await call.question(
-    `Publish ${refused.errors[0].endpoints} on the internet? Anyone with the URL reaches it. [y/N] `,
-  );
+  const answer = await call.question(shareConfirmationQuestion(refused.errors[0].endpoints));
 
   if (!answer.success || answer.data === null) {
     return answer.success ? refused : answer;
@@ -49,8 +45,12 @@ export async function shareCommand(call: Call): Promise<Outcome> {
 
   call.performs(input.stop ? 'Share.Stop' : 'Share.Start');
 
-  if (machineProvider && !isShareProvider(machineProvider)) {
-    return refuse(`${providerVariable} needs cloudflare or ngrok, not ${machineProvider}.`);
+  const configured = await runWithTrace(trace, () =>
+    FetchShareProvider.execute({ configured: machineProvider }),
+  );
+
+  if (configured.invalid !== null) {
+    return refuse(shareProviderProblem(providerVariable, configured.invalid));
   }
 
   const derived = await call.derive();
@@ -71,7 +71,10 @@ export async function shareCommand(call: Call): Promise<Outcome> {
   }
 
   const env = Deno.env.toObject();
-  const auth = shareAuth(input.auth === true, env[authVariable]);
+
+  const credentials = await runWithTrace(named, () =>
+    FetchShareCredentials.execute({ auth: input.auth === true, env }),
+  );
 
   const request: ShareStartInput = {
     compose: createCompose({ runner, signal }),
@@ -80,13 +83,12 @@ export async function shareCommand(call: Call): Promise<Outcome> {
     context,
     endpoints,
     all: input.all,
-    provider: input.provider ?? (machineProvider as ShareProvider | undefined),
+    provider: input.provider ?? configured.provider,
     hostname: input.hostname?.toLowerCase(),
     domain: env[domainVariable]?.toLowerCase(),
     cloudflared: createCloudflared({ runner, signal, env }),
     rewriteHost: input['rewrite-host'],
-    auth,
-    ngrokToken: await ngrokToken(env),
+    ...credentials,
   };
 
   return complete(

@@ -1,5 +1,3 @@
-import { decodeShares } from '@/stacks/lib/shareConfig.ts';
-import { sayShareRemoved } from '@/stacks/operations/shareStop.ts';
 import { join, relative, resolve } from '@std/path';
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
@@ -12,9 +10,6 @@ import type { Docker, DockerInspection, Inspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
-import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
-import { RemoveNetworks } from '@/docker/operations/removeNetworks.ts';
-import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import type { Git } from '@/git/git.ts';
 import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
@@ -25,13 +20,9 @@ import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
-import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
-import {
-  disconnectProxyFromStack,
-  trySyncProxy,
-  withProxyLock,
-} from '@/stacks/operations/proxySync.ts';
+import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
+import { RemoveStackResources } from '@/stacks/operations/removeStackResources.ts';
+import { SyncProxyAfterTeardown } from '@/stacks/operations/syncProxyAfterTeardown.ts';
 import type { ResolvedWorkspace, ResolveOutput } from '@/projects/operations/resolve.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { identity } from '@/workspaces/lib/dockerNames.ts';
@@ -95,7 +86,6 @@ type Loaded = Source & {
   containers: Inspection[];
   networks: Inspection[];
   volumes: Inspection[];
-  hadProxyRoutes: boolean;
 };
 
 // The worktrees a workspace has and what they hold that no branch or remote does.
@@ -176,10 +166,6 @@ async function validate(input: RemoveInput): Promise<Loaded> {
   const containers = await ListContainersByLabel.execute({ inspection, ...label });
   const networks = await ListNetworksByLabel.execute({ inspection, ...label });
 
-  const hadProxyRoutes = containers.some((container) =>
-    Boolean(container.Config?.Labels?.[proxyRouteLabel]),
-  );
-
   return {
     projectId: manifest.project.id,
     main: { manifest: project.manifest, projectRoot: primaryRoot },
@@ -190,7 +176,6 @@ async function validate(input: RemoveInput): Promise<Loaded> {
     containers,
     networks,
     volumes,
-    hadProxyRoutes,
   };
 }
 
@@ -198,7 +183,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   const { docker, inspection, runner, git, name, discardSource } = input;
   const { projectId, worktreeRoot, projectDirectory, composeProject } = loaded;
   const { worktrees, copies, kept, ownFiles } = loaded;
-  const { containers, networks, volumes, branchesLeft, hadProxyRoutes } = loaded;
+  const { containers, networks, volumes, branchesLeft } = loaded;
 
   const removed: RemoveOutput = {
     name,
@@ -210,19 +195,18 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
     branchesLeft,
   };
 
-  if (hadProxyRoutes) {
-    // The proxy is on the networks of a stack that routes and Docker will not remove those with it
-    // on; no sync may join it again until they are gone.
-    await withProxyLock(docker, async () => {
-      await disconnectProxyFromStack(docker, composeProject, name);
-      await removeDockerObjects(docker, loaded);
-    });
-  } else {
-    await removeDockerObjects(docker, loaded);
-  }
+  const { hadProxyRoutes } = await RemoveStackResources.execute({
+    docker,
+    composeProject,
+    workspace: name,
+    containers,
+    names: removed,
+  });
 
   // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-  const own: OwnSnapshots = (snapshots) => snapshotOwners(loaded.main, snapshots);
+  const own: OwnSnapshots = (snapshots) =>
+    FetchSnapshotOwners.execute({ ...loaded.main, snapshots });
+
   const released = await Release.execute({ docker, projectId, own });
 
   removed.volumes.push(...released.removed);
@@ -248,7 +232,7 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   }
 
   if (hadProxyRoutes) {
-    await trySyncProxy({ docker, inspection, workspace: name });
+    await SyncProxyAfterTeardown.execute({ docker, inspection, workspace: name });
   }
 
   return removed;
@@ -482,46 +466,6 @@ async function leftBranches(
   }
 
   return branchesLeft;
-}
-
-async function removeDockerObjects(
-  docker: Docker,
-  { containers, networks, volumes }: Loaded,
-): Promise<void> {
-  const shares = new Map(decodeShares(containers).map((share) => [share.container, share]));
-
-  for (const [kind, objects] of [
-    ['container', containers],
-    ['network', networks],
-    ['volume', volumes],
-  ] as const) {
-    await removeObjects(docker, kind, objects.map(identity), (id) => {
-      const share = shares.get(id);
-
-      if (share) {
-        sayShareRemoved(share);
-      }
-    });
-  }
-}
-
-async function removeObjects(
-  docker: Docker,
-  kind: 'container' | 'network' | 'volume',
-  ids: string[],
-  gone: (id: string) => void,
-): Promise<void> {
-  for (const id of ids) {
-    if (kind === 'container') {
-      await RemoveContainers.execute({ docker, ids: [id], strict: true });
-    } else if (kind === 'network') {
-      await RemoveNetworks.execute({ docker, ids: [id], strict: true });
-    } else {
-      await RemoveVolumes.execute({ docker, names: [id], strict: true });
-    }
-
-    gone(id);
-  }
 }
 
 type UnsavedWorkInput = {

@@ -16,7 +16,7 @@ export async function leftoverStacks(
   const orphans: Project['orphans'] = [];
 
   for (const [composeProject, ranFrom] of [...owners.directories].sort()) {
-    if (ownerOfStack(composeProject, owners) === 'leftover') {
+    if ((await ownerOfStack(composeProject, owners)) === 'leftover') {
       // `down` leaves a stack's volumes; they are listed by the same Compose project label.
       const owned = await refusalOr(
         ListVolumesByLabel.execute({

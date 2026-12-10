@@ -87,6 +87,14 @@ Deno.test('Tasks.Plan gives the tasks in order, what to build and what to start'
     'Docker.FetchComposeModel started',
     'Docker.FetchComposeModel completed',
     'Stacks.Prepare completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
+    'Stacks.PlanServices started',
+    'Stacks.PlanServices completed',
     'Tasks.Plan completed',
   ]);
 

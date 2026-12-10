@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import { Rejection, type RejectionError } from '@/core/operation.ts';
-import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
+import { FetchEnvironmentFiles } from '@/tasks/operations/fetchEnvironmentFiles.ts';
 
 // Deno refuses to start a program with one of these under a scoped --allow-run, in any case and
 // with white space around the name, unless its value is blank.
@@ -49,7 +49,7 @@ export async function readEnvironment(
 // Adds a file's variables to `values`. The identifier of what refused the file, or null.
 async function addFile(values: Record<string, string>, path: string): Promise<string | null> {
   try {
-    Object.assign(values, ...(await loadEnvironmentFiles([path])));
+    Object.assign(values, ...(await FetchEnvironmentFiles.execute({ paths: [path] })));
 
     return null;
   } catch (error) {

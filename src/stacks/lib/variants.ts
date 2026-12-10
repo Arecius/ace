@@ -1,3 +1,4 @@
+import { formatNamedSettings } from '@/core/namedSettings.ts';
 import { join } from '@std/path';
 import type { Inspection } from '@/docker/docker.ts';
 import type { Manifest } from '@/projects/schemas.ts';
@@ -64,12 +65,7 @@ export function variantVariables(
 // How a variant reads in messages: `online`, `online, CRU_X=1`, or `none`. Without values, --set
 // shows only names (`online, CRU_X`), for error ids, which split on `:`.
 export function describeVariant(variant: StackVariant, { values = true } = {}): string {
-  const parts = [
-    ...(variant.name === null ? [] : [variant.name]),
-    ...Object.entries(variant.set).map(([key, value]) => (values ? `${key}=${value}` : key)),
-  ];
-
-  return parts.length ? parts.join(', ') : 'none';
+  return formatNamedSettings(variant.name, variant.set, values) ?? 'none';
 }
 
 // Where Ace keeps the variant a workspace's stack runs, in the workspace's own `.ace` folder. It is

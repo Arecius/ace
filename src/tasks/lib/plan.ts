@@ -1,6 +1,7 @@
+import { scriptCommand } from '@/infrastructure/scriptCommand.ts';
 import { reject } from '@/core/operation.ts';
 import type { Manifest, Parallel } from '@/projects/schemas.ts';
-import { plan } from '@/stacks/lib/plan.ts';
+import { PlanServices } from '@/stacks/operations/planServices.ts';
 import { closure } from '@/core/graph.ts';
 import { type ComposeModel } from '@/docker/docker.ts';
 
@@ -26,12 +27,6 @@ export type TaskPlan = {
   startupRoots: string[];
 };
 
-// A script path as written, made explicitly relative when it has no directory part so the file
-// runs instead of a program of that name on PATH.
-export function scriptCommand(script: string): string {
-  return script.includes('/') ? script : `./${script}`;
-}
-
 // The command a task runs: its argv, or its script.
 function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string[] {
   if (task.script !== undefined) {
@@ -46,12 +41,12 @@ function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string
 // What running a task takes: its dependencies in order, its shard steps, the images to build and
 // the services to start. Rejects with `task_unknown`, `task_arguments_not_allowed`,
 // `dependency_cycle`, `reference_unknown` or what the stack's plan refuses.
-export function planTask(
+export async function planTask(
   manifest: Manifest,
   model: ComposeModel,
   taskId: string,
   forwarded: string[],
-): TaskPlan {
+): Promise<TaskPlan> {
   const requested = manifest.tasks[taskId];
 
   if (!requested) {
@@ -79,36 +74,45 @@ export function planTask(
   const builds = new Set<string>();
   const repositories = new Set<string>();
 
-  const tasks = [...order.filter((entry) => entry !== taskId), taskId].map((id) =>
-    planned(id, id === taskId ? forwarded : [], manifest, model, builds, repositories),
-  );
+  const tasks: PlannedTask[] = [];
+
+  for (const id of [...order.filter((entry) => entry !== taskId), taskId]) {
+    tasks.push(
+      await planned(id, id === taskId ? forwarded : [], manifest, model, builds, repositories),
+    );
+  }
 
   return {
     tasks,
-    shardSetup: shardStep(shardSetup, manifest, model, builds, repositories),
-    shardTeardown: shardStep(shardTeardown, manifest, model, builds, repositories),
+    shardSetup: await shardStep(shardSetup, manifest, model, builds, repositories),
+    shardTeardown: await shardStep(shardTeardown, manifest, model, builds, repositories),
     builds: [...builds],
     repositories: [...repositories],
     startupRoots: [...manifest.defaults.services],
   };
 }
 
-function planned(
+async function planned(
   id: string,
   extraArguments: string[],
   manifest: Manifest,
   model: ComposeModel,
   builds: Set<string>,
   repositories: Set<string>,
-): PlannedTask {
+): Promise<PlannedTask> {
   const task = manifest.tasks[id];
 
   if (!task) {
     return reject('task_unknown');
   }
 
-  const prerequisites = plan(manifest, model, task.requires);
-  const requirements = plan(manifest, model, [task.service, ...task.requires]);
+  const prerequisites = await PlanServices.execute({ manifest, model, roots: task.requires });
+
+  const requirements = await PlanServices.execute({
+    manifest,
+    model,
+    roots: [task.service, ...task.requires],
+  });
 
   requirements.builds.forEach((service) => {
     builds.add(service);
@@ -131,12 +135,12 @@ function planned(
   };
 }
 
-function shardStep(
+async function shardStep(
   id: string | undefined,
   manifest: Manifest,
   model: ComposeModel,
   builds: Set<string>,
   repositories: Set<string>,
-): PlannedTask | null {
+): Promise<PlannedTask | null> {
   return id === undefined ? null : planned(id, [], manifest, model, builds, repositories);
 }

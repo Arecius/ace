@@ -9,12 +9,11 @@ import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.
 import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
-import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
-import { ProxySync } from '@/stacks/operations/proxySync.ts';
+import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
 import { Up as StackUp, type ServiceReadiness } from '@/stacks/operations/up.ts';
 import type { BuildResult } from '@/stacks/operations/build.ts';
 import type { StackVariant } from '@/stacks/lib/variants.ts';
-import { type DefinitionChanged, definitionChange } from '@/workspaces/queries/definitionChange.ts';
+import { FetchDefinitionChanges } from '@/stacks/operations/fetchDefinitionChanges.ts';
 import { derivedIfExists } from '@/workspaces/queries/derivedIfExists.ts';
 import { ignored } from '@/workspaces/lib/ignored.ts';
 import { sharedBuilds } from '@/workspaces/lib/sharedBuilds.ts';
@@ -80,6 +79,8 @@ export type Started = {
   // Resolved endpoints when at least one endpoint declares a domain.
   endpoints?: ResolvedEndpointInfo[];
 } & Partial<WorkspaceStart>;
+
+export type DefinitionChanged = { services: string[]; command: string };
 
 // As `docker compose up` on a running stack: nothing to do is not a refusal.
 export type AlreadyRunning = {
@@ -255,21 +256,19 @@ async function alreadyUp(
   context: DerivedContext,
   answer: AlreadyRunning & UpNotes,
 ): Promise<AlreadyRunning & UpNotes> {
-  await healProxy(input, context);
+  const { compose, docker, inspection, services } = input;
 
-  return { ...answer, ...(await definitionChange({ ...input, context })) };
-}
+  await SyncDeclaredProxy.execute({ docker, inspection, context });
 
-// A stack that is already up still has its routes in the proxy: a proxy that was stopped or
-// restarted since is brought back by the `up` that has nothing else to do.
-async function healProxy(input: UpInput, context: DerivedContext): Promise<void> {
-  const { docker, inspection } = input;
+  const changed = await FetchDefinitionChanges.execute({ compose, inspection, context, services });
 
-  if (proxyRoutesOfContext(context).length > 0) {
-    const { composeProject, workspaceName: workspace } = context;
-
-    await ProxySync.execute({ docker, inspection, composeProject, workspace });
+  if (!changed.length) {
+    return answer;
   }
+
+  const flag = context.workspaceName === 'default' ? '' : ` -w ${context.workspaceName}`;
+
+  return { ...answer, definitionChanged: { services: changed, command: `ace up --build${flag}` } };
 }
 
 // Gives a named workspace that was there what it lacks, before anything runs Compose, which

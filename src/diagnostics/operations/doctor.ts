@@ -11,10 +11,10 @@ import {
   processSucceeded,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
-import { helpWarnings } from '@/deploys/queries/helpWarnings.ts';
+import { ListHelpWarnings } from '@/deploys/operations/listHelpWarnings.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { listHeldFolders } from '@/workspaces/queries/listHeldFolders.ts';
+import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
@@ -24,7 +24,7 @@ import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
 import { unusedSnapshots } from '@/volumes/operations/release.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
@@ -104,7 +104,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
     ListContainersByLabel.execute({ inspection, label: workingDirectoryLabel }),
   );
 
-  const held = await refusalOr(listHeldFolders({ manifest, projectRoot }));
+  const held = await refusalOr(ListHeldFolders.execute({ manifest, projectRoot }));
 
   const owners: Owners = {
     project: manifest.project.id,
@@ -133,7 +133,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
     unusedSnapshots({
       docker: input.docker,
       projectId: manifest.project.id,
-      own: (found) => snapshotOwners({ manifest, projectRoot }, found),
+      own: (found) => FetchSnapshotOwners.execute({ manifest, projectRoot, snapshots: found }),
       going: [],
     }),
   );
@@ -164,7 +164,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       }),
       ...(oldWorkspaces && { oldWorkspaces }),
       ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
-      helpWarnings: await helpWarnings(selected),
+      helpWarnings: await ListHelpWarnings.execute({ context: selected }),
       parallelTasks: parallelTasksOf(manifest.tasks),
     },
   };

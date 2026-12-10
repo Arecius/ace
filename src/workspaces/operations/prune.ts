@@ -3,7 +3,7 @@ import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { listHeldFolders } from '@/workspaces/queries/listHeldFolders.ts';
+import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
@@ -13,7 +13,7 @@ import {
   type UnknownSnapshot,
   unusedSnapshots,
 } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
 import { unusedStacks } from '@/workspaces/queries/unusedStacks.ts';
@@ -124,7 +124,9 @@ async function validate(input: PruneInput): Promise<Planned> {
   const { apply, confirmed, shown, listed } = input;
   const { manifest, projectRoot } = await Select.execute({ directory });
   const project = manifest.project.id;
-  const ownership: OwnSnapshots = (found) => snapshotOwners({ manifest, projectRoot }, found);
+
+  const ownership: OwnSnapshots = (found) =>
+    FetchSnapshotOwners.execute({ manifest, projectRoot, snapshots: found });
 
   if (apply && listed) {
     const { stacks, snapshots = [], unknownSnapshots = [], onlyVolumes = [] } = listed;
@@ -239,7 +241,7 @@ async function ownStacks(input: OwnStacksInput): Promise<{
   heldFolders: Set<string>;
 }> {
   const { manifest, projectRoot } = input;
-  const held = await listHeldFolders({ manifest, projectRoot });
+  const held = await ListHeldFolders.execute({ manifest, projectRoot });
   const own = new Set<string>();
 
   for (const [workspace, folder] of await workspaceFolders(input, held)) {

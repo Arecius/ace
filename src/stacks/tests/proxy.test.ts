@@ -33,6 +33,9 @@ import {
   withProxyLock,
 } from '@/stacks/operations/proxySync.ts';
 import { ProxyTrust } from '@/stacks/operations/proxyTrust.ts';
+import { RemoveStackResources } from '@/stacks/operations/removeStackResources.ts';
+import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
+import { SyncProxyAfterTeardown } from '@/stacks/operations/syncProxyAfterTeardown.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { runAce, symlink } from '../../../tests/helpers/derivedProject.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
@@ -1245,7 +1248,7 @@ Deno.test(
       argv[0] === 'run' && argv.includes('-d') ? failOutcome('no space left') : null;
 
     const { said, report } = await saying(() =>
-      trySyncProxy({
+      SyncProxyAfterTeardown.execute({
         docker: env.docker,
         inspection: env.inspection,
         proxyDir,
@@ -1290,3 +1293,57 @@ Deno.test('a replacement that does not start says no proxy is running', async ()
   assertEquals(said[0], { id: 'proxy_replacement_failed', workspace: null });
   assertEquals(report.proxyChanges, [{ action: 'removed', network: null, workspace: null }]);
 });
+
+Deno.test(
+  'Stacks.SyncDeclaredProxy only reconciles the proxy for a stack with routes',
+  async () => {
+    const route = sampleRoute();
+    const env = createFakeProxyEnv({ containers: [routedContainer('c1', [route])] });
+    const { docker, inspection } = env;
+    const unrouted = await mountsContext('proxy-sync-unrouted', false);
+
+    await SyncDeclaredProxy.execute({ docker, inspection, context: unrouted });
+
+    assertEquals(env.state.requests, []);
+
+    const context = await mountsContext('proxy-sync-routed');
+
+    await SyncDeclaredProxy.execute({ docker, inspection, context });
+
+    assertEquals(env.state.proxyNetworks, [route.network]);
+    assertEquals(
+      env.state.requests.filter(({ argv }) => argv[1] === 'connect').map(({ argv }) => argv),
+      [['network', 'connect', route.network, 'ace-proxy']],
+    );
+  },
+);
+
+Deno.test(
+  'Stacks.RemoveStackResources disconnects the proxy before removing its network',
+  async () => {
+    const route = sampleRoute();
+    const container = routedContainer('web', [route]);
+    const env = createFakeProxyEnv({ proxyStatus: 'running', proxyNetworks: [route.network] });
+
+    assertEquals(
+      await RemoveStackResources.execute({
+        docker: env.docker,
+        composeProject: route.composeProject,
+        workspace: route.workspace,
+        containers: [container],
+        names: { containers: ['web'], networks: [route.network], volumes: ['data'] },
+      }),
+      { hadProxyRoutes: true },
+    );
+
+    assertEquals(
+      env.state.requests.filter(({ argv }) => argv[1] !== 'inspect').map(({ argv }) => argv),
+      [
+        ['network', 'disconnect', route.network, 'ace-proxy'],
+        ['rm', '--force', 'web'],
+        ['network', 'rm', route.network],
+        ['volume', 'rm', 'data'],
+      ],
+    );
+  },
+);

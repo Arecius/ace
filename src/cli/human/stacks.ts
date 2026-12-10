@@ -1,5 +1,6 @@
-import type { DefinitionChanged } from '@/workspaces/queries/definitionChange.ts';
-import { describeVariant, type StackVariant, variantActive } from '@/stacks/lib/variants.ts';
+import type { DefinitionChanged } from '@/workspaces/operations/up.ts';
+import { formatNamedSettings } from '@/core/namedSettings.ts';
+import type { StackVariant } from '@/stacks/lib/variants.ts';
 import type { Style } from '@/cli/style.ts';
 import {
   createdWorkspace,
@@ -153,13 +154,12 @@ export function renderPlanUp(view: View): string[] {
 export function renderStatus(view: View): string[] {
   const { data, style } = view;
   const variant = data.variant as StackVariant | undefined;
+  const variantLabel = variant ? formatNamedSettings(variant.name, variant.set) : null;
   const endpoints = (data.endpoints as EndpointEntry[] | undefined) ?? [];
 
   return [
     title(view),
-    ...(variant && variantActive(variant)
-      ? [`${style.dim('variant')} ${describeVariant(variant)}`]
-      : []),
+    ...(variantLabel !== null ? [`${style.dim('variant')} ${variantLabel}`] : []),
     ...services(data.services as Service[], style),
     ...endpointLines(endpoints, style),
     ...shareLines((data.shares as ShareStatus[] | undefined) ?? [], style),

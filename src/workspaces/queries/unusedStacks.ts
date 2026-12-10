@@ -1,3 +1,4 @@
+import { newestCreation } from '@/core/newestCreation.ts';
 import type { DockerInspection, Inspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { ListImagesByLabel } from '@/docker/operations/listImagesByLabel.ts';
@@ -7,7 +8,7 @@ import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
 import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
 import type { OnlyVolumes, PrunedStack } from '@/workspaces/operations/prune.ts';
-import { newestCreation, stackOwner, type StackOwner } from '@/workspaces/lib/stackOwner.ts';
+import { stackOwner, type StackOwner } from '@/workspaces/lib/stackOwner.ts';
 
 const stackLabel = 'com.docker.compose.project';
 const directoryLabel = 'com.docker.compose.project.working_dir';
