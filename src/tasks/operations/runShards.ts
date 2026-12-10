@@ -1,8 +1,7 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
-import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
-import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
+import { FetchCapacity } from '@/slots/operations/fetchCapacity.ts';
+import { FetchHeld } from '@/slots/operations/fetchHeld.ts';
 import type { SlotAmount } from '@/slots/pool.ts';
-import { readHeld } from '@/slots/queries/held.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { chooseShards } from '@/tasks/lib/chooseShards.ts';
 import type { Invocation, PlannedTask, ShardHost, Steps } from '@/tasks/runState.ts';
@@ -35,7 +34,7 @@ type RunShardsInput = {
 };
 
 // What the engine has and what other runs hold at the start.
-type Loaded = { capacity: ReturnType<typeof hostCapacity>; held: SlotAmount };
+type Loaded = { capacity: SlotAmount; held: SlotAmount };
 
 /**
  * Tasks.RunShards: runs a task with a parallel block as `count` shards at once, each in a one-off
@@ -64,7 +63,7 @@ export const RunShards = operation({
 
 async function validate({ scope, host, task, waits }: RunShardsInput): Promise<Loaded> {
   const { cpus, memoryBytes } = task.parallel!;
-  const capacity = hostCapacity(await FetchEngineCapacity.execute({ docker: scope.docker }));
+  const capacity = await FetchCapacity.execute({ docker: scope.docker });
 
   if (
     waits &&
@@ -73,11 +72,7 @@ async function validate({ scope, host, task, waits }: RunShardsInput): Promise<L
     return reject('slot_request_exceeds_capacity');
   }
 
-  const held = await readHeld(host.slotsDir).catch(() => null);
-
-  if (!held) {
-    return reject('slot_pool_unusable');
-  }
+  const held = await FetchHeld.execute({ dir: host.slotsDir });
 
   return { capacity, held };
 }

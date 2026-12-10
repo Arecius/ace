@@ -1,8 +1,7 @@
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose, Docker, DockerInspection } from '@/docker/docker.ts';
-import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
-import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
+import { FetchCapacity } from '@/slots/operations/fetchCapacity.ts';
 import { Acquire } from '@/slots/operations/acquire.ts';
 import type { SlotLease } from '@/slots/pool.ts';
 import { slotPoolDir } from '@/slots/queries/poolDir.ts';
@@ -376,7 +375,7 @@ async function holdSlots(
   const definition = context.manifest.tasks[task.id];
   const cpus = definition.cpus!;
   const memoryBytes = definition.memoryBytes ?? null;
-  const capacity = hostCapacity(await FetchEngineCapacity.execute({ docker }));
+  const capacity = await FetchCapacity.execute({ docker });
   const started = performance.now();
   let lease: SlotLease;
 
