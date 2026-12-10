@@ -6,6 +6,8 @@ Start any stack, run its tests with the same command across repos, spin up a sec
 the first with its own containers, ports, cookies and data, and share a running branch on the
 internet with one command. Works the same for you and your coding agents.
 
+![Ace terminal demo: creating a feature workspace with seeded Postgres data and sharing it over a tunnel](guide/demo.gif)
+
 ```console
 $ ace up                     # start the stack (no flags; found from cwd)
 hello · default is up
