@@ -2,7 +2,8 @@ import { assertEquals, assertRejects } from '@std/assert';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/docker/docker.ts';
-import { attachesTerminal, reachesDebugPort } from '@/stacks/lib/debuggers.ts';
+import { reachesDebugPort } from '@/stacks/lib/debuggers.ts';
+import { FetchDebugTerminal } from '@/stacks/operations/fetchDebugTerminal.ts';
 import { DebugAttach } from '@/stacks/operations/debugAttach.ts';
 import { DebugFetch } from '@/stacks/operations/debugFetch.ts';
 import { container, contextOf, fakeCompose, fakeInspection, modelOf } from './fakes.ts';
@@ -279,19 +280,23 @@ Deno.test('Debug.Attach refuses before Compose attaches to anything', async () =
 });
 
 Deno.test(
-  'ace debug attaches only to a named service with a terminal, with somebody at a terminal',
-  () => {
+  'Stacks.FetchDebugTerminal chooses a named service with a terminal when the command has one',
+  async () => {
     const context = contextOf(manifest);
 
+    const cases = [
+      { service: 'web', atTerminal: true },
+      { service: 'web', atTerminal: false },
+      { service: 'api', atTerminal: true },
+      { service: 'missing', atTerminal: true },
+      { service: null, atTerminal: true },
+    ];
+
     assertEquals(
-      [
-        attachesTerminal(context, 'web', true),
-        attachesTerminal(context, 'web', false),
-        attachesTerminal(context, 'api', true),
-        attachesTerminal(context, 'missing', true),
-        attachesTerminal(context, null, true),
-      ],
-      [true, false, false, false, false],
+      await Promise.all(
+        cases.map((input) => FetchDebugTerminal.execute({ manifest: context.manifest, ...input })),
+      ),
+      ['web', null, null, null, null],
     );
   },
 );

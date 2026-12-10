@@ -13,16 +13,6 @@ export function reachesDebugPort(port: number): Promise<boolean> {
   return acceptsConnection(debugHost, port, reachTimeoutMs);
 }
 
-// Whether `ace debug` attaches to the terminal of the service's container: only for a named service
-// whose container has one, and only with somebody at a terminal; otherwise it says how to debug.
-export function attachesTerminal(
-  context: Pick<DerivedContext, 'manifest'>,
-  service: string | null,
-  atTerminal: boolean,
-): boolean {
-  return service !== null && context.manifest.debug[service]?.terminal === true && atTerminal;
-}
-
 // How one service is debugged in this workspace, and whether it can be now.
 export type Debugger = {
   service: string;

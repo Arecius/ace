@@ -1,16 +1,14 @@
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection, createCompose } from '@/docker/docker.ts';
-import { attachesTerminal, reachesDebugPort } from '@/stacks/lib/debuggers.ts';
+import { runWithTrace } from '@/core/trace.ts';
+import { FetchDebugTerminal } from '@/stacks/operations/fetchDebugTerminal.ts';
 import { DebugAttach } from '@/stacks/operations/debugAttach.ts';
 import { DebugFetch, type Reaches } from '@/stacks/operations/debugFetch.ts';
 import type { Call, Outcome } from './call.ts';
 
 // `ace debug [service]`: how the services of the workspace are debugged, and with a service that
 // has a terminal, on a terminal, the terminal of its container.
-export async function debugCommand(
-  call: Call,
-  reaches: Reaches = reachesDebugPort,
-): Promise<Outcome> {
+export async function debugCommand(call: Call, reaches?: Reaches): Promise<Outcome> {
   const { input, action, trace, runner, signal, notice, inputIsTerminal, complete } = call;
   const service = action ?? null;
 
@@ -27,10 +25,15 @@ export async function debugCommand(
   const inspection = createDockerInspection({ docker, signal });
   const named = { ...trace, projectId: context.manifest.project.id };
 
-  // With nobody at a terminal there is nothing to attach: the command says how to debug instead.
-  const attaches = attachesTerminal(context, service, !input.json && inputIsTerminal());
+  const attach = await runWithTrace(named, () =>
+    FetchDebugTerminal.execute({
+      manifest: context.manifest,
+      service,
+      atTerminal: !input.json && inputIsTerminal(),
+    }),
+  );
 
-  if (!attaches) {
+  if (attach === null) {
     return complete(
       await attempt(named, () => DebugFetch.execute({ inspection, context, service, reaches })),
     );
@@ -44,7 +47,7 @@ export async function debugCommand(
         compose: createCompose({ runner, signal }),
         inspection,
         context,
-        service,
+        service: attach,
         index: input.index ?? null,
         notice,
       }),
