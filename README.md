@@ -40,6 +40,27 @@ More options in [Install](guide/install.md).
 ace skill install            # Claude Code and Codex (or: npx skills add Arecius/ace)
 ```
 
+## What Ace gives you
+
+- **Same commands in every repo.** `ace up`, `ace run test`, `ace logs` and `ace open` work the
+  same across Rails, Node, Deno or Python — no memorizing project Makefiles, for you or your agents.
+- **An isolated stack per Git branch.** `ace up -w feature` creates a worktree with its own
+  containers, network, host ports and seeded data volumes. Removal refuses to delete unsaved work
+  or data unless asked.
+- **One-command branch sharing.** `ace share -w feature` runs a tunnel client container on the
+  stack's network — Cloudflare quick tunnels need no account or host install, `--auth` adds a
+  one-time password, `--provider ngrok` or `--hostname` gives stable URLs and `--rewrite-host`
+  handles Vite or Rails ([Commands](guide/commands.md)).
+- **No cookie clashes between branches.** Set `domain: true` (or `domain: { wildcard: true }` for
+  tenant subdomains) to get `https://<project>.localhost/` and
+  `https://<project>-<name>.localhost/` through an automatic local Caddy proxy — no `/etc/hosts`
+  edits and no session leaks across branches ([Stack domains](guide/compose.md#stack-domains)).
+- **Parallel tests that don't overload your machine.** Sharded and heavy tasks share a CPU and
+  memory slot pool across workspaces so parallel agents take turns instead of thrashing
+  ([Tasks](guide/tasks.md)).
+- **Debugging and automation.** `ace debug` attaches to pry/byebug/pdb terminals or prints debugger
+  ports per workspace, with structured `--json` output across commands for scripts and agents.
+
 ## Quickstart
 
 **1. Add `ace.yaml` to a Docker Compose repo** — pick either way:
@@ -87,12 +108,15 @@ compose:
 defaults:
   services: [web]
   endpoint: web
+resources:
+  volumes:
+    pages: { scope: workspace, seed: default }
 ports:
   web: { service: web, target: 80, variable: ACE_PORT_WEB, preferred: 8080 }
 endpoints:
   web: { service: web, port: web }
 tasks:
-  test: { service: web, argv: [npm, test] }
+  test: { service: web, argv: [nginx, -t] }
 ```
 
 </details>
@@ -101,32 +125,12 @@ tasks:
 
 ```sh
 ace up                                     # start the default workspace
-ace run test                               # run the project's declared test task
+ace run test                               # run a task declared under tasks: in ace.yaml
 ace up -w feature                          # new worktree (ace/feature) with own ports and seeded volumes
 ace open -w feature --print                # URL of the feature workspace
 ace share -w feature --auth                # public tunnel URL with a one-time password
 ace workspace remove feature --delete-data # asks first; keeps the Git branch
 ```
-
-## What Ace handles for you
-
-- **One vocabulary across repos.** `ace up`, `ace run test`, `ace logs` and `ace open` work the
-  same whether the project is Rails, Node, Deno or Python — no memorizing per-project Makefiles or
-  `docker compose exec` flags, for you or your coding agents.
-- **A full stack per Git worktree.** Each named workspace gets its own containers, network, host
-  ports and copied data volumes. `ace workspace remove` refuses to delete uncommitted work or data
-  unless you explicitly ask.
-- **No cookie clashes between branches.** Set `domain: true` on an endpoint in `ace.yaml` to get
-  `https://<project>.localhost/` for `default` and `https://<project>-<name>.localhost/` for named
-  workspaces (two labels prevent cross-branch cookie leaks while keeping tenant subdomains working).
-  Ace runs a shared local Caddy proxy automatically with no `/etc/hosts` edits; run
-  `ace proxy trust` once. See [Stack domains](guide/compose.md#stack-domains).
-- **One-command branch sharing.** `ace share` publishes any running workspace through a tunnel
-  container on the stack's own network — Cloudflare quick tunnels by default (no account), `--auth`
-  for HTTP basic auth, `--provider ngrok` or `--hostname` for stable URLs, and `--rewrite-host` for
-  dev servers like Vite or Rails. See [Commands](guide/commands.md).
-- **Debugging and automation.** `ace debug` attaches to breakpoint terminals (pry, byebug, pdb) or
-  prints debugger ports per workspace, and every command supports `--json` for scripts and agents.
 
 ## Commands
 
