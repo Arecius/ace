@@ -8,7 +8,7 @@ import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMat
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
 import type { Manifest } from '@/projects/schemas.ts';
-import { manifestIn } from '@/projects/queries/manifestIn.ts';
+import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
 
 // `checkout` is the label; empty on a snapshot without it.
 export type Snapshot = { name: string; stack: string; checkout: string };
@@ -34,7 +34,9 @@ export async function snapshotOwners(
   for (const { name, checkout } of snapshots.filter((snapshot) => snapshot.checkout)) {
     if (checkout === here) {
       own.add(name);
-    } else if ((await manifestIn(checkout))?.project.id !== place.manifest.project.id) {
+    } else if (
+      (await FetchManifest.execute({ folder: checkout }))?.project.id !== place.manifest.project.id
+    ) {
       gone.add(name);
     }
   }

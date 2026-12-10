@@ -1,14 +1,8 @@
 // The one rule for the environment files a worktree of a project's own checkout, or a folder
 // workspace, gets from the main folder, when it is created and when a copy is missing later.
-import { join, resolve } from '@std/path';
-import { onSystemError } from '@/core/systemError.ts';
+import { join } from '@std/path';
 import { isFile } from '@/infrastructure/paths.ts';
-import {
-  composeSource,
-  environmentCandidates,
-  hasServices,
-  readCompose,
-} from '@/projects/lib/composeFile.ts';
+import { FetchComposeEnvironmentFiles } from '@/projects/operations/fetchComposeEnvironmentFiles.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { insideCheckout } from '@/workspaces/lib/environmentCopies.ts';
 
@@ -23,7 +17,7 @@ export async function environmentFilesRead(input: {
   const { manifest, projectRoot, directory } = input;
 
   const read = [
-    ...(await serviceEnvironmentFiles(manifest, projectRoot)),
+    ...(await FetchComposeEnvironmentFiles.execute({ manifest, projectRoot })),
     ...insideCheckout(directory, projectRoot, manifest.compose.environmentFiles),
   ];
 
@@ -36,25 +30,4 @@ export async function environmentFilesRead(input: {
   }
 
   return files;
-}
-
-// `.env` and the `env_file` entries, as the main checkout's Compose files write them. A file that
-// cannot be read as Compose names none: Compose reports what it misses when it runs.
-async function serviceEnvironmentFiles(manifest: Manifest, projectRoot: string): Promise<string[]> {
-  const { files, profiles } = manifest.compose;
-
-  const sources = await Promise.all(
-    files.map(async (file) =>
-      composeSource(
-        file,
-        await Deno.readTextFile(resolve(projectRoot, file)).catch(onSystemError('')),
-      ),
-    ),
-  );
-
-  const contents = readCompose(sources.filter(hasServices));
-
-  return contents
-    ? environmentCandidates(contents, { profiles, services: manifest.defaults.services })
-    : [];
 }

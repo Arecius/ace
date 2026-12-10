@@ -68,6 +68,8 @@ Deno.test(
         'Git.FetchLocalSetting completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Projects.FetchComposeEnvironmentFiles started',
+        'Projects.FetchComposeEnvironmentFiles completed',
         'Workspaces.Ensure completed',
       ]);
 
