@@ -99,7 +99,7 @@ Deno.test('a directory under ace.yaml without a marker is the default workspace'
     assertEquals(
       events.map((event) => [event.operation, event.event]),
       [
-        ['Projects.Resolve', 'started'],
+        ['Workspaces.Resolve', 'started'],
         ['Git.ListCheckoutsBehind', 'started'],
         ['Git.ListCheckoutsBehind', 'completed'],
         ['Git.ListCheckoutsBehind', 'started'],
@@ -112,7 +112,9 @@ Deno.test('a directory under ace.yaml without a marker is the default workspace'
         ['Git.FetchLocalSetting', 'completed'],
         ['Projects.Load', 'started'],
         ['Projects.Load', 'completed'],
-        ['Projects.Resolve', 'completed'],
+        ['Projects.FetchComposeName', 'started'],
+        ['Projects.FetchComposeName', 'completed'],
+        ['Workspaces.Resolve', 'completed'],
       ],
     );
   });

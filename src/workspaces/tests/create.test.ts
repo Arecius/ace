@@ -42,28 +42,32 @@ Deno.test(
 
       assertEquals(events, [
         'Workspaces.Create started',
-        'Projects.Select started',
-        'Projects.Resolve started',
+        'Workspaces.Select started',
+        'Workspaces.Resolve started',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
         'Projects.Load started',
         'Projects.Load completed',
-        'Projects.Resolve completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
+        'Workspaces.Resolve completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
-        'Projects.Select rejected',
-        'Projects.Select started',
-        'Projects.Resolve started',
+        'Workspaces.Select rejected',
+        'Workspaces.Select started',
+        'Workspaces.Resolve started',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
         'Projects.Load started',
         'Projects.Load completed',
-        'Projects.Resolve completed',
-        'Projects.Select completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
+        'Workspaces.Resolve completed',
+        'Workspaces.Select completed',
         'Workspaces.Ensure started',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
@@ -93,7 +97,10 @@ Deno.test(
       );
 
       assertEquals(await Deno.readTextFile(join(feature, '.ace', 'workspace.json')), marker);
-      assertEquals(events.slice(-2), ['Projects.Select completed', 'Workspaces.Create completed']);
+      assertEquals(events.slice(-2), [
+        'Workspaces.Select completed',
+        'Workspaces.Create completed',
+      ]);
 
       assertEquals(events.filter((event) => event.startsWith('Workspaces.Ensure')).length, 2);
     }),

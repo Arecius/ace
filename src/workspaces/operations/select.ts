@@ -13,18 +13,18 @@ export type SelectInput = {
 };
 
 /**
- * Projects.Select: the workspace a directory belongs to, or the named one of the same project;
+ * Workspaces.Select: the workspace a directory belongs to, or the named one of the same project;
  * no Docker involved.
  *
- * @returns What `Projects.Resolve` gives for the selected workspace.
+ * @returns What `Workspaces.Resolve` gives for the selected workspace.
  * @error `directory_required`: no directory was given.
  * @error `workspace_not_found`: the project has no workspace of that name.
  * @error `permission_required`, `workspace_marker_invalid`: the folder of the named workspaces
  *   cannot be read.
- * @error The identifiers of `Projects.Resolve`.
+ * @error The identifiers of `Workspaces.Resolve`.
  */
 export const Select = operation({
-  name: 'Projects.Select',
+  name: 'Workspaces.Select',
   validate,
 
   process,

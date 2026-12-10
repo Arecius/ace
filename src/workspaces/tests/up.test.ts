@@ -159,7 +159,8 @@ function runningSource() {
 
 // The log without the steps of finding the project and the plan of its setup.
 function steps(events: string[]): string[] {
-  const inner = /^Projects\.(Select|Resolve|Load|Setup\.Plan) |^Projects\.Setup planned$/;
+  const inner =
+    /^Workspaces\.(Select|Resolve) |^Projects\.(Load|Setup\.Plan) |^Projects\.Setup planned$/;
 
   return events.filter((event) => !inner.test(event));
 }
@@ -210,10 +211,16 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
         'Stacks.Derive started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
@@ -225,6 +232,8 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
         'Projects.FetchComposeEnvironmentFiles started',
         'Projects.FetchComposeEnvironmentFiles completed',
         'Workspaces.RestoreCopies completed',
@@ -426,10 +435,16 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
         'Stacks.Derive started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
@@ -441,6 +456,8 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
         'Projects.FetchComposeEnvironmentFiles started',
         'Projects.FetchComposeEnvironmentFiles completed',
         'Workspaces.RestoreCopies completed',
@@ -597,6 +614,8 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
           'Git.ListCheckoutsBehind completed',
           'Git.FetchLocalSetting started',
           'Git.FetchLocalSetting completed',
+          'Projects.FetchComposeName started',
+          'Projects.FetchComposeName completed',
           'Stacks.Derive started',
           'Docker.ListContainersByLabel started',
           'Docker.ListContainersByLabel completed',

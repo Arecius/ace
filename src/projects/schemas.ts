@@ -271,6 +271,8 @@ export type Project = {
   unresolvedDefinitions?: string[];
 };
 
+// The project and workspace a folder belongs to, as `Workspaces.Resolve` finds them: plain data
+// for the domains below workspaces, which take it from their callers.
 export type ResolveOutput = {
   project: Project;
   manifest: Manifest;
@@ -282,7 +284,7 @@ export type ResolveOutput = {
   repositoryRoots: string[];
 };
 
-// What `Projects.Resolve` gives: that, and where the project is in its repository and workspace.
+// What `Workspaces.Resolve` gives: that, and where the project is in its repository and workspace.
 export type ResolvedWorkspace = ResolveOutput & {
   // The folder of the project's ace.yaml from the top of its repository; `''` at the top, and for a
   // project that is not its own checkout.

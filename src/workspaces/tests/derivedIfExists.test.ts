@@ -18,7 +18,7 @@ Deno.test('derivedIfExists gives null for a workspace the project lacks', () =>
     );
 
     assertEquals(derived, null);
-    assertEquals(events.at(-1), 'Projects.Select rejected');
+    assertEquals(events.at(-1), 'Workspaces.Select rejected');
     assertEquals(events.includes('Stacks.Derive started'), false);
   }),
 );
@@ -38,6 +38,6 @@ Deno.test('derivedIfExists passes on any other refusal of the selection', async 
   );
 
   assertEquals(rejection.errors, [{ id: 'project_required' }]);
-  assertEquals(events.at(-1), 'Projects.Select rejected');
+  assertEquals(events.at(-1), 'Workspaces.Select rejected');
   assertEquals(events.includes('Stacks.Derive started'), false);
 });

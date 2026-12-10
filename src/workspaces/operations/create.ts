@@ -34,7 +34,7 @@ type Found = { existing: ResolveOutput } | { project: ResolveOutput };
  * @error `arguments_invalid`: branches were given for a workspace that already exists.
  * @error `workspace_default_protected`: `default` is the project's own checkout, never a named
  *   workspace.
- * @error Those of `Projects.Select` other than `workspace_not_found`, and those of
+ * @error Those of `Workspaces.Select` other than `workspace_not_found`, and those of
  *   `Workspaces.Ensure`, pass through.
  */
 export const Create = operation({

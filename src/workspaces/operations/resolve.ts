@@ -4,7 +4,8 @@ import { isSystemError } from '@/core/systemError.ts';
 import { canonical, linksOut, reachableStrictly } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
 import type { Project, ResolvedWorkspace } from '@/projects/schemas.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import {
   checkoutAnchor,
@@ -16,7 +17,6 @@ import { worktreeTop } from '@/projects/queries/worktreeTop.ts';
 import { workspaceDefinitionDirectory } from '@/projects/lib/workspaceDefinitionDirectory.ts';
 import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
 import { lostWorkspaceAt } from '@/projects/queries/lostWorkspaceAt.ts';
-import { manifestIn } from '@/projects/queries/manifestIn.ts';
 import { worktreeWorkspaceAt } from '@/projects/queries/worktreeWorkspaceAt.ts';
 
 type ResolveInput = {
@@ -38,7 +38,7 @@ type Located = {
 };
 
 /**
- * Projects.Resolve: the project and the workspace a directory belongs to. A named workspace is one
+ * Workspaces.Resolve: the project and the workspace a directory belongs to. A named workspace is one
  * Git links to a checkout from its workspaces folder, or a folder with a workspace marker.
  *
  * @returns The project and workspace, the Compose project name and the stack's repository roots.
@@ -55,7 +55,7 @@ type Located = {
  * @error The identifiers of `Projects.Load`, when the ace.yaml cannot be used.
  */
 export const Resolve = operation({
-  name: 'Projects.Resolve',
+  name: 'Workspaces.Resolve',
   validate,
 
   process,
@@ -125,7 +125,7 @@ async function process(
 
   const { manifest } = project;
 
-  const composeProject = await composeProjectName({
+  const composeProject = await FetchComposeName.execute({
     project: manifest.project.id,
     workspace: workspaceName,
     folder: workspaceRoot,
@@ -160,7 +160,7 @@ async function process(
 // the top of its worktree for a project below the top of its repository.
 async function named(folder: string, primaryRoot: string, workspace?: string): Promise<Located> {
   const projectRoot = await canonical(primaryRoot);
-  const manifest = await manifestIn(projectRoot);
+  const manifest = await FetchManifest.execute({ folder: projectRoot });
   const workspaceName = workspace ?? basename(folder);
   const { projectPath } = manifest ? await checkoutOf(manifest, projectRoot) : { projectPath: '' };
 
