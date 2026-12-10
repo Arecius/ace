@@ -1,10 +1,9 @@
 import { dirname, join } from '@std/path';
 import type { NoticeSink } from '@/core/notice.ts';
-import { operation, reject } from '@/core/operation.ts';
-import { acceptEach, fitsSocketPath } from '@/infrastructure/localSockets.ts';
+import { operation } from '@/core/operation.ts';
+import { acceptEach } from '@/infrastructure/localSockets.ts';
 import { recordFile } from '@/runs/lib/records.ts';
-import { socketPathTooLong } from '@/slots/pool.ts';
-import { slotPoolDir } from '@/slots/queries/poolDir.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 
 export type RunRegistration = {
   project: string;
@@ -52,15 +51,10 @@ export const Open = operation({
   process,
 });
 
-function validate(): string {
-  const path = join(slotPoolDir(), `r-${crypto.randomUUID().slice(0, 8)}.sock`);
+async function validate(): Promise<string> {
+  const socket = `r-${crypto.randomUUID().slice(0, 8)}.sock`;
 
-  // A socket cannot bind a longer path, and the bind would fail without saying why.
-  if (!fitsSocketPath(path)) {
-    return reject(socketPathTooLong);
-  }
-
-  return path;
+  return join(await FetchFolder.execute({ socket }), socket);
 }
 
 async function process({ registration }: OpenInput, path: string): Promise<RunOwner> {

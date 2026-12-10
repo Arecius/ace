@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import { withFolderMutex } from '@/infrastructure/localSockets.ts';
 import { admissionLock } from '@/runs/lib/admission.ts';
-import { slotPoolDir } from '@/slots/queries/poolDir.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 
 type HoldAdmissionInput<T> = {
   // The Compose project whose runs are admitted one at a time.
@@ -24,8 +24,8 @@ export const HoldAdmission = operation({
   process,
 }) as { execute<T>(input: HoldAdmissionInput<T>): Promise<T> };
 
-function validate({ project }: HoldAdmissionInput<unknown>): Promise<string> {
-  return admissionLock(slotPoolDir(), project);
+async function validate({ project }: HoldAdmissionInput<unknown>): Promise<string> {
+  return admissionLock(await FetchFolder.execute({}), project);
 }
 
 function process({ work }: HoldAdmissionInput<unknown>, lock: string): Promise<unknown> {

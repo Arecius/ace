@@ -6,8 +6,9 @@ import { ownerPath } from '@/runs/lib/ownerPath.ts';
 // Its random path remains as local evidence; a missing socket is never proof of a dead owner.
 // A live owner can refuse a connection too, when it is stopped or too busy to accept, so it also
 // holds the lock on its record: an owner whose record is locked is never taken for an ended one.
-export async function deadOwner(path: string): Promise<boolean> {
-  if (!ownerPath(path)) {
+// `folder` is the slot pool's, where owners keep their sockets.
+export async function deadOwner(path: string, folder: string): Promise<boolean> {
+  if (!ownerPath(path, folder)) {
     return false;
   }
 

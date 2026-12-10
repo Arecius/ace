@@ -1,6 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { type LiveRun, liveRuns } from '@/runs/queries/liveRuns.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 
 type ListLiveInput = { docker: Docker; project: string };
 
@@ -19,8 +20,8 @@ export const ListLive = operation({
   process,
 });
 
-function validate({ docker, project }: ListLiveInput): Promise<LiveRun[]> {
-  return liveRuns(docker, project);
+async function validate({ docker, project }: ListLiveInput): Promise<LiveRun[]> {
+  return liveRuns(docker, project, await FetchFolder.execute({}));
 }
 
 function process(_input: ListLiveInput, live: LiveRun[]): LiveRun[] {

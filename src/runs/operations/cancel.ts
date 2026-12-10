@@ -3,6 +3,7 @@ import { operation, reject } from '@/core/operation.ts';
 import { ownerPath } from '@/runs/lib/ownerPath.ts';
 import { deadOwner } from '@/runs/queries/deadOwner.ts';
 import type { LiveRun } from '@/runs/queries/liveRuns.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 
 type CancelInput = {
   // The live runs found for this workspace (`liveRuns`).
@@ -26,13 +27,17 @@ export const Cancel = operation({
   process,
 });
 
-function validate({ runs }: CancelInput): void {
-  if (runs.some((run) => !ownerPath(run.path))) {
+async function validate({ runs }: CancelInput): Promise<string> {
+  const folder = await FetchFolder.execute({});
+
+  if (runs.some((run) => !ownerPath(run.path, folder))) {
     reject('run_owner_invalid');
   }
+
+  return folder;
 }
 
-async function process({ runs, timeoutMs = 30000 }: CancelInput): Promise<void> {
+async function process({ runs, timeoutMs = 30000 }: CancelInput, folder: string): Promise<void> {
   for (const run of runs) {
     await askToCancel(run.path);
   }
@@ -41,7 +46,7 @@ async function process({ runs, timeoutMs = 30000 }: CancelInput): Promise<void> 
   let pending = runs;
 
   while (pending.length) {
-    pending = await stillLive(pending);
+    pending = await stillLive(pending, folder);
 
     if (!pending.length) {
       return;
@@ -86,14 +91,14 @@ async function askToCancel(path: string): Promise<void> {
   }
 }
 
-async function stillLive(runs: LiveRun[]): Promise<LiveRun[]> {
+async function stillLive(runs: LiveRun[], folder: string): Promise<LiveRun[]> {
   const live: LiveRun[] = [];
 
   for (const run of runs) {
     try {
       await Deno.lstat(run.path);
 
-      if (!(await deadOwner(run.path))) {
+      if (!(await deadOwner(run.path, folder))) {
         live.push(run);
       }
     } catch (error) {
