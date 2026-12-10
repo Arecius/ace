@@ -4,7 +4,7 @@ import type { Notice } from '@/core/notice.ts';
 import { fail, succeed } from '@/core/operation.ts';
 import { exitCode as exitCodeOf } from '@/cli/output.ts';
 import type { Docker, ComposeModel } from '@/docker/docker.ts';
-import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process.ts';
+import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process/request.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { inputHash } from '@/stacks/queries/inputHash.ts';

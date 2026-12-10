@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import { createProject, fixtureProjectName, runAce } from './helpers/derivedProject.ts';
 

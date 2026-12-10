@@ -3,11 +3,11 @@ import { reject, Rejection, rejectTool } from '@/core/operation.ts';
 import {
   DockerReadCaptureBytes,
   hostEnvironment,
-  runDocker,
-  processSucceeded,
-  type ProcessRunner,
   type ProcessOutcome,
-} from '@/infrastructure/process.ts';
+  type ProcessRunner,
+  processSucceeded,
+} from '@/infrastructure/process/request.ts';
+import { runDocker } from '@/infrastructure/process/supervisor.ts';
 import { createChunkedDecoder } from '@/infrastructure/httpChunks.ts';
 import { rejectWithOutput } from '@/infrastructure/rejection.ts';
 

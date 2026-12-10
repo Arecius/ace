@@ -1,6 +1,6 @@
 import type { RejectionError } from '@/core/operation.ts';
 import type { Style } from '@/cli/style.ts';
-import { shellQuote } from '@/infrastructure/process.ts';
+import { shellQuote } from '@/infrastructure/process/request.ts';
 import { names, table, type View } from '@/cli/human/shared.ts';
 
 export type DeployPlan = {

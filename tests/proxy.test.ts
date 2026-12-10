@@ -2,7 +2,7 @@ import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { fail } from '@/core/operation.ts';
 import { exitCode, renderEnvelope } from '@/cli/output.ts';
-import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
 import {
   proxyContainer,
   proxyDataVolume,

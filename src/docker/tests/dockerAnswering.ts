@@ -1,5 +1,5 @@
 import { createDocker, createDockerInspection } from '@/docker/lib/client.ts';
-import type { ProcessOutcome, ProcessRequest } from '@/infrastructure/process.ts';
+import type { ProcessOutcome, ProcessRequest } from '@/infrastructure/process/request.ts';
 import { recordingRunner } from './recordingRunner.ts';
 
 export function dockerAnswering(respond: (request: ProcessRequest) => ProcessOutcome) {

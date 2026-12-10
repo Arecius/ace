@@ -1,6 +1,10 @@
 import { basename, dirname, join } from '@std/path';
 import { createGit } from '@/git/git.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 import { contextOf } from '@/stacks/tests/fakes.ts';
 
 export const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';

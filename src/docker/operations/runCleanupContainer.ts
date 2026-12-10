@@ -1,5 +1,6 @@
 import { operation } from '@/core/operation.ts';
-import { hostEnvironment, type ProcessRunner, runDocker } from '@/infrastructure/process.ts';
+import { hostEnvironment, type ProcessRunner } from '@/infrastructure/process/request.ts';
+import { runDocker } from '@/infrastructure/process/supervisor.ts';
 
 type RunCleanupContainerInput = {
   runner: ProcessRunner;

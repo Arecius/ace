@@ -5,7 +5,7 @@ import { currentTrace } from '@/core/trace.ts';
 import { createGit } from '@/git/git.ts';
 import { Clone } from '@/git/operations/clone.ts';
 import { canonical, containedPath, contains } from '@/infrastructure/paths.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Project } from '@/projects/schemas.ts';
 import { PlanSetup, fileFailure, type SetupPlan, validateRepositoryPath } from './planSetup.ts';
 

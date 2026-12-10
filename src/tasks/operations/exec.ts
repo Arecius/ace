@@ -3,7 +3,7 @@ import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose, DockerInspection, ComposeTarget } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
 // Where the command runs: a Compose invocation already prepared (a task's), or the workspace,

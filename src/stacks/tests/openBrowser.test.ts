@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
-import type { ProcessOutcome, ProcessRequest } from '@/infrastructure/process.ts';
+import type { ProcessOutcome, ProcessRequest } from '@/infrastructure/process/request.ts';
 import { OpenBrowser } from '@/stacks/operations/openBrowser.ts';
 
 const opener = { executable: '/usr/bin/xdg-open', env: { DISPLAY: ':1' } };

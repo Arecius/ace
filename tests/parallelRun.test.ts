@@ -7,14 +7,13 @@ import { createPresenter } from '@/cli/present.ts';
 import { plainStyle } from '@/cli/style.ts';
 import { exitCode as exitCodeOf, renderEnvelope } from '@/cli/output.ts';
 import { runCli } from '@/cli/run.ts';
-import {
-  createProcessRunner,
-  type OutputSource,
-  prefixLines,
-  type ProcessOutcome,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import { type OutputSource, prefixLines } from '@/infrastructure/process/output.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { shardHeader } from '@/cli/notices.ts';

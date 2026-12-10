@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { Cancel } from '@/runs/operations/cancel.ts';
 import { Open } from '@/runs/operations/open.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { createProject, runAce, testRoot } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';

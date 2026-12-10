@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { createDocker } from '@/docker/lib/client.ts';
 import { WatchContainerCreates } from '@/docker/operations/watchContainerCreates.ts';
-import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { outcome } from '../../../tests/helpers/fakeDocker.ts';
 
 const labels = { 'dev.ace.operation': 'run-1', 'com.docker.compose.project': 'shop' };

@@ -1,6 +1,6 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { createProject, envelope, fixtureProjectName, runAce } from './helpers/derivedProject.ts';
 

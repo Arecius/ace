@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import { type Git, runGit, splitEntries } from '@/git/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 export type ListFilesNamedInput = { git: Git; path: string; name: string };
 

@@ -1,4 +1,4 @@
-import type { OutputSink, OutputSource } from '@/infrastructure/process.ts';
+import type { OutputSink, OutputSource } from '@/infrastructure/process/output.ts';
 import type { Style } from '@/cli/style.ts';
 
 // How the output of the programs Ace starts reaches the terminal.

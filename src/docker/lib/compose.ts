@@ -1,7 +1,8 @@
 import { reject, Rejection } from '@/core/operation.ts';
 import type { ComposeModel } from '@/docker/lib/composeModel.ts';
 import { currentTrace } from '@/core/trace.ts';
-import { runDocker, type ProcessOutcome, type ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { runDocker } from '@/infrastructure/process/supervisor.ts';
 
 export type ComposeTarget = {
   directory: string;

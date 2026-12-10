@@ -6,7 +6,7 @@ import type { Docker, Compose } from '@/docker/docker.ts';
 import { FetchContainerStates } from '@/docker/operations/fetchContainerStates.ts';
 import { FetchImageIds } from '@/docker/operations/fetchImageIds.ts';
 import { ListContainerIdsByLabel } from '@/docker/operations/listContainerIdsByLabel.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import type { Invocation, RunNotes } from '@/tasks/runState.ts';

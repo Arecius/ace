@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import { outputLines } from '@/core/outputLines.ts';
 import { type Docker, tryCommand } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 type FetchImageTagTimesInput = {
   docker: Pick<Docker, 'command'>;

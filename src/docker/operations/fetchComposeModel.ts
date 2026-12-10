@@ -1,7 +1,7 @@
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { ComposeInput } from '@/docker/lib/compose.ts';
 import { ComposeSchema, type ComposeModel } from '@/docker/lib/composeModel.ts';
-import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
+import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process/request.ts';
 
 /** Renders and parses the merged service and resource definitions of a Compose project.
  * @returns The rendered Compose model.

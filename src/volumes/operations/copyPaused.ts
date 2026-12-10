@@ -5,7 +5,7 @@ import type { Docker } from '@/docker/docker.ts';
 import { StartContainers } from '@/docker/operations/startContainers.ts';
 import { StopContainers } from '@/docker/operations/stopContainers.ts';
 import { RunHelper } from '@/volumes/operations/runHelper.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { sizeScript } from '@/volumes/lib/scripts.ts';
 
 type CopyPausedInput = {

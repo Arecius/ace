@@ -5,7 +5,7 @@ import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { announce, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/docker/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import {
   decodeShares,
   publicOriginFromLogs,

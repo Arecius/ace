@@ -1,7 +1,7 @@
 import { ComposeUp } from '@/docker/operations/composeUp.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { Compose, DockerInspection, ComposeInvocation } from '@/docker/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { isNameConflict } from '@/stacks/lib/upPlanning.ts';
 import { refuseOnlyRunning, refuseRunningStack } from '@/stacks/lib/runningStack.ts';
 import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';

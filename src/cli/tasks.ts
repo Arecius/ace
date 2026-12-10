@@ -2,7 +2,7 @@ import type { NoticeSink } from '@/core/notice.ts';
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';

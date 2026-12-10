@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { createGit } from '@/git/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { dependencies } from '@/workspaces/tests/childOperationFakes.ts';

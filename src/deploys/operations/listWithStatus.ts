@@ -2,7 +2,7 @@ import { operation } from '@/core/operation.ts';
 import { type DeployHistory, List } from '@/deploys/operations/list.ts';
 import { type DeployStatus, Status } from '@/deploys/operations/status.ts';
 import type { Git } from '@/git/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type ListWithStatusInput = {

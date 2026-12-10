@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { Setup } from '@/projects/operations/setup.ts';
 import type { Project } from '@/projects/schemas.ts';
 

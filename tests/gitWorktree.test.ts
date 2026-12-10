@@ -6,12 +6,12 @@ import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
 import { ListWorktrees } from '@/git/operations/listWorktrees.ts';
 import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
-import {
-  createProcessRunner,
-  type ProcessOutcome,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/testRoot.ts';
 

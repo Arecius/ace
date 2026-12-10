@@ -4,11 +4,11 @@ import { Rejection } from '@/core/operation.ts';
 import { createDocker } from '@/docker/docker.ts';
 import { Open } from '@/runs/operations/open.ts';
 import {
-  createProcessRunner,
   type ProcessRequest,
   type ProcessRunner,
   shellQuote,
-} from '@/infrastructure/process.ts';
+} from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
 import { testRoot } from './helpers/testRoot.ts';
@@ -37,7 +37,7 @@ cleanTest('a silent events client exits when its owner is SIGKILLed', async () =
   );
 
   const dockerModule = new URL('../src/docker/lib/client.ts', import.meta.url).href;
-  const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+  const processModule = new URL('../src/infrastructure/process/runner.ts', import.meta.url).href;
   await Deno.writeTextFile(
     join(root, 'owner.ts'),
     `
@@ -162,7 +162,7 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
     );
 
     const composeModule = new URL('../src/docker/docker.ts', import.meta.url).href;
-    const processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+    const processModule = new URL('../src/infrastructure/process/runner.ts', import.meta.url).href;
     await Deno.writeTextFile(
       join(root, 'owner.ts'),
       `

@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { writesTerminalItself } from '@/infrastructure/terminalStreams.ts';
-import { foregroundOnTerminal } from '@/infrastructure/process.ts';
+import { foregroundOnTerminal } from '@/infrastructure/process/terminal.ts';
 
 Deno.test(
   'an ops task writes the terminal itself only when both streams are the terminal and no JSON is asked',

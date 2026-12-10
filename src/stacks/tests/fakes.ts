@@ -11,7 +11,7 @@ import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { noVariant } from '@/stacks/lib/variants.ts';
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import type { ProcessOutcome } from '@/infrastructure/process.ts';
+import type { ProcessOutcome } from '@/infrastructure/process/request.ts';
 import {
   composeProjectOf,
   composeTail,

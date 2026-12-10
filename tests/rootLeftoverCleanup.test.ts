@@ -1,11 +1,8 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { renderEnvelope } from '@/cli/output.ts';
-import {
-  createProcessRunner,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import {
   createMultiRepositoryProject,
   createRepositoryProject,

@@ -2,7 +2,7 @@ import { ComposeStop } from '@/docker/operations/composeStop.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { ComposeInvocation, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { trySyncProxy } from '@/stacks/operations/proxySync.ts';

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { operation, rejectTool } from '@/core/operation.ts';
 import { type Docker, parseJson, unreadable } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 type FetchEngineCapacityInput = { docker: Pick<Docker, 'command'> };
 

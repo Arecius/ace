@@ -1,11 +1,8 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { runCli } from '@/cli/run.ts';
-import {
-  createProcessRunner,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { planSetup, setup } from './helpers/setup.ts';
 import { testRoot } from './helpers/testRoot.ts';
 

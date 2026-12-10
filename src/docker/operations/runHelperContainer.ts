@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
-import type { ProcessOutcome } from '@/infrastructure/process.ts';
+import type { ProcessOutcome } from '@/infrastructure/process/request.ts';
 
 export type RunHelperContainerInput = {
   docker: Pick<Docker, 'command'>;

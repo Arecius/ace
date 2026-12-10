@@ -2,7 +2,7 @@ import type { OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';

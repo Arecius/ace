@@ -1,7 +1,7 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/docker/lib/client.ts';
 import { removeVolumeArgs } from '@/docker/lib/removeVolumeArgs.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 
 type RemoveVolumesInput = {
   docker: Pick<Docker, 'command'>;

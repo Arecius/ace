@@ -1,5 +1,5 @@
 import { assertEquals, assert } from '@std/assert';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { testRoot } from './helpers/testRoot.ts';
 
 await Deno.mkdir(testRoot, { recursive: true });

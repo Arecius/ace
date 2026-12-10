@@ -1,6 +1,10 @@
 import { assertEquals } from '@std/assert';
 import { createDocker, createDockerInspection } from '@/docker/docker.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';

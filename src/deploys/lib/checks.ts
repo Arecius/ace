@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import { MaxStderrLength, Rejection, type RejectionError } from '@/core/operation.ts';
-import type { ProcessRequest } from '@/infrastructure/process.ts';
+import type { ProcessRequest } from '@/infrastructure/process/request.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { scriptCommand } from '@/infrastructure/scriptCommand.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';

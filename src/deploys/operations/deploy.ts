@@ -7,7 +7,7 @@ import { type Cleanup, RemoveFolder } from '@/deploys/operations/removeFolder.ts
 import { type DeployOutput, type Prepared, RunScript } from '@/deploys/operations/runScript.ts';
 import { type InspectInput, Validate } from '@/deploys/operations/validate.ts';
 import type { Git } from '@/git/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 
 export type DeployInput = InspectInput & {
   // Built on a signal the caller never aborts, so cleanup still runs after a cancellation.

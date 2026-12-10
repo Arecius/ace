@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { operation, rejectTool } from '@/core/operation.ts';
 import { type Docker, parseJson, tryCommand, unreadable } from '@/docker/lib/client.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 
 type FetchImageIdsInput = {
   docker: Pick<Docker, 'command'>;

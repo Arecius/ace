@@ -1,6 +1,10 @@
 import { assert, assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 import { resolveOpener } from '@/stacks/operations/open.ts';
 import { composeTail, fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { createProject, envelope, fixtureProjectName, runAce } from './helpers/derivedProject.ts';

@@ -1,6 +1,6 @@
 import { assert, assertFalse, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import { foregroundStart } from '@/infrastructure/process.ts';
+import { foregroundStart } from '@/infrastructure/process/terminal.ts';
 import { testRoot } from './helpers/testRoot.ts';
 
 // The job of a terminal run holds until it has the terminal. These leave it holding with no way to

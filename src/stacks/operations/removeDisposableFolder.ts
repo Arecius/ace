@@ -5,7 +5,7 @@ import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
 import { RunCleanupContainer } from '@/docker/operations/runCleanupContainer.ts';
 import { isAbsolute, parse } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
-import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import { type ProcessRunner, processSucceeded } from '@/infrastructure/process/request.ts';
 import { cleanupMounts, helperImage, remainingPaths } from '@/infrastructure/rootCleanup.ts';
 import { operation } from '@/core/operation.ts';
 import { HoldAdmission } from '@/runs/operations/holdAdmission.ts';

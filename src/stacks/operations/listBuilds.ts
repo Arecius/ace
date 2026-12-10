@@ -1,7 +1,7 @@
 import { ListImageTags } from '@/docker/operations/listImageTags.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { type CachedBuilds, parseCachedBuilds } from '@/stacks/lib/cachedBuilds.ts';
 
 type ListBuildsInput = {

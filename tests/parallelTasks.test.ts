@@ -4,7 +4,11 @@ import { basename } from '@std/path';
 import { succeed } from '@/core/operation.ts';
 import { renderHuman } from '@/cli/human.ts';
 import { createCompose, ComposeSchema } from '@/docker/docker.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 import { ManifestSchema, parseMemorySize } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { planTask } from '@/tasks/lib/plan.ts';

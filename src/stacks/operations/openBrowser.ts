@@ -1,5 +1,5 @@
 import { failWithDetails, operation, reject, Rejection } from '@/core/operation.ts';
-import { processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import { type ProcessRunner, processSucceeded } from '@/infrastructure/process/request.ts';
 import { type Opener, resolveOpener } from '@/stacks/operations/open.ts';
 
 type OpenBrowserInput = {

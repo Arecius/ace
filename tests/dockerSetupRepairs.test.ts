@@ -5,7 +5,11 @@ import { fail, Rejection } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import {} from '@/docker/docker.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 import { Setup } from '@/projects/operations/setup.ts';
 import { Load } from '@/projects/operations/load.ts';
 import { testRoot } from './helpers/testRoot.ts';
