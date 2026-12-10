@@ -1,24 +1,47 @@
 #!/bin/sh
 # Ace installer: puts one `ace` executable in a user-writable bin directory. The executable holds
-# Deno, Ace and the Ace skill; nothing else is installed. To update, `git pull` and run
-# `./install --build`; afterwards `ace skill install` refreshes the skill copies.
+# Deno, Ace and the Ace skill; nothing else is installed. Afterwards `ace skill install` installs
+# or refreshes the skill copies.
+#
+# It works in two ways:
+#
+#   From a release, with nothing but curl and tar. This is what the one-line install runs:
+#     curl -fsSL https://raw.githubusercontent.com/Arecius/ace/main/install | sh
+#   It downloads the executable built for this system, checks it against the release's checksums
+#   and installs it. Run it again to update.
+#
+#   From a checkout, as ./install: it copies dist/ace, compiling it first when it is missing or
+#   --build is given. To update, `git pull` and run `./install --build`.
 #
 # Usage: ./install [--prefix <dir>] [--build | --rebuild]
+#        curl -fsSL <url of this file> | sh -s -- [--prefix <dir>]
 #
 #   --prefix <dir>      Destination bin directory (default ~/.local/bin). Must be absolute.
-#   --build, --rebuild  Compile even when dist/ace already exists.
+#   --build, --rebuild  From a checkout: compile even when dist/ace already exists.
 #
-# Without those flags, an existing dist/ace is copied as it is and Deno is not needed.
+# Without those flags, a checkout's existing dist/ace is copied as it is and Deno is not needed.
 #
 # Environment variables:
 #   ACE_INSTALL_PREFIX  Destination bin directory (default ~/.local/bin). Must be absolute.
 #   ACE_DENO            Absolute path to the Deno used to compile (default: deno on PATH).
+#   ACE_VERSION         From a release: the tag to install, such as v0.1.0 (default: the latest).
+#   ACE_RELEASE_URL     From a release: where the releases are (default: this project's on GitHub).
 #
-# Exit codes: 0 installed, 1 precondition or build failure, 2 destination conflict.
+# Exit codes: 0 installed, 1 precondition, download or build failure, 2 destination conflict.
 
 set -eu
 
+# All of it runs from `main` at the last line, so a download cut short runs nothing.
+main() {
+
 _here="$(cd "$(dirname "$0")" && pwd)"
+
+# From a checkout when this file is run as that checkout's `install`; from a release otherwise,
+# as when it is piped to sh.
+_from="release"
+case "$(basename "$0")" in
+  install|install.sh) [ ! -f "$_here/src/cli.ts" ] || _from="checkout" ;;
+esac
 
 PREFIX=""
 REBUILD=""
@@ -47,9 +70,16 @@ case "$_prefix" in
   *) echo "ace install: the destination must be an absolute path (got '$_prefix')" >&2; exit 1 ;;
 esac
 
+if [ "$_from" = release ] && [ -n "$REBUILD" ]; then
+  echo "ace install: --build needs a checkout of Ace; run ./install --build inside one" >&2
+  exit 1
+fi
+
 # ── Deno: only needed to build; any version is accepted ──────────────────────
 _deno=""
-if [ -n "${ACE_DENO:-}" ]; then
+if [ "$_from" = release ]; then
+  :
+elif [ -n "${ACE_DENO:-}" ]; then
   case "$ACE_DENO" in
     /*) ;;
     *) echo "ace install: ACE_DENO must be an absolute path (got '$ACE_DENO')" >&2; exit 1 ;;
@@ -60,7 +90,9 @@ else
   _deno="$(command -v deno 2>/dev/null || true)"
 fi
 
-if [ -n "$_deno" ]; then
+if [ "$_from" = release ]; then
+  :
+elif [ -n "$_deno" ]; then
   _deno_ver="$("$_deno" --version 2>/dev/null </dev/null | sed -n 's/^deno \([^ ]*\).*/\1/p' | head -1)" || true
   echo "ace install: deno found (${_deno_ver:-unknown version})"
 else
@@ -103,32 +135,44 @@ elif [ -e "$_target" ]; then
   fi
 fi
 
-# ── dist/ace: reuse it when it exists, compile otherwise ──────────────────────
-if [ -z "$REBUILD" ] && [ -f "$_here/dist/ace" ] && [ -x "$_here/dist/ace" ]; then
-  echo "ace install: using existing dist/ace (pass --build to rebuild)"
-else
-  [ -n "$_deno" ] || {
-    echo "ace install: deno is required to build Ace; install it from https://deno.com or set ACE_DENO" >&2
-    exit 1
-  }
+# ── The executable: a release's, or the checkout's dist/ace ───────────────────
+_work=""
+trap '[ -z "$_work" ] || rm -rf "$_work"' EXIT INT TERM
 
-  echo "ace install: compiling $_here ..."
-  ( cd "$_here" && "$_deno" task --quiet compile ) || {
-    echo "ace install: deno compile failed" >&2
-    exit 1
-  }
+if [ "$_from" = release ]; then
+  _source="$(download)" || exit 1
+  _work="$(dirname "$_source")"
+else
+  # Reuse dist/ace when it exists, compile otherwise.
+  if [ -z "$REBUILD" ] && [ -f "$_here/dist/ace" ] && [ -x "$_here/dist/ace" ]; then
+    echo "ace install: using existing dist/ace (pass --build to rebuild)"
+  else
+    [ -n "$_deno" ] || {
+      echo "ace install: deno is required to build Ace; install it from https://deno.com or set ACE_DENO" >&2
+      exit 1
+    }
+
+    echo "ace install: compiling $_here ..."
+    ( cd "$_here" && "$_deno" task --quiet compile ) || {
+      echo "ace install: deno compile failed" >&2
+      exit 1
+    }
+  fi
+
+  _source="$_here/dist/ace"
 fi
 
 mkdir -p "$_prefix" || { echo "ace install: cannot create directory '$_prefix'" >&2; exit 1; }
 
-# ── Copy dist/ace next to the destination, then swap it in ────────────────────
+# ── Copy the executable next to the destination, then swap it in ────────────────────
 _build="$_prefix/.ace-install.$$"
-trap 'rm -f "$_build"' EXIT INT TERM
-cp "$_here/dist/ace" "$_build"
+trap 'rm -f "$_build"; [ -z "$_work" ] || rm -rf "$_work"' EXIT INT TERM
+cp "$_source" "$_build"
 
 # Replacing a link removes only the link, never the checkout it points to.
 rm -f "$_target"
 mv "$_build" "$_target"
+[ -z "$_work" ] || rm -rf "$_work"
 trap - EXIT INT TERM
 
 echo "ace install: installed $_target"
@@ -140,3 +184,76 @@ case ":$PATH:" in
      echo "    export PATH=\"$_prefix:\$PATH\"" >&2
      ;;
 esac
+}
+
+# Prints the path of the executable of a release, downloaded for this system and checked against
+# the release's checksums. What it tells the person goes to stderr.
+download() {
+  case "$(uname -s)" in
+    Darwin) _os=darwin ;;
+    Linux) _os=linux ;;
+    *) _os="" ;;
+  esac
+
+  case "$(uname -m)" in
+    x86_64|amd64) _arch=x86_64 ;;
+    arm64|aarch64) _arch=aarch64 ;;
+    *) _arch="" ;;
+  esac
+
+  if [ -z "$_os" ] || [ -z "$_arch" ]; then
+    echo "ace install: no executable is published for $(uname -s) $(uname -m)" >&2
+    echo "ace install: build it from a checkout instead: git clone, then ./install" >&2
+    return 1
+  fi
+
+  command -v curl >/dev/null 2>&1 || { echo "ace install: curl is required to download Ace" >&2; return 1; }
+  command -v tar >/dev/null 2>&1 || { echo "ace install: tar is required to unpack Ace" >&2; return 1; }
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    _sum="sha256sum"
+  elif command -v shasum >/dev/null 2>&1; then
+    _sum="shasum -a 256"
+  else
+    echo "ace install: sha256sum or shasum is required to check the download" >&2
+    return 1
+  fi
+
+  _releases="${ACE_RELEASE_URL:-https://github.com/Arecius/ace/releases}"
+
+  if [ -n "${ACE_VERSION:-}" ]; then
+    _from_url="$_releases/download/$ACE_VERSION"
+  else
+    _from_url="$_releases/latest/download"
+  fi
+
+  _asset="ace-$_os-$_arch.tar.gz"
+  _dir="$(mktemp -d "${TMPDIR:-/tmp}/ace-install.XXXXXX")" || { echo "ace install: cannot create a temporary folder" >&2; return 1; }
+
+  echo "ace install: downloading $_from_url/$_asset" >&2
+
+  if ! curl -fsSL -o "$_dir/$_asset" "$_from_url/$_asset" || ! curl -fsSL -o "$_dir/SHA256SUMS" "$_from_url/SHA256SUMS"; then
+    echo "ace install: the download failed; check the version (ACE_VERSION=${ACE_VERSION:-latest}) and the connection" >&2
+    rm -rf "$_dir"
+    return 1
+  fi
+
+  _expected="$(sed -n "s/^\([0-9a-f]\{64\}\)  \*\{0,1\}$_asset\$/\1/p" "$_dir/SHA256SUMS" | head -1)"
+  _actual="$($_sum "$_dir/$_asset" | sed 's/ .*//')"
+
+  if [ -z "$_expected" ] || [ "$_expected" != "$_actual" ]; then
+    echo "ace install: $_asset does not match the release's checksum; nothing was installed" >&2
+    rm -rf "$_dir"
+    return 1
+  fi
+
+  if ! tar -xzf "$_dir/$_asset" -C "$_dir" ace || [ ! -f "$_dir/ace" ]; then
+    echo "ace install: $_asset could not be unpacked" >&2
+    rm -rf "$_dir"
+    return 1
+  fi
+
+  echo "$_dir/ace"
+}
+
+main "$@"

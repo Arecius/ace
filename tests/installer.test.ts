@@ -535,3 +535,194 @@ Deno.test('[installer] a relative destination fails with exit 1', async () => {
 
   await Deno.remove(base, { recursive: true });
 });
+
+// ── From a release: what `curl … | sh` runs ───────────────────────────────────
+
+// The name a release gives the executable of the system the tests run on.
+const ASSET = `ace-${Deno.build.os}-${Deno.build.arch}.tar.gz`;
+
+async function sha256(path: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await Deno.readFile(path));
+
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// A release folder as GitHub serves one: the packed executable and the checksums of the release.
+async function publish(folder: string, executable: string, checksum?: string): Promise<void> {
+  await Deno.mkdir(folder, { recursive: true });
+  await Deno.writeTextFile(join(folder, 'ace'), executable, { mode: 0o755 });
+
+  const tar = await sh(
+    ['-c', 'tar -czf "$1" -C "$2" ace && rm "$2/ace"', 'tar', ASSET, folder],
+    {
+      PATH: '/bin:/usr/bin',
+    },
+    folder,
+  );
+
+  assertEquals(tar.code, 0, tar.output);
+
+  await Deno.writeTextFile(
+    join(folder, 'SHA256SUMS'),
+    `${'0'.repeat(64)}  ace-other-system.tar.gz\n${checksum ?? (await sha256(join(folder, ASSET)))}  ${ASSET}\n`,
+  );
+}
+
+// Runs the installer as a pipe to sh does: read from standard input, in a folder that is no
+// checkout, with only the system tools on PATH.
+function installFromRelease(base: string, args: string[], env: Record<string, string>) {
+  return sh(
+    ['-c', 'sh -s -- "$@" < "$0"', join(PROJECT, 'install'), ...args],
+    { HOME: join(base, 'home'), PATH: '/bin:/usr/bin', TMPDIR: base, ...env },
+    base,
+  );
+}
+
+async function temporaryFolders(base: string): Promise<string[]> {
+  const names: string[] = [];
+
+  for await (const { name } of Deno.readDir(base)) {
+    if (name.startsWith('ace-install.')) {
+      names.push(name);
+    }
+  }
+
+  return names;
+}
+
+Deno.test(
+  '[installer] from a release installs the executable of this system, latest or the version asked',
+  async () => {
+    const base = await fresh('release');
+    const releases = join(base, 'releases');
+    const latest = `#!/bin/sh\n# ${MARKER}\necho ace 9.9.9\n`;
+    const older = `#!/bin/sh\n# ${MARKER}\necho ace 9.9.8\n`;
+    const prefix = join(base, 'local', 'bin');
+    const env = { ACE_RELEASE_URL: `file://${releases}`, ACE_INSTALL_PREFIX: prefix };
+
+    await publish(join(releases, 'latest', 'download'), latest);
+    await publish(join(releases, 'download', 'v9.9.8'), older);
+
+    const first = await installFromRelease(base, [], env);
+
+    assertEquals(first.code, 0, first.output);
+    assertStringIncludes(first.output, `downloading file://${releases}/latest/download/${ASSET}`);
+    assertStringIncludes(first.output, `ace install: installed ${prefix}/ace`);
+    assertEquals(await Deno.readTextFile(join(prefix, 'ace')), latest);
+    assertEquals((await runInstalled(join(prefix, 'ace'), [], base)).output, 'ace 9.9.9\n');
+
+    // Run again with a version: the executable Ace installed is replaced by that release's.
+    const second = await installFromRelease(base, [], { ...env, ACE_VERSION: 'v9.9.8' });
+
+    assertEquals(second.code, 0, second.output);
+    assertStringIncludes(second.output, `downloading file://${releases}/download/v9.9.8/${ASSET}`);
+    assertEquals(await Deno.readTextFile(join(prefix, 'ace')), older);
+    assertEquals(await temporaryFolders(base), []);
+
+    await Deno.remove(base, { recursive: true });
+  },
+);
+
+Deno.test(
+  '[installer] from a release installs nothing when the download does not match its checksum',
+  async () => {
+    const base = await fresh('release-checksum');
+    const releases = join(base, 'releases');
+    const prefix = join(base, 'local', 'bin');
+
+    await publish(
+      join(releases, 'latest', 'download'),
+      '#!/bin/sh\necho tampered\n',
+      'f'.repeat(64),
+    );
+
+    const result = await installFromRelease(base, ['--prefix', prefix], {
+      ACE_RELEASE_URL: `file://${releases}`,
+    });
+
+    assertEquals(result.code, 1, result.output);
+
+    assertStringIncludes(
+      result.output,
+      `ace install: ${ASSET} does not match the release's checksum; nothing was installed`,
+    );
+
+    assert(await missing(join(prefix, 'ace')), 'nothing was installed');
+    assertEquals(await temporaryFolders(base), []);
+
+    await Deno.remove(base, { recursive: true });
+  },
+);
+
+Deno.test(
+  '[installer] from a release fails with exit 1 when the release cannot be downloaded',
+  async () => {
+    const base = await fresh('release-missing');
+    const prefix = join(base, 'local', 'bin');
+
+    const result = await installFromRelease(base, ['--prefix', prefix], {
+      ACE_RELEASE_URL: `file://${join(base, 'nowhere')}`,
+      ACE_VERSION: 'v0.0.0',
+    });
+
+    assertEquals(result.code, 1, result.output);
+    assertStringIncludes(
+      result.output,
+      'the download failed; check the version (ACE_VERSION=v0.0.0)',
+    );
+
+    assert(await missing(join(prefix, 'ace')), 'nothing was installed');
+    assertEquals(await temporaryFolders(base), []);
+
+    await Deno.remove(base, { recursive: true });
+  },
+);
+
+Deno.test(
+  '[installer] from a release says so when no executable is published for the system',
+  async () => {
+    const base = await fresh('release-system');
+    const bin = join(base, 'bin');
+
+    await Deno.mkdir(bin, { recursive: true });
+    await Deno.writeTextFile(join(bin, 'uname'), '#!/bin/sh\necho Plan9\n', { mode: 0o755 });
+
+    const result = await installFromRelease(base, ['--prefix', join(base, 'local', 'bin')], {
+      PATH: `${bin}:/bin:/usr/bin`,
+      ACE_RELEASE_URL: `file://${join(base, 'nowhere')}`,
+    });
+
+    assertEquals(result.code, 1, result.output);
+    assertStringIncludes(result.output, 'ace install: no executable is published for Plan9 Plan9');
+    assertStringIncludes(result.output, 'build it from a checkout instead');
+
+    await Deno.remove(base, { recursive: true });
+  },
+);
+
+Deno.test(
+  '[installer] from a release refuses a file that is not Ace before it downloads, and --build',
+  async () => {
+    const base = await fresh('release-conflict');
+    const prefix = join(base, 'local', 'bin');
+    const target = join(prefix, 'ace');
+    const env = { ACE_RELEASE_URL: `file://${join(base, 'nowhere')}` };
+
+    await Deno.mkdir(prefix, { recursive: true });
+    await Deno.writeTextFile(target, '#!/bin/sh\necho another tool called ace\n');
+
+    const conflict = await installFromRelease(base, ['--prefix', prefix], env);
+
+    assertEquals(conflict.code, 2, conflict.output);
+    assertStringIncludes(conflict.output, 'already exists and is not Ace');
+    assertEquals(conflict.output.includes('downloading'), false);
+    assertEquals(await Deno.readTextFile(target), '#!/bin/sh\necho another tool called ace\n');
+
+    const build = await installFromRelease(base, ['--build'], env);
+
+    assertEquals(build.code, 1, build.output);
+    assertStringIncludes(build.output, '--build needs a checkout of Ace');
+
+    await Deno.remove(base, { recursive: true });
+  },
+);

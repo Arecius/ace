@@ -74,13 +74,16 @@ volumes:
   pages:
 ```
 
-**1. Install Ace.** You need macOS or Linux (with `/bin/bash`), Docker with the Compose plugin,
-Git 2.36 or later, and [Deno](https://deno.com) to build it. More in [Install](guide/install.md).
+**1. Install Ace.** You need macOS or Linux (with `/bin/bash`), Docker with the Compose plugin, and
+Git 2.36 or later. More in [Install](guide/install.md).
 
 ```sh
-git clone https://github.com/Arecius/ace.git
-cd ace && ./install          # builds ace and puts it in ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/Arecius/ace/main/install | sh   # puts ace in ~/.local/bin
 ```
+
+It downloads the executable for your system and checks it against the release's checksums. To
+build it yourself instead, with [Deno](https://deno.com): `git clone` this repository and run
+`./install`.
 
 **2. Set up your project.** In the folder of your `compose.yaml`:
 
