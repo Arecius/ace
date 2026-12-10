@@ -4,7 +4,7 @@ import { parseArguments } from '@/cli/arguments.ts';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker, ComposeModel } from '@/docker/docker.ts';
-import { workspaceNamePattern } from '@/projects/projects.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
 import { contextOf, fakeCompose, modelOf } from '@/stacks/tests/fakes.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { Down } from '@/stacks/operations/down.ts';

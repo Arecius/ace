@@ -12,7 +12,7 @@ import { ListFilesNamed } from '@/git/operations/listFilesNamed.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
-import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
+import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
 import { ManifestSchema } from '@/projects/projects.ts';
 
 const stackLabel = 'com.docker.compose.project';

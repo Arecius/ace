@@ -3,21 +3,21 @@ import { operation, reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import { canonical, linksOut, reachableStrictly } from '@/infrastructure/paths.ts';
 import { Load } from '@/projects/operations/load.ts';
-import type { Manifest, Project } from '@/projects/schemas.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
+import type { Project, ResolvedWorkspace } from '@/projects/schemas.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
 import {
   checkoutAnchor,
   upFrom,
   usesOwnCheckout,
   withOwnCheckout,
-} from '@/projects/lib/ownCheckout.ts';
-import { worktreeTop } from '@/projects/queries/worktreeTop.ts';
-import { workspaceDefinitionDirectory } from '@/projects/lib/workspaceDefinitionDirectory.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
-import { lostWorkspaceAt } from '@/projects/queries/lostWorkspaceAt.ts';
-import { manifestIn } from '@/projects/queries/manifestIn.ts';
-import { worktreeWorkspaceAt } from '@/projects/queries/worktreeWorkspaceAt.ts';
+} from '@/workspaces/lib/ownCheckout.ts';
+import { worktreeTop } from '@/workspaces/queries/worktreeTop.ts';
+import { workspaceDefinitionDirectory } from '@/workspaces/lib/workspaceDefinitionDirectory.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
+import { lostWorkspaceAt } from '@/workspaces/queries/lostWorkspaceAt.ts';
+import { worktreeWorkspaceAt } from '@/workspaces/queries/worktreeWorkspaceAt.ts';
 
 type ResolveInput = {
   directory: string;
@@ -25,27 +25,6 @@ type ResolveInput = {
   // workspace's name.
   primaryRoot?: string;
   workspace?: string;
-};
-
-export type ResolveOutput = {
-  project: Project;
-  manifest: Manifest;
-  projectRoot: string;
-  workspaceName: string;
-  // The project's folder in the workspace.
-  workspaceRoot: string;
-  composeProject: string;
-  repositoryRoots: string[];
-};
-
-// What `Projects.Resolve` gives: that, and where the project is in its repository and workspace.
-export type ResolvedWorkspace = ResolveOutput & {
-  // The folder of the project's ace.yaml from the top of its repository; `''` at the top, and for a
-  // project that is not its own checkout.
-  projectPath: string;
-  // The workspace's folder: the top of its worktree, which holds `workspaceRoot`; the same folder
-  // when `projectPath` is `''`.
-  worktreeRoot: string;
 };
 
 type Located = {
@@ -59,7 +38,7 @@ type Located = {
 };
 
 /**
- * Projects.Resolve: the project and the workspace a directory belongs to. A named workspace is one
+ * Workspaces.Resolve: the project and the workspace a directory belongs to. A named workspace is one
  * Git links to a checkout from its workspaces folder, or a folder with a workspace marker.
  *
  * @returns The project and workspace, the Compose project name and the stack's repository roots.
@@ -76,7 +55,7 @@ type Located = {
  * @error The identifiers of `Projects.Load`, when the ace.yaml cannot be used.
  */
 export const Resolve = operation({
-  name: 'Projects.Resolve',
+  name: 'Workspaces.Resolve',
   validate,
 
   process,
@@ -146,7 +125,7 @@ async function process(
 
   const { manifest } = project;
 
-  const composeProject = await composeProjectName({
+  const composeProject = await FetchComposeName.execute({
     project: manifest.project.id,
     workspace: workspaceName,
     folder: workspaceRoot,
@@ -181,7 +160,7 @@ async function process(
 // the top of its worktree for a project below the top of its repository.
 async function named(folder: string, primaryRoot: string, workspace?: string): Promise<Located> {
   const projectRoot = await canonical(primaryRoot);
-  const manifest = await manifestIn(projectRoot);
+  const manifest = await FetchManifest.execute({ folder: projectRoot });
   const workspaceName = workspace ?? basename(folder);
   const { projectPath } = manifest ? await checkoutOf(manifest, projectRoot) : { projectPath: '' };
 

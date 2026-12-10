@@ -2,7 +2,7 @@ import { join } from '@std/path';
 import { reject } from '@/core/operation.ts';
 import { isSystemError, systemErrorId } from '@/core/systemError.ts';
 import { folderEntries } from '@/infrastructure/paths.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The folders under the workspaces root that still hold a workspace: a worktree's `.git` or a

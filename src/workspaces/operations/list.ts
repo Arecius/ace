@@ -3,12 +3,12 @@ import type { DockerInspection, Inspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { canonical, exists } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
-import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
+import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 
 type ListInput = { inspection: DockerInspection; directory: string };
 

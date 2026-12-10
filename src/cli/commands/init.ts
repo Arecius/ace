@@ -1,3 +1,4 @@
+import { dirname } from '@std/path';
 import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker } from '@/docker/docker.ts';
@@ -5,8 +6,14 @@ import { createGit } from '@/git/git.ts';
 import type { SeedChoice } from '@/projects/projects.ts';
 import { ListSeedableVolumes } from '@/projects/operations/listSeedableVolumes.ts';
 import { Init } from '@/projects/operations/init.ts';
-import { type InitVolume, PlanInit, type PlanInitInput } from '@/projects/operations/planInit.ts';
+import {
+  type InitPlan,
+  type InitVolume,
+  PlanInit,
+  type PlanInitInput,
+} from '@/projects/operations/planInit.ts';
 import { FetchSeedVolumeSizes } from '@/projects/operations/fetchSeedVolumeSizes.ts';
+import { ListInitNotes } from '@/workspaces/operations/listInitNotes.ts';
 import type { Call, Outcome } from './call.ts';
 
 function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
@@ -16,6 +23,16 @@ function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
     seed: input.seed,
     composeProjectName: Deno.env.get('COMPOSE_PROJECT_NAME'),
   };
+}
+
+// The plan with what it means for the workspaces joined to its notes, after the project's own.
+async function withWorkspaceNotes(plan: InitPlan): Promise<InitPlan> {
+  const notes = await ListInitNotes.execute({
+    manifest: plan.manifest,
+    projectRoot: dirname(plan.manifestPath),
+  });
+
+  return { ...plan, notes: [...plan.notes, ...notes] };
 }
 
 // The names of the volumes the person wants new workspaces to get a copy of.
@@ -80,7 +97,9 @@ export async function initCommand(call: Call): Promise<Outcome> {
     request.seed = answered.data;
   }
 
-  return complete(await attempt(trace, () => Init.execute(request)));
+  return complete(
+    await attempt(trace, async () => withWorkspaceNotes(await Init.execute(request))),
+  );
 }
 
 // `ace plan init`: the ace.yaml `ace init` would write and the Compose edits, writing nothing. It
@@ -90,5 +109,7 @@ export async function planInitCommand(call: Call): Promise<Outcome> {
 
   call.performs('Projects.Init.Plan');
 
-  return complete(await attempt(trace, () => PlanInit.execute(requestOf(call))));
+  return complete(
+    await attempt(trace, async () => withWorkspaceNotes(await PlanInit.execute(requestOf(call)))),
+  );
 }

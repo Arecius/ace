@@ -1,5 +1,5 @@
-import { declaresRepositories, withOwnCheckout } from '@/projects/lib/ownCheckout.ts';
-import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
+import { declaresRepositories, withOwnCheckout } from '@/workspaces/lib/ownCheckout.ts';
+import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // The manifest by the own-checkout rule (`lib/ownCheckout.ts`), with the project's path from the
@@ -13,7 +13,7 @@ export async function checkoutOf(
     return { manifest, projectPath: '' };
   }
 
-  const place = await repositoryPlace(projectRoot);
+  const place = await FetchRepositoryPlace.execute({ folder: projectRoot });
 
   return place
     ? { manifest: withOwnCheckout(manifest), projectPath: place.projectPath }

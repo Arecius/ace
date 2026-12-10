@@ -2,7 +2,7 @@ import { resolve } from '@std/path';
 import { sourceFolder } from '@/deploys/lib/checks.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import { readHeader } from '@/deploys/queries/readHeader.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 // For `ace doctor`: each declared script with no help, each `argv` task with no summary.
 export async function helpWarnings(context: ResolveOutput): Promise<HelpWarning[]> {

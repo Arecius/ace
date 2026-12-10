@@ -3,8 +3,8 @@ import { join } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
-import { Resolve } from '@/projects/operations/resolve.ts';
+import { listNamedWorkspaces } from '@/workspaces/queries/listNamedWorkspaces.ts';
+import { Resolve } from '@/workspaces/operations/resolve.ts';
 import { testRoot } from './helpers/testRoot.ts';
 import { resultOf } from './helpers/result.ts';
 
@@ -99,20 +99,46 @@ Deno.test('a directory under ace.yaml without a marker is the default workspace'
     assertEquals(
       events.map((event) => [event.operation, event.event]),
       [
-        ['Projects.Resolve', 'started'],
+        ['Workspaces.Resolve', 'started'],
+        ['Projects.FetchManifest', 'started'],
+        ['Projects.FetchManifest', 'completed'],
         ['Git.ListCheckoutsBehind', 'started'],
         ['Git.ListCheckoutsBehind', 'completed'],
+        ['Git.FetchRepositoryPlace', 'started'],
+        ['Git.FetchRepositoryPlace', 'completed'],
+        ['Projects.FetchManifest', 'started'],
+        ['Projects.FetchManifest', 'completed'],
+        ['Projects.FetchManifest', 'started'],
+        ['Projects.FetchManifest', 'completed'],
         ['Git.ListCheckoutsBehind', 'started'],
         ['Git.ListCheckoutsBehind', 'completed'],
+        ['Git.FetchRepositoryPlace', 'started'],
+        ['Git.FetchRepositoryPlace', 'completed'],
+        ['Projects.FetchManifest', 'started'],
+        ['Projects.FetchManifest', 'completed'],
+        ['Projects.FetchManifest', 'started'],
+        ['Projects.FetchManifest', 'completed'],
         ['Git.ListCheckoutsBehind', 'started'],
         ['Git.ListCheckoutsBehind', 'completed'],
+        ['Git.FetchRepositoryPlace', 'started'],
+        ['Git.FetchRepositoryPlace', 'completed'],
         ['Git.ListCheckoutsBehind', 'started'],
         ['Git.ListCheckoutsBehind', 'completed'],
+        ['Projects.FetchManifest', 'started'],
+        ['Projects.FetchManifest', 'completed'],
+        ['Git.FetchRepositoryPlace', 'started'],
+        ['Git.FetchRepositoryPlace', 'completed'],
+        ['Git.FetchRepositoryPlace', 'started'],
+        ['Git.FetchRepositoryPlace', 'completed'],
         ['Git.FetchLocalSetting', 'started'],
         ['Git.FetchLocalSetting', 'completed'],
         ['Projects.Load', 'started'],
         ['Projects.Load', 'completed'],
-        ['Projects.Resolve', 'completed'],
+        ['Git.FetchRepositoryPlace', 'started'],
+        ['Git.FetchRepositoryPlace', 'completed'],
+        ['Projects.FetchComposeName', 'started'],
+        ['Projects.FetchComposeName', 'completed'],
+        ['Workspaces.Resolve', 'completed'],
       ],
     );
   });

@@ -4,8 +4,8 @@ import { Rejection } from '@/core/operation.ts';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
-import { isMarkedWorkspace } from '@/projects/queries/isMarkedWorkspace.ts';
+import { FetchIsMarkedWorkspace } from '@/workspaces/operations/fetchIsMarkedWorkspace.ts';
+import { FetchMarker } from '@/workspaces/operations/fetchMarker.ts';
 
 type InvalidMarker = NonNullable<DoctorOutput['project']>['invalidMarkers'][number];
 
@@ -48,7 +48,7 @@ async function markerError(
   expected: { project: string; primaryRoot: string },
   folder: string,
 ): Promise<RejectionError | null> {
-  const marker = await refusalOr(readWorkspaceMarker(folder));
+  const marker = await refusalOr(FetchMarker.execute({ folder }));
 
   if (marker instanceof Rejection) {
     return marker.errors[0];
@@ -58,7 +58,11 @@ async function markerError(
 
   if (
     marker &&
-    !(await isMarkedWorkspace({ project, projectRoot: primaryRoot, workspaceRoot: folder }))
+    !(await FetchIsMarkedWorkspace.execute({
+      project,
+      projectRoot: primaryRoot,
+      workspaceRoot: folder,
+    }))
   ) {
     return { id: 'workspace_marker_mismatch' };
   }

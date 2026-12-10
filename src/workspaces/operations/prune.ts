@@ -2,18 +2,18 @@ import { operation, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
-import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import { otherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import {
   ListUnusedSnapshots,
   type UnknownSnapshot,
 } from '@/volumes/operations/listUnusedSnapshots.ts';
 import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
 import { unusedStacks } from '@/workspaces/queries/unusedStacks.ts';
 import { RemoveDockerObjects } from '@/workspaces/operations/removeDockerObjects.ts';

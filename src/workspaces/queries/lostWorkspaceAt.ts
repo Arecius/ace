@@ -1,11 +1,11 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import { exists } from '@/infrastructure/paths.ts';
 import { FetchIsLinkedWorktree } from '@/git/operations/fetchIsLinkedWorktree.ts';
-import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
-import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
-import { manifestIn } from '@/projects/queries/manifestIn.ts';
-import { repositoryPlace } from '@/projects/queries/repositoryPlace.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
+import { repositoriesOf } from '@/workspaces/lib/ownCheckout.ts';
+import { WorkspaceMarkerSchema } from '@/workspaces/marker.ts';
+import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
+import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
 
 // Whether the folder, in which no workspace was found, is a workspace all the same: a linked
 // worktree named as a workspace, in a folder named as the project's workspaces folder or holding
@@ -14,7 +14,7 @@ import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 // is the folder of ace.yaml in a worktree of the project's own checkout, the Compose project
 // directory for declared repositories.
 export async function lostWorkspaceAt(folder: string): Promise<boolean> {
-  const manifest = await manifestIn(folder);
+  const manifest = await FetchManifest.execute({ folder });
 
   if (!manifest) {
     return false;
@@ -51,7 +51,7 @@ export async function lostWorkspaceAt(folder: string): Promise<boolean> {
 // The folder of the workspace a project's folder is in: the top of the linked worktree it lies
 // below, else the folder itself.
 async function worktreeHolding(directory: string): Promise<string> {
-  const place = await repositoryPlace(directory);
+  const place = await FetchRepositoryPlace.execute({ folder: directory });
 
   return place?.projectPath && (await FetchIsLinkedWorktree.execute({ folder: place.top }))
     ? place.top

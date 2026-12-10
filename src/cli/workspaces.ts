@@ -15,7 +15,7 @@ import {
   type PrunedStack,
   prunesAnything,
 } from '@/workspaces/operations/prune.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { unknownSnapshotLine } from './human/snapshots.ts';
 import type { Arguments } from './arguments.ts';

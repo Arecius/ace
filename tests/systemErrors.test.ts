@@ -5,7 +5,7 @@ import { isSystemError } from '@/core/systemError.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { List as SlotsList } from '@/slots/operations/list.ts';
-import { Resolve } from '@/projects/operations/resolve.ts';
+import { Resolve } from '@/workspaces/operations/resolve.ts';
 import { Load } from '@/projects/operations/load.ts';
 import { resultOf } from './helpers/result.ts';
 import { testRoot } from './helpers/testRoot.ts';

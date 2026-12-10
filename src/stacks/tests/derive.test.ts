@@ -2,6 +2,9 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { Load } from '@/projects/operations/load.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import { container, fakeInspection, tracing } from './fakes.ts';
 
@@ -37,6 +40,25 @@ async function withProject(run: (primary: string) => Promise<void>): Promise<voi
   }
 }
 
+// The default workspace of the project, as its caller resolves it.
+async function resolvedAt(primary: string): Promise<ResolveOutput> {
+  const project = await Load.execute({ manifestFile: join(primary, 'ace.yaml') });
+
+  return {
+    project,
+    manifest: project.manifest,
+    projectRoot: primary,
+    workspaceName: 'default',
+    workspaceRoot: primary,
+    composeProject: await FetchComposeName.execute({
+      project: 'shop',
+      workspace: 'default',
+      folder: primary,
+    }),
+    repositoryRoots: [],
+  };
+}
+
 function deriving(containers = [container('web')]) {
   const { trace, events } = tracing();
 
@@ -51,10 +73,9 @@ function deriving(containers = [container('web')]) {
 Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of a workspace', () =>
   withProject(async (primary) => {
     const { deps, trace, events } = deriving();
+    const resolved = await resolvedAt(primary);
 
-    const derived = await runWithTrace(trace, () =>
-      Derive.execute({ ...deps, directory: primary }),
-    );
+    const derived = await runWithTrace(trace, () => Derive.execute({ ...deps, resolved }));
 
     assertEquals(derived.workspaceName, 'default');
     assertEquals(derived.workspaceRoot, primary);
@@ -75,18 +96,6 @@ Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of 
 
     assertEquals(events, [
       'Stacks.Derive started',
-      'Projects.Select started',
-      'Projects.Resolve started',
-      'Git.ListCheckoutsBehind started',
-      'Git.ListCheckoutsBehind completed',
-      'Git.ListCheckoutsBehind started',
-      'Git.ListCheckoutsBehind completed',
-      'Git.FetchLocalSetting started',
-      'Git.FetchLocalSetting completed',
-      'Projects.Load started',
-      'Projects.Load completed',
-      'Projects.Resolve completed',
-      'Projects.Select completed',
       'Docker.ListContainersByLabel started',
       'Docker.ListContainersByLabel completed',
       'Stacks.ResolvePorts started',
@@ -98,7 +107,7 @@ Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of 
 
     const asked = await Derive.execute({
       ...deriving([]).deps,
-      directory: primary,
+      resolved,
       variant: { name: 'debug', set: { EXTRA: '1' } },
     });
 
@@ -112,11 +121,12 @@ Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of 
 Deno.test('Stacks.Derive rejects a variant ace.yaml does not declare', () =>
   withProject(async (primary) => {
     const { deps, trace, events } = deriving();
+    const resolved = await resolvedAt(primary);
 
     const rejection = await assertRejects(
       () =>
         runWithTrace(trace, () =>
-          Derive.execute({ ...deps, directory: primary, variant: { name: 'ghost', set: {} } }),
+          Derive.execute({ ...deps, resolved, variant: { name: 'ghost', set: {} } }),
         ),
       Rejection,
     );
@@ -127,30 +137,16 @@ Deno.test('Stacks.Derive rejects a variant ace.yaml does not declare', () =>
   }),
 );
 
-Deno.test('Stacks.Derive passes on the refusal of the selection', async () => {
-  const { deps, trace, events } = deriving();
-
-  const rejection = await assertRejects(
-    () =>
-      runWithTrace(trace, () =>
-        Derive.execute({ ...deps, directory: join(testRoot, 'no-project-here') }),
-      ),
-    Rejection,
-  );
-
-  assertEquals(rejection.errors, [{ id: 'project_required' }]);
-  assertEquals(events.at(-1), 'Stacks.Derive rejected');
-});
-
 Deno.test(
   'Stacks.Derive rejects a variant other than the running one unless it may change it',
   () =>
     withProject(async (primary) => {
       const { deps, trace, events } = deriving();
       const variant = { name: 'debug', set: { EXTRA: '1' } };
+      const resolved = await resolvedAt(primary);
 
       const rejection = await assertRejects(
-        () => runWithTrace(trace, () => Derive.execute({ ...deps, directory: primary, variant })),
+        () => runWithTrace(trace, () => Derive.execute({ ...deps, resolved, variant })),
         Rejection,
       );
 
@@ -171,7 +167,7 @@ Deno.test(
 
       const changing = await Derive.execute({
         ...deriving().deps,
-        directory: primary,
+        resolved,
         variant,
         changeVariant: true,
       });
@@ -182,7 +178,7 @@ Deno.test(
       // Asking for the variant that runs, or for none, is never a mismatch.
       const same = await Derive.execute({
         ...deriving().deps,
-        directory: primary,
+        resolved,
         variant: { name: null, set: {} },
       });
 

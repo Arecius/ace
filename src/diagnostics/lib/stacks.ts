@@ -1,7 +1,7 @@
 import { newestCreation } from '@/core/newestCreation.ts';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import type { Inspection } from '@/docker/docker.ts';
-import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import type { OtherCheckouts } from '@/workspaces/workspaces.ts';
 import type { StackOwner } from '@/workspaces/lib/stackOwner.ts';
 import { FetchStackOwner } from '@/workspaces/operations/fetchStackOwner.ts';
 

@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { FetchWorktreeRecord } from '@/git/operations/fetchWorktreeRecord.ts';
-import { ownWorktree } from '@/projects/lib/ownWorktree.ts';
+import { ownWorktree } from '@/workspaces/lib/ownWorktree.ts';
 
 // Git's files for a repository `shop` and its worktree `spaces/feature`, written by hand.
 async function layout(run: (root: string) => Promise<void>): Promise<void> {

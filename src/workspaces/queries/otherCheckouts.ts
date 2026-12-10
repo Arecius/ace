@@ -5,17 +5,17 @@ import { join, relative, resolve, SEPARATOR } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical, contains, exists } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { readWorkspaceMarker } from '@/workspaces/queries/readWorkspaceMarker.ts';
+import { workspacesRoot } from '@/workspaces/queries/workspacesRoot.ts';
+import { checkoutAnchor } from '@/workspaces/lib/ownCheckout.ts';
+import { checkoutOf } from '@/workspaces/queries/checkoutOf.ts';
+import { workspaceFolder } from '@/workspaces/queries/workspaceFolder.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
 import { ListRecordedWorktrees } from '@/git/operations/listRecordedWorktrees.ts';
-import { manifestIn } from '@/projects/queries/manifestIn.ts';
-import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
+import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
+import { worktreeLinks } from '@/workspaces/queries/worktreeLinks.ts';
 
 export type OtherCheckouts = {
   // The workspaces folder of this checkout.
@@ -85,7 +85,9 @@ async function ownerOfFolder(own: Place, folder: string): Promise<string | null>
     const theirs = marker.project === project && checkout !== projectRoot;
 
     // A marker naming a checkout that is gone says nothing about who uses the folder now.
-    return theirs && (await manifestIn(checkout))?.project.id === project ? checkout : null;
+    return theirs && (await FetchManifest.execute({ folder: checkout }))?.project.id === project
+      ? checkout
+      : null;
   }
 
   if ((await worktreeLinks({ ...own, workspaceRoot: folder })).length) {
@@ -101,7 +103,7 @@ async function ownerOfFolder(own: Place, folder: string): Promise<string | null>
       // From their repository up to where their ace.yaml is, as ours is from ours.
       const up = path.split('/').filter((part) => part && part !== '.');
       const theirs = join(resolve(behind, ...up.map(() => '..')), relative(anchor, projectRoot));
-      const id = (await manifestIn(theirs))?.project.id;
+      const id = (await FetchManifest.execute({ folder: theirs }))?.project.id;
 
       if (id === undefined || id === project) {
         return theirs;
@@ -172,7 +174,7 @@ async function stacksOf(
 
   for (const [workspace, folder] of folders) {
     try {
-      stacks.add(await composeProjectName({ project, workspace, folder }));
+      stacks.add(await FetchComposeName.execute({ project, workspace, folder }));
     } catch (error) {
       // A name that gives no stack name has no stack to keep.
       if (!(error instanceof Rejection)) {

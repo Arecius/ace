@@ -4,7 +4,7 @@ import { checkoutRun, sourceFolder } from '@/deploys/lib/checks.ts';
 import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
 import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { scriptCommand } from '@/infrastructure/scriptCommand.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type StatusInput = {
   runner: ProcessRunner;

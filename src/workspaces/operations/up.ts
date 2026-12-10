@@ -7,6 +7,7 @@ import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';
 import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 import { Derive, type DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
@@ -138,7 +139,7 @@ export const Up = operation({
 
 // The workspace as it is, or the project a named workspace that does not exist is created in.
 async function validate(input: UpInput): Promise<Selected> {
-  const { inspection, probe, located = ignored } = input;
+  const { located = ignored } = input;
   const { directory, workspace, variant, resume } = input;
 
   if (resume) {
@@ -148,22 +149,11 @@ async function validate(input: UpInput): Promise<Selected> {
   const named = workspace !== undefined && workspace !== 'default';
   const asked = { directory, workspace, variant, changeVariant: true };
 
-  const context = named
-    ? await derivedIfExists(input, asked)
-    : await Derive.execute({ inspection, probe, ...asked });
+  const context = named ? await derivedIfExists(input, asked) : await derived(input, workspace);
 
   // A workspace whose creation stopped half way is created again, which finishes it.
   if (!context || (named && (await unfinished(context.workspaceRoot)))) {
-    return {
-      project: await Derive.execute({
-        inspection,
-        probe,
-        directory,
-        workspace: undefined,
-        variant,
-        changeVariant: true,
-      }),
-    };
+    return { project: await derived(input, undefined) };
   }
 
   located({ context, created: false });
@@ -288,17 +278,8 @@ async function repaired(
     return { context, restored };
   }
 
-  const { inspection, probe, located = ignored } = input;
-  const { directory, workspace, variant } = input;
-
-  const anew = await Derive.execute({
-    inspection,
-    probe,
-    directory,
-    workspace,
-    variant,
-    changeVariant: true,
-  });
+  const { located = ignored } = input;
+  const anew = await derived(input, input.workspace);
 
   located({ context: anew, created: false });
 
@@ -314,8 +295,8 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
     return { context, created, start, resumed };
   }
 
-  const { git, inspection, probe, located = ignored } = input;
-  const { directory, workspace, variant, branches, notice } = input;
+  const { git, located = ignored } = input;
+  const { workspace, branches, notice } = input;
   const name = workspace as string;
 
   const { start } = await Ensure.execute({
@@ -327,14 +308,7 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   });
 
   const reached = {
-    context: await Derive.execute({
-      inspection,
-      probe,
-      directory,
-      workspace,
-      variant,
-      changeVariant: true,
-    }),
+    context: await derived(input, workspace),
     created: true,
     start,
   };
@@ -342,4 +316,12 @@ async function reach(input: UpInput, selected: Selected): Promise<Reached & { re
   located(reached);
 
   return { ...reached, resumed: false };
+}
+
+// The workspace of the directory, or the one named, derived to be brought up.
+async function derived(input: UpInput, workspace: string | undefined): Promise<DerivedContext> {
+  const { inspection, probe, directory, variant } = input;
+  const resolved = await Select.execute({ directory, workspace });
+
+  return Derive.execute({ resolved, inspection, probe, variant, changeVariant: true });
 }

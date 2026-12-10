@@ -21,8 +21,6 @@ volumes:
   data:
 `;
 
-const identity = ['-c', 'user.name=acme', '-c', 'user.email=acme@example.com'];
-
 async function gitIn(cwd: string, ...args: string[]): Promise<void> {
   const { success, stderr } = await new Deno.Command('git', {
     args,
@@ -210,25 +208,18 @@ async function belowTop(base: string) {
   await gitIn(top, 'init', '--quiet', '--initial-branch=trunk');
   await gitIn(top, 'add', 'services/api/config/web.env');
 
-  const note = {
-    id: 'init_project_below_top',
-    projectPath: join('services', 'api'),
-    top,
-    folder: join(base, 'acme-workspaces'),
-  };
-
-  return { top, project, note };
+  return { top, project };
 }
 
-Deno.test('Projects.Init below the top of a repository says where its workspaces go', () =>
+// What it says about its workspaces is `Workspaces.ListInitNotes`'s.
+Deno.test('Projects.Init below the top of a repository plans and writes the same ace.yaml', () =>
   withFolder(async (root) => {
-    const { top, project, note } = await belowTop(dirname(root));
+    const { top, project } = await belowTop(dirname(root));
 
     const notes: Notice[] = [
       { id: 'init_volumes_not_seeded', volumes: ['data'] },
       { id: 'init_environment_file_unignored', files: ['.env'] },
       { id: 'init_commit_needed', files: ['compose.yaml'] },
-      note,
     ];
 
     const planned = await resultOf(() => PlanInit.execute({ git, directory: project }));
@@ -251,7 +242,7 @@ Deno.test('Projects.Init below the top of a repository says where its workspaces
 
 Deno.test('Projects.Init.Plan below the top reads the ignore file of the repository top', () =>
   withFolder(async (root) => {
-    const { top, project, note } = await belowTop(dirname(root));
+    const { top, project } = await belowTop(dirname(root));
 
     await Deno.writeTextFile(join(top, '.gitignore'), '.env\n');
 
@@ -260,33 +251,6 @@ Deno.test('Projects.Init.Plan below the top reads the ignore file of the reposit
     assertEquals(planned.success && planned.data.notes, [
       { id: 'init_volumes_not_seeded', volumes: ['data'] },
       { id: 'init_commit_needed', files: ['compose.yaml'] },
-      note,
-    ]);
-  }),
-);
-
-Deno.test('Projects.Init.Plan below the top suggests a folder of its own from the top', () =>
-  withFolder(async (root) => {
-    const base = dirname(root);
-    const { top, project, note } = await belowTop(base);
-    const other = join(base, 'acme-old');
-
-    // Another clone given this checkout's workspaces folder, with a workspace in it.
-    await gitIn(top, 'add', '.');
-    await gitIn(top, ...identity, 'commit', '--quiet', '-m', 'init');
-    await gitIn(base, 'clone', '--quiet', top, other);
-    await gitIn(other, 'worktree', 'add', '--quiet', '-b', 'fix', join(note.folder, 'fix'));
-
-    const planned = await resultOf(() => PlanInit.execute({ git, directory: project }));
-
-    assertEquals(planned.success && planned.data.notes.slice(-2), [
-      note,
-      {
-        id: 'init_workspaces_folder_shared',
-        checkout: join(other, 'services', 'api'),
-        folder: note.folder,
-        suggested: '../acme-own-workspaces',
-      },
     ]);
   }),
 );

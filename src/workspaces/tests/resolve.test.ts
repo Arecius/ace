@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Rejection, type RejectionError } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { Resolve } from '@/projects/operations/resolve.ts';
+import { Resolve } from '@/workspaces/operations/resolve.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
@@ -73,7 +73,7 @@ async function errorsOf(
   return { errors: rejection.errors, events };
 }
 
-Deno.test('Projects.Resolve finds the default workspace from a folder inside it', () =>
+Deno.test('Workspaces.Resolve finds the default workspace from a folder inside it', () =>
   withFolder(async (root) => {
     const project = join(root, 'shop');
 
@@ -112,9 +112,36 @@ Deno.test('Projects.Resolve finds the default workspace from a folder inside it'
       await composeProjectName({ project: 'shop', workspace: 'default', folder: project }),
     );
 
-    // Projects.Resolve around Projects.Load and five reads of Git's files.
+    // Workspaces.Resolve around eleven reads of Git's files, six reads of an ace.yaml to place the
+    // folder, Projects.Load and Projects.FetchComposeName.
     assertEquals(events, [
       'started',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
+      'started',
+      'completed',
       'started',
       'completed',
       'started',
@@ -132,7 +159,7 @@ Deno.test('Projects.Resolve finds the default workspace from a folder inside it'
   }),
 );
 
-Deno.test('Projects.Resolve gives a named workspace the manifest of its primary', () =>
+Deno.test('Workspaces.Resolve gives a named workspace the manifest of its primary', () =>
   withFolder(async (root) => {
     const primary = join(root, 'shop');
     const workspace = join(root, 'shop-workspaces', 'feature');
@@ -150,29 +177,31 @@ Deno.test('Projects.Resolve gives a named workspace the manifest of its primary'
   }),
 );
 
-Deno.test('Projects.Resolve finds stack repository roots from the Compose project directory', () =>
-  withFolder(async (root) => {
-    const directory = join(root, 'services', 'shop');
+Deno.test(
+  'Workspaces.Resolve finds stack repository roots from the Compose project directory',
+  () =>
+    withFolder(async (root) => {
+      const directory = join(root, 'services', 'shop');
 
-    await Deno.mkdir(join(root, '.git'));
-    await writeProject(directory, 'shop', '..');
+      await Deno.mkdir(join(root, '.git'));
+      await writeProject(directory, 'shop', '..');
 
-    const resolved = await Resolve.execute({ directory });
+      const resolved = await Resolve.execute({ directory });
 
-    assertEquals(resolved.project.root, join(root, 'services'));
-    assertEquals(resolved.projectPath, join('services', 'shop'));
-    assertEquals(resolved.repositoryRoots, [root]);
-  }),
+      assertEquals(resolved.project.root, join(root, 'services'));
+      assertEquals(resolved.projectPath, join('services', 'shop'));
+      assertEquals(resolved.repositoryRoots, [root]);
+    }),
 );
 
-Deno.test('Projects.Resolve rejects a missing directory before it reads anything', async () => {
+Deno.test('Workspaces.Resolve rejects a missing directory before it reads anything', async () => {
   assertEquals(await errorsOf(''), {
     errors: [{ id: 'directory_required' }],
     events: ['started', 'rejected'],
   });
 });
 
-Deno.test('Projects.Resolve rejects a folder with no project at or above it', () =>
+Deno.test('Workspaces.Resolve rejects a folder with no project at or above it', () =>
   withFolder(async (root) => {
     await Deno.mkdir(join(root, 'empty', 'inner'), { recursive: true });
 
@@ -182,7 +211,7 @@ Deno.test('Projects.Resolve rejects a folder with no project at or above it', ()
   }),
 );
 
-Deno.test('Projects.Resolve rejects a workspace whose primary has no ace.yaml', () =>
+Deno.test('Workspaces.Resolve rejects a workspace whose primary has no ace.yaml', () =>
   withFolder(async (root) => {
     const workspace = join(root, 'feature');
 
@@ -193,7 +222,7 @@ Deno.test('Projects.Resolve rejects a workspace whose primary has no ace.yaml', 
   }),
 );
 
-Deno.test('Projects.Resolve rejects a marker it cannot use', () =>
+Deno.test('Workspaces.Resolve rejects a marker it cannot use', () =>
   withFolder(async (root) => {
     const broken = join(root, 'broken');
     const foreign = join(root, 'foreign');
@@ -206,7 +235,7 @@ Deno.test('Projects.Resolve rejects a marker it cannot use', () =>
   }),
 );
 
-Deno.test('Projects.Resolve rejects a marker that names another project', () =>
+Deno.test('Workspaces.Resolve rejects a marker that names another project', () =>
   withFolder(async (root) => {
     const workspace = join(root, 'feature');
 
@@ -217,7 +246,7 @@ Deno.test('Projects.Resolve rejects a marker that names another project', () =>
   }),
 );
 
-Deno.test('Projects.Resolve passes on the rejection of an ace.yaml that cannot be used', () =>
+Deno.test('Workspaces.Resolve passes on the rejection of an ace.yaml that cannot be used', () =>
   withFolder(async (root) => {
     await Deno.writeTextFile(join(root, 'ace.yaml'), 'schemaVersion: 1\n');
 
@@ -225,7 +254,7 @@ Deno.test('Projects.Resolve passes on the rejection of an ace.yaml that cannot b
   }),
 );
 
-Deno.test('Projects.Resolve tells a refused read from any other system refusal', () =>
+Deno.test('Workspaces.Resolve tells a refused read from any other system refusal', () =>
   withFolder(async (root) => {
     const unreadable = join(root, 'unreadable');
 

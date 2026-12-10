@@ -5,7 +5,7 @@ import { checkoutOf } from '@/deploys/queries/checkoutOf.ts';
 import { readEnvironment } from '@/deploys/queries/readEnvironment.ts';
 import { CheckCommit, type Inspection } from '@/deploys/operations/checkCommit.ts';
 import type { Git } from '@/git/git.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 export type InspectInput = {
   git: Git;

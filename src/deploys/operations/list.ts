@@ -19,7 +19,7 @@ import { FetchOriginUrl } from '@/git/operations/fetchOriginUrl.ts';
 import { ListLocalTags } from '@/git/operations/listLocalTags.ts';
 import { ListOriginTags } from '@/git/operations/listOriginTags.ts';
 import { ListRefs } from '@/git/operations/listRefs.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type ListInput = { git: Git; context: ResolveOutput; environment?: string };
 

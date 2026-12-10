@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
-import { Select } from '@/projects/operations/select.ts';
+import { Select } from '@/workspaces/operations/select.ts';
 
 const testRoot = Deno.env.get('ACE_TEST_ROOT') ?? '/tmp/ace-tests';
 
@@ -76,7 +76,7 @@ async function errorsOf(input: { directory: string; workspace?: string }) {
   return { errors: rejection.errors, events };
 }
 
-Deno.test('Projects.Select gives the workspace the directory is in when none is named', () =>
+Deno.test('Workspaces.Select gives the workspace the directory is in when none is named', () =>
   withProject(async ({ primary, feature }) => {
     const unnamed = selecting();
     const here = await runWithTrace(unnamed.trace, () => Select.execute({ directory: primary }));
@@ -85,18 +85,32 @@ Deno.test('Projects.Select gives the workspace the directory is in when none is 
     assertEquals(here.workspaceRoot, primary);
 
     assertEquals(unnamed.events, [
-      'Projects.Select started',
-      'Projects.Resolve started',
+      'Workspaces.Select started',
+      'Workspaces.Resolve started',
+      'Projects.FetchManifest started',
+      'Projects.FetchManifest completed',
       'Git.ListCheckoutsBehind started',
       'Git.ListCheckoutsBehind completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
       'Git.ListCheckoutsBehind started',
       'Git.ListCheckoutsBehind completed',
+      'Projects.FetchManifest started',
+      'Projects.FetchManifest completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
       'Git.FetchLocalSetting started',
       'Git.FetchLocalSetting completed',
       'Projects.Load started',
       'Projects.Load completed',
-      'Projects.Resolve completed',
-      'Projects.Select completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Projects.FetchComposeName started',
+      'Projects.FetchComposeName completed',
+      'Workspaces.Resolve completed',
+      'Workspaces.Select completed',
     ]);
 
     const same = await Select.execute({ directory: feature, workspace: 'feature' });
@@ -106,7 +120,7 @@ Deno.test('Projects.Select gives the workspace the directory is in when none is 
   }),
 );
 
-Deno.test('Projects.Select gives the named workspace of the same project, or its default', () =>
+Deno.test('Workspaces.Select gives the named workspace of the same project, or its default', () =>
   withProject(async ({ primary, feature }) => {
     const named = selecting();
 
@@ -119,28 +133,58 @@ Deno.test('Projects.Select gives the named workspace of the same project, or its
     assertEquals(selected.projectRoot, primary);
 
     assertEquals(named.events, [
-      'Projects.Select started',
-      'Projects.Resolve started',
+      'Workspaces.Select started',
+      'Workspaces.Resolve started',
+      'Projects.FetchManifest started',
+      'Projects.FetchManifest completed',
       'Git.ListCheckoutsBehind started',
       'Git.ListCheckoutsBehind completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
       'Git.ListCheckoutsBehind started',
       'Git.ListCheckoutsBehind completed',
+      'Projects.FetchManifest started',
+      'Projects.FetchManifest completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
       'Git.FetchLocalSetting started',
       'Git.FetchLocalSetting completed',
       'Projects.Load started',
       'Projects.Load completed',
-      'Projects.Resolve completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Projects.FetchComposeName started',
+      'Projects.FetchComposeName completed',
+      'Workspaces.Resolve completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
       'Git.FetchLocalSetting started',
       'Git.FetchLocalSetting completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
       'Git.FetchLocalSetting started',
       'Git.FetchLocalSetting completed',
-      'Projects.Resolve started',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Workspaces.Resolve started',
+      'Projects.FetchManifest started',
+      'Projects.FetchManifest completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
       'Projects.Load started',
       'Projects.Load completed',
       'Projects.Load started',
       'Projects.Load completed',
-      'Projects.Resolve completed',
-      'Projects.Select completed',
+      'Projects.FetchComposeName started',
+      'Projects.FetchComposeName completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Workspaces.Resolve completed',
+      'Workspaces.Select completed',
     ]);
 
     const primaryOne = await Select.execute({
@@ -153,62 +197,116 @@ Deno.test('Projects.Select gives the named workspace of the same project, or its
   }),
 );
 
-Deno.test('Projects.Select rejects a missing directory and a workspace the project lacks', () =>
+Deno.test('Workspaces.Select rejects a missing directory and a workspace the project lacks', () =>
   withProject(async ({ primary }) => {
     assertEquals(await errorsOf({ directory: '' }), {
       errors: [{ id: 'directory_required' }],
-      events: ['Projects.Select started', 'Projects.Select rejected'],
+      events: ['Workspaces.Select started', 'Workspaces.Select rejected'],
     });
 
     assertEquals(await errorsOf({ directory: primary, workspace: 'ghost' }), {
       errors: [{ id: 'workspace_not_found' }],
       events: [
-        'Projects.Select started',
-        'Projects.Resolve started',
+        'Workspaces.Select started',
+        'Workspaces.Resolve started',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
         'Projects.Load started',
         'Projects.Load completed',
-        'Projects.Resolve completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchComposeName started',
+        'Projects.FetchComposeName completed',
+        'Workspaces.Resolve completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
-        'Projects.Select rejected',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Workspaces.Select rejected',
       ],
     });
   }),
 );
 
-Deno.test('Projects.Select passes on the rejection of Projects.Resolve', () =>
+Deno.test('Workspaces.Select passes on the rejection of Workspaces.Resolve', () =>
   withProject(async ({ workspaces }) => {
     assertEquals(await errorsOf({ directory: workspaces, workspace: 'feature' }), {
       errors: [{ id: 'project_required' }],
       events: [
-        'Projects.Select started',
-        'Projects.Resolve started',
+        'Workspaces.Select started',
+        'Workspaces.Resolve started',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
-        'Projects.Resolve rejected',
-        'Projects.Select rejected',
+        'Git.FetchRepositoryPlace started',
+        'Git.FetchRepositoryPlace completed',
+        'Projects.FetchManifest started',
+        'Projects.FetchManifest completed',
+        'Workspaces.Resolve rejected',
+        'Workspaces.Select rejected',
       ],
     });
   }),
 );
 
-Deno.test('Projects.Select rejects when the folder of the workspaces cannot be read', () =>
+Deno.test('Workspaces.Select rejects when the folder of the workspaces cannot be read', () =>
   withProject(async ({ primary, workspaces }) => {
     await Deno.chmod(workspaces, 0o000);
 

@@ -1,6 +1,6 @@
 import { basename, join } from '@std/path';
 import { onSystemError } from '@/core/systemError.ts';
-import { upFrom } from '@/projects/lib/ownCheckout.ts';
+import { upFrom } from '@/workspaces/lib/ownCheckout.ts';
 
 // The top of the worktree of a named workspace whose project's folder is `folder`: the folder of
 // the workspaces folder, named after the workspace and holding `.git`. `folder` itself for a project

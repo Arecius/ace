@@ -1,6 +1,6 @@
 import { isAbsolute } from '@std/path';
 import { z } from 'zod';
-import { workspaceNamePattern } from '@/projects/projects.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
 
 // The marker of a named workspace: it names the project and workspace itself, so nothing else is
 // needed to interpret it.

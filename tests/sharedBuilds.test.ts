@@ -7,7 +7,7 @@ import type { Docker, ComposeModel } from '@/docker/docker.ts';
 import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process/request.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
-import { workspaceNamePattern } from '@/projects/projects.ts';
+import { workspaceNamePattern } from '@/workspaces/workspaces.ts';
 import { inputHash } from '@/stacks/queries/inputHash.ts';
 import { readHolders } from '@/slots/queries/holders.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';

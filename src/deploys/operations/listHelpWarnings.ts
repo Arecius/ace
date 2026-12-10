@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import { helpWarnings } from '@/deploys/queries/helpWarnings.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type ListHelpWarningsInput = { context: ResolveOutput };
 

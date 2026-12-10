@@ -5,7 +5,7 @@ import { ListImagesByLabel } from '@/docker/operations/listImagesByLabel.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
-import type { OtherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import type { OtherCheckouts } from '@/workspaces/queries/otherCheckouts.ts';
 import { identity, imageNames } from '@/workspaces/lib/dockerNames.ts';
 import type { OnlyVolumes, PrunedStack } from '@/workspaces/operations/prune.ts';
 import { stackOwner, type StackOwner } from '@/workspaces/lib/stackOwner.ts';

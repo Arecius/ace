@@ -14,7 +14,7 @@ import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts'
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
-import type { ResolveOutput } from '@/projects/operations/resolve.ts';
+import type { ResolveOutput } from '@/projects/schemas.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
 type Selected = Pick<ResolveOutput, 'workspaceName' | 'workspaceRoot' | 'composeProject'>;
