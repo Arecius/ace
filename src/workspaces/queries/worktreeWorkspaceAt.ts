@@ -5,7 +5,7 @@ import { canonical } from '@/infrastructure/paths.ts';
 import { ListCheckoutsBehind } from '@/git/operations/listCheckoutsBehind.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
-import { manifestIn } from '@/projects/queries/manifestIn.ts';
+import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
 import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { worktreeLinks } from '@/projects/queries/worktreeLinks.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
@@ -24,7 +24,7 @@ type WorktreeWorkspace = {
 
 // The worktree workspace whose folder or definition folder this is, found from inside it.
 export async function worktreeWorkspaceAt(folder: string): Promise<WorktreeWorkspace | null> {
-  const own = await manifestIn(folder);
+  const own = await FetchManifest.execute({ folder });
 
   // The project's own checkout, with or without an ace.yaml in the worktree.
   for (const projectRoot of await ListCheckoutsBehind.execute({ folder })) {
@@ -127,7 +127,7 @@ async function workspaceOf(input: {
   own: Manifest | null;
 }): Promise<WorktreeWorkspace | null> {
   const { projectRoot, workspaceRoot, worktreeRoot, own } = input;
-  const main = await manifestIn(projectRoot);
+  const main = await FetchManifest.execute({ folder: projectRoot });
   const manifest = main ?? own;
   const workspaceName = basename(worktreeRoot);
 

@@ -3,7 +3,7 @@ import { exists } from '@/infrastructure/paths.ts';
 import { FetchIsLinkedWorktree } from '@/git/operations/fetchIsLinkedWorktree.ts';
 import { repositoriesOf } from '@/projects/lib/ownCheckout.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
-import { manifestIn } from '@/projects/queries/manifestIn.ts';
+import { FetchManifest } from '@/projects/operations/fetchManifest.ts';
 import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 
@@ -14,7 +14,7 @@ import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 // is the folder of ace.yaml in a worktree of the project's own checkout, the Compose project
 // directory for declared repositories.
 export async function lostWorkspaceAt(folder: string): Promise<boolean> {
-  const manifest = await manifestIn(folder);
+  const manifest = await FetchManifest.execute({ folder });
 
   if (!manifest) {
     return false;
