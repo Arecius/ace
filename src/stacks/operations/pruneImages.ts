@@ -11,12 +11,12 @@ import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/
 import { ManifestSchema } from '@/projects/projects.ts';
 import { buildCacheRepository } from '@/stacks/lib/buildNames.ts';
 import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
-import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 
 export type PruneImagesInput = {
   docker: Docker;
   projectId: string;
   composeProject: string;
+  legacySuffixPattern: string;
   legacy?: boolean;
   dryRun?: boolean;
 };
@@ -47,6 +47,7 @@ type PruneScope = {
   projectId: string;
   composeProject: string;
   repository: string;
+  legacySuffixPattern: RegExp;
   legacy: boolean;
   dryRun: boolean;
   used: Set<string>;
@@ -74,14 +75,32 @@ export const PruneImages = operation({
 });
 
 async function process(input: PruneImagesInput): Promise<PruneImagesOutput> {
-  const { docker, projectId, composeProject, legacy = false, dryRun = false } = input;
+  const {
+    docker,
+    projectId,
+    composeProject,
+    legacySuffixPattern,
+    legacy = false,
+    dryRun = false,
+  } = input;
+
   const repository = buildCacheRepository(projectId);
 
   const listed = await ListImageIds.execute({ docker, selection: { all: true } });
   requireWholeListing(listed.outcome);
   const used = await imagesInUse(docker);
   const descriptions = await describeImages(docker, [...new Set(listed.ids)]);
-  const scope: PruneScope = { projectId, composeProject, repository, legacy, dryRun, used };
+
+  const scope: PruneScope = {
+    projectId,
+    composeProject,
+    repository,
+    legacySuffixPattern: new RegExp(legacySuffixPattern),
+    legacy,
+    dryRun,
+    used,
+  };
+
   const removed: PrunedImage[] = [];
   const decisions: ImageDecision[] = [];
 
@@ -160,7 +179,7 @@ async function ownershipOf(image: SizedImage, scope: PruneScope): Promise<ImageO
   const cacheTags = tags.filter((tag) => tag.startsWith(`${scope.repository}:`));
   const owned = cacheTags.length > 0 || labels['dev.ace.project'] === scope.projectId;
 
-  return { stack, cacheTags, owned, owner: await legacyOwner(scope.projectId, stack) };
+  return { stack, cacheTags, owned, owner: await legacyOwner(scope, stack) };
 }
 
 async function decide(
@@ -281,7 +300,6 @@ async function isOwnTag(
   scope: PruneScope,
   ownership: ImageOwnership,
 ): Promise<boolean> {
-  const { projectId } = scope;
   const { stack, cacheTags, owned, owner } = ownership;
 
   if (cacheTags.includes(tag)) {
@@ -298,7 +316,7 @@ async function isOwnTag(
     return owner === 'own' || (owned && owner === 'ambiguous');
   }
 
-  return (await legacyOwner(projectId, match[1])) === 'own';
+  return (await legacyOwner(scope, match[1])) === 'own';
 }
 
 function requireWholeListing(outcome: ProcessOutcome): void {
@@ -307,10 +325,12 @@ function requireWholeListing(outcome: ProcessOutcome): void {
   }
 }
 
-// Enumerate every split allowed by the manifest and workspace validators. A 20-character project
-// slug also represents longer IDs, which cannot be recovered from Compose's label. The hash says
-// only where the stack ran, not which split was used. `default` has no special prefix reservation.
-async function legacyOwner(project: string, stack: string): Promise<LegacyOwner> {
+// A 20-character project slug can represent longer IDs. The directory hash gives no way to tell
+// which split of the stack name was used.
+async function legacyOwner(
+  { projectId: project, legacySuffixPattern }: PruneScope,
+  stack: string,
+): Promise<LegacyOwner> {
   const { workspacePart } = await FetchComposeNameMatch.execute({ project, stack });
 
   if (workspacePart === null) {
@@ -324,17 +344,13 @@ async function legacyOwner(project: string, stack: string): Promise<LegacyOwner>
   for (let index = 1; index < stem.length; index += 1) {
     if (stem[index] === '-') {
       const id = stem.slice(0, index);
-      const workspace = stem.slice(index + 1);
-
-      const validWorkspace =
-        workspace === 'default' ||
-        WorkspaceMarkerSchema.shape.workspace.safeParse(workspace).success;
+      const suffix = stem.slice(index + 1);
 
       if (
         id.length <= 20 &&
-        workspace.length <= 20 &&
+        suffix.length <= 20 &&
         ManifestSchema.shape.project.shape.id.safeParse(id).success &&
-        validWorkspace
+        legacySuffixPattern.test(suffix)
       ) {
         owners.add(id);
         truncated ||= id.length === 20;
