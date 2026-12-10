@@ -34,7 +34,7 @@ export async function unownedStacks(
       listings[kind].execute({ inspection, label: 'com.docker.compose.project' }),
     );
 
-    objects = collectUnknown(
+    objects = await collectUnknown(
       objects,
       listed instanceof Rejection ? [] : listed,
       kind,

@@ -11,10 +11,10 @@ import {
   processSucceeded,
   type ProcessRunner,
 } from '@/infrastructure/process.ts';
-import { helpWarnings } from '@/deploys/queries/helpWarnings.ts';
+import { ListHelpWarnings } from '@/deploys/operations/listHelpWarnings.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { listHeldFolders } from '@/workspaces/queries/listHeldFolders.ts';
+import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
@@ -104,7 +104,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
     ListContainersByLabel.execute({ inspection, label: workingDirectoryLabel }),
   );
 
-  const held = await refusalOr(listHeldFolders({ manifest, projectRoot }));
+  const held = await refusalOr(ListHeldFolders.execute({ manifest, projectRoot }));
 
   const owners: Owners = {
     project: manifest.project.id,
@@ -164,7 +164,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       }),
       ...(oldWorkspaces && { oldWorkspaces }),
       ...(listed instanceof Rejection && { workspacesRefusal: listed.errors[0] }),
-      helpWarnings: await helpWarnings(selected),
+      helpWarnings: await ListHelpWarnings.execute({ context: selected }),
       parallelTasks: parallelTasksOf(manifest.tasks),
     },
   };

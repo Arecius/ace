@@ -3,7 +3,7 @@ import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
-import { listHeldFolders } from '@/workspaces/queries/listHeldFolders.ts';
+import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
@@ -241,7 +241,7 @@ async function ownStacks(input: OwnStacksInput): Promise<{
   heldFolders: Set<string>;
 }> {
   const { manifest, projectRoot } = input;
-  const held = await listHeldFolders({ manifest, projectRoot });
+  const held = await ListHeldFolders.execute({ manifest, projectRoot });
   const own = new Set<string>();
 
   for (const [workspace, folder] of await workspaceFolders(input, held)) {

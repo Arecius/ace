@@ -7,7 +7,7 @@ import { composeNamePrefix, hasComposeNameShape, slug } from '@/projects/lib/com
 // `unknown`: no container says where it ran, so nothing says whose it is.
 export type StackOwner = 'leftover' | 'foreign' | 'unknown';
 
-type StackOwnerInput = {
+export type StackOwnerInput = {
   project: string;
   stack: string;
   // The Compose working-directory label of each container of the stack.

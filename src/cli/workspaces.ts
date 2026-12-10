@@ -8,8 +8,7 @@ import { Create } from '@/workspaces/operations/create.ts';
 import { List } from '@/workspaces/operations/list.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
 import { RepairLinks } from '@/workspaces/operations/repairLinks.ts';
-import { brokenLinks } from '@/workspaces/queries/brokenLinks.ts';
-import { hasBrokenLinks } from '@/workspaces/lib/hasBrokenLinks.ts';
+import { FetchBrokenLinks } from '@/workspaces/operations/fetchBrokenLinks.ts';
 import {
   Prune,
   type PruneOutput,
@@ -70,8 +69,7 @@ export async function repairWorkspaceLinks(
     return succeed(null);
   }
 
-  // Nothing broken is nothing to repair, and no operation in the log of every command.
-  if (!hasBrokenLinks(await brokenLinks(selected.data))) {
+  if ((await FetchBrokenLinks.execute(selected.data)) === null) {
     return succeed(null);
   }
 
