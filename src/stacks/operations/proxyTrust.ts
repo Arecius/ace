@@ -5,7 +5,11 @@ import { InspectVolume } from '@/docker/operations/inspectVolume.ts';
 import { join } from '@std/path';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
-import { hostEnvironment, processSucceeded, type ProcessRunner } from '@/infrastructure/process.ts';
+import {
+  hostEnvironment,
+  type ProcessRunner,
+  processSucceeded,
+} from '@/infrastructure/process/request.ts';
 import {
   proxyContainer,
   proxyDataVolume,

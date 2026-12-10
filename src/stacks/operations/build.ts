@@ -4,7 +4,7 @@ import { FetchImageContent } from '@/docker/operations/fetchImageContent.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Docker, ComposeModel } from '@/docker/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { PruneBuildCache } from '@/stacks/operations/pruneBuildCache.ts';
 import { PruneBuildImages } from '@/stacks/operations/pruneBuildImages.ts';
 import type { SlotOwner } from '@/slots/pool.ts';

@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import {

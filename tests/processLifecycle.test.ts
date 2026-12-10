@@ -2,7 +2,8 @@ import { assert, assertEquals } from '@std/assert';
 import { dirname } from '@std/path';
 import { createPresenter } from '@/cli/present.ts';
 import { createStyle } from '@/cli/style.ts';
-import { createProcessRunner, processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { testRoot } from './helpers/testRoot.ts';
 
 Deno.test('source subprocess timeout and pre-cancellation cannot report success', async () => {

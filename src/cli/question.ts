@@ -1,6 +1,6 @@
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Arguments } from './arguments.ts';
 
 // The answer to a yes/no question, or null when there is nobody to ask: no terminal, or --json.

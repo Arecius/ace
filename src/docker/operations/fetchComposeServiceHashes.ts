@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import { type ComposeInput, tryCompose } from '@/docker/lib/compose.ts';
-import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process.ts';
+import { DockerReadCaptureBytes, processSucceeded } from '@/infrastructure/process/request.ts';
 
 type FetchComposeServiceHashesInput = ComposeInput & { services: string[]; bestEffort?: boolean };
 

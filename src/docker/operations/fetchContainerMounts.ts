@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 type FetchContainerMountsInput = {
   docker: Pick<Docker, 'command'>;

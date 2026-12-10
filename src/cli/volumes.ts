@@ -2,7 +2,7 @@ import { Prepare } from '@/stacks/operations/prepare.ts';
 import { fail, type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createCompose, createDocker, createDockerInspection } from '@/docker/docker.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Import } from '@/volumes/operations/import.ts';
 import type { ImportPlan, VolumePlan } from '@/volumes/operations/plan.ts';

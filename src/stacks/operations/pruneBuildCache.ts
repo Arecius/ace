@@ -3,7 +3,7 @@ import { recordChange, updateChange } from '@/core/changes.ts';
 import type { NoticeSink } from '@/core/notice.ts';
 import { operation } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { stampUnlessYounger } from '@/infrastructure/stampFiles.ts';
 import { ensurePrivateFolder } from '@/infrastructure/privateFolder.ts';
 import {

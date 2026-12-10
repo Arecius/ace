@@ -1,11 +1,7 @@
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import { checkoutRun } from '@/deploys/lib/checks.ts';
-import {
-  foregroundStart,
-  type ProcessRunner,
-  processSucceeded,
-  unusableRecordFolder,
-} from '@/infrastructure/process.ts';
+import { type ProcessRunner, processSucceeded } from '@/infrastructure/process/request.ts';
+import { foregroundStart, unusableRecordFolder } from '@/infrastructure/process/terminal.ts';
 import type { Inspection, TaskInput } from '@/deploys/lib/opsChecks.ts';
 import { Inspect } from '@/deploys/operations/ops/inspect.ts';
 

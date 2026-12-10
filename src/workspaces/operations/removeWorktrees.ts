@@ -3,7 +3,7 @@ import type { Git } from '@/git/git.ts';
 import { RemoveWorktree } from '@/git/operations/removeWorktree.ts';
 import { reachableStrictly } from '@/infrastructure/paths.ts';
 import { remainingPaths } from '@/infrastructure/rootCleanup.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { definitionCopies } from '@/workspaces/lib/definitionCopies.ts';
 import { RemoveDisposableFolder } from '@/stacks/operations/removeDisposableFolder.ts';
 import { foreignContents } from '@/workspaces/queries/contents.ts';

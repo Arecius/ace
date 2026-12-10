@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import { outputLines } from '@/core/outputLines.ts';
 import type { Docker } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 type FetchImageSizesInput = { docker: Pick<Docker, 'command'>; ids: string[] };
 

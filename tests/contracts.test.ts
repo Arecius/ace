@@ -3,11 +3,8 @@ import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import { closure, cyclePath } from '@/core/graph.ts';
 import { contains } from '@/infrastructure/paths.ts';
-import {
-  createProcessRunner,
-  hostEnvironment,
-  processSucceeded,
-} from '@/infrastructure/process.ts';
+import { hostEnvironment, processSucceeded } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { plan } from '@/stacks/lib/plan.ts';
 import { Rejection, succeed } from '@/core/operation.ts';
 import { ComposeSchema } from '@/docker/docker.ts';

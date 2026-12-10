@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { parseArguments } from '@/cli/arguments.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { fakeStack } from './helpers/fakeDocker.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';
 

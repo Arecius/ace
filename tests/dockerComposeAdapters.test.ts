@@ -11,7 +11,7 @@ import {
   type ProcessOutcome,
   type ProcessRequest,
   type ProcessRunner,
-} from '@/infrastructure/process.ts';
+} from '@/infrastructure/process/request.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import type { Inspection } from '@/docker/docker.ts';
 import type { Project } from '@/projects/schemas.ts';

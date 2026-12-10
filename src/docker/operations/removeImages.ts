@@ -1,7 +1,7 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import { type Docker, tryCommand } from '@/docker/lib/client.ts';
 import { removeImageArgs } from '@/docker/lib/removeImageArgs.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 
 type RemoveImagesInput = {
   docker: Pick<Docker, 'command'>;

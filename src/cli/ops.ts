@@ -1,6 +1,6 @@
 import { fail, type OperationResult } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Plan } from '@/deploys/operations/ops/plan.ts';
 import { writesTerminalItself } from '@/infrastructure/terminalStreams.ts';

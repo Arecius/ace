@@ -15,7 +15,7 @@ import { FetchCurrentBranch } from '@/git/operations/fetchCurrentBranch.ts';
 import { FetchStatus } from '@/git/operations/fetchStatus.ts';
 import { FetchUnpublishedCount } from '@/git/operations/fetchUnpublishedCount.ts';
 import { canonical, contains, containedPath, reachableStrictly } from '@/infrastructure/paths.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';

@@ -6,7 +6,7 @@ import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
-} from '@/infrastructure/process.ts';
+} from '@/infrastructure/process/request.ts';
 
 import { rejectWithOutput } from '@/infrastructure/rejection.ts';
 import { cleanupMounts } from '@/infrastructure/rootCleanup.ts';

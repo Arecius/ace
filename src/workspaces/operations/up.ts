@@ -3,7 +3,7 @@ import { operation, rejectWith } from '@/core/operation.ts';
 import { currentTrace } from '@/core/trace.ts';
 import type { Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import type { Git } from '@/git/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { type SetupInventory } from '@/projects/operations/setup.ts';
 import { type SeededVolume, type SeedStrategy } from '@/volumes/operations/seed.ts';
 import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';

@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { envelope, runAce, testRoot } from './helpers/derivedProject.ts';
 
 type Refusal = {

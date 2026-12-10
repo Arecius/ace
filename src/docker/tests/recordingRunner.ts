@@ -1,4 +1,8 @@
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 
 export function recordingRunner(respond: (request: ProcessRequest) => ProcessOutcome): {
   runner: ProcessRunner;

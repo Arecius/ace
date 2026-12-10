@@ -7,11 +7,8 @@ import { loadEnvironmentFiles } from '@/tasks/queries/environmentFiles.ts';
 import { createGit } from '@/git/git.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
-import {
-  createProcessRunner,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { createProject, envelope, git, runAce, testRoot } from './helpers/derivedProject.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';

@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import { outputLines } from '@/core/outputLines.ts';
 import { type Docker, tryCommand } from '@/docker/lib/client.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 
 type ListContainerIdsInput = {
   docker: Pick<Docker, 'command'>;

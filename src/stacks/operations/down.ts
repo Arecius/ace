@@ -12,7 +12,7 @@ import type {
   ComposeModel,
   ComposeInvocation,
 } from '@/docker/docker.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { HoldAdmission } from '@/runs/operations/holdAdmission.ts';
 import { Cancel } from '@/runs/operations/cancel.ts';
 import { Recover } from '@/runs/operations/recover.ts';

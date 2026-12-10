@@ -2,11 +2,8 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
 import { parse } from '@std/yaml';
-import {
-  createProcessRunner,
-  type ProcessOutcome,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { envelope, git, runAce, testRoot, withRealGit } from './helpers/derivedProject.ts';
 import { outcome } from './helpers/fakeDocker.ts';
 

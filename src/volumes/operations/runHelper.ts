@@ -4,7 +4,7 @@ import {
   RunHelperContainer,
   probeUnavailableExit,
 } from '@/docker/operations/runHelperContainer.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 /** Runs a volume script and interprets its exit status.
  * @returns The script's standard output.

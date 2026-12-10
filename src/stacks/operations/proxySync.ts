@@ -11,7 +11,7 @@ import { announce, type Changes, recordChange } from '@/core/changes.ts';
 import { operation, reject, Rejection, rejectTool } from '@/core/operation.ts';
 import type { Docker, DockerInspection, Inspection } from '@/docker/docker.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import {
   decodeContainerRoutes,

@@ -6,7 +6,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import { Deploy } from '@/deploys/operations/deploy.ts';
 import { commit, fakeGit, fakeRunner, testRoot, withProject } from '@/deploys/tests/fakes.ts';
 import { pushTagCommand } from '@/deploys/lib/tags.ts';
-import type { ProcessOutcome } from '@/infrastructure/process.ts';
+import type { ProcessOutcome } from '@/infrastructure/process/request.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
 
 // The deploy makes its worktree folder in the temporary folder, which tests keep in their root.

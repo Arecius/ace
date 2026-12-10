@@ -2,7 +2,7 @@ import { assert, assertEquals } from '@std/assert';
 import { succeed } from '@/core/operation.ts';
 import { createDocker } from '@/docker/lib/client.ts';
 import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts';
-import type { ProcessOutcome } from '@/infrastructure/process.ts';
+import type { ProcessOutcome } from '@/infrastructure/process/request.ts';
 import { outcome } from '../../../tests/helpers/fakeDocker.ts';
 import { resultOf } from '../../../tests/helpers/result.ts';
 import { recordingRunner } from './recordingRunner.ts';

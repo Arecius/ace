@@ -4,7 +4,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Inspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { Prune } from '@/workspaces/operations/prune.ts';

@@ -7,7 +7,11 @@ import {
   type Inspection,
   ComposeModel,
 } from '@/docker/docker.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 import { ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
 import {

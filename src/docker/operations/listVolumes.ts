@@ -1,6 +1,6 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 type ListVolumesInput = {
   docker: Pick<Docker, 'command'>;

@@ -1,4 +1,4 @@
-import { shellQuote } from '@/infrastructure/process.ts';
+import { shellQuote } from '@/infrastructure/process/request.ts';
 
 // A deploy's history is one lightweight tag on origin, `deploy/<env>/<start time>-<result>`,
 // pointing at the commit that was deployed. The name holds everything but the commit.

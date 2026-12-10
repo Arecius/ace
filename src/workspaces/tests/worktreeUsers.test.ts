@@ -3,7 +3,7 @@ import { dirname, join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { usersAmong, worktreeUsers } from '@/workspaces/queries/worktreeUsers.ts';
 import { fakeDocker, named, testRoot } from '@/workspaces/tests/fakes.ts';

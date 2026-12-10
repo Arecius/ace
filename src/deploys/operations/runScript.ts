@@ -11,7 +11,7 @@ import {
   type ProcessOutcome,
   type ProcessRunner,
   processSucceeded,
-} from '@/infrastructure/process.ts';
+} from '@/infrastructure/process/request.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 // What the validation found, with what a deploy cannot start without.

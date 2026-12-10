@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
-import type { ProcessRequest } from '@/infrastructure/process.ts';
+import type { ProcessRequest } from '@/infrastructure/process/request.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import {
   composeText,

@@ -1,12 +1,12 @@
 import { fail, Rejection, succeed } from '@/core/operation.ts';
 import { failureOf } from '@/cli/attempt.ts';
-import {
-  createProcessRunner,
-  foregroundOnTerminal,
-  type ProcessOutcome,
-  type ProcessRequest,
-  type ProcessRunner,
-} from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
+import { foregroundOnTerminal } from '@/infrastructure/process/terminal.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import type { Notice } from '@/core/notice.ts';

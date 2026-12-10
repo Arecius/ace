@@ -4,7 +4,7 @@ import { runWithTrace } from '@/core/trace.ts';
 import { createGit } from '@/git/git.ts';
 import { ValidateVersion } from '@/git/operations/validateVersion.ts';
 import { tracing } from '@/git/tests/fakes.ts';
-import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessOutcome, ProcessRunner } from '@/infrastructure/process/request.ts';
 
 // A Git that answers `--version` with this.
 function gitPrinting(answer: Partial<ProcessOutcome>) {

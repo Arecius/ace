@@ -3,7 +3,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { Run } from '@/deploys/operations/ops/run.ts';
 import { fakeRunner, withProject } from '@/deploys/tests/fakes.ts';
-import type { ProcessOutcome } from '@/infrastructure/process.ts';
+import type { ProcessOutcome } from '@/infrastructure/process/request.ts';
 import { contextOf, tracing } from '@/stacks/tests/fakes.ts';
 
 const deploy = {

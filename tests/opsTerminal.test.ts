@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from '@std/assert';
 import { dirname, fromFileUrl, join } from '@std/path';
-import { foregroundStart, jobSignal, shellQuote } from '@/infrastructure/process.ts';
+import { shellQuote } from '@/infrastructure/process/request.ts';
+import { foregroundStart, jobSignal } from '@/infrastructure/process/terminal.ts';
 import { createProject } from './helpers/derivedProject.ts';
 import { cleanTest, watchChild } from './helpers/fixtureProcesses.ts';
 

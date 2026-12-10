@@ -1,7 +1,7 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/docker/lib/client.ts';
 import { CreateVolume } from '@/docker/operations/createVolume.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 
 type CreateOverlayVolumeInput = {
   docker: Pick<Docker, 'command'>;

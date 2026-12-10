@@ -6,7 +6,7 @@ import { join } from '@std/path';
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { withFileMutex } from '@/infrastructure/localSockets.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import { proxyContainer, proxyDataVolume } from '@/stacks/lib/proxyConfig.ts';
 import { proxyRuntimeDir } from '@/stacks/lib/proxyDir.ts';

@@ -1,6 +1,6 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
-import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRequest, ProcessRunner } from '@/infrastructure/process/request.ts';
 import { sizeScript } from '@/volumes/lib/scripts.ts';
 import { succeed } from '@/core/operation.ts';
 import type { Trace } from '@/core/trace.ts';

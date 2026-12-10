@@ -1,6 +1,10 @@
 import type { Trace } from '@/core/trace.ts';
 import { createGit } from '@/git/lib/client.ts';
-import type { ProcessOutcome, ProcessRequest, ProcessRunner } from '@/infrastructure/process.ts';
+import type {
+  ProcessOutcome,
+  ProcessRequest,
+  ProcessRunner,
+} from '@/infrastructure/process/request.ts';
 
 // What Git prints for each request, in order; `--version` is answered on its own and not counted.
 // The handle runs nothing, and `requests` holds the arguments of every Git command it ran.

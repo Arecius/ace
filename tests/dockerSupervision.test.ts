@@ -7,7 +7,8 @@ import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import { createCompose, createDocker } from '@/docker/docker.ts';
-import { createProcessRunner, type ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { composeTail, fakeStack } from './helpers/fakeDocker.ts';
 import { createProject, runAce } from './helpers/derivedProject.ts';
 import { cleanTest } from './helpers/fixtureProcesses.ts';
@@ -293,6 +294,13 @@ Deno.test('Docker spawns and requests have one supervised construction boundary'
   const root = new URL('../src/', import.meta.url).pathname;
   const violations: string[] = [];
 
+  const processBoundary = new Set([
+    join(root, 'infrastructure/process/groups.ts'),
+    join(root, 'infrastructure/process/runner.ts'),
+    join(root, 'infrastructure/process/supervisor.ts'),
+    join(root, 'infrastructure/process/terminal.ts'),
+  ]);
+
   async function scan(folder: string): Promise<void> {
     for await (const entry of Deno.readDir(folder)) {
       const path = join(folder, entry.name);
@@ -301,7 +309,7 @@ Deno.test('Docker spawns and requests have one supervised construction boundary'
         await scan(path);
       } else if (
         entry.name.endsWith('.ts') &&
-        path !== join(root, 'infrastructure/process.ts') &&
+        !processBoundary.has(path) &&
         isGuardedSource(path.slice(root.length))
       ) {
         const source = await Deno.readTextFile(path);
@@ -380,7 +388,7 @@ for (const delayed of [false, true]) {
       }
 
       const { testRoot } = await import('./helpers/testRoot.ts');
-      const { shellQuote } = await import('@/infrastructure/process.ts');
+      const { shellQuote } = await import('@/infrastructure/process/request.ts');
       const root = await Deno.makeTempDir({ dir: testRoot });
       const bin = join(root, 'bin');
       await Deno.mkdir(bin);
@@ -392,21 +400,37 @@ for (const delayed of [false, true]) {
           { mode: 0o755 },
         );
 
-        let processModule = new URL('../src/infrastructure/process.ts', import.meta.url).href;
+        let processModule = new URL('../src/infrastructure/process/runner.ts', import.meta.url)
+          .href;
 
         if (delayed) {
-          const source = await Deno.readTextFile(new URL(processModule));
-          const marker = "  'ace_child=$!',";
-          assert(source.includes(marker));
+          const supervisorSource = await Deno.readTextFile(
+            new URL('../src/infrastructure/process/supervisor.ts', import.meta.url),
+          );
 
-          const instrumented = source.replace(
+          const marker = "  'ace_child=$!',";
+          assert(supervisorSource.includes(marker));
+
+          const instrumentedSupervisor = supervisorSource.replace(
             marker,
             `${marker}\n  'PATH=/usr/bin:/bin sleep 0.05',`,
           );
 
-          const module = join(root, 'delayed-process.ts');
-          await Deno.writeTextFile(module, instrumented);
-          processModule = new URL(`file://${module}`).href;
+          const supervisorFile = join(root, 'delayed-supervisor.ts');
+          await Deno.writeTextFile(supervisorFile, instrumentedSupervisor);
+
+          const runnerSource = await Deno.readTextFile(new URL(processModule));
+          const supervisorImport = "'@/infrastructure/process/supervisor.ts'";
+          assert(runnerSource.includes(supervisorImport));
+
+          const instrumentedRunner = runnerSource.replace(
+            supervisorImport,
+            JSON.stringify(new URL(`file://${supervisorFile}`).href),
+          );
+
+          const runnerFile = join(root, 'delayed-runner.ts');
+          await Deno.writeTextFile(runnerFile, instrumentedRunner);
+          processModule = new URL(`file://${runnerFile}`).href;
         }
 
         const owner = join(root, 'owner.ts');
@@ -459,7 +483,7 @@ Deno.test('a controlling-terminal owner death still ends the Docker process grou
   }
 
   const { testRoot } = await import('./helpers/testRoot.ts');
-  const { shellQuote } = await import('@/infrastructure/process.ts');
+  const { shellQuote } = await import('@/infrastructure/process/request.ts');
   const root = await Deno.makeTempDir({ dir: testRoot });
   const bin = join(root, 'bin');
   await Deno.mkdir(bin);
@@ -494,7 +518,7 @@ Deno.test('a controlling-terminal owner death still ends the Docker process grou
   await Deno.writeTextFile(
     ownerFile,
     `import { createProcessRunner } from ${JSON.stringify(
-      new URL('../src/infrastructure/process.ts', import.meta.url).href,
+      new URL('../src/infrastructure/process/runner.ts', import.meta.url).href,
     )};
     await Deno.writeTextFile('owner.pid', String(Deno.pid));
     setTimeout(() => Deno.exit(0), 6000);
@@ -599,7 +623,7 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
         new URL('../src/docker/operations/composeUp.ts', import.meta.url).href,
       )};
       import { createProcessRunner } from ${JSON.stringify(
-        new URL('../src/infrastructure/process.ts', import.meta.url).href,
+        new URL('../src/infrastructure/process/runner.ts', import.meta.url).href,
       )};
       import { resultOf } from ${JSON.stringify(new URL('./helpers/result.ts', import.meta.url).href)};
       setTimeout(() => Deno.exit(12), 5000);

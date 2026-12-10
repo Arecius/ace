@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import { type Git, runGit } from '@/git/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 export type FetchCommitInput = { git: Git; path: string; revision: string };
 

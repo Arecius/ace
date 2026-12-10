@@ -2,7 +2,7 @@ import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
 import { dirname, resolve } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
 import type { Compose, ComposeInvocation, ComposeModel, ComposeTarget } from '@/docker/docker.ts';
-import { hostEnvironment } from '@/infrastructure/process.ts';
+import { hostEnvironment } from '@/infrastructure/process/request.ts';
 import { gitMountsFile, gitMountsOverride } from '@/stacks/lib/gitMounts.ts';
 import { missingAsNull } from '@/stacks/lib/missingAsNull.ts';
 import { proxyMountsFile, proxyMountsOverride } from '@/stacks/lib/proxyMounts.ts';

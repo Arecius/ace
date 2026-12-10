@@ -2,7 +2,7 @@ import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { createDocker } from '@/docker/docker.ts';
 import { lockHeld } from '@/infrastructure/localSockets.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import { Open } from '@/runs/operations/open.ts';
 import { Recover } from '@/runs/operations/recover.ts';
 import { testRoot } from './helpers/derivedProject.ts';

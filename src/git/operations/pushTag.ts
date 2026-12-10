@@ -1,6 +1,6 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import { type Git, runGit, tagTimeoutMs, withoutPrompts } from '@/git/lib/client.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { rejectWithOutput } from '@/infrastructure/rejection.ts';
 
 export type PushTagInput = {

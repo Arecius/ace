@@ -6,7 +6,7 @@ import type { DeployHistory } from '@/deploys/operations/list.ts';
 import { ListWithStatus } from '@/deploys/operations/listWithStatus.ts';
 import { Plan } from '@/deploys/operations/plan.ts';
 import { createGit } from '@/git/git.ts';
-import type { ProcessRunner } from '@/infrastructure/process.ts';
+import type { ProcessRunner } from '@/infrastructure/process/request.ts';
 import type { Trace } from '@/core/trace.ts';
 import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 

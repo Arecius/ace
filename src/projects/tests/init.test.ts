@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { dirname, join } from '@std/path';
 import type { Notice } from '@/core/notice.ts';
 import { createGit } from '@/git/git.ts';
-import { createProcessRunner } from '@/infrastructure/process.ts';
+import { createProcessRunner } from '@/infrastructure/process/runner.ts';
 import { Init } from '@/projects/operations/init.ts';
 import { Load } from '@/projects/operations/load.ts';
 import { PlanInit } from '@/projects/operations/planInit.ts';

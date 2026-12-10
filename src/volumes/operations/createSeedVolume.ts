@@ -2,7 +2,7 @@ import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { CreateOverlayVolume } from '@/docker/operations/createOverlayVolume.ts';
 import { CreateVolume } from '@/docker/operations/createVolume.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 type CreateSeedVolumeInput = {
   docker: Docker;

@@ -7,7 +7,7 @@ import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Docker, Compose } from '@/docker/docker.ts';
 import { type ContainerLook, InspectContainer } from '@/docker/operations/inspectContainer.ts';
 import { RemoveContainers } from '@/docker/operations/removeContainers.ts';
-import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process.ts';
+import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
 import { RetrieveContainerLabels } from '@/runs/operations/retrieveContainerLabels.ts';
 import { claimPauseMs } from '@/tasks/lib/nameClaim.ts';
 import { pause } from '@/tasks/lib/removal.ts';

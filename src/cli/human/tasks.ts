@@ -1,7 +1,7 @@
 import type { Parallel } from '@/projects/schemas.ts';
 import type { ShardResult, ShardRun } from '@/tasks/shards.ts';
 import type { SlotsOutput } from '@/slots/operations/list.ts';
-import { shellQuote } from '@/infrastructure/process.ts';
+import { shellQuote } from '@/infrastructure/process/request.ts';
 import { plainStyle, type Style } from '@/cli/style.ts';
 import { type Data, describeParallel, list, table, type View } from '@/cli/human/shared.ts';
 

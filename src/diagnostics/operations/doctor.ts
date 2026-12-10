@@ -8,9 +8,9 @@ import { FetchVersion } from '@/docker/operations/fetchVersion.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import {
   type ProcessOutcome,
-  processSucceeded,
   type ProcessRunner,
-} from '@/infrastructure/process.ts';
+  processSucceeded,
+} from '@/infrastructure/process/request.ts';
 import { ListHelpWarnings } from '@/deploys/operations/listHelpWarnings.ts';
 import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';

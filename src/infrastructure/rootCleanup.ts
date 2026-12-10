@@ -1,6 +1,6 @@
 import { isAbsolute, join } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
-import { readHostMountTable } from '@/infrastructure/process.ts';
+import { readHostMountTable } from '@/infrastructure/process/supervisor.ts';
 
 // A known toolset, independent of service entrypoints, shells and users. Pull only on the
 // exceptional path; a cached digest works offline and a missing image fails closed.

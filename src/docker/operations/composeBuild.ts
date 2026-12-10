@@ -1,6 +1,6 @@
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { ComposeInput } from '@/docker/lib/compose.ts';
-import { processSucceeded } from '@/infrastructure/process.ts';
+import { processSucceeded } from '@/infrastructure/process/request.ts';
 
 type ComposeBuildInput = ComposeInput & { services: string[] };
 
