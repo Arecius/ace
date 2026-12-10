@@ -3,8 +3,8 @@ import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose, Docker, DockerInspection } from '@/docker/docker.ts';
 import { FetchCapacity } from '@/slots/operations/fetchCapacity.ts';
 import { Acquire } from '@/slots/operations/acquire.ts';
+import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 import type { SlotLease } from '@/slots/pool.ts';
-import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import { waitNotice } from '@/tasks/lib/slotNotices.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
@@ -385,7 +385,7 @@ async function holdSlots(
 
   try {
     lease = await Acquire.execute({
-      dir: host.slotsDir,
+      dir: host.slotsDir ?? (await FetchFolder.execute({})),
       cpus,
       ...(memoryBytes === null ? {} : { memoryBytes }),
       capacity: {
@@ -417,13 +417,12 @@ async function holdSlots(
 
 function defaultShardHost(): ShardHost {
   return {
-    slotsDir: slotPoolDir(),
     temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
     notice: () => {},
   };
 }
 
-// Resolved at each use: the default reads the slot pool's folder when it is made.
+// The default host leaves the slot pool's folder to the steps that take slots.
 function hostOf(state: RunState): ShardHost {
   return state.shardHost ?? defaultShardHost();
 }

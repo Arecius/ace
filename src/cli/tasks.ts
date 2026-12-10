@@ -6,7 +6,6 @@ import type { ProcessRunner } from '@/infrastructure/process.ts';
 import type { Trace } from '@/core/trace.ts';
 import { Exec } from '@/tasks/operations/exec.ts';
 import { addNotes, Run } from '@/tasks/operations/run.ts';
-import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import type { Arguments } from './arguments.ts';
 
@@ -58,11 +57,7 @@ export async function runTask(command: RunTaskCommand): Promise<OperationResult<
     signal: abandon,
   });
 
-  // Read only when the task runs in shards: finding the pool folder may write a probe file.
   const shardHost = {
-    get slotsDir() {
-      return slotPoolDir();
-    },
     temporaryFolder: Deno.env.get('TMPDIR') || '/tmp',
     signal: ending,
     notice,
@@ -79,7 +74,6 @@ export async function runTask(command: RunTaskCommand): Promise<OperationResult<
       shardHost,
       builds: {
         docker: createDocker({ runner, signal: ending }),
-        slotsDir: () => slotPoolDir(),
         notice,
         signal: ending,
       },

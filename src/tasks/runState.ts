@@ -10,7 +10,8 @@ import type { TaskPlan } from '@/tasks/lib/plan.ts';
 // Where the shards of a run take their slots and write their limits, and where Ace says what it
 // does while they run (the count, a wait for slots).
 export type ShardHost = {
-  slotsDir: string;
+  // The slot pool's folder; without it, the machine's, looked for only when a step takes slots.
+  slotsDir?: string;
   temporaryFolder: string;
   signal?: AbortSignal;
   notice: NoticeSink;

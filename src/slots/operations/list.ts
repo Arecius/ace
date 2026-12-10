@@ -5,10 +5,12 @@ import { FetchEngineCapacity } from '@/docker/operations/fetchEngineCapacity.ts'
 import { hostCapacity } from '@/slots/lib/hostCapacity.ts';
 import type { SlotAmount, SlotHolder } from '@/slots/pool.ts';
 import { readHolders } from '@/slots/queries/holders.ts';
+import { slotPoolDir } from '@/slots/queries/poolDir.ts';
 
 export type SlotsInput = {
   docker: Docker;
-  slotsDir: () => string;
+  // The pool's folder; without it, the machine's.
+  slotsDir?: () => string;
 };
 
 export type SlotsOutput = {
@@ -68,7 +70,7 @@ async function sizeOfEngine(docker: Docker): Promise<SlotAmount | null> {
   }
 }
 
-function poolFolder(slotsDir: () => string): string {
+function poolFolder(slotsDir: () => string = slotPoolDir): string {
   try {
     return slotsDir();
   } catch (error) {
