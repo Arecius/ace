@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { join } from '@std/path';
+import { join, SEPARATOR } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, type Trace } from '@/core/trace.ts';
 import { Select } from '@/workspaces/operations/select.ts';
@@ -246,59 +246,26 @@ Deno.test('Workspaces.Select rejects a missing directory and a workspace the pro
 
 Deno.test('Workspaces.Select passes on the rejection of Workspaces.Resolve', () =>
   withProject(async ({ workspaces }) => {
+    // Resolve looks for a project in the folder and in each folder above it, up to the root.
+    const folders = workspaces.split(SEPARATOR).length;
+
+    const lookingInOneFolder = [
+      'Projects.FetchManifest started',
+      'Projects.FetchManifest completed',
+      'Git.ListCheckoutsBehind started',
+      'Git.ListCheckoutsBehind completed',
+      'Git.FetchRepositoryPlace started',
+      'Git.FetchRepositoryPlace completed',
+      'Projects.FetchManifest started',
+      'Projects.FetchManifest completed',
+    ];
+
     assertEquals(await errorsOf({ directory: workspaces, workspace: 'feature' }), {
       errors: [{ id: 'project_required' }],
       events: [
         'Workspaces.Select started',
         'Workspaces.Resolve started',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Git.ListCheckoutsBehind started',
-        'Git.ListCheckoutsBehind completed',
-        'Git.FetchRepositoryPlace started',
-        'Git.FetchRepositoryPlace completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Git.ListCheckoutsBehind started',
-        'Git.ListCheckoutsBehind completed',
-        'Git.FetchRepositoryPlace started',
-        'Git.FetchRepositoryPlace completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Git.ListCheckoutsBehind started',
-        'Git.ListCheckoutsBehind completed',
-        'Git.FetchRepositoryPlace started',
-        'Git.FetchRepositoryPlace completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Git.ListCheckoutsBehind started',
-        'Git.ListCheckoutsBehind completed',
-        'Git.FetchRepositoryPlace started',
-        'Git.FetchRepositoryPlace completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Git.ListCheckoutsBehind started',
-        'Git.ListCheckoutsBehind completed',
-        'Git.FetchRepositoryPlace started',
-        'Git.FetchRepositoryPlace completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
-        'Git.ListCheckoutsBehind started',
-        'Git.ListCheckoutsBehind completed',
-        'Git.FetchRepositoryPlace started',
-        'Git.FetchRepositoryPlace completed',
-        'Projects.FetchManifest started',
-        'Projects.FetchManifest completed',
+        ...Array.from({ length: folders }, () => lookingInOneFolder).flat(),
         'Workspaces.Resolve rejected',
         'Workspaces.Select rejected',
       ],
