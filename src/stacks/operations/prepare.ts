@@ -72,7 +72,7 @@ async function validate({ compose, context }: PrepareInput): Promise<Loaded> {
 
   const errors = await isolationOf({
     manifest: context.manifest,
-    projectRoot: project.root,
+    bindRoots: [project.root, ...context.repositoryRoots],
     composeProject: context.composeProject,
     model,
     reservations: context.ports.map(({ key, port }) => ({ key, port, host: '127.0.0.1' })),
@@ -115,8 +115,7 @@ async function writeGitMounts(
   model: ComposeModel,
 ): Promise<string | null> {
   const needed = await gitDirectoriesByService({
-    manifest: context.manifest,
-    projectRoot: context.project.root,
+    repositoryRoots: context.repositoryRoots,
     model,
     alternatesOnly: context.workspaceName === 'default',
   });

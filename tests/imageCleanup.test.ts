@@ -4,6 +4,7 @@ import { parseArguments } from '@/cli/arguments.ts';
 import type { Notice } from '@/core/notice.ts';
 import { Rejection } from '@/core/operation.ts';
 import type { Docker, ComposeModel } from '@/docker/docker.ts';
+import { workspaceNamePattern } from '@/projects/projects.ts';
 import { contextOf, fakeCompose, modelOf } from '@/stacks/tests/fakes.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { Down } from '@/stacks/operations/down.ts';
@@ -54,7 +55,13 @@ function inventory(images: Image[], used: string[] = []) {
 
 async function prune(images: Image[], options = {}, used: string[] = []) {
   const fake = inventory(images, used);
-  const request = { projectId: 'shop', composeProject: own, ...options };
+
+  const request = {
+    projectId: 'shop',
+    composeProject: own,
+    legacySuffixPattern: workspaceNamePattern,
+    ...options,
+  };
 
   const result = await resultOf(() => PruneImages.execute({ docker: fake.docker, ...request }));
 
@@ -211,6 +218,7 @@ async function cacheBuild(name: string, value: string, reject = false) {
       composeProject: own,
       manifest: { project: { id: 'shop' }, services: { app: {} } },
       project: { root: dir },
+      repositoryRoots: [],
     } as unknown as DerivedContext,
     model: {
       services: { app: { build: 'https://example.test/build.git' } },
@@ -300,6 +308,7 @@ Deno.test('legacy ownership accounts for truncated project IDs and workspace hyp
       docker: fake.docker,
       projectId: 'abcdefghijklmnopqrst',
       composeProject: 'own',
+      legacySuffixPattern: workspaceNamePattern,
       legacy: true,
     }),
   );
@@ -322,6 +331,7 @@ Deno.test('legacy images with a container in the compose project are kept', asyn
       docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
+      legacySuffixPattern: workspaceNamePattern,
       legacy: true,
     }),
   );
@@ -396,6 +406,7 @@ Deno.test(
             composeProject: own,
             manifest: { project: { id: 'shop' }, services: { app: {} } },
             project: { root: dir },
+            repositoryRoots: [],
           } as unknown as DerivedContext,
           model: {
             services: { app: { build: 'https://example.test/build.git' } },
@@ -438,6 +449,7 @@ Deno.test('image inventory tolerates Docker images whose Config has no Labels ke
       docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
+      legacySuffixPattern: workspaceNamePattern,
       dryRun: true,
     }),
   );
@@ -457,6 +469,7 @@ Deno.test(
         docker: fake.docker,
         projectId: 'shop-foo',
         composeProject: 'ace-shop-foo-default-11111111',
+        legacySuffixPattern: workspaceNamePattern,
       }),
     );
 
@@ -479,6 +492,7 @@ Deno.test('truncated Docker inventory is refused before any tags are removed', a
       docker: fake.docker,
       projectId: 'shop',
       composeProject: own,
+      legacySuffixPattern: workspaceNamePattern,
     }),
   );
 

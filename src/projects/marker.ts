@@ -1,5 +1,6 @@
 import { isAbsolute } from '@std/path';
 import { z } from 'zod';
+import { workspaceNamePattern } from '@/projects/projects.ts';
 
 // The marker of a named workspace: it names the project and workspace itself, so nothing else is
 // needed to interpret it.
@@ -8,7 +9,7 @@ export const WorkspaceMarkerSchema = z.strictObject({
   project: z.string().min(1),
   workspace: z
     .string()
-    .regex(/^[a-z][a-z0-9_-]{0,39}$/)
+    .regex(new RegExp(workspaceNamePattern))
     .refine((value) => value !== 'default'),
   primaryRoot: z.string().refine((value) => isAbsolute(value) && !value.includes('\0')),
 });

@@ -1,5 +1,6 @@
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createCompose } from '@/docker/docker.ts';
+import { workspaceNamePattern } from '@/projects/projects.ts';
 import { ComposeCommand } from '@/stacks/operations/composeCommand.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { PlanUp } from '@/stacks/operations/planUp.ts';
@@ -153,6 +154,7 @@ export async function imagesCommand(call: Call): Promise<Outcome> {
         docker: createDocker({ runner, signal }),
         projectId: derived.data.manifest.project.id,
         composeProject: derived.data.composeProject,
+        legacySuffixPattern: workspaceNamePattern,
         legacy: input.legacy,
         dryRun: input['dry-run'],
       }),

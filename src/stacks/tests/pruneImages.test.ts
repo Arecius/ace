@@ -1,10 +1,11 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
+import { workspaceNamePattern } from '@/projects/projects.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
 import { composeProject, fakeDocker, tracing } from './fakes.ts';
 
-const request = { projectId: 'shop', composeProject };
+const request = { projectId: 'shop', composeProject, legacySuffixPattern: workspaceNamePattern };
 
 // One cached build of the project no container uses, and one image of somebody else.
 function images(refused: 'ls' | 'rm' | null = null) {

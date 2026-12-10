@@ -7,6 +7,7 @@ import type { Docker, ComposeModel } from '@/docker/docker.ts';
 import { hostEnvironment, type ProcessOutcome } from '@/infrastructure/process/request.ts';
 import { Build } from '@/stacks/operations/build.ts';
 import { PruneImages } from '@/stacks/operations/pruneImages.ts';
+import { workspaceNamePattern } from '@/projects/projects.ts';
 import { inputHash } from '@/stacks/queries/inputHash.ts';
 import { readHolders } from '@/slots/queries/holders.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
@@ -62,6 +63,7 @@ const contextOf = (root: string, workspace: string, buildCpus = 2): DerivedConte
     // A workspace's own folder is the project root Compose uses; projectRoot stays the primary's.
     project: { root },
     projectRoot: join(testRoot, 'primary-checkout'),
+    repositoryRoots: [],
     manifest: { project: { id: 'shop' }, services: { app: { buildCpus } } },
     composeProject: `ace-shop-${workspace}-0000abcd`,
     workspaceName: workspace,
@@ -426,6 +428,7 @@ cleanTest(
         docker,
         projectId: 'shop',
         composeProject: 'ace-shop-default-0000abcd',
+        legacySuffixPattern: workspaceNamePattern,
       }),
     );
 

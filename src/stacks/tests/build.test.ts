@@ -16,6 +16,7 @@ const context = (root: string) =>
     composeProject: 'ace-shop-default-11111111',
     manifest: { project: { id: 'shop' }, services: { app: {} } },
     project: { root },
+    repositoryRoots: [],
   }) as unknown as DerivedContext;
 
 const model = (build: unknown) =>

@@ -1,4 +1,4 @@
-import { basename, dirname, join } from '@std/path';
+import { basename, dirname, join, resolve } from '@std/path';
 import { operation, reject } from '@/core/operation.ts';
 import { isSystemError } from '@/core/systemError.ts';
 import { canonical, linksOut, reachableStrictly } from '@/infrastructure/paths.ts';
@@ -6,7 +6,12 @@ import { Load } from '@/projects/operations/load.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
 import { composeProjectName } from '@/projects/lib/composeName.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import { upFrom, usesOwnCheckout, withOwnCheckout } from '@/projects/lib/ownCheckout.ts';
+import {
+  checkoutAnchor,
+  upFrom,
+  usesOwnCheckout,
+  withOwnCheckout,
+} from '@/projects/lib/ownCheckout.ts';
 import { worktreeTop } from '@/projects/queries/worktreeTop.ts';
 import { workspaceDefinitionDirectory } from '@/projects/lib/workspaceDefinitionDirectory.ts';
 import { readWorkspaceMarker } from '@/projects/queries/readWorkspaceMarker.ts';
@@ -30,6 +35,7 @@ export type ResolveOutput = {
   // The project's folder in the workspace.
   workspaceRoot: string;
   composeProject: string;
+  repositoryRoots: string[];
 };
 
 // What `Projects.Resolve` gives: that, and where the project is in its repository and workspace.
@@ -56,7 +62,7 @@ type Located = {
  * Projects.Resolve: the project and the workspace a directory belongs to. A named workspace is one
  * Git links to a checkout from its workspaces folder, or a folder with a workspace marker.
  *
- * @returns The project, its root, the workspace's name and root, and its Compose project name.
+ * @returns The project and workspace, the Compose project name and the stack's repository roots.
  * @error `directory_required`: no directory was given.
  * @error `project_required`: no ace.yaml at or above the directory, or the workspace's project has
  *   none.
@@ -146,6 +152,18 @@ async function process(
     folder: workspaceRoot,
   });
 
+  // Compose's project directory can lie in a different checkout than ace.yaml.
+  const stackPath =
+    project.root === projectRoot
+      ? projectPath
+      : (await checkoutOf(manifest, project.root)).projectPath;
+
+  const anchor = stackPath ? checkoutAnchor(manifest, project.root, stackPath) : project.root;
+
+  const repositoryRoots = Object.values(manifest.repositories).map(({ path }) =>
+    resolve(anchor, path),
+  );
+
   return {
     project,
     manifest,
@@ -155,6 +173,7 @@ async function process(
     workspaceRoot,
     worktreeRoot,
     composeProject,
+    repositoryRoots,
   };
 }
 
