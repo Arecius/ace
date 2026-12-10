@@ -80,6 +80,7 @@ async function fixture(name: string) {
     project,
     manifest,
     projectRoot,
+    repositoryRoots: [],
     workspaceName: 'adapters',
     workspaceRoot,
     composeProject,

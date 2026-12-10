@@ -210,6 +210,7 @@ async function cacheBuild(name: string, value: string, reject = false) {
       composeProject: own,
       manifest: { project: { id: 'shop' }, services: { app: {} } },
       project: { root: dir },
+      repositoryRoots: [],
     } as unknown as DerivedContext,
     model: {
       services: { app: { build: 'https://example.test/build.git' } },
@@ -395,6 +396,7 @@ Deno.test(
             composeProject: own,
             manifest: { project: { id: 'shop' }, services: { app: {} } },
             project: { root: dir },
+            repositoryRoots: [],
           } as unknown as DerivedContext,
           model: {
             services: { app: { build: 'https://example.test/build.git' } },

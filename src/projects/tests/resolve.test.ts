@@ -35,7 +35,7 @@ async function withFolder(run: (root: string) => Promise<void>): Promise<void> {
   }
 }
 
-async function writeProject(folder: string, id: string): Promise<void> {
+async function writeProject(folder: string, id: string, projectDirectory = '.'): Promise<void> {
   await Deno.mkdir(folder, { recursive: true });
 
   await Deno.writeTextFile(
@@ -43,7 +43,7 @@ async function writeProject(folder: string, id: string): Promise<void> {
     [
       'schemaVersion: 1',
       `project: { id: ${id} }`,
-      'compose: { files: [compose.yaml] }',
+      `compose: { files: [compose.yaml], projectDirectory: ${projectDirectory} }`,
       'defaults: { services: [web] }',
     ].join('\n'),
   );
@@ -95,6 +95,7 @@ Deno.test('Projects.Resolve finds the default workspace from a folder inside it'
       'workspaceRoot',
       'worktreeRoot',
       'composeProject',
+      'repositoryRoots',
     ]);
 
     assertEquals(resolved.manifest.project.id, 'shop');
@@ -104,6 +105,7 @@ Deno.test('Projects.Resolve finds the default workspace from a folder inside it'
     assertEquals(resolved.workspaceName, 'default');
     assertEquals(resolved.workspaceRoot, project);
     assertEquals(resolved.worktreeRoot, project);
+    assertEquals(resolved.repositoryRoots, []);
 
     assertEquals(
       resolved.composeProject,
@@ -145,6 +147,21 @@ Deno.test('Projects.Resolve gives a named workspace the manifest of its primary'
     assertEquals(resolved.projectRoot, primary);
     assertEquals(resolved.project.manifestPath, join(primary, 'ace.yaml'));
     assertEquals(resolved.project.directory, workspace);
+  }),
+);
+
+Deno.test('Projects.Resolve finds stack repository roots from the Compose project directory', () =>
+  withFolder(async (root) => {
+    const directory = join(root, 'services', 'shop');
+
+    await Deno.mkdir(join(root, '.git'));
+    await writeProject(directory, 'shop', '..');
+
+    const resolved = await Resolve.execute({ directory });
+
+    assertEquals(resolved.project.root, join(root, 'services'));
+    assertEquals(resolved.projectPath, join('services', 'shop'));
+    assertEquals(resolved.repositoryRoots, [root]);
   }),
 );
 

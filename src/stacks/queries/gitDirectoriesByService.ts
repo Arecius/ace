@@ -1,17 +1,13 @@
 import { join, resolve } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
 import type { ComposeModel } from '@/docker/docker.ts';
-import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import type { Manifest } from '@/projects/schemas.ts';
 import { type Checkout, mountedDirectories } from '@/stacks/lib/gitMounts.ts';
 import { alternateObjectDirectories } from '@/stacks/queries/alternateObjectDirectories.ts';
 
 // Read only by `Stacks.Prepare`; kept apart from it for its size.
 
 type GitMountsRequest = {
-  manifest: Manifest;
-  projectRoot: string;
+  repositoryRoots: string[];
   model: ComposeModel;
   alternatesOnly: boolean;
 };
@@ -21,14 +17,11 @@ type GitMountsRequest = {
 export async function gitDirectoriesByService(
   request: GitMountsRequest,
 ): Promise<Record<string, string[]>> {
-  const { manifest, projectRoot, model, alternatesOnly } = request;
-  const { projectPath } = await checkoutOf(manifest, projectRoot);
-  // Below the top of its repository the project's checkout is the whole worktree above it.
-  const anchor = projectPath ? checkoutAnchor(manifest, projectRoot, projectPath) : projectRoot;
+  const { repositoryRoots, model, alternatesOnly } = request;
   const checkouts: Checkout[] = [];
 
-  for (const repository of Object.values(manifest.repositories)) {
-    const root = await canonical(resolve(anchor, repository.path));
+  for (const folder of repositoryRoots) {
+    const root = await canonical(folder);
     const gitDirectory = await sharedGitDirectory(root);
 
     const alternates = await alternateObjectDirectories(

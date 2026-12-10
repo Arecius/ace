@@ -1,15 +1,11 @@
-import { resolve } from '@std/path';
 import { canonical } from '@/infrastructure/paths.ts';
 import type { ComposeModel } from '@/docker/docker.ts';
-import { checkoutAnchor } from '@/projects/lib/ownCheckout.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { isolationErrors } from '@/stacks/lib/isolation.ts';
 
 type IsolationCheck = {
   manifest: Manifest;
-  // The workspace's project directory: where its manifest's relative paths resolve from.
-  projectRoot: string;
+  bindRoots: string[];
   composeProject: string;
   model: ComposeModel;
   reservations: { key: string; host: string; port: number }[];
@@ -19,15 +15,7 @@ type IsolationCheck = {
 // source belongs to the workspace when it is in its project directory or in the checkout of one of
 // its repositories: all of the repository for a project below its top.
 export async function isolationOf(check: IsolationCheck): Promise<string[]> {
-  const { manifest, projectRoot, composeProject, model, reservations } = check;
-  const { projectPath } = await checkoutOf(manifest, projectRoot);
-  const anchor = projectPath ? checkoutAnchor(manifest, projectRoot, projectPath) : projectRoot;
-
-  const bindRoots = [
-    projectRoot,
-    ...Object.values(manifest.repositories).map((repository) => resolve(anchor, repository.path)),
-  ];
-
+  const { manifest, bindRoots, composeProject, model, reservations } = check;
   const bindSources: Record<string, (string | null)[]> = {};
 
   for (const [name, service] of Object.entries(model.services)) {

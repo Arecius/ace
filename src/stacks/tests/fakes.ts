@@ -10,7 +10,7 @@ import { ManifestSchema } from '@/projects/projects.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { noVariant } from '@/stacks/lib/variants.ts';
 import { assertEquals } from '@std/assert';
-import { join } from '@std/path';
+import { join, resolve } from '@std/path';
 import type { ProcessOutcome } from '@/infrastructure/process/request.ts';
 import {
   composeProjectOf,
@@ -50,16 +50,25 @@ export function contextOf(
   manifest: Record<string, unknown> = {},
   overrides: Partial<DerivedContext> = {},
 ): DerivedContext {
-  return {
-    project: { root: '/work/shop', directory: '/work/shop' },
-    manifest: ManifestSchema.parse({
+  const project = overrides.project ?? { root: '/work/shop', directory: '/work/shop' };
+
+  const parsed =
+    overrides.manifest ??
+    ManifestSchema.parse({
       schemaVersion: 1,
       project: { id: 'shop' },
       compose: { files: ['compose.yaml'] },
       defaults: { services: ['web'] },
       ...manifest,
-    }),
+    });
+
+  return {
+    project,
+    manifest: parsed,
     projectRoot: '/work/shop',
+    repositoryRoots: Object.values(parsed.repositories).map(({ path }) =>
+      resolve(project.root, path),
+    ),
     workspaceName: 'feature',
     workspaceRoot: join(testRoot, 'stack-contexts', crypto.randomUUID()),
     composeProject,

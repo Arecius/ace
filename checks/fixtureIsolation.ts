@@ -123,10 +123,14 @@ Deno.test('every fixture with a manifest passes the isolation check', async () =
       volumes?: Record<string, unknown>;
     };
 
+    const repositoryRoots = Object.values(manifest.repositories).map(({ path }) =>
+      resolve(root, path),
+    );
+
     assertEquals(
       await isolationOf({
         manifest,
-        projectRoot: root,
+        bindRoots: [root, ...repositoryRoots],
         composeProject,
         model: model(raw, root, variables),
         reservations,

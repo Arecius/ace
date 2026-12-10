@@ -34,6 +34,7 @@ export type DerivedContext = {
   workspaceName: string;
   workspaceRoot: string;
   composeProject: string;
+  repositoryRoots: string[];
   ports: { key: string; port: number }[];
   // Resolved endpoints with URLs, hostnames and proxy flags.
   endpoints?: ResolvedEndpointInfo[];
@@ -128,6 +129,7 @@ function process(
     workspaceName,
     workspaceRoot,
     composeProject,
+    repositoryRoots: selected.repositoryRoots,
     ports,
     endpoints,
     variant,

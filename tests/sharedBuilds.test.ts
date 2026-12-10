@@ -62,6 +62,7 @@ const contextOf = (root: string, workspace: string, buildCpus = 2): DerivedConte
     // A workspace's own folder is the project root Compose uses; projectRoot stays the primary's.
     project: { root },
     projectRoot: join(testRoot, 'primary-checkout'),
+    repositoryRoots: [],
     manifest: { project: { id: 'shop' }, services: { app: { buildCpus } } },
     composeProject: `ace-shop-${workspace}-0000abcd`,
     workspaceName: workspace,

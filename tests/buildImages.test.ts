@@ -282,6 +282,7 @@ async function rebuild(name: string, contents: [string, string], force = false) 
         composeProject: 'ace-shop-default-11111111',
         manifest: { project: { id: 'shop' }, services: { app: {} } },
         project: { root: dir },
+        repositoryRoots: [],
       } as unknown as DerivedContext,
       model: {
         services: { app: { build: 'https://example.test/build.git' } },

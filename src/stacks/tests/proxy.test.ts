@@ -376,6 +376,7 @@ async function mountsContext(name: string, endpointsDomain = true) {
     },
     manifest: manifest.data,
     projectRoot: workspaceRoot,
+    repositoryRoots: [],
     workspaceName: 'default',
     workspaceRoot,
     composeProject,
