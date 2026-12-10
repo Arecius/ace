@@ -30,7 +30,7 @@ import {
 import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Release } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
 
 // `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
 type DownInput = {
@@ -131,7 +131,7 @@ async function removeStack(input: DownInput, invocation: ComposeInvocation): Pro
     ? await Release.execute({
         docker,
         projectId: context.manifest.project.id,
-        own: (snapshots) => snapshotOwners(context, snapshots),
+        own: (snapshots) => FetchSnapshotOwners.execute({ ...context, snapshots }),
         composeProject: context.composeProject,
       })
     : { removed: [], notRemoved: [] };

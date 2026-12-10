@@ -13,7 +13,7 @@ import {
   type UnknownSnapshot,
   unusedSnapshots,
 } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
 import { unusedStacks } from '@/workspaces/queries/unusedStacks.ts';
@@ -124,7 +124,9 @@ async function validate(input: PruneInput): Promise<Planned> {
   const { apply, confirmed, shown, listed } = input;
   const { manifest, projectRoot } = await Select.execute({ directory });
   const project = manifest.project.id;
-  const ownership: OwnSnapshots = (found) => snapshotOwners({ manifest, projectRoot }, found);
+
+  const ownership: OwnSnapshots = (found) =>
+    FetchSnapshotOwners.execute({ manifest, projectRoot, snapshots: found });
 
   if (apply && listed) {
     const { stacks, snapshots = [], unknownSnapshots = [], onlyVolumes = [] } = listed;

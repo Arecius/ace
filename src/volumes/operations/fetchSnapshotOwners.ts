@@ -1,0 +1,22 @@
+import { operation } from '@/core/operation.ts';
+import type { Manifest } from '@/projects/schemas.ts';
+import { type Ownership, type Snapshot, snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
+
+type FetchSnapshotOwnersInput = {
+  manifest: Manifest;
+  projectRoot: string;
+  snapshots: Snapshot[];
+};
+
+/**
+ * Volumes.FetchSnapshotOwners: classifies seed snapshots by their checkout.
+ *
+ * @returns The names of this checkout's snapshots and those whose checkout is gone.
+ */
+export const FetchSnapshotOwners = operation({
+  name: 'Volumes.FetchSnapshotOwners',
+  context: ({ manifest }: FetchSnapshotOwnersInput) => ({ project: manifest.project.id }),
+  process({ manifest, projectRoot, snapshots }): Promise<Ownership> {
+    return snapshotOwners({ manifest, projectRoot }, snapshots);
+  },
+});

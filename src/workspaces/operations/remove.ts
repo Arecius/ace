@@ -25,7 +25,7 @@ import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
 import {
   disconnectProxyFromStack,
@@ -222,7 +222,9 @@ async function process(input: RemoveInput, loaded: Loaded): Promise<RemoveOutput
   }
 
   // The upper volumes went with the workspace's own; a snapshot no workspace uses goes too.
-  const own: OwnSnapshots = (snapshots) => snapshotOwners(loaded.main, snapshots);
+  const own: OwnSnapshots = (snapshots) =>
+    FetchSnapshotOwners.execute({ ...loaded.main, snapshots });
+
   const released = await Release.execute({ docker, projectId, own });
 
   removed.volumes.push(...released.removed);
