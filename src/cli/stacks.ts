@@ -8,6 +8,7 @@ import type { Trace } from '@/core/trace.ts';
 import { Down, missingVolumeDiagnostics } from '@/stacks/operations/down.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { RestoreCopies } from '@/workspaces/operations/restoreCopies.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { Logs } from '@/stacks/operations/logs.ts';
 import { Open } from '@/stacks/operations/open.ts';
 import { OpenBrowser } from '@/stacks/operations/openBrowser.ts';
@@ -123,6 +124,7 @@ export async function runStack(command: StackCommand): Promise<OperationResult<u
         docker,
         inspection,
         context,
+        own: (snapshots) => FetchSnapshotOwners.execute({ ...context, snapshots }),
         force: input.force,
         volumes: input.volumes,
         rmi: input.rmi,

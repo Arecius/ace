@@ -27,15 +27,16 @@ import {
 } from '@/stacks/operations/proxySync.ts';
 import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { Release } from '@/volumes/operations/release.ts';
-import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
+import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 
-// `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does.
+// `volumes` deletes the stack's own volumes, as `docker compose down --volumes` does; `own` says
+// which seed snapshots left unused are this checkout's, which only the caller knows.
 type DownInput = {
   compose: Compose;
   docker: Docker;
   inspection?: DockerInspection;
   context: DerivedContext;
+  own: OwnSnapshots;
   force?: boolean;
   volumes?: boolean;
   rmi?: 'local';
@@ -111,7 +112,7 @@ function hasProxyRoutes(context: DerivedContext): boolean {
 }
 
 async function removeStack(input: DownInput, invocation: ComposeInvocation): Promise<DownOutput> {
-  const { docker, context, volumes, rmi } = input;
+  const { docker, context, volumes, rmi, own } = input;
   const { model } = invocation;
 
   // The volumes there before, so the result can say which ones went.
@@ -130,7 +131,7 @@ async function removeStack(input: DownInput, invocation: ComposeInvocation): Pro
     ? await Release.execute({
         docker,
         projectId: context.manifest.project.id,
-        own: (snapshots) => FetchSnapshotOwners.execute({ ...context, snapshots }),
+        own,
         composeProject: context.composeProject,
       })
     : { removed: [], notRemoved: [] };

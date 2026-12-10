@@ -1,4 +1,4 @@
-import type { UnknownSnapshot } from '@/volumes/operations/release.ts';
+import type { UnknownSnapshot } from '@/volumes/operations/listUnusedSnapshots.ts';
 
 // A seed snapshot nobody is known to own, for the person to decide about.
 export function unknownSnapshotLine({ snapshot, checkout, command }: UnknownSnapshot): string {

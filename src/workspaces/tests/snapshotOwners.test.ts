@@ -4,7 +4,7 @@ import { parse } from '@std/yaml';
 import { canonical } from '@/infrastructure/paths.ts';
 import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { ManifestSchema } from '@/projects/projects.ts';
-import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
 
 const text = [

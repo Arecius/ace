@@ -162,7 +162,8 @@ Deno.test('down --rmi local untags only this stack and leaves shared build tags'
 
   const context = contextOf({}, { composeProject: own });
 
-  const request = { context, rmi: 'local' as const };
+  const noSnapshots = () => Promise.resolve({ own: new Set<string>(), gone: new Set<string>() });
+  const request = { context, own: noSnapshots, rmi: 'local' as const };
 
   const result = await resultOf(() => Down.execute({ docker: fake.docker, compose, ...request }));
 

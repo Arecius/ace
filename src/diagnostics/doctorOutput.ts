@@ -1,4 +1,4 @@
-import type { UnknownSnapshot } from '@/volumes/operations/release.ts';
+import type { UnknownSnapshot } from '@/volumes/operations/listUnusedSnapshots.ts';
 import type { RejectionError } from '@/core/operation.ts';
 import type { HelpWarning } from '@/deploys/lib/opsChecks.ts';
 import type { Parallel } from '@/projects/schemas.ts';

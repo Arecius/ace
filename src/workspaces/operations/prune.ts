@@ -7,13 +7,12 @@ import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
 import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
 import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
+import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 import {
-  type OwnSnapshots,
-  Release,
+  ListUnusedSnapshots,
   type UnknownSnapshot,
-  unusedSnapshots,
-} from '@/volumes/operations/release.ts';
-import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
+} from '@/volumes/operations/listUnusedSnapshots.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { Select } from '@/projects/operations/select.ts';
 import { onlyShown } from '@/workspaces/lib/onlyShown.ts';
 import { unusedStacks } from '@/workspaces/queries/unusedStacks.ts';
@@ -156,7 +155,7 @@ async function validate(input: PruneInput): Promise<Planned> {
     apply && shown ? onlyShown(shown, unused) : { stacks: unused, skipped: [] };
 
   const { own: snapshots, unknown: unknownSnapshots } = volumes
-    ? await unusedSnapshots({
+    ? await ListUnusedSnapshots.execute({
         docker: input.docker,
         projectId: project,
         own: ownership,

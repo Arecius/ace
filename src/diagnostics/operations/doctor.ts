@@ -24,8 +24,8 @@ import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
-import { unusedSnapshots } from '@/volumes/operations/release.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
+import { ListUnusedSnapshots } from '@/volumes/operations/listUnusedSnapshots.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';
 import { type Folder, type Owners, workingDirectories } from '@/diagnostics/lib/stacks.ts';
@@ -131,7 +131,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
 
   // Without a listing of the seed volumes there is nothing to say about them.
   const seeds = await refusalOr(
-    unusedSnapshots({
+    ListUnusedSnapshots.execute({
       docker: input.docker,
       projectId: manifest.project.id,
       own: (found) => FetchSnapshotOwners.execute({ manifest, projectRoot, snapshots: found }),
