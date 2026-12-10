@@ -23,11 +23,6 @@ export type DraftVolume = {
   seeded: boolean;
 };
 
-// The volumes a new workspace can get a copy of: its own, never an external one.
-export function seedableVolumes<V extends DraftVolume>(volumes: V[]): V[] {
-  return volumes.filter(({ scope }) => scope === 'workspace');
-}
-
 // The ace.yaml `ace init` writes for a Compose project, and the Compose edits it asks for.
 
 export type DraftInput = {
