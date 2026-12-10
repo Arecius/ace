@@ -2,7 +2,7 @@ import { join, resolve } from '@std/path';
 import type { DoctorOutput } from '@/diagnostics/doctorOutput.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { isMarkedWorkspace } from '@/projects/queries/isMarkedWorkspace.ts';
+import { FetchIsMarkedWorkspace } from '@/workspaces/operations/fetchIsMarkedWorkspace.ts';
 
 type OldWorkspaces = NonNullable<DoctorOutput['project']>['oldWorkspaces'];
 
@@ -25,7 +25,10 @@ export async function oldFolderWorkspaces(place: Place): Promise<OldWorkspaces> 
   for (const { name, isDirectory } of entries) {
     const workspaceRoot = join(folder, name);
 
-    if (isDirectory && (await isMarkedWorkspace({ project, projectRoot, workspaceRoot }))) {
+    if (
+      isDirectory &&
+      (await FetchIsMarkedWorkspace.execute({ project, projectRoot, workspaceRoot }))
+    ) {
       workspaces.push(name);
     }
   }

@@ -12,14 +12,13 @@ import {
   processSucceeded,
 } from '@/infrastructure/process/request.ts';
 import { ListHelpWarnings } from '@/deploys/operations/listHelpWarnings.ts';
-import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
-import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
-import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
-import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
-import { checkoutOf } from '@/projects/queries/checkoutOf.ts';
-import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
-import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
+import { ListNamed } from '@/workspaces/operations/listNamed.ts';
+import { FetchRoot } from '@/workspaces/operations/fetchRoot.ts';
+import { FetchFolder } from '@/workspaces/operations/fetchFolder.ts';
+import { FetchCheckout } from '@/workspaces/operations/fetchCheckout.ts';
+import { ListOtherCheckouts } from '@/workspaces/operations/listOtherCheckouts.ts';
+import { FetchSuggestedRoot } from '@/workspaces/operations/fetchSuggestedRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
@@ -74,15 +73,15 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
   }
 
   const { manifest, projectRoot } = selected;
-  const listed = await refusalOr(listNamedWorkspaces({ manifest, projectRoot }));
+  const listed = await refusalOr(ListNamed.execute({ manifest, projectRoot }));
   const named = listed instanceof Rejection ? [] : listed;
-  const root = await workspacesRoot(manifest, projectRoot);
-  const others = await otherCheckouts({ manifest, projectRoot });
-  const { projectPath } = await checkoutOf(manifest, projectRoot);
+  const root = await FetchRoot.execute({ manifest, projectRoot });
+  const others = await ListOtherCheckouts.execute({ manifest, projectRoot });
+  const { projectPath } = await FetchCheckout.execute({ manifest, projectRoot });
 
   const folderOf = async (name: string) => ({
     name,
-    path: await workspaceFolder(root, name, projectPath),
+    path: await FetchFolder.execute({ root, name, projectPath }),
   });
 
   const folders = [
@@ -160,7 +159,11 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
         sharedWorkspaces: {
           folder: others.root,
           checkouts: others.checkouts,
-          suggested: ownWorkspacesRoot(await gitConfigBase(manifest, projectRoot), others.root),
+          suggested: await FetchSuggestedRoot.execute({
+            manifest,
+            projectRoot,
+            shared: others.root,
+          }),
         },
       }),
       ...(oldWorkspaces && { oldWorkspaces }),
