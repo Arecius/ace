@@ -4,12 +4,12 @@
 
 ## What you need
 
-| You need                                                                     | Why                                                                                                                                         |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Deno** (any version), only to build                                        | The installer compiles Ace with it when there is no `dist/ace` yet. The installed `ace` does not need Deno. Get it from <https://deno.com>. |
-| **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                                                           |
-| **Git** 2.36 or later                                                        | For named workspaces (worktrees), cloning declared `repositories`, and `ace deploy`.                                                        |
-| macOS, or Linux with `/bin/bash`                                             | Native Windows is not supported.                                                                                                            |
+| You need                                                                     | Why                                                                                                                                                                      |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Deno** (any version), only to build from a checkout                        | The installer compiles Ace with it when a checkout has no `dist/ace` yet. A release needs no Deno, and neither does the installed `ace`. Get it from <https://deno.com>. |
+| **Docker with the Compose plugin** (`docker` on your `PATH`, daemon running) | Ace runs your services as Compose containers. **It is required.**                                                                                                        |
+| **Git** 2.36 or later                                                        | For named workspaces (worktrees), cloning declared `repositories`, and `ace deploy`.                                                                                     |
+| macOS, or Linux with `/bin/bash`                                             | Native Windows is not supported.                                                                                                                                         |
 
 ### Commands that work without Docker
 
@@ -31,7 +31,28 @@ Every other command fails with `process_unavailable`. The Deno runtime inside Ac
 `Failed to resolve 'docker' for allow-run: cannot find binary path` on standard error; that line
 comes before Ace's own message and is not an Ace error.
 
-## Build and install
+## Install a release
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Arecius/ace/main/install | sh
+export PATH="$HOME/.local/bin:$PATH"   # only if that folder is not on your PATH yet; add it to your shell profile too
+ace --help
+```
+
+This needs `curl`, `tar` and `sha256sum` or `shasum`, which macOS and most Linux systems have. The
+installer:
+
+1. Refuses to replace anything at `<prefix>/ace` that is not Ace (exit 2), before downloading.
+2. Downloads the executable published for your system (macOS or Linux, on `x86_64` or `aarch64`)
+   and the release's `SHA256SUMS`, and installs nothing when the two do not match (exit 1).
+3. Copies the executable into `~/.local/bin`.
+
+To choose the folder, pass `--prefix`: `curl -fsSL <the same address> | sh -s -- --prefix <dir>`, or
+set `ACE_INSTALL_PREFIX`. To install a version other than the latest, set `ACE_VERSION` to its tag,
+such as `ACE_VERSION=v0.1.0`. To update, run the same line again. On a system no executable is
+published for, the installer says so; build Ace from a checkout there.
+
+## Build and install from a checkout
 
 ```sh
 git clone https://github.com/Arecius/ace.git
