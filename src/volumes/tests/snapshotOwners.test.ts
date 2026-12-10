@@ -2,8 +2,8 @@ import { assertEquals } from '@std/assert';
 import { join } from '@std/path';
 import { parse } from '@std/yaml';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
 import { testRoot } from '../../../tests/helpers/testRoot.ts';
 
@@ -28,7 +28,7 @@ Deno.test('the label says whose a snapshot is, and the stack name only without o
 
   const manifest = ManifestSchema.parse(parse(text));
 
-  const stack = await composeProjectName({
+  const stack = await FetchComposeName.execute({
     project: 'shop',
     workspace: 'default',
     folder: projectRoot,

@@ -4,7 +4,7 @@ import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import type { Inspection } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { shareLabels } from '@/stacks/lib/shareConfig.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Remove } from '@/workspaces/operations/remove.ts';
@@ -73,7 +73,7 @@ Deno.test('Workspaces.Remove removes the Docker objects, then the folder', () =>
     async ({ primary, feature }) => {
       const { remove, calls, events } = removing(primary);
 
-      const stack = await composeProjectName({
+      const stack = await FetchComposeName.execute({
         project: 'shop',
         workspace: 'feature',
         folder: feature,
@@ -114,7 +114,7 @@ Deno.test('Workspaces.Remove removes the Docker objects, then the folder', () =>
 Deno.test('Workspaces.Remove says which seed snapshots Docker refused to delete', () =>
   withProject(
     async ({ primary }) => {
-      const own = await composeProjectName({
+      const own = await FetchComposeName.execute({
         project: 'shop',
         workspace: 'default',
         folder: primary,

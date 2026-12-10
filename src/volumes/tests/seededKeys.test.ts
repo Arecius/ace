@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { ComposeSchema } from '@/docker/docker.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import { seededKeys } from '@/volumes/lib/seededKeys.ts';
 
 Deno.test('seededKeys selects declared non-external volumes from another workspace', () => {

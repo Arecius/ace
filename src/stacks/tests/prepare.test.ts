@@ -9,7 +9,7 @@ import {
   ComposeSchema,
   createCompose,
 } from '@/docker/docker.ts';
-import { resolveEndpoints } from '@/projects/lib/endpointUrls.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import type { StackVariant } from '@/stacks/lib/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
@@ -119,14 +119,24 @@ async function routedProject(root: string, variant: StackVariant = online) {
   const endpoints = { web: { service: 'web', port: 'web', domain: true } };
   const base = contextOf({ repositories: { app: { path: 'app' } }, ports, endpoints });
 
+  const bindings = [{ key: 'web', port: 38080 }];
+
+  const resolved = await FetchWorkspaceEnvironment.execute({
+    manifest: base.manifest,
+    ports: bindings,
+    workspaceName: 'feature',
+    composeProject: base.composeProject,
+    variantName: variant.name,
+  });
+
   const context = contextOf(
     { repositories: { app: { path: 'app' } }, ports, endpoints },
     {
       project: { ...base.project, root, directory: root },
       projectRoot: root,
       workspaceRoot,
-      ports: [{ key: 'web', port: 38080 }],
-      endpoints: resolveEndpoints(base.manifest, [{ key: 'web', port: 38080 }], 'feature'),
+      ports: bindings,
+      endpoints: resolved.endpoints,
       variant,
     },
   );

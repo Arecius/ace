@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { createGit } from '@/git/git.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import { tracing } from '@/stacks/tests/fakes.ts';
 import { Ensure } from '@/workspaces/operations/ensure.ts';
 import { fakeRunner, markerOf, withProject } from '@/workspaces/tests/fakes.ts';
