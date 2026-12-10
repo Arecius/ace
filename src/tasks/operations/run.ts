@@ -130,7 +130,10 @@ async function validate(input: RunInput) {
   const { compose, context, task, forwarded } = input;
   const invocation = await Prepare.execute({ compose, context });
 
-  return { invocation, planned: planTask(context.manifest, invocation.model, task, forwarded) };
+  return {
+    invocation,
+    planned: await planTask(context.manifest, invocation.model, task, forwarded),
+  };
 }
 
 async function process(
