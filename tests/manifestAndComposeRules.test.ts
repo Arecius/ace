@@ -1,10 +1,20 @@
 import { assertEquals } from '@std/assert';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { type Manifest, ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
-import { endpointUrlVariables } from '@/projects/lib/endpointUrls.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import { plan } from '@/stacks/lib/plan.ts';
 import { ComposeSchema } from '@/docker/docker.ts';
 import { resultOf } from './helpers/result.ts';
+
+function workspaceInput(value: Manifest, ports: { key: string; port: number }[]) {
+  return {
+    manifest: value,
+    ports,
+    workspaceName: 'default',
+    composeProject: 'ace-shop-default-4a8ec259',
+    variantName: null,
+  };
+}
 
 function manifest(values: Record<string, unknown> = {}) {
   return ManifestSchema.parse({
@@ -35,11 +45,21 @@ Deno.test('an endpoint path must start with a slash', () => {
 Deno.test('https on port 443 drops the default port from the URL', async () => {
   const value = manifest({ endpoints: { web: { service: 'web', port: 'web', scheme: 'https' } } });
 
-  assertEquals(await resultOf(() => endpointUrlVariables(value, [{ key: 'web', port: 443 }])), {
-    success: true,
-    data: { ACE_URL_WEB: 'https://127.0.0.1/' },
-    errors: [],
-  });
+  assertEquals(
+    await resultOf(
+      async () =>
+        (
+          await FetchWorkspaceEnvironment.execute(
+            workspaceInput(value, [{ key: 'web', port: 443 }]),
+          )
+        ).urlVariables,
+    ),
+    {
+      success: true,
+      data: { ACE_URL_WEB: 'https://127.0.0.1/' },
+      errors: [],
+    },
+  );
 });
 
 Deno.test('a percent-encoded path stays encoded in the URL', async () => {
@@ -47,11 +67,21 @@ Deno.test('a percent-encoded path stays encoded in the URL', async () => {
     endpoints: { web: { service: 'web', port: 'web', path: '/api%2Fv1' } },
   });
 
-  assertEquals(await resultOf(() => endpointUrlVariables(value, [{ key: 'web', port: 20001 }])), {
-    success: true,
-    data: { ACE_URL_WEB: 'http://127.0.0.1:20001/api%2Fv1' },
-    errors: [],
-  });
+  assertEquals(
+    await resultOf(
+      async () =>
+        (
+          await FetchWorkspaceEnvironment.execute(
+            workspaceInput(value, [{ key: 'web', port: 20001 }]),
+          )
+        ).urlVariables,
+    ),
+    {
+      success: true,
+      data: { ACE_URL_WEB: 'http://127.0.0.1:20001/api%2Fv1' },
+      errors: [],
+    },
+  );
 });
 
 // ── Plan: build and source closures ───────────────────────────────────────

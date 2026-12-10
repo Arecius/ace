@@ -1,7 +1,6 @@
 import { formatNamedSettings } from '@/core/namedSettings.ts';
 import { join } from '@std/path';
 import type { Inspection } from '@/docker/docker.ts';
-import type { Manifest } from '@/projects/schemas.ts';
 
 // A stack's variant: a named variant from ace.yaml (null for none) and the --set variables.
 export type StackVariant = { name: string | null; set: Record<string, string> };
@@ -51,15 +50,6 @@ export function runningVariant(
 
 function isServiceContainer(container: Inspection): boolean {
   return container.Config?.Labels?.['com.docker.compose.oneoff'] !== 'True';
-}
-
-// The variables of the named variant, placeholders unfilled; --set values are kept apart because
-// they are taken literally.
-export function variantVariables(
-  manifest: Manifest,
-  variant: StackVariant,
-): Record<string, string> {
-  return variant.name === null ? {} : (manifest.variants[variant.name]?.variables ?? {});
 }
 
 // How a variant reads in messages: `online`, `online, CRU_X=1`, or `none`. Without values, --set

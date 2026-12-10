@@ -91,6 +91,8 @@ Deno.test('Stacks.Derive gives the ports, the URLs and the variant variables of 
       'Docker.ListContainersByLabel completed',
       'Stacks.ResolvePorts started',
       'Stacks.ResolvePorts completed',
+      'Projects.FetchWorkspaceEnvironment started',
+      'Projects.FetchWorkspaceEnvironment completed',
       'Stacks.Derive completed',
     ]);
 
@@ -159,9 +161,11 @@ Deno.test(
       assertEquals(rejection.fields, {});
 
       // The last refusal of all: the ports were resolved first.
-      assertEquals(events.slice(-3), [
+      assertEquals(events.slice(-5), [
         'Stacks.ResolvePorts started',
         'Stacks.ResolvePorts completed',
+        'Projects.FetchWorkspaceEnvironment started',
+        'Projects.FetchWorkspaceEnvironment completed',
         'Stacks.Derive rejected',
       ]);
 
