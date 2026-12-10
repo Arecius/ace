@@ -1,7 +1,6 @@
 import { relative, SEPARATOR } from '@std/path';
 import { contains } from '@/infrastructure/paths.ts';
 import { composeNamePrefix, hasComposeNameShape, slug } from '@/projects/lib/composeName.ts';
-import { proxyProject } from '@/stacks/lib/proxyConfig.ts';
 
 // `leftover`: this checkout's own, left by a workspace that is gone. `foreign`: not this
 // checkout's to list or remove (another project or checkout, or running where it should).
@@ -36,7 +35,7 @@ type StackOwnerInput = {
 export function stackOwner(input: StackOwnerInput): StackOwner {
   const { project, stack, workingDirectories, workspacesRoot, heldFolders, others } = input;
 
-  if (stack === proxyProject || !hasComposeNameShape(project, stack) || others?.stacks.has(stack)) {
+  if (!hasComposeNameShape(project, stack) || others?.stacks.has(stack)) {
     return 'foreign';
   }
 

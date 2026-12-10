@@ -158,6 +158,8 @@ Deno.test(
       'Docker.InspectContainer started',
       'Docker.InspectContainer completed',
       'Stacks.AwaitReady completed',
+      'Stacks.SyncDeclaredProxy started',
+      'Stacks.SyncDeclaredProxy completed',
       'Stacks.Up completed',
     ]);
   },

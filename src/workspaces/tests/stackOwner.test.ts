@@ -10,6 +10,7 @@ const owner = (stack: string, workingDirectories: string[], project = 'shop') =>
 Deno.test('stackOwner: no container means unknown, whatever the name', () => {
   assertEquals(owner('ace-shop-gone-12345678', []), 'unknown');
   assertEquals(owner('ace-other-gone-12345678', []), 'foreign');
+  assertEquals(owner('ace-proxy', [], 'proxy'), 'foreign');
 });
 
 Deno.test(

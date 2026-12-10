@@ -16,8 +16,7 @@ import { type Plan, plan } from '@/stacks/lib/plan.ts';
 import { Build, type BuildDependencies, type BuildResult } from '@/stacks/operations/build.ts';
 import { AwaitReady, type ServiceReadiness } from '@/stacks/operations/awaitReady.ts';
 import { Launch } from '@/stacks/operations/launch.ts';
-import { ProxySync } from '@/stacks/operations/proxySync.ts';
-import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
+import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
 import { inspectedLabels } from '@/stacks/lib/runningServices.ts';
 import { plannedResources, selectRoots, variantChanged } from '@/stacks/lib/upPlanning.ts';
 import { refuseRunningStack } from '@/stacks/lib/runningStack.ts';
@@ -172,11 +171,7 @@ async function startStack(input: UpInput, preflight: Preflight): Promise<Service
     pollIntervalMs,
   });
 
-  if (proxyRoutesOfContext(context).length > 0) {
-    const { composeProject, workspaceName: workspace } = context;
-
-    await ProxySync.execute({ docker, inspection, composeProject, workspace });
-  }
+  await SyncDeclaredProxy.execute({ docker, inspection, context });
 
   return ready;
 }
