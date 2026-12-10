@@ -268,10 +268,9 @@ async function prepareWorkspace(
   const { inspection, compose, probe } = input;
 
   const context = await Derive.execute({
+    resolved: await Select.execute({ directory: projectRoot, workspace: name }),
     inspection,
     probe,
-    directory: projectRoot,
-    workspace: name,
   });
 
   return Prepare.execute({ compose, context });

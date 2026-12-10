@@ -69,12 +69,11 @@ export function deriveContext(options: DeriveCommand): Promise<OperationResult<D
     signal,
   });
 
-  return attempt(trace, () =>
+  return attempt(trace, async () =>
     Derive.execute({
+      resolved: await Select.execute({ directory: cwd, workspace: input.workspace }),
       inspection,
       probe,
-      directory: cwd,
-      workspace: input.workspace,
       variant: requestedVariant(input),
     }),
   );

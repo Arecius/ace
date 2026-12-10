@@ -206,7 +206,6 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
 
       assertEquals(steps(events), [
         'Workspaces.Up started',
-        'Stacks.Derive started',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
@@ -215,6 +214,7 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Git.FetchLocalSetting completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Stacks.Derive started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
         'Projects.FetchWorkspaceEnvironment started',
@@ -422,7 +422,6 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
 
       assertEquals(steps(events), [
         'Workspaces.Up started',
-        'Stacks.Derive started',
         'Git.ListCheckoutsBehind started',
         'Git.ListCheckoutsBehind completed',
         'Git.FetchLocalSetting started',
@@ -431,6 +430,7 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
         'Git.FetchLocalSetting completed',
         'Git.FetchLocalSetting started',
         'Git.FetchLocalSetting completed',
+        'Stacks.Derive started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
         'Projects.FetchWorkspaceEnvironment started',
@@ -593,11 +593,11 @@ Deno.test('Workspaces.Up passes on the seed that needs a yes, and resumes once i
           'Docker.FetchComposeModel started',
           'Docker.FetchComposeModel completed',
           'Stacks.Prepare completed',
-          'Stacks.Derive started',
           'Git.ListCheckoutsBehind started',
           'Git.ListCheckoutsBehind completed',
           'Git.FetchLocalSetting started',
           'Git.FetchLocalSetting completed',
+          'Stacks.Derive started',
           'Docker.ListContainersByLabel started',
           'Docker.ListContainersByLabel completed',
           'Projects.FetchWorkspaceEnvironment started',

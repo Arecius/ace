@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
+import { Select } from '@/projects/operations/select.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import { fakeCompose, tracing } from '@/stacks/tests/fakes.ts';
 import { PrepareUp } from '@/workspaces/operations/prepareUp.ts';
@@ -11,8 +12,11 @@ Deno.test('PrepareUp sets up a project and passes a setup refusal', () =>
   withProject(async ({ primary }) => {
     const deps = dependencies();
 
-    const context = await runWithTrace(tracing().trace, () =>
-      Derive.execute({ inspection: deps.inspection, directory: primary }),
+    const context = await runWithTrace(tracing().trace, async () =>
+      Derive.execute({
+        inspection: deps.inspection,
+        resolved: await Select.execute({ directory: primary }),
+      }),
     );
 
     const input = {

@@ -2,6 +2,7 @@ import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel
 import { operation, reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import {
@@ -14,9 +15,10 @@ import {
   variantFile,
 } from '@/stacks/lib/variants.ts';
 import { type Probe, ResolvePorts } from '@/stacks/operations/resolvePorts.ts';
-import { Select, type SelectInput } from '@/projects/operations/select.ts';
 
-type DeriveInput = SelectInput & {
+type DeriveInput = {
+  // The selected workspace, as its caller resolved it.
+  resolved: ResolveOutput;
   inspection: DockerInspection;
   probe?: Probe;
   // The variant asked for with --variant/--set; absent means the one the stack runs, or none.
@@ -26,7 +28,7 @@ type DeriveInput = SelectInput & {
   changeVariant?: boolean;
 };
 
-// Everything a stack operation needs, derived from the directory, ace.yaml, Git and Docker.
+// Everything a stack operation needs, derived from the resolved workspace, ace.yaml and Docker.
 export type DerivedContext = {
   project: Project;
   manifest: Manifest;
@@ -48,8 +50,8 @@ export type DerivedContext = {
 };
 
 /**
- * Stacks.Derive: everything a stack operation needs for the selected workspace, from the
- * directory, ace.yaml, Git and Docker: its Compose project, ports, variant and environment.
+ * Stacks.Derive: everything a stack operation needs for the workspace its caller resolved, from
+ * ace.yaml and Docker: its Compose project, ports, variant and environment.
  *
  * @returns The derived context.
  * @error `variant_unknown`: ace.yaml does not declare the variant asked for.
@@ -65,7 +67,7 @@ export const Derive = operation({
 });
 
 async function validate(input: DeriveInput) {
-  const selected = await Select.execute(input);
+  const selected = input.resolved;
 
   if (input.variant?.name && !selected.manifest.variants[input.variant.name]) {
     return reject('variant_unknown');
