@@ -7,7 +7,8 @@ with its own containers, ports and data, so parallel work (yours or several codi
 clashes on a port or a database.
 
 [Quickstart](#quickstart) · [Everyday commands](#everyday-commands) ·
-[Documentation](#documentation) · [Contributing](#contributing) · [License](#license)
+[Sharing](#sharing-a-stack-on-the-internet) · [Documentation](#documentation) ·
+[Contributing](#contributing) · [License](#license)
 
 ## What is Ace?
 
@@ -36,6 +37,9 @@ hello · default is up
 $ ace open --print
 http://127.0.0.1:8080/
 $ ace up -w feature        # the same project on another branch, next to the first
+$ ace share -w feature     # show that branch to someone, while you keep working on yours
+hello · feature is shared on the internet
+  web  https://<words>.trycloudflare.com/  → http://127.0.0.1:20000/  cloudflare
 ```
 
 Ace never writes or rewrites your Compose files, and it keeps no state of its own between runs.
@@ -51,6 +55,8 @@ need more than one copy of the same project running at once.
   its own `<project>.localhost` or `<project>-<workspace>.localhost` origin over HTTPS via a shared
   local Caddy proxy, without editing `/etc/hosts`.
 - **Ports chosen per workspace.** `ace open` opens the URL of the workspace you are in.
+- **Show a branch to someone with one command.** `ace share` gives a workspace a public URL through
+  a tunnel, so a reviewer sees that branch running while you keep working on another.
 - **Named project tasks.** `ace run test` runs in the right container of the right workspace.
 - **No flags to find your project.** Ace looks for `ace.yaml` from the current folder upward.
 - **Removal that refuses to delete your work.** Unsaved changes and data volumes stop it.
