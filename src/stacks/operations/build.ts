@@ -14,6 +14,7 @@ import { HoldCpus } from '@/stacks/operations/holdCpus.ts';
 import { ListBuilds } from '@/stacks/operations/listBuilds.ts';
 import type { BuiltImages, BuiltServices } from '@/stacks/lib/builtImages.ts';
 import { inputHash } from '@/stacks/queries/inputHash.ts';
+import { slotsFolder } from '@/stacks/queries/slotsFolder.ts';
 import { buildCacheRepository, builtImageName } from '@/stacks/lib/buildNames.ts';
 import type { CachedBuilds } from '@/stacks/lib/cachedBuilds.ts';
 
@@ -31,7 +32,8 @@ export type BuildResult = {
 // them hands them to every build, one that has none builds without sharing.
 export type BuildDependencies = {
   docker: Docker;
-  slotsDir: () => string;
+  // The slot pool's folder; without it, the machine's.
+  slotsDir?: () => string;
   notice: NoticeSink;
   signal?: AbortSignal;
 };
@@ -175,9 +177,11 @@ async function buildHoldingCpus(run: BuildRun, pending: string[]): Promise<Build
     wait,
   });
 
+  const dir = await slotsFolder(slotsDir);
+
   const maintenance = Promise.all([
-    PruneBuildCache.execute({ docker, dir: slotsDir(), notice }),
-    PruneBuildImages.execute({ docker, dir: slotsDir(), repository, notice }),
+    PruneBuildCache.execute({ docker, dir, notice }),
+    PruneBuildImages.execute({ docker, dir, repository, notice }),
   ]);
 
   try {

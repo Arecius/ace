@@ -52,7 +52,15 @@ Deno.test('Stacks.HoldBuilds holds each hash once, however many are given, until
       }),
     );
 
-    assertEquals(events, ['Stacks.HoldBuilds started', 'Stacks.HoldBuilds completed']);
+    assertEquals(events, [
+      'Stacks.HoldBuilds started',
+      'Slots.AcquireKey started',
+      'Slots.AcquireKey completed',
+      'Slots.AcquireKey started',
+      'Slots.AcquireKey completed',
+      'Stacks.HoldBuilds completed',
+    ]);
+
     assertEquals(await held(slotsDir), [`${'a'.repeat(16)}.sock`, `${'b'.repeat(16)}.sock`]);
 
     await release();
@@ -166,7 +174,15 @@ Deno.test(
       const rejection = await cancelled;
 
       assertEquals(rejection.errors, [{ id: 'operation_cancelled' }]);
-      assertEquals(events, ['Stacks.HoldBuilds started', 'Stacks.HoldBuilds rejected']);
+      assertEquals(events, [
+        'Stacks.HoldBuilds started',
+        'Slots.AcquireKey started',
+        'Slots.AcquireKey completed',
+        'Slots.AcquireKey started',
+        'Slots.AcquireKey rejected',
+        'Stacks.HoldBuilds rejected',
+      ]);
+
       assertEquals(await held(slotsDir), [`${'b'.repeat(16)}.sock`]);
 
       await other();
