@@ -20,7 +20,7 @@ import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { checkoutAnchor, usesOwnCheckout } from '@/projects/lib/ownCheckout.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
-import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { RemoveStackResources } from '@/stacks/operations/removeStackResources.ts';
 import { SyncProxyAfterTeardown } from '@/stacks/operations/syncProxyAfterTeardown.ts';
 import type { ResolvedWorkspace, ResolveOutput } from '@/projects/operations/resolve.ts';

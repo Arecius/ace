@@ -24,7 +24,7 @@ import type { Manifest } from '@/projects/schemas.ts';
 import { Derive } from '@/stacks/operations/derive.ts';
 import type { Probe } from '@/stacks/operations/resolvePorts.ts';
 import { Select } from '@/projects/operations/select.ts';
-import { FetchSnapshotOwners } from '@/volumes/operations/fetchSnapshotOwners.ts';
+import { FetchSnapshotOwners } from '@/workspaces/operations/fetchSnapshotOwners.ts';
 import { unusedSnapshots } from '@/volumes/operations/release.ts';
 import { unusableProject } from '@/diagnostics/lib/unusableProject.ts';
 import { refusalOr } from '@/diagnostics/lib/refusalOr.ts';

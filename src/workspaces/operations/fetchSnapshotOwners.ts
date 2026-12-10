@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 import type { Ownership, Snapshot } from '@/volumes/operations/release.ts';
-import { snapshotOwners } from '@/volumes/queries/snapshotOwners.ts';
+import { snapshotOwners } from '@/workspaces/queries/snapshotOwners.ts';
 
 type FetchSnapshotOwnersInput = {
   manifest: Manifest;
