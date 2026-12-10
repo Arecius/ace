@@ -7,7 +7,9 @@ const PRESENTATION_FOLDER = 'cli';
 const IMPORT_PATTERN =
   /^\s*import\s+(type\s+)?(?:(?:\*\s+as\s+[\w$]+|[\w$]+(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+[\w$]+))?|\{([^}]*)\})\s+from\s+)?['"]@\/([^/'"]+)\/([^'"]+)['"]/gm;
 
-export type ImportKind = 'operations' | 'types' | 'inside';
+// `public` is the one file a domain offers besides its operations, `<domain>/<domain>.ts`: what
+// others build its handles with and its contract.
+export type ImportKind = 'operations' | 'types' | 'public' | 'inside';
 
 export type BoundaryImport = {
   target: string;
@@ -20,6 +22,7 @@ export type PairSummary = {
   target: string;
   operations: number;
   types: number;
+  public: number;
   inside: number;
   insidePaths: string[];
 };
@@ -29,6 +32,7 @@ export type BoundaryReport = {
   totals: {
     operations: number;
     types: number;
+    public: number;
     inside: number;
     operationsSharePercent: number;
   };
@@ -58,7 +62,7 @@ export function classifyImports(
       results.push({
         target,
         path,
-        kind: classifyKind(path, typeOnly),
+        kind: classifyKind(target, path, typeOnly),
       });
     }
   }
@@ -74,6 +78,7 @@ export function summarizeBoundaries(entries: LocatedImport[]): BoundaryReport {
       target: string;
       operations: number;
       types: number;
+      public: number;
       inside: number;
       insidePaths: Set<string>;
     }
@@ -81,6 +86,7 @@ export function summarizeBoundaries(entries: LocatedImport[]): BoundaryReport {
 
   let totalOperations = 0;
   let totalTypes = 0;
+  let totalPublic = 0;
   let totalInside = 0;
 
   for (const entry of entries) {
@@ -93,6 +99,7 @@ export function summarizeBoundaries(entries: LocatedImport[]): BoundaryReport {
         target: entry.target,
         operations: 0,
         types: 0,
+        public: 0,
         inside: 0,
         insidePaths: new Set<string>(),
       };
@@ -106,6 +113,9 @@ export function summarizeBoundaries(entries: LocatedImport[]): BoundaryReport {
     } else if (entry.kind === 'types') {
       pair.types += 1;
       totalTypes += 1;
+    } else if (entry.kind === 'public') {
+      pair.public += 1;
+      totalPublic += 1;
     } else {
       pair.inside += 1;
       pair.insidePaths.add(entry.path);
@@ -123,6 +133,7 @@ export function summarizeBoundaries(entries: LocatedImport[]): BoundaryReport {
       target: pair.target,
       operations: pair.operations,
       types: pair.types,
+      public: pair.public,
       inside: pair.inside,
       insidePaths: Array.from(pair.insidePaths).sort(compareStrings),
     }));
@@ -135,6 +146,7 @@ export function summarizeBoundaries(entries: LocatedImport[]): BoundaryReport {
     totals: {
       operations: totalOperations,
       types: totalTypes,
+      public: totalPublic,
       inside: totalInside,
       operationsSharePercent,
     },
@@ -146,7 +158,7 @@ export function formatTextReport(report: BoundaryReport): string {
 
   for (const pair of report.pairs) {
     lines.push(
-      `${pair.caller} -> ${pair.target}: operations ${pair.operations}, types ${pair.types}, inside ${pair.inside}`,
+      `${pair.caller} -> ${pair.target}: operations ${pair.operations}, types ${pair.types}, public ${pair.public}, inside ${pair.inside}`,
     );
 
     for (const insidePath of pair.insidePaths) {
@@ -155,17 +167,22 @@ export function formatTextReport(report: BoundaryReport): string {
   }
 
   const { operations, types, inside, operationsSharePercent } = report.totals;
+  const shared = report.totals.public;
 
   lines.push(
-    `total: operations ${operations}, types ${types}, inside ${inside} (${operationsSharePercent}% through operations)`,
+    `total: operations ${operations}, types ${types}, public ${shared}, inside ${inside} (${operationsSharePercent}% through operations)`,
   );
 
   return lines.join('\n');
 }
 
-function classifyKind(path: string, typeOnly: boolean): ImportKind {
+function classifyKind(target: string, path: string, typeOnly: boolean): ImportKind {
   if (path.startsWith('operations/')) {
     return 'operations';
+  }
+
+  if (path === `${target}.ts`) {
+    return 'public';
   }
 
   if (typeOnly) {
@@ -357,6 +374,7 @@ Deno.test(
       "import { attempt } from '@/cli/attempt.ts';",
       "import { type Manifest, type Repo } from '@/projects/schemas.ts';",
       "import { type Compose, tryCompose } from '@/stacks/compose.ts';",
+      "import { createStack } from '@/stacks/stacks.ts';",
       "import type { SeedStrategy } from '@/volumes/operations/seed.ts';",
       "// import { ignored } from '@/projects/lib/commented.ts';",
       "/* import { alsoIgnored } from '@/projects/lib/block.ts'; */",
@@ -365,6 +383,7 @@ Deno.test(
     assertEquals(classifyImports(source, 'cli', domains), [
       { target: 'projects', path: 'schemas.ts', kind: 'types' },
       { target: 'stacks', path: 'compose.ts', kind: 'inside' },
+      { target: 'stacks', path: 'stacks.ts', kind: 'public' },
       { target: 'volumes', path: 'operations/seed.ts', kind: 'operations' },
     ]);
   },
@@ -380,6 +399,7 @@ Deno.test(
       { caller: 'cli', target: 'projects', path: 'operations/load.ts', kind: 'operations' },
       { caller: 'cli', target: 'projects', path: 'schemas.ts', kind: 'types' },
       { caller: 'cli', target: 'projects', path: 'operations/init.ts', kind: 'operations' },
+      { caller: 'cli', target: 'projects', path: 'projects.ts', kind: 'public' },
     ]);
 
     assertEquals(report, {
@@ -389,6 +409,7 @@ Deno.test(
           target: 'projects',
           operations: 2,
           types: 1,
+          public: 1,
           inside: 0,
           insidePaths: [],
         },
@@ -397,6 +418,7 @@ Deno.test(
           target: 'stacks',
           operations: 0,
           types: 0,
+          public: 0,
           inside: 3,
           insidePaths: ['compose.ts', 'lib/a.ts'],
         },
@@ -404,6 +426,7 @@ Deno.test(
       totals: {
         operations: 2,
         types: 1,
+        public: 1,
         inside: 3,
         operationsSharePercent: 40,
       },
@@ -412,11 +435,11 @@ Deno.test(
     assertEquals(
       formatTextReport(report),
       [
-        'cli -> projects: operations 2, types 1, inside 0',
-        'workspaces -> stacks: operations 0, types 0, inside 3',
+        'cli -> projects: operations 2, types 1, public 1, inside 0',
+        'workspaces -> stacks: operations 0, types 0, public 0, inside 3',
         '  compose.ts',
         '  lib/a.ts',
-        'total: operations 2, types 1, inside 3 (40% through operations)',
+        'total: operations 2, types 1, public 1, inside 3 (40% through operations)',
       ].join('\n'),
     );
   },
