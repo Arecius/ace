@@ -1,0 +1,114 @@
+name: Release
+
+# A tag v<version> publishes a release: CI passes on the tagged commit, Ace is compiled on each
+# system it is published for and tried there, and the executables go out with their checksums.
+# The release stays a draft until every executable is in it. `install` downloads from it.
+# Run workflow builds and tries the executables the same way and publishes nothing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    if: github.event_name == 'push'
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tag is the version the executable will print.
+      - run: |
+          test "v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' deno.json)" = "$GITHUB_REF_NAME"
+      - run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  build:
+    # After the draft for a tag; alone for Run workflow.
+    if: always() && (needs.draft.result == 'success' || (needs.draft.result == 'skipped' && github.event_name == 'workflow_dispatch'))
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, system: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, system: linux-aarch64 }
+          - { runner: macos-15, system: darwin-aarch64 }
+          - { runner: macos-15-intel, system: darwin-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version-file: .tool-versions
+          cache: true
+      # The runner is the system the executable is named after, as `install` names it.
+      - run: |
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/^arm64$/aarch64/; s/^amd64$/x86_64/')"
+          test "$os-$arch" = "${{ matrix.system }}"
+      - run: deno task compile
+      - run: |
+          test "$(dist/ace --version)" = "ace $(sed -n 's/^  "version": "\(.*\)",$/\1/p' deno.json)"
+      - run: ./install --prefix "$RUNNER_TEMP/bin" && "$RUNNER_TEMP/bin/ace" doctor --json
+      - run: |
+          tar -czf "ace-${{ matrix.system }}.tar.gz" -C dist ace
+          ls -l "ace-${{ matrix.system }}.tar.gz"
+      - if: github.event_name == 'push'
+        run: gh release upload "$GITHUB_REF_NAME" "ace-${{ matrix.system }}.tar.gz" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  publish:
+    if: always() && github.event_name == 'push' && needs.build.result == 'success'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checksums are of what the release holds, not of what a job built.
+      - run: |
+          mkdir assets
+          gh release download "$GITHUB_REF_NAME" --dir assets --pattern 'ace-*.tar.gz'
+          test "$(ls assets | wc -l)" -eq 4
+          (cd assets && sha256sum ace-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$GITHUB_REF_NAME" assets/SHA256SUMS --clobber
+      # What a person runs, against the draft: the installer takes this release and checks it.
+      - run: |
+          mkdir -p served/download/"$GITHUB_REF_NAME"
+          cp assets/* served/download/"$GITHUB_REF_NAME"/
+          ACE_RELEASE_URL="file://$PWD/served" ACE_VERSION="$GITHUB_REF_NAME" sh -s -- --prefix "$RUNNER_TEMP/bin" < install
+          test "$("$RUNNER_TEMP/bin/ace" --version)" = "ace ${GITHUB_REF_NAME#v}"
+      - run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest

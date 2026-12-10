@@ -1,20 +1,21 @@
 name: CI
 
-# While the repository is private, CI runs only when asked (Run workflow) and on a release tag:
-# there every minute is paid for, and a macOS one many times over. Once it is public, where the
-# standard runners cost nothing, it also runs on every pull request and every push to main, on
-# Linux and macOS. No path is left out: the tests read the README and the skill.
+# While the repository is private, CI runs only when asked (Run workflow) and for a release tag,
+# where the Release workflow calls it: there every minute is paid for, and a macOS one many times
+# over. Once it is public, where the standard runners cost nothing, it also runs on every pull
+# request and every push to main, on Linux and macOS. No path is left out: the tests read the
+# README and the skill.
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       macos:
         description: Also run the tests on macOS
         type: boolean
         default: false
+  workflow_call:
 
 permissions:
   contents: read
