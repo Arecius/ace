@@ -1,5 +1,4 @@
 import { basename, join } from '@std/path';
-import { parse } from '@std/yaml';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Notice } from '@/core/notice.ts';
 import { isSystemError } from '@/core/systemError.ts';
@@ -23,11 +22,6 @@ import {
   type DraftVolume,
   type SeedChoice,
 } from '@/projects/lib/initDraft.ts';
-import { gitConfigBase } from '@/projects/queries/gitConfigBase.ts';
-import { otherCheckouts } from '@/projects/queries/otherCheckouts.ts';
-import { ownWorkspacesRoot } from '@/projects/lib/ownWorkspacesRoot.ts';
-import { FetchRepositoryPlace } from '@/git/operations/fetchRepositoryPlace.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
 
 export type PlanInitInput = {
   git: Git;
@@ -151,8 +145,6 @@ async function draft(input: PlanInitInput, root: string): Promise<InitPlan> {
     seed,
   });
 
-  await noteWorkspaces(root, text, (note) => notes.push(note));
-
   const composeVolumes = plainVolumeNames(sources, {
     folderName: basename(root),
     projectName: input.composeProjectName || (await environmentFileProjectName(root)),
@@ -199,42 +191,6 @@ async function environmentFileProjectName(root: string): Promise<string | undefi
     }
 
     return undefined;
-  }
-}
-
-// Says where the workspaces the drafted ace.yaml gives this checkout go when the project is below
-// the top of its repository, and when that folder already holds the workspaces of another checkout,
-// which `ace up -w` would refuse to share.
-async function noteWorkspaces(
-  root: string,
-  text: string,
-  notice: (note: Notice) => void,
-): Promise<void> {
-  const manifest = ManifestSchema.safeParse(parse(text));
-
-  if (!manifest.success) {
-    return;
-  }
-
-  const others = await otherCheckouts({ manifest: manifest.data, projectRoot: root });
-  const place = await FetchRepositoryPlace.execute({ folder: root });
-
-  if (place?.projectPath) {
-    notice({
-      id: 'init_project_below_top',
-      projectPath: place.projectPath,
-      top: place.top,
-      folder: others.root,
-    });
-  }
-
-  if (others.shared) {
-    notice({
-      id: 'init_workspaces_folder_shared',
-      checkout: others.checkouts.join(', '),
-      folder: others.root,
-      suggested: ownWorkspacesRoot(await gitConfigBase(manifest.data, root), others.root),
-    });
   }
 }
 
