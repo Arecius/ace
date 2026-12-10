@@ -1,8 +1,18 @@
 import { assertEquals } from '@std/assert';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { type Manifest, ManifestSchema } from '@/projects/schemas.ts';
 import { validateReferences } from '@/projects/lib/validation.ts';
-import { endpointUrlVariables } from '@/stacks/lib/endpointUrls.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import { resultOf } from './helpers/result.ts';
+
+function workspaceInput(manifest: Manifest, ports: { key: string; port: number }[]) {
+  return {
+    manifest,
+    ports,
+    workspaceName: 'default',
+    composeProject: 'ace-shop-default-4a8ec259',
+    variantName: null,
+  };
+}
 
 const manifest = ManifestSchema.parse({
   schemaVersion: 1,
@@ -20,11 +30,13 @@ const manifest = ManifestSchema.parse({
 });
 
 Deno.test('each endpoint becomes an ACE_URL variable built from its resolved port', async () => {
-  const result = await resultOf(() =>
-    endpointUrlVariables(manifest, [
-      { key: 'web', port: 20001 },
-      { key: 'admin', port: 20002 },
-    ]),
+  const input = workspaceInput(manifest, [
+    { key: 'web', port: 20001 },
+    { key: 'admin', port: 20002 },
+  ]);
+
+  const result = await resultOf(
+    async () => (await FetchWorkspaceEnvironment.execute(input)).urlVariables,
   );
 
   assertEquals(result, {
@@ -39,7 +51,9 @@ Deno.test('each endpoint becomes an ACE_URL variable built from its resolved por
 
 Deno.test('an endpoint whose port key has no resolved port is unavailable', async () => {
   assertEquals(
-    await resultOf(() => endpointUrlVariables(manifest, [{ key: 'web', port: 20001 }])),
+    await resultOf(() =>
+      FetchWorkspaceEnvironment.execute(workspaceInput(manifest, [{ key: 'web', port: 20001 }])),
+    ),
     {
       success: false,
       errors: [{ id: 'endpoint_unavailable' }],
@@ -72,14 +86,76 @@ Deno.test('endpoint keys must start with a lowercase letter and stay lowercase',
   assertEquals(validateReferences(manifestWithEndpoints(['web', 'admin-ui', 'api_2'])), []);
 });
 
-Deno.test('endpointUrlVariables fails instead of overwriting colliding keys', async () => {
-  const colliding = manifestWithEndpoints(['admin-ui', 'admin_ui']);
+Deno.test(
+  'Projects.FetchWorkspaceEnvironment fails instead of overwriting colliding keys',
+  async () => {
+    const colliding = manifestWithEndpoints(['admin-ui', 'admin_ui']);
 
-  assertEquals(
-    await resultOf(() => endpointUrlVariables(colliding, [{ key: 'web', port: 20001 }])),
-    {
-      success: false,
-      errors: [{ id: 'endpoint_invalid' }],
-    },
-  );
-});
+    assertEquals(
+      await resultOf(() =>
+        FetchWorkspaceEnvironment.execute(workspaceInput(colliding, [{ key: 'web', port: 20001 }])),
+      ),
+      {
+        success: false,
+        errors: [{ id: 'endpoint_invalid' }],
+      },
+    );
+  },
+);
+
+Deno.test(
+  'Projects.FetchWorkspaceEnvironment fills named workspace and variant variables',
+  async () => {
+    const base = manifestWithEndpoints(['web']);
+
+    const configured = {
+      ...base,
+      defaults: { ...base.defaults, endpoint: 'web' },
+      endpoints: { web: { ...base.endpoints.web, domain: true } },
+      variables: {
+        IMAGE: '{namespace}',
+        IDENTITY: '{project}/{workspace}',
+        ORIGIN: 'default',
+        TARGET: '{host.web}:{port.web}',
+      },
+      variants: { local: { variables: { ORIGIN: '{url.web}' } } },
+    };
+
+    assertEquals(
+      await FetchWorkspaceEnvironment.execute({
+        manifest: configured,
+        ports: [{ key: 'web', port: 20001 }],
+        workspaceName: 'feature',
+        composeProject: 'ace-shop-feature-4a8ec259',
+        variantName: 'local',
+      }),
+      {
+        endpoints: [
+          {
+            key: 'web',
+            service: 'web',
+            portKey: 'web',
+            target: 3000,
+            hostPort: 20001,
+            host: 'shop-feature.localhost',
+            scheme: 'https',
+            path: '/',
+            url: 'https://shop-feature.localhost/',
+            hasDomain: true,
+            wildcard: false,
+            tls: true,
+            proxy: true,
+          },
+        ],
+        urlVariables: { ACE_URL_WEB: 'https://shop-feature.localhost/' },
+        hostVariables: { ACE_HOST_WEB: 'shop-feature.localhost' },
+        projectVariables: {
+          IMAGE: 'ace-shop-feature-4a8ec259',
+          IDENTITY: 'shop/feature',
+          ORIGIN: 'https://shop-feature.localhost/',
+          TARGET: 'shop-feature.localhost:20001',
+        },
+      },
+    );
+  },
+);

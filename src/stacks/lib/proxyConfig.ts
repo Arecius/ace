@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Inspection } from '@/docker/docker.ts';
-import { dnsLabel } from '@/projects/lib/domain.ts';
-import type { ResolvedEndpointInfo } from '@/stacks/lib/endpointUrls.ts';
+import { dnsLabel } from '@/core/dnsLabel.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 
 export const proxyProject = 'ace-proxy';
 

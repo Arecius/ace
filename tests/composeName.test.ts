@@ -1,11 +1,11 @@
 import { assert, assertEquals, assertNotEquals } from '@std/assert';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { resultOf } from './helpers/result.ts';
 
 type NameInput = { project: string; workspace: string; folder: string };
 
 async function nameOf(input: NameInput): Promise<string> {
-  const result = await resultOf(() => composeProjectName(input));
+  const result = await resultOf(() => FetchComposeName.execute(input));
 
   assert(result.success);
 
@@ -81,14 +81,14 @@ Deno.test('the project part is sanitised like the workspace part', async () => {
 Deno.test('an empty project or workspace is rejected as invalid input', async () => {
   assertEquals(
     await resultOf(() =>
-      composeProjectName({ project: '', workspace: 'default', folder: '/tmp/work/shop' }),
+      FetchComposeName.execute({ project: '', workspace: 'default', folder: '/tmp/work/shop' }),
     ),
     { success: false, errors: [{ id: 'project_name_invalid' }] },
   );
 
   assertEquals(
     await resultOf(() =>
-      composeProjectName({ project: 'shop', workspace: '', folder: '/tmp/work/shop' }),
+      FetchComposeName.execute({ project: 'shop', workspace: '', folder: '/tmp/work/shop' }),
     ),
     { success: false, errors: [{ id: 'workspace_name_invalid' }] },
   );

@@ -2,13 +2,8 @@ import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel
 import { operation, reject } from '@/core/operation.ts';
 import type { DockerInspection } from '@/docker/docker.ts';
 import type { Manifest, Project } from '@/projects/schemas.ts';
-import { endpointVariableName } from '@/projects/lib/validation.ts';
-import { resolveVariables } from '@/projects/lib/variables.ts';
-import {
-  endpointHostVariables,
-  resolveEndpoints,
-  type ResolvedEndpointInfo,
-} from '@/stacks/lib/endpointUrls.ts';
+import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import {
   describeVariant,
   noVariant,
@@ -17,12 +12,9 @@ import {
   savedVariant,
   type StackVariant,
   variantFile,
-  variantVariables,
 } from '@/stacks/lib/variants.ts';
 import { type Probe, ResolvePorts } from '@/stacks/operations/resolvePorts.ts';
 import { Select, type SelectInput } from '@/projects/operations/select.ts';
-
-type SelectedWorkspace = Awaited<ReturnType<typeof Select.execute>>;
 
 type DeriveInput = SelectInput & {
   inspection: DockerInspection;
@@ -71,19 +63,15 @@ export const Derive = operation({
   process,
 });
 
-async function validate(input: DeriveInput): Promise<SelectedWorkspace> {
+async function validate(input: DeriveInput) {
   const selected = await Select.execute(input);
 
   if (input.variant?.name && !selected.manifest.variants[input.variant.name]) {
     return reject('variant_unknown');
   }
 
-  return selected;
-}
-
-async function process(input: DeriveInput, selected: SelectedWorkspace): Promise<DerivedContext> {
   const { inspection, probe, variant: asked, changeVariant = false } = input;
-  const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } = selected;
+  const { manifest, workspaceName, workspaceRoot, composeProject } = selected;
 
   const containers = await ListContainersByLabel.execute({
     inspection,
@@ -105,25 +93,13 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       })
     : { ports: [], environment: {} };
 
-  const endpoints = resolveEndpoints(manifest, ports, workspaceName);
-
-  const urls = Object.fromEntries(
-    endpoints.map((endpoint) => [endpointVariableName(endpoint.key), endpoint.url]),
-  );
-
-  const hostEnvironment = endpointHostVariables(endpoints);
-
-  const variables = resolveVariables(
-    { ...manifest.variables, ...variantVariables(manifest, variant) },
-    {
-      namespace: composeProject,
-      workspace: workspaceName,
-      project: manifest.project.id,
-      ports: Object.fromEntries(ports.map(({ key, port }) => [key, String(port)])),
-      urls: Object.fromEntries(endpoints.map((endpoint) => [endpoint.key, endpoint.url])),
-      hosts: Object.fromEntries(endpoints.map((endpoint) => [endpoint.key, endpoint.host])),
-    },
-  );
+  const environment = await FetchWorkspaceEnvironment.execute({
+    manifest,
+    ports,
+    workspaceName,
+    composeProject,
+    variantName: variant.name,
+  });
 
   // Known only once Docker said what runs, and refused after everything else, as before.
   if (!changeVariant && running && !sameVariant(variant, running)) {
@@ -133,6 +109,17 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       asked: describeVariant(variant, { values: false }),
     });
   }
+
+  return { selected, ports, portEnvironment, environment, variant, running };
+}
+
+function process(
+  _input: DeriveInput,
+  loaded: Awaited<ReturnType<typeof validate>>,
+): DerivedContext {
+  const { selected, ports, portEnvironment, environment, variant, running } = loaded;
+  const { project, manifest, projectRoot, workspaceName, workspaceRoot, composeProject } = selected;
+  const { endpoints, urlVariables, hostVariables, projectVariables } = environment;
 
   return {
     project,
@@ -151,9 +138,9 @@ async function process(input: DeriveInput, selected: SelectedWorkspace): Promise
       ACE_NAMESPACE: composeProject,
       ACE_WORKSPACE_ROOT: project.root,
       ...portEnvironment,
-      ...urls,
-      ...hostEnvironment,
-      ...variables,
+      ...urlVariables,
+      ...hostVariables,
+      ...projectVariables,
       ...variant.set,
     },
   };

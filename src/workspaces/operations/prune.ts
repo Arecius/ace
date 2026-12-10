@@ -1,7 +1,7 @@
 import { operation, Rejection, rejectWith } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { ListHeldFolders } from '@/workspaces/operations/listHeldFolders.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
@@ -122,7 +122,8 @@ export const Prune = operation({
 async function validate(input: PruneInput): Promise<Planned> {
   const { inspection, directory, volumes, images } = input;
   const { apply, confirmed, shown, listed } = input;
-  const { manifest, projectRoot } = await Select.execute({ directory });
+  const selected = await Select.execute({ directory });
+  const { manifest, projectRoot } = selected;
   const project = manifest.project.id;
 
   const ownership: OwnSnapshots = (found) =>
@@ -138,7 +139,7 @@ async function validate(input: PruneInput): Promise<Planned> {
     return { project, stacks, skipped: [], onlyVolumes, ...kept };
   }
 
-  const own = await ownStacks({ manifest, projectRoot });
+  const own = await ownStacks(selected);
 
   const { unused, onlyVolumes } = await unusedStacks({
     inspection,
@@ -236,7 +237,7 @@ type OwnStacksInput = Pick<Awaited<ReturnType<typeof Select.execute>>, 'manifest
 
 // The stacks never pruned: this checkout's default workspace and every folder under its workspaces
 // root that still holds a workspace.
-async function ownStacks(input: OwnStacksInput): Promise<{
+async function ownStacks(input: Awaited<ReturnType<typeof Select.execute>>): Promise<{
   stacks: Set<string>;
   heldFolders: Set<string>;
 }> {
@@ -244,15 +245,16 @@ async function ownStacks(input: OwnStacksInput): Promise<{
   const held = await ListHeldFolders.execute({ manifest, projectRoot });
   const own = new Set<string>();
 
-  for (const [workspace, folder] of await workspaceFolders(input, held)) {
+  for (const [workspace, path] of await workspaceFolders(input, held)) {
     try {
-      own.add(
-        await composeProjectName({
-          project: manifest.project.id,
-          workspace,
-          folder: await canonical(folder),
-        }),
-      );
+      const folder = await canonical(path);
+
+      const composeProject =
+        workspace === input.workspaceName && folder === input.workspaceRoot
+          ? input.composeProject
+          : await FetchComposeName.execute({ project: manifest.project.id, workspace, folder });
+
+      own.add(composeProject);
     } catch (error) {
       // A workspace whose name gives no stack name has no stack to protect.
       if (!(error instanceof Rejection)) {

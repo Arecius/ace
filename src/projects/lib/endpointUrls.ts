@@ -77,13 +77,7 @@ export function resolveEndpoints(
   return resolved;
 }
 
-export function endpointUrlVariables(
-  manifest: Manifest,
-  ports: { key: string; port: number }[],
-  workspaceName = 'default',
-): Record<string, string> {
-  const endpoints = resolveEndpoints(manifest, ports, workspaceName);
-
+export function endpointUrlVariables(endpoints: ResolvedEndpointInfo[]): Record<string, string> {
   return Object.fromEntries(
     endpoints.map((endpoint) => [endpointVariableName(endpoint.key), endpoint.url]),
   );

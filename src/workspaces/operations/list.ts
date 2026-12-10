@@ -2,7 +2,7 @@ import { operation, Rejection } from '@/core/operation.ts';
 import type { DockerInspection, Inspection } from '@/docker/docker.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import { canonical, exists } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import { listNamedWorkspaces } from '@/projects/queries/listNamedWorkspaces.ts';
 import { workspaceFolder } from '@/projects/queries/workspaceFolder.ts';
@@ -19,9 +19,9 @@ export type WorkspaceEntry = {
   stack: 'running' | 'stopped' | 'none' | 'unknown';
 };
 
-// What the validation found: the manifest and the folder of each workspace, `default` first.
+// The selected workspace and the folder of each workspace, `default` first.
 type Loaded = {
-  manifest: ResolveOutput['manifest'];
+  selected: ResolveOutput;
   folders: { name: string; path: string }[];
 };
 
@@ -41,7 +41,8 @@ export const List = operation({
 
 async function validate(input: ListInput): Promise<Loaded> {
   const { directory } = input;
-  const { manifest, projectRoot } = await Select.execute({ directory });
+  const selected = await Select.execute({ directory });
+  const { manifest, projectRoot } = selected;
   const named = await listNamedWorkspaces({ manifest, projectRoot });
   const root = await workspacesRoot(manifest, projectRoot);
   const { projectPath } = await checkoutOf(manifest, projectRoot);
@@ -58,20 +59,22 @@ async function validate(input: ListInput): Promise<Loaded> {
     }
   }
 
-  return { manifest, folders };
+  return { selected, folders };
 }
 
 async function process(input: ListInput, loaded: Loaded): Promise<WorkspaceEntry[]> {
   const { inspection } = input;
-  const { manifest, folders } = loaded;
+  const { selected, folders } = loaded;
+  const project = selected.manifest.project.id;
   const entries: WorkspaceEntry[] = [];
 
   for (const { name, path } of folders) {
-    const composeProject = await composeProjectName({
-      project: manifest.project.id,
-      workspace: name,
-      folder: await canonical(path),
-    });
+    const folder = await canonical(path);
+
+    const composeProject =
+      name === selected.workspaceName && folder === selected.workspaceRoot
+        ? selected.composeProject
+        : await FetchComposeName.execute({ project, workspace: name, folder });
 
     const containers = await containersOf(inspection, composeProject);
 

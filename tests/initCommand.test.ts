@@ -240,6 +240,28 @@ Deno.test('ace init asks all the same when Docker cannot say the sizes', () =>
   }),
 );
 
+Deno.test('ace init on a terminal skips Docker when only external volumes are declared', () =>
+  withProject(async (project) => {
+    await Deno.writeTextFile(
+      join(project, 'compose.yaml'),
+      stores.replace('  pgdata:\n  cache:\n', '  shared:\n    external: true\n'),
+    );
+
+    const { runner, docker, left } = terminal(['yes']);
+
+    const { code, stderr } = await runAce({
+      args: ['init'],
+      cwd: project,
+      runner,
+      inputIsTerminal: true,
+      outputIsTerminal: true,
+    });
+
+    assertEquals([code, stderr, docker, left], [0, '', [], ['yes']]);
+    assertEquals(await volumesWritten(project), { shared: { scope: 'external' } });
+  }),
+);
+
 Deno.test('ace init with nobody to ask seeds nothing and says how to', () =>
   withStores(async (project) => {
     // Input or output that is no terminal, and --json on one.

@@ -126,6 +126,7 @@ async function process(input: DoctorInput): Promise<DoctorOutput> {
       ...(await Promise.all([...owners.heldFolders].map(folderOf))),
     ],
     owners,
+    selected,
   );
 
   // Without a listing of the seed volumes there is nothing to say about them.

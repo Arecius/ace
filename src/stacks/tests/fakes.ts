@@ -6,7 +6,7 @@ import {
   createDockerInspection,
   type Inspection,
 } from '@/docker/docker.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { noVariant } from '@/stacks/lib/variants.ts';
 import { assertEquals } from '@std/assert';

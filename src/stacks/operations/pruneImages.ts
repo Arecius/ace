@@ -8,9 +8,9 @@ import { RemoveImages } from '@/docker/operations/removeImages.ts';
 import { operation, reject } from '@/core/operation.ts';
 import type { Docker } from '@/docker/docker.ts';
 import { type ProcessOutcome, processSucceeded } from '@/infrastructure/process/request.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 import { buildCacheRepository } from '@/stacks/lib/buildNames.ts';
-import { hasComposeNameShape } from '@/projects/lib/composeName.ts';
+import { FetchComposeNameMatch } from '@/projects/operations/fetchComposeNameMatch.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
 
 export type PruneImagesInput = {
@@ -111,7 +111,7 @@ async function pruneImage(
   image: SizedImage,
   scope: PruneScope,
 ): Promise<RemovalOutcome> {
-  const ownership = ownershipOf(image, scope);
+  const ownership = await ownershipOf(image, scope);
   const decided = await confirmStackIdle(docker, await decide(image, ownership, scope), ownership);
 
   if (decided.decision !== 'remove') {
@@ -154,13 +154,13 @@ async function describeImages(docker: Docker, ids: string[]): Promise<Iterable<S
   return descriptions;
 }
 
-function ownershipOf(image: SizedImage, scope: PruneScope): ImageOwnership {
+async function ownershipOf(image: SizedImage, scope: PruneScope): Promise<ImageOwnership> {
   const { tags, labels } = image;
   const stack = labels['com.docker.compose.project'] ?? '';
   const cacheTags = tags.filter((tag) => tag.startsWith(`${scope.repository}:`));
   const owned = cacheTags.length > 0 || labels['dev.ace.project'] === scope.projectId;
 
-  return { stack, cacheTags, owned, owner: legacyOwner(scope.projectId, stack) };
+  return { stack, cacheTags, owned, owner: await legacyOwner(scope.projectId, stack) };
 }
 
 async function decide(
@@ -243,7 +243,13 @@ async function removeImage(
   scope: PruneScope,
 ): Promise<RemovalOutcome> {
   const { id, tags } = image;
-  const targets = tags.filter((tag) => isOwnTag(tag, scope, ownership));
+  const targets: string[] = [];
+
+  for (const tag of tags) {
+    if (await isOwnTag(tag, scope, ownership)) {
+      targets.push(tag);
+    }
+  }
 
   if (!tags.length && ownership.owned) {
     targets.push(id);
@@ -270,9 +276,13 @@ async function removeImage(
   return { decision: item, pruned: { id, tags: targets, sizeBytes } };
 }
 
-function isOwnTag(tag: string, scope: PruneScope, ownership: ImageOwnership): boolean {
+async function isOwnTag(
+  tag: string,
+  scope: PruneScope,
+  ownership: ImageOwnership,
+): Promise<boolean> {
   const { projectId } = scope;
-  const { stack, cacheTags, owned } = ownership;
+  const { stack, cacheTags, owned, owner } = ownership;
 
   if (cacheTags.includes(tag)) {
     return true;
@@ -280,11 +290,15 @@ function isOwnTag(tag: string, scope: PruneScope, ownership: ImageOwnership): bo
 
   const match = /^(ace-.+-[0-9a-f]{8})-[^:]+(?::[^:]+)?$/.exec(tag);
 
-  return (
-    !!match &&
-    (legacyOwner(projectId, match[1]) === 'own' ||
-      (owned && match[1] === stack && hasComposeNameShape(projectId, stack)))
-  );
+  if (!match) {
+    return false;
+  }
+
+  if (match[1] === stack) {
+    return owner === 'own' || (owned && owner === 'ambiguous');
+  }
+
+  return (await legacyOwner(projectId, match[1])) === 'own';
 }
 
 function requireWholeListing(outcome: ProcessOutcome): void {
@@ -296,8 +310,10 @@ function requireWholeListing(outcome: ProcessOutcome): void {
 // Enumerate every split allowed by the manifest and workspace validators. A 20-character project
 // slug also represents longer IDs, which cannot be recovered from Compose's label. The hash says
 // only where the stack ran, not which split was used. `default` has no special prefix reservation.
-function legacyOwner(project: string, stack: string): LegacyOwner {
-  if (!hasComposeNameShape(project, stack)) {
+async function legacyOwner(project: string, stack: string): Promise<LegacyOwner> {
+  const { workspacePart } = await FetchComposeNameMatch.execute({ project, stack });
+
+  if (workspacePart === null) {
     return 'foreign';
   }
 

@@ -8,8 +8,8 @@ import {
   type Docker,
   type Inspection,
 } from '@/docker/docker.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
-import { resolveEndpoints } from '@/stacks/lib/endpointUrls.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
+import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
 import {
   decodeShares,
   hostnameUnder,
@@ -65,10 +65,16 @@ const ports = [
   { key: 'admin', port: 8081 },
 ];
 
-function sharedContext() {
-  const context = contextOf(manifest, { ports });
+const { endpoints: sharedEndpoints } = await FetchWorkspaceEnvironment.execute({
+  manifest: contextOf(manifest).manifest,
+  ports,
+  workspaceName: 'feature',
+  composeProject,
+  variantName: null,
+});
 
-  return { ...context, endpoints: resolveEndpoints(context.manifest, ports, 'feature') };
+function sharedContext() {
+  return contextOf(manifest, { ports, endpoints: structuredClone(sharedEndpoints) });
 }
 
 const sharedModel = modelOf({
@@ -1206,11 +1212,19 @@ Deno.test('Share.Start runs the images ace.yaml names in place of its own', asyn
 
   const context = contextOf({ ...manifest, share: { images } }, { ports });
 
+  const { endpoints } = await FetchWorkspaceEnvironment.execute({
+    manifest: context.manifest,
+    ports,
+    workspaceName: 'feature',
+    composeProject: context.composeProject,
+    variantName: null,
+  });
+
   await ShareStart.execute(
     startInput({
       docker: engine.docker,
       inspection: engine.inspection,
-      context: { ...context, endpoints: resolveEndpoints(context.manifest, ports, 'feature') },
+      context: { ...context, endpoints },
       auth: { user: 'ace', password: 'correct horse' },
     }),
   );

@@ -1,8 +1,7 @@
 import { join } from '@std/path';
 import { reject } from '@/core/operation.ts';
-import { isSystemError } from '@/core/systemError.ts';
+import { isSystemError, systemErrorId } from '@/core/systemError.ts';
 import { folderEntries } from '@/infrastructure/paths.ts';
-import { boundaryFailure } from '@/projects/lib/boundaryFailure.ts';
 import { workspacesRoot } from '@/projects/queries/workspacesRoot.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
@@ -33,7 +32,7 @@ export async function listHeldFolders({
       }
     }
   } catch (error) {
-    return reject(boundaryFailure(error));
+    return reject(systemErrorId(error, 'workspace_marker_invalid'));
   }
 
   return names.sort();

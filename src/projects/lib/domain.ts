@@ -1,3 +1,4 @@
+import { dnsLabel } from '@/core/dnsLabel.ts';
 import type { Manifest } from '@/projects/schemas.ts';
 
 // `{name}` inside an endpoint domain's host pattern.
@@ -16,16 +17,6 @@ export type NormalizedEndpointDomain = {
 };
 
 export type EndpointDomainConfig = Manifest['endpoints'][string]['domain'];
-
-// Converts any identifier into a valid DNS label (lowercase alphanumeric and hyphens, <= 63 chars).
-export function dnsLabel(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
-    .replace(/-+$/g, '');
-}
 
 // The 2-label base domain for a workspace: `<project>.localhost` for `default`, and
 // `<project>-<workspace>.localhost` for named workspaces. Two labels keep cookies isolated across

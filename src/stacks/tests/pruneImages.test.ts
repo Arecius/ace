@@ -77,8 +77,12 @@ Deno.test(
       'Docker.ListContainerIds completed',
       'Docker.FetchImageSizes started',
       'Docker.FetchImageSizes completed',
+      'Projects.FetchComposeNameMatch started',
+      'Projects.FetchComposeNameMatch completed',
       'Docker.RemoveImages started',
       'Docker.RemoveImages completed',
+      'Projects.FetchComposeNameMatch started',
+      'Projects.FetchComposeNameMatch completed',
       'Stacks.PruneImages completed',
     ]);
 

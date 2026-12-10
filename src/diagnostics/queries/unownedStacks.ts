@@ -13,9 +13,11 @@ import type { DockerInspection } from '@/docker/docker.ts';
 import { ListNetworksByLabel } from '@/docker/operations/listNetworksByLabel.ts';
 import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
+import type { ResolveOutput } from '@/projects/operations/resolve.ts';
 
 type Project = NonNullable<DoctorOutput['project']>;
+type Selected = Pick<ResolveOutput, 'workspaceName' | 'workspaceRoot' | 'composeProject'>;
 
 const listings = { volume: ListVolumesByLabel, network: ListNetworksByLabel };
 
@@ -25,8 +27,9 @@ export async function unownedStacks(
   inspection: DockerInspection,
   folders: Folder[],
   owners: Owners,
+  selected: Selected,
 ): Promise<Project['ownerUnknown']> {
-  const existing = await existingStacks(owners.project, folders);
+  const existing = await existingStacks(owners.project, folders, selected);
   let objects: Objects = new Map();
 
   for (const kind of ['volume', 'network'] as const) {
@@ -48,11 +51,15 @@ export async function unownedStacks(
 }
 
 // The names of the stacks of these folders.
-async function existingStacks(project: string, folders: Folder[]): Promise<Set<string>> {
+async function existingStacks(
+  project: string,
+  folders: Folder[],
+  selected: Selected,
+): Promise<Set<string>> {
   const existing = new Set<string>();
 
   for (const { name, path } of folders) {
-    const stackName = await refusalOr(stackNameOf(project, name, path));
+    const stackName = await refusalOr(stackNameOf(project, name, path, selected));
 
     if (!(stackName instanceof Rejection)) {
       existing.add(stackName);
@@ -62,6 +69,15 @@ async function existingStacks(project: string, folders: Folder[]): Promise<Set<s
   return existing;
 }
 
-async function stackNameOf(project: string, workspace: string, path: string): Promise<string> {
-  return composeProjectName({ project, workspace, folder: await canonical(path) });
+async function stackNameOf(
+  project: string,
+  workspace: string,
+  path: string,
+  selected: Selected,
+): Promise<string> {
+  const folder = await canonical(path);
+
+  return workspace === selected.workspaceName && folder === selected.workspaceRoot
+    ? selected.composeProject
+    : FetchComposeName.execute({ project, workspace, folder });
 }

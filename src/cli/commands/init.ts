@@ -2,10 +2,11 @@ import { type OperationResult, succeed } from '@/core/operation.ts';
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker } from '@/docker/docker.ts';
 import { createGit } from '@/git/git.ts';
-import { type SeedChoice, seedableVolumes } from '@/projects/lib/initDraft.ts';
+import type { SeedChoice } from '@/projects/projects.ts';
+import { ListSeedableVolumes } from '@/projects/operations/listSeedableVolumes.ts';
 import { Init } from '@/projects/operations/init.ts';
 import { type InitVolume, PlanInit, type PlanInitInput } from '@/projects/operations/planInit.ts';
-import { seedVolumeSizes } from '@/projects/queries/seedVolumeSizes.ts';
+import { FetchSeedVolumeSizes } from '@/projects/operations/fetchSeedVolumeSizes.ts';
 import type { Call, Outcome } from './call.ts';
 
 function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
@@ -20,7 +21,7 @@ function requestOf({ input, cwd, runner, signal }: Call): PlanInitInput {
 // The names of the volumes the person wants new workspaces to get a copy of.
 async function askSeeds(call: Call, volumes: InitVolume[]): Promise<OperationResult<SeedChoice>> {
   const { runner, signal, question, ask } = call;
-  const seedable = seedableVolumes(volumes);
+  const seedable = await ListSeedableVolumes.execute({ volumes });
 
   if (!seedable.length) {
     return succeed([]);
@@ -28,7 +29,11 @@ async function askSeeds(call: Call, volumes: InitVolume[]): Promise<OperationRes
 
   ask('Reading the volume sizes from Docker (up to 30 s)...\n');
 
-  const sized = await seedVolumeSizes(createDocker({ runner, signal }), seedable);
+  const sized = await FetchSeedVolumeSizes.execute({
+    docker: createDocker({ runner, signal }),
+    volumes: seedable,
+  });
+
   const chosen: string[] = [];
 
   for (const { name, size } of sized) {

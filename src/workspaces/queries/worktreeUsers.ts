@@ -10,10 +10,10 @@ import { ListVolumesByLabel } from '@/docker/operations/listVolumesByLabel.ts';
 import type { Git } from '@/git/git.ts';
 import { ListFilesNamed } from '@/git/operations/listFilesNamed.ts';
 import { canonical } from '@/infrastructure/paths.ts';
-import { composeProjectName } from '@/projects/lib/composeName.ts';
+import { FetchComposeName } from '@/projects/operations/fetchComposeName.ts';
 import { isSystemError, onSystemError } from '@/core/systemError.ts';
 import { WorkspaceMarkerSchema } from '@/projects/marker.ts';
-import { ManifestSchema } from '@/projects/schemas.ts';
+import { ManifestSchema } from '@/projects/projects.ts';
 
 const stackLabel = 'com.docker.compose.project';
 
@@ -115,7 +115,11 @@ async function userAt(
   );
 
   for (const { projectId, projectPath } of named) {
-    const composeProject = await composeProjectName({ project: projectId, workspace, folder });
+    const composeProject = await FetchComposeName.execute({
+      project: projectId,
+      workspace,
+      folder,
+    });
 
     if (stacks.has(composeProject)) {
       return { projectId, projectPath, composeProject };

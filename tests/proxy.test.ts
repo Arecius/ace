@@ -572,10 +572,10 @@ Deno.test('ace proxy CLI validates actions, flags, extra operands and rejects -w
 
 Deno.test(
   'stackOwner never treats ace-proxy as leftover or unknown, even for project proxy',
-  () => {
+  async () => {
     for (const project of ['shop', 'proxy', 'ace']) {
       assertEquals(
-        stackOwner({
+        await stackOwner({
           project,
           stack: proxyProject,
           workingDirectories: [],
