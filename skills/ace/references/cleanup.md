@@ -57,8 +57,9 @@ Interactive tasks keep the original terminal on a separate descriptor; the super
 client group the foreground terminal while Ace alone holds the lifetime pipe open. Following
 logs use the same supervision. This does not depend on Docker producing events or on Ace running
 a signal handler. Explicit cancellation retains the normal TERM grace; a dead owner or terminal
-hangup forces the group immediately. Ad-hoc `ace exec` keeps its noninteractive `-T` mode;
-interactive exec-mode tasks use the terminal handoff. With non-terminal inherited input, a private
+hangup forces the group immediately. Ad-hoc `ace exec` run on a terminal and
+interactive exec-mode tasks use the terminal handoff; piped, redirected or with `--json`, `ace exec`
+keeps its noninteractive `-T` mode. With non-terminal inherited input, a private
 temporary FIFO carries the lifetime signal while Compose inherits stdin directly, preserving
 redirected input and EOF without broader permissions. The FIFO folder is removed normally;
 SIGKILL can leave that folder under `TMPDIR`. Host ops scripts

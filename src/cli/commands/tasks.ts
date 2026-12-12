@@ -25,7 +25,7 @@ function listTasks(tasks: Manifest['tasks']): TaskListing[] {
 // derived context.
 export async function taskCommand(call: Call): Promise<Outcome> {
   const { input, command, action, operands, trace, runner, signal, abandon } = call;
-  const { notice, cleanupTimeoutMs, inputIsTerminal, complete } = call;
+  const { notice, cleanupTimeoutMs, inputIsTerminal, outputIsTerminal, complete } = call;
 
   // Reading the manifest needs no Docker: listing actions only selects the workspace.
   if (command === 'run' && action === undefined) {
@@ -74,7 +74,7 @@ export async function taskCommand(call: Call): Promise<Outcome> {
   if (command === 'exec') {
     call.performs('Tasks.Exec');
 
-    return complete(await runExec(target, { inputIsTerminal }));
+    return complete(await runExec(target, { inputIsTerminal, outputIsTerminal }));
   }
 
   call.performs('Tasks.Run');

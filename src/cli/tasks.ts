@@ -101,13 +101,17 @@ export async function runTask(command: RunTaskCommand): Promise<OperationResult<
 
 export async function runExec(
   command: TaskCommand,
-  terminal: { inputIsTerminal: () => boolean },
+  terminal: { inputIsTerminal: () => boolean; outputIsTerminal: () => boolean },
 ): Promise<OperationResult<unknown>> {
   const { input, context, trace, runner, signal } = command;
-  const { inputIsTerminal } = terminal;
+  const { inputIsTerminal, outputIsTerminal } = terminal;
   const [, service] = input.command;
   const compose = createCompose({ runner, signal });
   const inspection = createDockerInspection({ docker: createDocker({ runner, signal }), signal });
+
+  // A shell or a console needs the terminal: it gets it when Ace has one on both ends and the
+  // result is not asked as JSON.
+  const interactive = inputIsTerminal() && outputIsTerminal() && !input.json;
 
   const result = await attempt(trace, () =>
     Exec.execute({
@@ -117,6 +121,7 @@ export async function runExec(
       service,
       argv: input.forwarded,
       environment: {},
+      interactive,
       timeoutMs: execTimeoutMs,
       stdin: inputIsTerminal() ? 'closed' : 'inherit',
     }),
