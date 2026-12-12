@@ -105,15 +105,20 @@ type Step = {
   service: string;
   mode: string;
   argv: string[];
+  mounts?: { path: string; readOnly: boolean }[];
   parallel?: Parallel | null;
 };
 
 function describeStep(step: Step, style: Style): string {
-  const { mode, service, argv } = step;
+  const { mode, service, argv, mounts = [] } = step;
+
+  const mounted = mounts.map(
+    ({ path, readOnly }) => `, mounting ${path}${readOnly ? ' read-only' : ''}`,
+  );
 
   return `${mode === 'exec' ? 'exec in' : 'run in'} ${service}: ${style.action(
     argv.map(shellQuote).join(' '),
-  )}`;
+  )}${mounted.join('')}`;
 }
 
 // What runs before and after each shard of the requested task.

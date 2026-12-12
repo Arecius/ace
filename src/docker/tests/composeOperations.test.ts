@@ -485,6 +485,40 @@ Deno.test(
   },
 );
 
+Deno.test('Docker.RunComposeService mounts files of the machine at their own path', async () => {
+  const { input, requests } = composing();
+
+  await RunComposeService.execute({
+    ...input,
+    service: 'web',
+    command: ['bin/import', '/home/me/dog.csv'],
+    environment: {},
+    labels: {},
+    mounts: [
+      { path: '/home/me/dog.csv', readOnly: true },
+      { path: '/home/me/out', readOnly: false },
+    ],
+    container: 'ace-shop-web-op1-1',
+    timeoutMs: 1000,
+  });
+
+  assertEquals(requests[0].argv.slice(requests[0].argv.indexOf('run')), [
+    'run',
+    '--rm',
+    '--no-deps',
+    '-T',
+    '-v',
+    '/home/me/dog.csv:/home/me/dog.csv:ro',
+    '-v',
+    '/home/me/out:/home/me/out',
+    '--name',
+    'ace-shop-web-op1-1',
+    'web',
+    'bin/import',
+    '/home/me/dog.csv',
+  ]);
+});
+
 Deno.test(
   'Docker.RunComposeService keeps the task labels, name and interrupt hooks in both modes',
   async () => {

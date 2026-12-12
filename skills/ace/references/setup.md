@@ -54,7 +54,9 @@ afterwards with the steps below. Without a Compose file, or to write it yourself
 3. Put project scripts in the repository and expose them as tasks; make the Compose file mount them
    into the service. A task needs `service` and exactly one of `argv` or `script`. Other task keys:
    `mode` (`run` or `exec`), `requires` (services), `dependsOn` (tasks), `environment`,
-   `environmentFiles`, `forwardArgs`, `interactive`, `timeoutSeconds`, `parallel` (see
+   `environmentFiles`, `forwardArgs`, `hostFiles` (`readOnly` or `readWrite`: a `mode: run` task with
+   `forwardArgs: append` gets each file or folder named after `--` that is outside the project
+   mounted at the same path), `interactive`, `timeoutSeconds`, `parallel` (see
    [Tasks in shards](heavy-tasks.md#tasks-in-shards)), `cpus` and `memory` (see
    [Heavy tasks take turns](heavy-tasks.md#heavy-tasks-take-turns)). `startup.tasks` lists tasks `ace up` runs after the stack is
    up.

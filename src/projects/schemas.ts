@@ -72,6 +72,9 @@ export const TaskSchema = z
     script: text.optional(),
     targetedArgv: z.array(text).min(1).optional(),
     forwardArgs: z.enum(['none', 'append']).optional(),
+    // Mounts each forwarded argument that is a file or folder of the machine outside the project
+    // into the task's one-off container, at the same path.
+    hostFiles: z.enum(['readOnly', 'readWrite']).optional(),
     environmentFiles: strings,
     environment: z.record(text, text).default({}),
     timeoutSeconds: z.number().int().positive().max(86400).default(600),

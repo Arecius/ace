@@ -31,7 +31,10 @@ Deno.test('task plan preserves argv and separates target from startup prerequisi
   });
 
   const result = await resultOf(() =>
-    planTask(manifest, model, 'test', ['one two', '--flag=three', '$(touch sentinel)']),
+    planTask(manifest, model, 'test', ['one two', '--flag=three', '$(touch sentinel)'], {
+      directory: '/',
+      inside: [],
+    }),
   );
 
   assertEquals(result.success, true);

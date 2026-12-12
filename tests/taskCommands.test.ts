@@ -8,6 +8,7 @@ import {
   fixtureProjectName,
   listTree,
   runAce,
+  testRoot,
 } from './helpers/derivedProject.ts';
 
 const composeProject = await fixtureProjectName('task');
@@ -1107,4 +1108,57 @@ Deno.test('an interactive run returns the exit status of its child as task_faile
   );
 
   assertEquals(lifecycle(stack.requests).filter((r) => composeTail(r.argv)[0] === 'run').length, 1);
+});
+
+Deno.test('a hostFiles task mounts the files given from outside the project', async () => {
+  const { project } = await createProject('hostfiles', [
+    'tasks: { import: { service: web, argv: [bin/import], forwardArgs: append, hostFiles: readOnly } }',
+  ]);
+
+  const downloads = await Deno.makeTempDir({ dir: testRoot });
+  const outside = join(downloads, 'dog.csv');
+
+  await Deno.writeTextFile(outside, 'dog\n');
+  await Deno.writeTextFile(join(project, 'cat.csv'), 'cat\n');
+
+  const stack = fakeStack();
+
+  const ran = await runAce({
+    args: ['run', 'import', '--', 'cat.csv', outside, '2324'],
+    cwd: project,
+    runner: stack.runner,
+  });
+
+  assertEquals(ran.code, 0);
+
+  const run = lifecycle(stack.requests).at(-1)?.argv ?? [];
+
+  assertEquals(run.slice(run.indexOf('-v'), run.indexOf('-v') + 2), [
+    '-v',
+    `${outside}:${outside}:ro`,
+  ]);
+
+  assertEquals(run.filter((word) => word === '-v').length, 1);
+  assertEquals(run.slice(-5), ['web', 'bin/import', 'cat.csv', outside, '2324']);
+
+  const planned = await runAce({
+    args: ['plan', 'task', 'import', '--json', '--', outside],
+    cwd: project,
+    runner: fakeStack().runner,
+  });
+
+  const plan = envelope(planned.stdout).result.data as Record<string, unknown>;
+
+  assertEquals(plan.tasks, [
+    {
+      id: 'import',
+      service: 'web',
+      mode: 'run',
+      interactive: false,
+      argv: ['bin/import', outside],
+      prerequisites: [],
+      parallel: null,
+      mounts: [{ path: outside, readOnly: true }],
+    },
+  ]);
 });

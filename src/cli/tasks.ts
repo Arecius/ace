@@ -11,6 +11,8 @@ import type { Arguments } from './arguments.ts';
 
 type TaskCommand = {
   input: Arguments;
+  // The folder Ace was run from.
+  cwd: string;
   context: DerivedContext;
   trace: Trace;
   runner: ProcessRunner;
@@ -36,7 +38,7 @@ function noWaitFromEnvironment(): boolean {
 const execTimeoutMs = 86400 * 1000;
 
 export async function runTask(command: RunTaskCommand): Promise<OperationResult<unknown>> {
-  const { input, task, context, trace, runner, signal, abandon, notice, cleanupTimeoutMs } =
+  const { input, cwd, task, context, trace, runner, signal, abandon, notice, cleanupTimeoutMs } =
     command;
 
   const cancellation = new AbortController();
@@ -81,6 +83,7 @@ export async function runTask(command: RunTaskCommand): Promise<OperationResult<
       context,
       task,
       forwarded: input.forwarded,
+      directory: cwd,
       json: input.json,
       shards: input.shards,
       wait: !input['no-wait'] && !noWaitFromEnvironment(),

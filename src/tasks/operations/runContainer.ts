@@ -126,6 +126,7 @@ async function process(input: RunContainerInput): Promise<void> {
         command: task.argv,
         service: task.service,
         interactive: task.interactive,
+        mounts: task.mounts,
         labels,
         container: name,
         environment,

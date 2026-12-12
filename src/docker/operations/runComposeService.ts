@@ -11,6 +11,8 @@ type RunComposeServiceInput = ComposeInput &
     command: string[];
     environment: Record<string, string>;
     labels: Record<string, string>;
+    // Files or folders of the machine the container sees at the same path.
+    mounts?: { path: string; readOnly: boolean }[];
     container: string;
     interactive?: boolean;
     timeoutMs: number;
@@ -38,6 +40,7 @@ function validate(input: RunComposeServiceInput) {
     command,
     environment,
     labels,
+    mounts = [],
     container,
     interactive,
     timeoutMs,
@@ -54,6 +57,7 @@ function validate(input: RunComposeServiceInput) {
     ...(interactive ? [] : ['-T']),
     ...composeEnvironmentArgs(environment),
     ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
+    ...mounts.flatMap(({ path, readOnly }) => ['-v', `${path}:${path}${readOnly ? ':ro' : ''}`]),
     '--name',
     container,
     service,
