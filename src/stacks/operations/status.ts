@@ -5,7 +5,7 @@ import type { ResolvedEndpointInfo } from '@/projects/lib/endpointUrls.ts';
 import { proxyContainer } from '@/stacks/lib/proxyConfig.ts';
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
 import { FetchEndpointUrl } from '@/projects/operations/fetchEndpointUrl.ts';
-import { shareStatuses, type ShareStatus } from '@/stacks/operations/shareStop.ts';
+import { shareStatuses, type ShareStatus } from '@/stacks/operations/share/stop.ts';
 import { noVariant, type StackVariant } from '@/stacks/lib/variants.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 

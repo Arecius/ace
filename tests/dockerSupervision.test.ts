@@ -1,8 +1,8 @@
-import { ComposeDown } from '@/docker/operations/composeDown.ts';
-import { ComposeExec } from '@/docker/operations/composeExec.ts';
-import { ComposeLogs } from '@/docker/operations/composeLogs.ts';
-import { ComposeRun } from '@/docker/operations/composeRun.ts';
-import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { RemoveComposeProject } from '@/docker/operations/removeComposeProject.ts';
+import { ExecComposeService } from '@/docker/operations/execComposeService.ts';
+import { FetchComposeLogs } from '@/docker/operations/fetchComposeLogs.ts';
+import { RunComposeService } from '@/docker/operations/runComposeService.ts';
+import { StartComposeServices } from '@/docker/operations/startComposeServices.ts';
 import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
@@ -89,7 +89,7 @@ function checkedSource(source: string, path: string): string {
     'deploys/operations/prepareWorktree.ts': [
       `executable: '/bin/sh',\n    argv: shellStart([probe]),`,
     ],
-    'stacks/operations/proxyTrust.ts': [
+    'stacks/operations/proxy/trust.ts': [
       `executable: '/bin/sh',\n    argv: ['-c', plan.script, '--', certPath],`,
     ],
   };
@@ -107,7 +107,7 @@ function checkedSource(source: string, path: string): string {
     );
   }
 
-  if (path === 'stacks/operations/proxyTrust.ts') {
+  if (path === 'stacks/operations/proxy/trust.ts') {
     // Pin the fixed macOS/Linux trust-store install commands executed by `/bin/sh`.
     assert(
       source.includes(
@@ -368,12 +368,12 @@ Deno.test(
     const step = { ...input, service: 'web', command: ['true'], environment: {}, timeoutMs: 1000 };
 
     await resultOf(() => FetchComposeModel.execute(input));
-    await resultOf(() => ComposeUp.execute({ ...input, services: [], detached: true }));
-    await resultOf(() => ComposeDown.execute(input));
-    await resultOf(() => ComposeRun.execute({ ...step, labels: {}, container: 'step' }));
-    await resultOf(() => ComposeExec.execute(step));
+    await resultOf(() => StartComposeServices.execute({ ...input, services: [], detached: true }));
+    await resultOf(() => RemoveComposeProject.execute(input));
+    await resultOf(() => RunComposeService.execute({ ...step, labels: {}, container: 'step' }));
+    await resultOf(() => ExecComposeService.execute(step));
     await resultOf(() =>
-      ComposeLogs.execute({ ...input, follow: false, tail: 12, timeoutMs: 1000 }),
+      FetchComposeLogs.execute({ ...input, follow: false, tail: 12, timeoutMs: 1000 }),
     );
 
     assert(stack.requests.length >= 8);
@@ -625,8 +625,8 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
       `import { createCompose } from ${JSON.stringify(
         new URL('../src/docker/docker.ts', import.meta.url).href,
       )};
-      import { ComposeUp } from ${JSON.stringify(
-        new URL('../src/docker/operations/composeUp.ts', import.meta.url).href,
+      import { StartComposeServices } from ${JSON.stringify(
+        new URL('../src/docker/operations/startComposeServices.ts', import.meta.url).href,
       )};
       import { createProcessRunner } from ${JSON.stringify(
         new URL('../src/infrastructure/process/runner.ts', import.meta.url).href,
@@ -636,7 +636,7 @@ for (const mode of ['eof', 'bytes', 'open', 'backpressure', 'abort']) {
       const controller = new AbortController();
       if (Deno.env.get('INPUT_MODE') === 'abort') setTimeout(() => controller.abort(), 1);
       const compose = createCompose({ runner: createProcessRunner({ sink: { write: () => Promise.resolve() } }), signal: controller.signal });
-      const result = await resultOf(() => ComposeUp.execute({ compose, invocation: { environment: Deno.env.toObject(), directory: Deno.cwd() }, services: ['web'], detached: false }));
+      const result = await resultOf(() => StartComposeServices.execute({ compose, invocation: { environment: Deno.env.toObject(), directory: Deno.cwd() }, services: ['web'], detached: false }));
       console.log(JSON.stringify(result));
       Deno.exit(0);`,
     );

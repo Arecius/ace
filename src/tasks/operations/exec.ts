@@ -1,4 +1,4 @@
-import { ComposeExec } from '@/docker/operations/composeExec.ts';
+import { ExecComposeService } from '@/docker/operations/execComposeService.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Compose, DockerInspection, ComposeTarget } from '@/docker/docker.ts';
@@ -82,7 +82,7 @@ async function process(
   let outcome: ProcessOutcome;
 
   try {
-    outcome = await ComposeExec.execute({
+    outcome = await ExecComposeService.execute({
       compose,
       invocation,
       service,

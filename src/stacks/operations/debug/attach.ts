@@ -1,4 +1,4 @@
-import { ComposeAttach } from '@/docker/operations/composeAttach.ts';
+import { AttachComposeService } from '@/docker/operations/attachComposeService.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
 import type { NoticeSink } from '@/core/notice.ts';
@@ -88,7 +88,7 @@ async function process(input: DebugAttachInput, loaded: ValidatedAttach) {
     address: address ? `${address.host}:${address.port}` : null,
   });
 
-  await ComposeAttach.execute({ compose, invocation, service, index });
+  await AttachComposeService.execute({ compose, invocation, service, index });
 
   const containers = await ListContainersByLabel.execute({
     inspection,

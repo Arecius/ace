@@ -13,7 +13,7 @@ import {
   type View,
 } from '@/cli/human/shared.ts';
 import { shareLines } from '@/cli/human/share.ts';
-import type { ShareStatus } from '@/stacks/operations/shareStop.ts';
+import type { ShareStatus } from '@/stacks/operations/share/stop.ts';
 
 type Report = {
   setup?: { cloned: string[]; environmentFiles: string[] };

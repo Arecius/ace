@@ -1,4 +1,4 @@
-import { ComposeDown } from '@/docker/operations/composeDown.ts';
+import { RemoveComposeProject } from '@/docker/operations/removeComposeProject.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { ListImageIds } from '@/docker/operations/listImageIds.ts';
 import { RemoveImages } from '@/docker/operations/removeImages.ts';
@@ -24,8 +24,8 @@ import {
   disconnectProxyFromStack,
   trySyncProxy,
   withProxyLock,
-} from '@/stacks/operations/proxySync.ts';
-import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
+} from '@/stacks/operations/proxy/sync.ts';
+import { tryRemoveSharesOfStack } from '@/stacks/operations/share/stop.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { type OwnSnapshots, Release } from '@/volumes/operations/release.ts';
 
@@ -176,7 +176,7 @@ async function composeDown(input: DownInput, invocation: ComposeInvocation) {
 }
 
 function runComposeDown({ compose, volumes }: DownInput, invocation: ComposeInvocation) {
-  return ComposeDown.execute({ compose, invocation, volumes });
+  return RemoveComposeProject.execute({ compose, invocation, volumes });
 }
 
 // Refuses while a task run is live, or with `force` cancels it; then removes what dead runs left.

@@ -24,8 +24,8 @@ Deno.test('Stacks.Compose hands the arguments to Compose as they are', async () 
     'Docker.FetchComposeModel started',
     'Docker.FetchComposeModel completed',
     'Stacks.Prepare completed',
-    'Docker.ComposePassthrough started',
-    'Docker.ComposePassthrough completed',
+    'Docker.RunComposeCommand started',
+    'Docker.RunComposeCommand completed',
     'Stacks.Compose completed',
   ]);
 });
@@ -58,8 +58,8 @@ Deno.test('Stacks.Compose rejects with the exit code of a command that failed', 
     'Docker.FetchComposeModel started',
     'Docker.FetchComposeModel completed',
     'Stacks.Prepare completed',
-    'Docker.ComposePassthrough started',
-    'Docker.ComposePassthrough completed',
+    'Docker.RunComposeCommand started',
+    'Docker.RunComposeCommand completed',
     'Stacks.Compose rejected',
   ]);
 });

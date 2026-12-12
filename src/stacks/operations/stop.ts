@@ -1,12 +1,12 @@
-import { ComposeStop } from '@/docker/operations/composeStop.ts';
+import { StopComposeServices } from '@/docker/operations/stopComposeServices.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { ComposeInvocation, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process/request.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { trySyncProxy } from '@/stacks/operations/proxySync.ts';
-import { tryRemoveSharesOfStack } from '@/stacks/operations/shareStop.ts';
+import { trySyncProxy } from '@/stacks/operations/proxy/sync.ts';
+import { tryRemoveSharesOfStack } from '@/stacks/operations/share/stop.ts';
 
 type StopInput = {
   compose: Compose;
@@ -50,7 +50,7 @@ async function process(
 ) {
   const { invocation, declared } = loaded;
 
-  const stopped = await ComposeStop.execute({ compose, invocation, services });
+  const stopped = await StopComposeServices.execute({ compose, invocation, services });
 
   if (!processSucceeded(stopped)) {
     return rejectTool('docker compose', 'compose_failed', stopped, {

@@ -1,9 +1,9 @@
 import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection } from '@/docker/docker.ts';
-import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
-import { ProxyStatus } from '@/stacks/operations/proxyStatus.ts';
-import { ProxySync } from '@/stacks/operations/proxySync.ts';
-import { ProxyTrust } from '@/stacks/operations/proxyTrust.ts';
+import { ProxyDown } from '@/stacks/operations/proxy/down.ts';
+import { ProxyStatus } from '@/stacks/operations/proxy/status.ts';
+import { ProxySync } from '@/stacks/operations/proxy/sync.ts';
+import { ProxyTrust } from '@/stacks/operations/proxy/trust.ts';
 import type { Call, Outcome } from './call.ts';
 
 // `ace proxy status|up|down|trust`: manages the machine-wide local Caddy proxy.

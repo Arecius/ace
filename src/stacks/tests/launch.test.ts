@@ -51,8 +51,8 @@ Deno.test(
     assertEquals(stack.commands, [['up', '-d', 'web']]);
     assertEquals(stack.events, [
       'Stacks.Launch started',
-      'Docker.ComposeUp started',
-      'Docker.ComposeUp completed',
+      'Docker.StartComposeServices started',
+      'Docker.StartComposeServices completed',
       'Stacks.Launch completed',
     ]);
   },
@@ -76,8 +76,8 @@ Deno.test(
     assertEquals(stack.commands, [['up', '-d', 'web']]);
     assertEquals(stack.events, [
       'Stacks.Launch started',
-      'Docker.ComposeUp started',
-      'Docker.ComposeUp completed',
+      'Docker.StartComposeServices started',
+      'Docker.StartComposeServices completed',
       'Stacks.Launch rejected',
     ]);
   },
@@ -97,12 +97,12 @@ Deno.test(
 
     assertEquals(stack.events, [
       'Stacks.Launch started',
-      'Docker.ComposeUp started',
-      'Docker.ComposeUp completed',
+      'Docker.StartComposeServices started',
+      'Docker.StartComposeServices completed',
       'Docker.ListContainersByLabel started',
       'Docker.ListContainersByLabel completed',
-      'Docker.ComposeUp started',
-      'Docker.ComposeUp completed',
+      'Docker.StartComposeServices started',
+      'Docker.StartComposeServices completed',
       'Stacks.Launch completed',
     ]);
   },

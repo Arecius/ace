@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import type { ComposeInput } from '@/docker/lib/compose.ts';
 
-type ComposeLogsInput = ComposeInput & {
+type FetchComposeLogsInput = ComposeInput & {
   service?: string | null;
   follow: boolean;
   tail: number;
@@ -12,15 +12,22 @@ type ComposeLogsInput = ComposeInput & {
  * @returns The process outcome.
  * @error `operation_cancelled`, `operation_timeout`: Compose did not finish.
  */
-export const ComposeLogs = operation({
-  name: 'Docker.ComposeLogs',
+export const FetchComposeLogs = operation({
+  name: 'Docker.FetchComposeLogs',
   validate,
   process(_input, outcome) {
     return outcome;
   },
 });
 
-function validate({ compose, invocation, service, follow, tail, timeoutMs }: ComposeLogsInput) {
+function validate({
+  compose,
+  invocation,
+  service,
+  follow,
+  tail,
+  timeoutMs,
+}: FetchComposeLogsInput) {
   return compose.command({
     invocation,
     argv: [

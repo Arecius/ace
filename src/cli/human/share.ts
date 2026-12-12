@@ -1,5 +1,5 @@
-import type { ShareStartOutput } from '@/stacks/operations/shareStart.ts';
-import type { ShareStatus, ShareStopOutput } from '@/stacks/operations/shareStop.ts';
+import type { ShareStartOutput } from '@/stacks/operations/share/start.ts';
+import type { ShareStatus, ShareStopOutput } from '@/stacks/operations/share/stop.ts';
 import { table, title, type View } from '@/cli/human/shared.ts';
 import type { Style } from '@/cli/style.ts';
 

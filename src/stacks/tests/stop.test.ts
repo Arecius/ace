@@ -44,8 +44,8 @@ Deno.test('Stacks.Stop stops the named services, or every declared one', async (
     'Docker.FetchComposeModel started',
     'Docker.FetchComposeModel completed',
     'Stacks.Prepare completed',
-    'Docker.ComposeStop started',
-    'Docker.ComposeStop completed',
+    'Docker.StopComposeServices started',
+    'Docker.StopComposeServices completed',
     'Stacks.Stop completed',
   ]);
 

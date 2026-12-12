@@ -5,8 +5,8 @@ import { RemoveNetworks } from '@/docker/operations/removeNetworks.ts';
 import { RemoveVolumes } from '@/docker/operations/removeVolumes.ts';
 import { proxyRouteLabel } from '@/stacks/lib/proxyConfig.ts';
 import { decodeShares } from '@/stacks/lib/shareConfig.ts';
-import { disconnectProxyFromStack, withProxyLock } from '@/stacks/operations/proxySync.ts';
-import { sayShareRemoved } from '@/stacks/operations/shareStop.ts';
+import { disconnectProxyFromStack, withProxyLock } from '@/stacks/operations/proxy/sync.ts';
+import { sayShareRemoved } from '@/stacks/operations/share/stop.ts';
 
 type RemoveStackResourcesInput = {
   docker: Docker;

@@ -2,7 +2,7 @@ import {
   type ContainerCreateWatch,
   WatchContainerCreates,
 } from '@/docker/operations/watchContainerCreates.ts';
-import { ComposeRun } from '@/docker/operations/composeRun.ts';
+import { RunComposeService } from '@/docker/operations/runComposeService.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Docker, Compose } from '@/docker/docker.ts';
 import { type ContainerLook, InspectContainer } from '@/docker/operations/inspectContainer.ts';
@@ -120,7 +120,7 @@ async function process(input: RunContainerInput): Promise<void> {
     let refusal: Rejection | null = null;
 
     try {
-      result = await ComposeRun.execute({
+      result = await RunComposeService.execute({
         compose,
         invocation,
         command: task.argv,

@@ -167,7 +167,7 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
       join(root, 'owner.ts'),
       `
     import { createCompose, createDocker } from ${JSON.stringify(composeModule)};
-    import { ComposeRun } from ${JSON.stringify(new URL('../src/docker/operations/composeRun.ts', import.meta.url).href)};
+    import { RunComposeService } from ${JSON.stringify(new URL('../src/docker/operations/runComposeService.ts', import.meta.url).href)};
     import { createProcessRunner } from ${JSON.stringify(processModule)};
     import { resultOf } from ${JSON.stringify(new URL('./helpers/result.ts', import.meta.url).href)};
     setTimeout(() => Deno.exit(0), 6000);
@@ -175,7 +175,7 @@ for (const phase of ['active', 'pre-create', 'cleanup', 'direct', 'inherited']) 
     if (${JSON.stringify(phase)} === 'pre-create') setTimeout(() => controller.abort(), 100);
     if (${JSON.stringify(phase)} === 'cleanup') resultOf(() => createDocker({ runner: createProcessRunner(), signal: controller.signal }).command(['rm', '--force', 'app']));
     else if (${JSON.stringify(phase)} === 'direct') createProcessRunner().run({ executable: ${JSON.stringify(join(bin, 'docker'))}, argv: ['info'], cwd: Deno.cwd(), env: Deno.env.toObject(), stdin: 'closed', output: 'capture', timeoutMs: 5000, signal: controller.signal, parentBound: false, group: false });
-    else resultOf(() => ComposeRun.execute({ compose: createCompose({ runner: createProcessRunner(), signal: controller.signal }), invocation: { environment: Deno.env.toObject(), directory: Deno.cwd() }, service: 'web', command: [], environment: {}, labels: {}, container: 'step', interactive: ${JSON.stringify(phase)} === 'inherited', timeoutMs: 120000, beforeInterrupt: async () => { await Deno.writeTextFile('waiting', 'yes'); await new Promise(done => setTimeout(done, 3000)); } }));
+    else resultOf(() => RunComposeService.execute({ compose: createCompose({ runner: createProcessRunner(), signal: controller.signal }), invocation: { environment: Deno.env.toObject(), directory: Deno.cwd() }, service: 'web', command: [], environment: {}, labels: {}, container: 'step', interactive: ${JSON.stringify(phase)} === 'inherited', timeoutMs: 120000, beforeInterrupt: async () => { await Deno.writeTextFile('waiting', 'yes'); await new Promise(done => setTimeout(done, 3000)); } }));
   `,
     );
 

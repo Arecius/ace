@@ -1,8 +1,8 @@
 import type { ProxyRoute } from '@/stacks/lib/proxyConfig.ts';
-import type { ProxyDownOutput } from '@/stacks/operations/proxyDown.ts';
-import type { ProxyStatusOutput } from '@/stacks/operations/proxyStatus.ts';
-import type { ProxySyncOutput } from '@/stacks/operations/proxySync.ts';
-import type { ProxyTrustOutput } from '@/stacks/operations/proxyTrust.ts';
+import type { ProxyDownOutput } from '@/stacks/operations/proxy/down.ts';
+import type { ProxyStatusOutput } from '@/stacks/operations/proxy/status.ts';
+import type { ProxySyncOutput } from '@/stacks/operations/proxy/sync.ts';
+import type { ProxyTrustOutput } from '@/stacks/operations/proxy/trust.ts';
 import { paintState, table, type View } from '@/cli/human/shared.ts';
 import type { Style } from '@/cli/style.ts';
 

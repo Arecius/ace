@@ -80,16 +80,16 @@ Deno.test(
 
     assertEquals(events, [
       'Tasks.StartPrerequisites started',
-      'Docker.ComposeBuild started',
-      'Docker.ComposeBuild completed',
+      'Docker.BuildComposeImages started',
+      'Docker.BuildComposeImages completed',
       'Docker.FetchComposeServiceHashes started',
       'Docker.ListContainerIdsByLabel started',
       'Docker.FetchImageIds started',
       'Docker.ListContainerIdsByLabel completed',
       'Docker.FetchImageIds completed',
       'Docker.FetchComposeServiceHashes completed',
-      'Docker.ComposeUp started',
-      'Docker.ComposeUp completed',
+      'Docker.StartComposeServices started',
+      'Docker.StartComposeServices completed',
       'Tasks.StartPrerequisites completed',
     ]);
   },
@@ -120,14 +120,16 @@ Deno.test('Tasks.StartPrerequisites rejects with compose_failed when Compose ref
             'Docker.ListContainerIdsByLabel completed',
             'Docker.FetchImageIds completed',
             'Docker.FetchComposeServiceHashes completed',
-            'Docker.ComposeUp started',
-            'Docker.ComposeUp completed',
+            'Docker.StartComposeServices started',
+            'Docker.StartComposeServices completed',
           ];
 
     assertEquals(events, [
       'Tasks.StartPrerequisites started',
-      'Docker.ComposeBuild started',
-      failing === 'build' ? 'Docker.ComposeBuild rejected' : 'Docker.ComposeBuild completed',
+      'Docker.BuildComposeImages started',
+      failing === 'build'
+        ? 'Docker.BuildComposeImages rejected'
+        : 'Docker.BuildComposeImages completed',
       ...probes,
       'Tasks.StartPrerequisites rejected',
     ]);

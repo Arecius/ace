@@ -2,16 +2,16 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace, silentTrace } from '@/core/trace.ts';
 import { createCompose } from '@/docker/docker.ts';
-import { ComposeAttach } from '@/docker/operations/composeAttach.ts';
-import { ComposeBuild } from '@/docker/operations/composeBuild.ts';
-import { ComposeDown } from '@/docker/operations/composeDown.ts';
-import { ComposeExec } from '@/docker/operations/composeExec.ts';
-import { ComposeLogs } from '@/docker/operations/composeLogs.ts';
-import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
-import { ComposeRestart } from '@/docker/operations/composeRestart.ts';
-import { ComposeRun } from '@/docker/operations/composeRun.ts';
-import { ComposeStop } from '@/docker/operations/composeStop.ts';
-import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { AttachComposeService } from '@/docker/operations/attachComposeService.ts';
+import { BuildComposeImages } from '@/docker/operations/buildComposeImages.ts';
+import { RemoveComposeProject } from '@/docker/operations/removeComposeProject.ts';
+import { ExecComposeService } from '@/docker/operations/execComposeService.ts';
+import { FetchComposeLogs } from '@/docker/operations/fetchComposeLogs.ts';
+import { RunComposeCommand } from '@/docker/operations/runComposeCommand.ts';
+import { RestartComposeServices } from '@/docker/operations/restartComposeServices.ts';
+import { RunComposeService } from '@/docker/operations/runComposeService.ts';
+import { StopComposeServices } from '@/docker/operations/stopComposeServices.ts';
+import { StartComposeServices } from '@/docker/operations/startComposeServices.ts';
 import { FetchComposeDownCommand } from '@/docker/operations/fetchComposeDownCommand.ts';
 import { FetchComposeModel } from '@/docker/operations/fetchComposeModel.ts';
 import { FetchComposeServiceHashes } from '@/docker/operations/fetchComposeServiceHashes.ts';
@@ -170,79 +170,98 @@ Deno.test('Docker.FetchComposeServiceHashes reads a service and hash per line', 
   }
 });
 
-Deno.test('Docker.ComposeUp runs attached, detached, or detached with wait', async () => {
-  const response = outcome({ exitCode: 2, stderr: 'a name conflict\n' });
-  const { input, requests } = composing(response);
-  const events: string[] = [];
+Deno.test(
+  'Docker.StartComposeServices runs attached, detached, or detached with wait',
+  async () => {
+    const response = outcome({ exitCode: 2, stderr: 'a name conflict\n' });
+    const { input, requests } = composing(response);
+    const events: string[] = [];
 
-  assertEquals(
-    await runWithTrace(
-      { ...silentTrace(), emit: (event) => events.push(String(event.event)) },
-      () => {
-        const started = ComposeUp.execute({
-          ...input,
-          services: ['web', 'db'],
-          detached: true,
-          steps: true,
-        });
+    assertEquals(
+      await runWithTrace(
+        { ...silentTrace(), emit: (event) => events.push(String(event.event)) },
+        () => {
+          const started = StartComposeServices.execute({
+            ...input,
+            services: ['web', 'db'],
+            detached: true,
+            steps: true,
+          });
 
-        requests[0].onOutput?.(new TextEncoder().encode('Container web Started\n'), 'stderr');
+          requests[0].onOutput?.(new TextEncoder().encode('Container web Started\n'), 'stderr');
 
-        return started;
-      },
-    ),
-    response,
-  );
+          return started;
+        },
+      ),
+      response,
+    );
 
-  assertEquals(events, ['started', 'compose_step', 'completed']);
-  assertEquals(await ComposeUp.execute({ ...input, services: [], detached: false }), response);
-  assertEquals(
-    await ComposeUp.execute({ ...input, services: ['db'], detached: true, wait: true }),
-    response,
-  );
+    assertEquals(events, ['started', 'compose_step', 'completed']);
+    assertEquals(
+      await StartComposeServices.execute({ ...input, services: [], detached: false }),
+      response,
+    );
 
-  assertEquals(
-    requests.map(({ argv, stdin, output, timeoutMs }) => ({ argv, stdin, output, timeoutMs })),
-    [
-      {
-        argv: ['compose', 'up', '-d', 'web', 'db'],
-        stdin: 'closed',
-        output: 'capture',
-        timeoutMs: 120000,
-      },
-      { argv: ['compose', 'up'], stdin: 'inherit', output: 'stream', timeoutMs: null },
-      {
-        argv: ['compose', 'up', '-d', '--wait', 'db'],
-        stdin: 'closed',
-        output: 'capture',
-        timeoutMs: 120000,
-      },
-    ],
-  );
-});
+    assertEquals(
+      await StartComposeServices.execute({
+        ...input,
+        services: ['db'],
+        detached: true,
+        wait: true,
+      }),
+      response,
+    );
 
-Deno.test('Docker.ComposeUp only swallows an interruption with best effort', async () => {
-  const { input, requests } = composing(
-    outcome({ cancelled: true, timedOut: true, exitCode: null }),
-  );
+    assertEquals(
+      requests.map(({ argv, stdin, output, timeoutMs }) => ({ argv, stdin, output, timeoutMs })),
+      [
+        {
+          argv: ['compose', 'up', '-d', 'web', 'db'],
+          stdin: 'closed',
+          output: 'capture',
+          timeoutMs: 120000,
+        },
+        { argv: ['compose', 'up'], stdin: 'inherit', output: 'stream', timeoutMs: null },
+        {
+          argv: ['compose', 'up', '-d', '--wait', 'db'],
+          stdin: 'closed',
+          output: 'capture',
+          timeoutMs: 120000,
+        },
+      ],
+    );
+  },
+);
 
-  const request = { ...input, services: ['web'], detached: true };
+Deno.test(
+  'Docker.StartComposeServices only swallows an interruption with best effort',
+  async () => {
+    const { input, requests } = composing(
+      outcome({ cancelled: true, timedOut: true, exitCode: null }),
+    );
 
-  const error = await assertRejects(() => ComposeUp.execute(request), Rejection);
-  assertEquals(error.errors, [{ id: 'operation_cancelled' }]);
-  assertEquals(await ComposeUp.execute({ ...request, bestEffort: true }), null);
-  assertEquals(
-    requests.map(({ argv }) => argv),
-    [
-      ['compose', 'up', '-d', 'web'],
-      ['compose', 'up', '-d', 'web'],
-    ],
-  );
-});
+    const request = { ...input, services: ['web'], detached: true };
 
-Deno.test('Docker.ComposeBuild builds the named services and reports a refusal', async () => {
+    const error = await assertRejects(() => StartComposeServices.execute(request), Rejection);
+    assertEquals(error.errors, [{ id: 'operation_cancelled' }]);
+    assertEquals(await StartComposeServices.execute({ ...request, bestEffort: true }), null);
+    assertEquals(
+      requests.map(({ argv }) => argv),
+      [
+        ['compose', 'up', '-d', 'web'],
+        ['compose', 'up', '-d', 'web'],
+      ],
+    );
+  },
+);
+
+Deno.test('Docker.BuildComposeImages builds the named services and reports a refusal', async () => {
   const { input, requests } = composing();
-  assertEquals(await ComposeBuild.execute({ ...input, services: ['web', 'worker'] }), undefined);
+  assertEquals(
+    await BuildComposeImages.execute({ ...input, services: ['web', 'worker'] }),
+    undefined,
+  );
+
   assertEquals(
     requests.map(({ argv, output }) => ({ argv, output })),
     [{ argv: ['compose', 'build', 'web', 'worker'], output: 'capture' }],
@@ -257,7 +276,7 @@ Deno.test('Docker.ComposeBuild builds the named services and reports a refusal',
     const refused = composing(outcome({ exitCode: 17, stderr }));
 
     const error = await assertRejects(
-      () => ComposeBuild.execute({ ...refused.input, services: ['web'] }),
+      () => BuildComposeImages.execute({ ...refused.input, services: ['web'] }),
       Rejection,
     );
 
@@ -267,11 +286,15 @@ Deno.test('Docker.ComposeBuild builds the named services and reports a refusal',
   }
 });
 
-Deno.test('Docker.ComposeRestart restarts the named services or all services', async () => {
+Deno.test('Docker.RestartComposeServices restarts the named services or all services', async () => {
   const response = outcome({ exitCode: 3, stderr: 'no container' });
   const { input, requests } = composing(response);
-  assertEquals(await ComposeRestart.execute({ ...input, services: ['web', 'db'] }), response);
-  assertEquals(await ComposeRestart.execute({ ...input, services: [] }), response);
+  assertEquals(
+    await RestartComposeServices.execute({ ...input, services: ['web', 'db'] }),
+    response,
+  );
+
+  assertEquals(await RestartComposeServices.execute({ ...input, services: [] }), response);
   assertEquals(
     requests.map(({ argv }) => argv),
     [
@@ -281,11 +304,15 @@ Deno.test('Docker.ComposeRestart restarts the named services or all services', a
   );
 });
 
-Deno.test('Docker.ComposeStop stops the named services or all services', async () => {
+Deno.test('Docker.StopComposeServices stops the named services or all services', async () => {
   const response = outcome({ exitCode: 3, stderr: 'no container' });
   const { input, requests } = composing(response);
-  assertEquals(await ComposeStop.execute({ ...input, services: ['worker', 'web'] }), response);
-  assertEquals(await ComposeStop.execute({ ...input, services: [] }), response);
+  assertEquals(
+    await StopComposeServices.execute({ ...input, services: ['worker', 'web'] }),
+    response,
+  );
+
+  assertEquals(await StopComposeServices.execute({ ...input, services: [] }), response);
   assertEquals(
     requests.map(({ argv }) => argv),
     [
@@ -295,37 +322,40 @@ Deno.test('Docker.ComposeStop stops the named services or all services', async (
   );
 });
 
-Deno.test('Docker.ComposeDown removes orphans and removes volumes only when asked', async () => {
-  const response = outcome({ exitCode: 3, stderr: 'network is in use' });
-  const { input, requests } = composing(response);
-  assertEquals(await ComposeDown.execute(input), response);
-  assertEquals(await ComposeDown.execute({ ...input, volumes: true }), response);
-  assertEquals(
-    requests.map(({ argv }) => argv),
-    [
-      ['compose', 'down', '--remove-orphans'],
-      ['compose', 'down', '--remove-orphans', '--volumes'],
-    ],
-  );
+Deno.test(
+  'Docker.RemoveComposeProject removes orphans and removes volumes only when asked',
+  async () => {
+    const response = outcome({ exitCode: 3, stderr: 'network is in use' });
+    const { input, requests } = composing(response);
+    assertEquals(await RemoveComposeProject.execute(input), response);
+    assertEquals(await RemoveComposeProject.execute({ ...input, volumes: true }), response);
+    assertEquals(
+      requests.map(({ argv }) => argv),
+      [
+        ['compose', 'down', '--remove-orphans'],
+        ['compose', 'down', '--remove-orphans', '--volumes'],
+      ],
+    );
 
-  assertEquals(
-    await FetchComposeDownCommand.execute({ project: 'ace-shop-old' }),
-    'docker compose --project-name ace-shop-old down --remove-orphans',
-  );
-});
+    assertEquals(
+      await FetchComposeDownCommand.execute({ project: 'ace-shop-old' }),
+      'docker compose --project-name ace-shop-old down --remove-orphans',
+    );
+  },
+);
 
 Deno.test(
-  'Docker.ComposeLogs streams with the requested tail, follow flag and deadline',
+  'Docker.FetchComposeLogs streams with the requested tail, follow flag and deadline',
   async () => {
     const response = outcome({ stdout: 'web | ready\n', truncated: true });
     const { input, requests } = composing(response);
     assertEquals(
-      await ComposeLogs.execute({ ...input, tail: 32, follow: false, timeoutMs: 900 }),
+      await FetchComposeLogs.execute({ ...input, tail: 32, follow: false, timeoutMs: 900 }),
       response,
     );
 
     assertEquals(
-      await ComposeLogs.execute({
+      await FetchComposeLogs.execute({
         ...input,
         tail: 0,
         follow: true,
@@ -349,11 +379,15 @@ Deno.test(
   },
 );
 
-Deno.test('Docker.ComposeAttach takes the terminal with an optional index', async () => {
+Deno.test('Docker.AttachComposeService takes the terminal with an optional index', async () => {
   const response = outcome({ exitCode: 1 });
   const { input, requests } = composing(response);
-  assertEquals(await ComposeAttach.execute({ ...input, service: 'web', index: null }), response);
-  assertEquals(await ComposeAttach.execute({ ...input, service: 'db', index: 3 }), response);
+  assertEquals(
+    await AttachComposeService.execute({ ...input, service: 'web', index: null }),
+    response,
+  );
+
+  assertEquals(await AttachComposeService.execute({ ...input, service: 'db', index: 3 }), response);
   assertEquals(
     requests.map(({ argv, output, stdin, timeoutMs }) => ({ argv, output, stdin, timeoutMs })),
     [
@@ -369,7 +403,7 @@ Deno.test('Docker.ComposeAttach takes the terminal with an optional index', asyn
 });
 
 Deno.test(
-  'Docker.ComposeExec preserves command and environment arguments in both modes',
+  'Docker.ExecComposeService preserves command and environment arguments in both modes',
   async () => {
     const response = outcome({ exitCode: 7 });
     const { input, requests } = composing(response);
@@ -385,9 +419,9 @@ Deno.test(
       until: deadline.signal,
     };
 
-    assertEquals(await ComposeExec.execute(step), response);
-    assertEquals(await ComposeExec.execute({ ...step, stdin: 'inherit' }), response);
-    assertEquals(await ComposeExec.execute({ ...step, interactive: true }), response);
+    assertEquals(await ExecComposeService.execute(step), response);
+    assertEquals(await ExecComposeService.execute({ ...step, stdin: 'inherit' }), response);
+    assertEquals(await ExecComposeService.execute({ ...step, interactive: true }), response);
     assertEquals(
       requests.map(({ argv, output, stdin, timeoutMs, linePrefix }) => ({
         argv,
@@ -452,7 +486,7 @@ Deno.test(
 );
 
 Deno.test(
-  'Docker.ComposeRun keeps the task labels, name and interrupt hooks in both modes',
+  'Docker.RunComposeService keeps the task labels, name and interrupt hooks in both modes',
   async () => {
     const response = outcome({ exitCode: 9 });
     const { input, requests } = composing(response);
@@ -474,8 +508,8 @@ Deno.test(
       onInterrupt,
     };
 
-    assertEquals(await ComposeRun.execute(step), response);
-    assertEquals(await ComposeRun.execute({ ...step, interactive: true }), response);
+    assertEquals(await RunComposeService.execute(step), response);
+    assertEquals(await RunComposeService.execute({ ...step, interactive: true }), response);
     assertEquals(
       requests.map(({ argv, output, stdin, timeoutMs, linePrefix }) => ({
         argv,
@@ -553,29 +587,26 @@ Deno.test(
   },
 );
 
-Deno.test(
-  'Docker.ComposePassthrough preserves each user argument and has no deadline',
-  async () => {
-    const response = outcome({ exitCode: 10 });
-    const { input, requests } = composing(response);
-    assertEquals(
-      await ComposePassthrough.execute({
-        ...input,
-        argv: ['exec', 'web', '--', 'echo', 'two words'],
-      }),
-      response,
-    );
+Deno.test('Docker.RunComposeCommand preserves each user argument and has no deadline', async () => {
+  const response = outcome({ exitCode: 10 });
+  const { input, requests } = composing(response);
+  assertEquals(
+    await RunComposeCommand.execute({
+      ...input,
+      argv: ['exec', 'web', '--', 'echo', 'two words'],
+    }),
+    response,
+  );
 
-    assertEquals(
-      requests.map(({ argv, output, stdin, timeoutMs }) => ({ argv, output, stdin, timeoutMs })),
-      [
-        {
-          argv: ['compose', 'exec', 'web', '--', 'echo', 'two words'],
-          output: 'inherit',
-          stdin: 'inherit',
-          timeoutMs: null,
-        },
-      ],
-    );
-  },
-);
+  assertEquals(
+    requests.map(({ argv, output, stdin, timeoutMs }) => ({ argv, output, stdin, timeoutMs })),
+    [
+      {
+        argv: ['compose', 'exec', 'web', '--', 'echo', 'two words'],
+        output: 'inherit',
+        stdin: 'inherit',
+        timeoutMs: null,
+      },
+    ],
+  );
+});

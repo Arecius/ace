@@ -42,8 +42,8 @@ Deno.test('Tasks.Exec runs the command in the running service, with its environm
     'Tasks.Exec started',
     'Docker.ListContainersByLabel started',
     'Docker.ListContainersByLabel completed',
-    'Docker.ComposeExec started',
-    'Docker.ComposeExec completed',
+    'Docker.ExecComposeService started',
+    'Docker.ExecComposeService completed',
     'Tasks.Exec completed',
   ]);
 
@@ -106,8 +106,8 @@ Deno.test('Tasks.Exec rejects a command that exits with an error, with its exit 
     'Tasks.Exec started',
     'Docker.ListContainersByLabel started',
     'Docker.ListContainersByLabel completed',
-    'Docker.ComposeExec started',
-    'Docker.ComposeExec completed',
+    'Docker.ExecComposeService started',
+    'Docker.ExecComposeService completed',
     'Tasks.Exec rejected',
   ]);
 });

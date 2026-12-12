@@ -1,24 +1,24 @@
 import { operation } from '@/core/operation.ts';
 import type { ComposeInput } from '@/docker/lib/compose.ts';
 
-type ComposeAttachInput = ComposeInput & { service: string; index: number | null };
+type RunComposeCommandInput = ComposeInput & { argv: string[] };
 
-/** Attaches the terminal to the selected service container until it detaches or exits.
+/** Runs the user's Compose arguments unchanged with the terminal attached.
  * @returns The process outcome.
  * @error `operation_cancelled`, `operation_timeout`: Compose did not finish.
  */
-export const ComposeAttach = operation({
-  name: 'Docker.ComposeAttach',
+export const RunComposeCommand = operation({
+  name: 'Docker.RunComposeCommand',
   validate,
   process(_input, outcome) {
     return outcome;
   },
 });
 
-function validate({ compose, invocation, service, index }: ComposeAttachInput) {
+function validate({ compose, invocation, argv }: RunComposeCommandInput) {
   return compose.command({
     invocation,
-    argv: ['attach', ...(index === null ? [] : ['--index', String(index)]), service],
+    argv,
     output: 'inherit',
     stdin: 'inherit',
     timeoutMs: null,

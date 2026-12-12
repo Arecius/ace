@@ -5,7 +5,7 @@ import {
   composeEnvironmentArgs,
 } from '@/docker/lib/compose.ts';
 
-type ComposeRunInput = ComposeInput &
+type RunComposeServiceInput = ComposeInput &
   ComposeInterrupts & {
     service: string;
     command: string[];
@@ -22,15 +22,15 @@ type ComposeRunInput = ComposeInput &
  * @returns The process outcome.
  * @error `operation_cancelled`, `operation_timeout`: Compose did not finish.
  */
-export const ComposeRun = operation({
-  name: 'Docker.ComposeRun',
+export const RunComposeService = operation({
+  name: 'Docker.RunComposeService',
   validate,
   process(_input, outcome) {
     return outcome;
   },
 });
 
-function validate(input: ComposeRunInput) {
+function validate(input: RunComposeServiceInput) {
   const {
     compose,
     invocation,

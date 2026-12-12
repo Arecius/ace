@@ -14,7 +14,7 @@ import { validateReferences } from '@/projects/lib/validation.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { writeTempFile } from '@/infrastructure/tempFiles.ts';
 import { shardLimitFile, shardLimitOverride } from '@/tasks/lib/shardLimitOverride.ts';
-import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
+import { RunComposeCommand } from '@/docker/operations/runComposeCommand.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';
@@ -416,7 +416,7 @@ Deno.test('a shard run passes its override file to Compose and removes it after'
     };
 
     await resultOf(() =>
-      ComposePassthrough.execute({
+      RunComposeCommand.execute({
         compose,
         invocation: { ...invocation, trailingFiles: [limits.path] },
         argv: ['run', '--rm', 'app'],

@@ -39,7 +39,7 @@ import {
   shareTunnelName,
 } from '@/stacks/lib/shareConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { ShareAwaitAnswer } from '@/stacks/operations/shareAwaitAnswer.ts';
+import { ShareAwaitAnswer } from '@/stacks/operations/share/awaitAnswer.ts';
 
 export type ShareStartInput = {
   compose: Compose;

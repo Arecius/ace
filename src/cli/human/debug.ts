@@ -1,5 +1,5 @@
 import type { Debugger } from '@/stacks/lib/debuggers.ts';
-import type { DebugFetchOutput } from '@/stacks/operations/debugFetch.ts';
+import type { DebugFetchOutput } from '@/stacks/operations/debug/fetch.ts';
 import { table, title, type View } from '@/cli/human/shared.ts';
 import type { Style } from '@/cli/style.ts';
 

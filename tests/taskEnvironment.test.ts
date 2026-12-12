@@ -1,5 +1,5 @@
 import { createCompose } from '@/docker/docker.ts';
-import { ComposeExec } from '@/docker/operations/composeExec.ts';
+import { ExecComposeService } from '@/docker/operations/execComposeService.ts';
 import { recordingRunner } from '@/docker/tests/recordingRunner.ts';
 import { assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
@@ -125,7 +125,7 @@ Deno.test(
 Deno.test('Compose uses one literal -e pair for each environment entry', async () => {
   const { runner, requests } = recordingRunner(() => outcome());
   const compose = createCompose({ runner, signal: new AbortController().signal });
-  await ComposeExec.execute({
+  await ExecComposeService.execute({
     compose,
     invocation: { directory: '/project', environment: {} },
     service: 'web',
