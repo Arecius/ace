@@ -127,6 +127,14 @@ function validateTaskReferences(manifest: Manifest, errors: string[]): void {
       errors.push('task_parallel_invalid');
     }
 
+    // A mount goes on a container of the task's own, made for the arguments of this one run.
+    if (
+      task.hostFiles &&
+      (task.mode === 'exec' || task.parallel !== undefined || task.forwardArgs !== 'append')
+    ) {
+      errors.push('task_host_files_invalid');
+    }
+
     // A shard holds its own cpus, so a parallel task declares them in its parallel block; memory
     // alone takes nothing from the pool.
     if (

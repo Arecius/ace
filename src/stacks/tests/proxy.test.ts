@@ -27,15 +27,15 @@ import {
 import { EnsureProxyDir } from '@/stacks/operations/ensureProxyDir.ts';
 import { proxyMountsOverride } from '@/stacks/lib/proxyMounts.ts';
 import { FetchWorkspaceEnvironment } from '@/projects/operations/fetchWorkspaceEnvironment.ts';
-import { ProxyDown } from '@/stacks/operations/proxyDown.ts';
-import { ProxyStatus } from '@/stacks/operations/proxyStatus.ts';
+import { ProxyDown } from '@/stacks/operations/proxy/down.ts';
+import { ProxyStatus } from '@/stacks/operations/proxy/status.ts';
 import {
   disconnectProxyFromStack,
   ProxySync,
   trySyncProxy,
   withProxyLock,
-} from '@/stacks/operations/proxySync.ts';
-import { ProxyTrust } from '@/stacks/operations/proxyTrust.ts';
+} from '@/stacks/operations/proxy/sync.ts';
+import { ProxyTrust } from '@/stacks/operations/proxy/trust.ts';
 import { RemoveStackResources } from '@/stacks/operations/removeStackResources.ts';
 import { SyncDeclaredProxy } from '@/stacks/operations/syncDeclaredProxy.ts';
 import { SyncProxyAfterTeardown } from '@/stacks/operations/syncProxyAfterTeardown.ts';

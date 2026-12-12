@@ -193,20 +193,23 @@ cleanTest(
   },
 );
 
-cleanTest('a missing witnessed container without destroy or ID removal is not proof', async () => {
-  const { project } = await createProject('app-no-destroy', [
-    'tasks: { test: { service: web, argv: [test] } }',
-  ]);
-
-  const stack = fakeStack({ runOutcome: { exitCode: 7 }, runLeavesNothing: true });
+// A runner whose `compose run` creates the step's container and removes it at once, as `--rm`
+// does, and whose watch gets each destroy event through `onDestroy` (or never, without it).
+function witnessedThenGone(
+  stack: ReturnType<typeof fakeStack>,
+  onDestroy: (deliver: () => void) => void = () => {},
+) {
+  const seen = { name: '' };
 
   const runner: ProcessRunner = {
-    async run(request) {
+    run(request) {
       if (request.argv[0] === 'system') {
         return stack.runner.run({
           ...request,
           onOutput(bytes, source) {
-            if (!new TextDecoder().decode(bytes).includes('"destroy"')) {
+            if (new TextDecoder().decode(bytes).includes('"destroy"')) {
+              onDestroy(() => request.onOutput?.(bytes, source));
+            } else {
               request.onOutput?.(bytes, source);
             }
           },
@@ -215,9 +218,10 @@ cleanTest('a missing witnessed container without destroy or ID removal is not pr
 
       if (request.argv[0] === 'compose' && composeTail(request.argv)[0] === 'run') {
         const { argv } = request;
-        const name = argv[argv.indexOf('--name') + 1];
-        stack.containers.set(name, {
-          name,
+        seen.name = argv[argv.indexOf('--name') + 1];
+
+        stack.containers.set(seen.name, {
+          name: seen.name,
           id: 'id-web',
           project: argv[argv.indexOf('--project-name') + 1],
           service: 'web',
@@ -230,14 +234,77 @@ cleanTest('a missing witnessed container without destroy or ID removal is not pr
           },
         });
 
-        stack.containers.delete(name);
+        stack.containers.delete(seen.name);
       }
 
       return stack.runner.run(request);
     },
   };
 
-  const result = await runAce({ args: ['run', 'test', '--json'], cwd: project, runner });
+  return { runner, seen };
+}
+
+cleanTest('a missing witnessed container without destroy or ID removal is not proof', async () => {
+  const { project } = await createProject('app-no-destroy', [
+    'tasks: { test: { service: web, argv: [test] } }',
+  ]);
+
+  const stack = fakeStack({ runOutcome: { exitCode: 7 }, runLeavesNothing: true });
+  const { runner } = witnessedThenGone(stack);
+
+  const result = await runAce({
+    args: ['run', 'test', '--json'],
+    cwd: project,
+    runner,
+    cleanupTimeoutMs: 500,
+  });
+
   assertEquals(result.code, 6);
   assertEquals(JSON.parse(result.stdout).report.cleanupComplete, false);
 });
+
+// Docker forgets a container before it sends the destroy event: under load an inspection finds it
+// gone up to a few hundred milliseconds before the watch hears of it.
+cleanTest('a destroy event that arrives after the container is gone still proves it', async () => {
+  const { project } = await createProject('app-late-destroy', [
+    'tasks: { test: { service: web, argv: [test] } }',
+  ]);
+
+  const stack = fakeStack({ runLeavesNothing: true });
+  const { runner } = witnessedThenGone(stack, (deliver) => setTimeout(deliver, 150));
+
+  const result = await runAce({ args: ['run', 'test', '--json'], cwd: project, runner });
+  const envelope = JSON.parse(result.stdout);
+
+  assertEquals(result.code, 0);
+  assertEquals(envelope.result.success, true);
+  assertEquals(envelope.report.cleanupComplete, true);
+});
+
+cleanTest(
+  'a command that ended well with unproven cleanup says so and names its container',
+  async () => {
+    const { project } = await createProject('app-unproven', [
+      'tasks: { test: { service: web, argv: [test] } }',
+    ]);
+
+    const stack = fakeStack({ runLeavesNothing: true });
+    const { runner, seen } = witnessedThenGone(stack);
+
+    const result = await runAce({
+      args: ['run', 'test'],
+      cwd: project,
+      runner,
+      cleanupTimeoutMs: 300,
+    });
+
+    assertEquals(result.code, 6);
+
+    assertEquals(result.stdout.trimEnd().split('\n').slice(-4), [
+      'cleanup_incomplete: Cleanup did not finish. Inspect the reported resources before retrying.',
+      '  The command itself exited with code 0; only its cleanup is unproven.',
+      `  Not proven gone: ${seen.name}`,
+      '  Look for them with: docker ps -a --filter name=<name>',
+    ]);
+  },
+);

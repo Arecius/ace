@@ -1,4 +1,4 @@
-import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
+import { RunComposeCommand } from '@/docker/operations/runComposeCommand.ts';
 import { assertEquals, assertRejects } from '@std/assert';
 import { join } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
@@ -67,7 +67,7 @@ async function prepare(
   });
 
   async function prefix(invocation: ComposeInvocation) {
-    await ComposePassthrough.execute({ compose, invocation, argv: ['ps'] });
+    await RunComposeCommand.execute({ compose, invocation, argv: ['ps'] });
 
     return commands.at(-1)!;
   }

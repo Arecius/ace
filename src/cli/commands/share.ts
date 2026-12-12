@@ -6,8 +6,8 @@ import { runWithTrace } from '@/core/trace.ts';
 import { FetchShareCredentials } from '@/stacks/operations/fetchShareCredentials.ts';
 import { FetchShareProvider } from '@/stacks/operations/fetchShareProvider.ts';
 import { shareConfirmationQuestion, shareProviderProblem } from '@/cli/output.ts';
-import { ShareStart, type ShareStartInput } from '@/stacks/operations/shareStart.ts';
-import { ShareStop } from '@/stacks/operations/shareStop.ts';
+import { ShareStart, type ShareStartInput } from '@/stacks/operations/share/start.ts';
+import { ShareStop } from '@/stacks/operations/share/stop.ts';
 import type { Call, Outcome } from './call.ts';
 
 // The provider every share on this machine uses when --provider does not say.

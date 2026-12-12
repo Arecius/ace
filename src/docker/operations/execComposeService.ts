@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import { type ComposeInput, composeEnvironmentArgs } from '@/docker/lib/compose.ts';
 
-type ComposeExecInput = ComposeInput & {
+type ExecComposeServiceInput = ComposeInput & {
   service: string;
   command: string[];
   environment: Record<string, string>;
@@ -16,15 +16,15 @@ type ComposeExecInput = ComposeInput & {
  * @returns The process outcome.
  * @error `operation_cancelled`, `operation_timeout`: Compose did not finish.
  */
-export const ComposeExec = operation({
-  name: 'Docker.ComposeExec',
+export const ExecComposeService = operation({
+  name: 'Docker.ExecComposeService',
   validate,
   process(_input, outcome) {
     return outcome;
   },
 });
 
-function validate(input: ComposeExecInput) {
+function validate(input: ExecComposeServiceInput) {
   const {
     compose,
     invocation,

@@ -1,4 +1,4 @@
-import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
+import { RunComposeCommand } from '@/docker/operations/runComposeCommand.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { ComposeInvocation, Compose } from '@/docker/docker.ts';
@@ -25,7 +25,7 @@ function validate({ compose, context }: ComposeCommandInput): Promise<ComposeInv
 }
 
 async function process({ compose, argv }: ComposeCommandInput, invocation: ComposeInvocation) {
-  const ran = await ComposePassthrough.execute({ compose, invocation, argv });
+  const ran = await RunComposeCommand.execute({ compose, invocation, argv });
 
   if (ran.exitCode !== 0) {
     return rejectTool(

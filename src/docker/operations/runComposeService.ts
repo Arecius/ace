@@ -5,12 +5,14 @@ import {
   composeEnvironmentArgs,
 } from '@/docker/lib/compose.ts';
 
-type ComposeRunInput = ComposeInput &
+type RunComposeServiceInput = ComposeInput &
   ComposeInterrupts & {
     service: string;
     command: string[];
     environment: Record<string, string>;
     labels: Record<string, string>;
+    // Files or folders of the machine the container sees at the same path.
+    mounts?: { path: string; readOnly: boolean }[];
     container: string;
     interactive?: boolean;
     timeoutMs: number;
@@ -22,15 +24,15 @@ type ComposeRunInput = ComposeInput &
  * @returns The process outcome.
  * @error `operation_cancelled`, `operation_timeout`: Compose did not finish.
  */
-export const ComposeRun = operation({
-  name: 'Docker.ComposeRun',
+export const RunComposeService = operation({
+  name: 'Docker.RunComposeService',
   validate,
   process(_input, outcome) {
     return outcome;
   },
 });
 
-function validate(input: ComposeRunInput) {
+function validate(input: RunComposeServiceInput) {
   const {
     compose,
     invocation,
@@ -38,6 +40,7 @@ function validate(input: ComposeRunInput) {
     command,
     environment,
     labels,
+    mounts = [],
     container,
     interactive,
     timeoutMs,
@@ -54,6 +57,7 @@ function validate(input: ComposeRunInput) {
     ...(interactive ? [] : ['-T']),
     ...composeEnvironmentArgs(environment),
     ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
+    ...mounts.flatMap(({ path, readOnly }) => ['-v', `${path}:${path}${readOnly ? ':ro' : ''}`]),
     '--name',
     container,
     service,

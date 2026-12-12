@@ -1,6 +1,6 @@
 import { FetchComposeServiceHashes } from '@/docker/operations/fetchComposeServiceHashes.ts';
-import { ComposeUp } from '@/docker/operations/composeUp.ts';
-import { ComposeBuild } from '@/docker/operations/composeBuild.ts';
+import { StartComposeServices } from '@/docker/operations/startComposeServices.ts';
+import { BuildComposeImages } from '@/docker/operations/buildComposeImages.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { Docker, Compose } from '@/docker/docker.ts';
 import { FetchContainerStates } from '@/docker/operations/fetchContainerStates.ts';
@@ -56,20 +56,20 @@ async function process(input: StartPrerequisitesInput): Promise<BuildResult[]> {
       context,
       model: invocation.model,
       services: planned.builds,
-      build: (services) => ComposeBuild.execute({ compose, invocation, services }),
+      build: (services) => BuildComposeImages.execute({ compose, invocation, services }),
       wait: waits,
     });
 
     notes.taskBuilds = results;
   } else if (planned.builds.length) {
-    await ComposeBuild.execute({ compose, invocation, services: planned.builds });
+    await BuildComposeImages.execute({ compose, invocation, services: planned.builds });
   }
 
   if (!prerequisites.length || (await prerequisitesCurrent(input, prerequisites))) {
     return results;
   }
 
-  const result = (await ComposeUp.execute({
+  const result = (await StartComposeServices.execute({
     compose,
     invocation,
     services: prerequisites,

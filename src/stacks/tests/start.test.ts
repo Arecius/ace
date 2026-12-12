@@ -22,8 +22,8 @@ Deno.test('Stacks.Start runs compose up attached for the named services', async 
     'Docker.FetchComposeModel started',
     'Docker.FetchComposeModel completed',
     'Stacks.Prepare completed',
-    'Docker.ComposeUp started',
-    'Docker.ComposeUp completed',
+    'Docker.StartComposeServices started',
+    'Docker.StartComposeServices completed',
     'Stacks.Start completed',
   ]);
 });

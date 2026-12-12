@@ -24,8 +24,8 @@ Deno.test('Stacks.Restart restarts the named services, or every declared one', a
     'Docker.FetchComposeModel started',
     'Docker.FetchComposeModel completed',
     'Stacks.Prepare completed',
-    'Docker.ComposeRestart started',
-    'Docker.ComposeRestart completed',
+    'Docker.RestartComposeServices started',
+    'Docker.RestartComposeServices completed',
     'Stacks.Restart completed',
   ]);
 

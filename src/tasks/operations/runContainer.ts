@@ -2,7 +2,7 @@ import {
   type ContainerCreateWatch,
   WatchContainerCreates,
 } from '@/docker/operations/watchContainerCreates.ts';
-import { ComposeRun } from '@/docker/operations/composeRun.ts';
+import { RunComposeService } from '@/docker/operations/runComposeService.ts';
 import { operation, reject, Rejection } from '@/core/operation.ts';
 import type { Docker, Compose } from '@/docker/docker.ts';
 import { type ContainerLook, InspectContainer } from '@/docker/operations/inspectContainer.ts';
@@ -52,7 +52,7 @@ export type RunContainerInput = {
  *   the notes.
  * @error `cleanup_incomplete`: alone or beside the step's own identifiers, the container or its
  *   name could not be proven gone, or the create-event watch did not start; the container's name
- *   goes in `cleanupPending` of the notes.
+ *   goes in `cleanupPending` of the notes, and `childExitCode` is 0 when the step itself ended well.
  * @error What Compose refuses while running the step passes through.
  */
 export const RunContainer = operation({
@@ -120,12 +120,13 @@ async function process(input: RunContainerInput): Promise<void> {
     let refusal: Rejection | null = null;
 
     try {
-      result = await ComposeRun.execute({
+      result = await RunComposeService.execute({
         compose,
         invocation,
         command: task.argv,
         service: task.service,
         interactive: task.interactive,
+        mounts: task.mounts,
         labels,
         container: name,
         environment,
@@ -179,6 +180,9 @@ async function process(input: RunContainerInput): Promise<void> {
         notes.cleanupPending = [...((notes.cleanupPending as string[] | undefined) ?? []), name];
 
         if (!failure) {
+          // The command itself ended well: the report says so beside the refusal.
+          notes.childExitCode = result?.exitCode ?? null;
+
           reject('cleanup_incomplete');
         }
 
@@ -329,7 +333,7 @@ async function proveGone({
         const inspected: ContainerLook['inspection'] = looked.inspection;
 
         if (!inspected) {
-          removed = watch.destroyed;
+          removed = await destroyWitnessed(watch, deadline);
           break;
         }
 
@@ -384,4 +388,24 @@ async function proveGone({
   }
 
   return complete;
+}
+
+// Docker forgets a container before it sends the destroy event, so an inspection can find it gone
+// a moment before the watch hears of it: measured up to 213 ms later on a busy engine. The event
+// is waited for within the clean-up deadline instead of being read once.
+async function destroyWitnessed(watch: ContainerCreateWatch, deadline: number): Promise<boolean> {
+  let timer: number | undefined;
+
+  try {
+    await Promise.race([
+      watch.gone,
+      new Promise<void>((done) => {
+        timer = setTimeout(done, Math.max(0, deadline - Date.now()));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return watch.destroyed;
 }

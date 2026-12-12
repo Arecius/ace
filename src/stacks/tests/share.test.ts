@@ -24,8 +24,8 @@ import {
 } from '@/stacks/lib/shareConfig.ts';
 import { Down } from '@/stacks/operations/down.ts';
 import type { Cloudflared } from '@/infrastructure/cloudflared.ts';
-import { ShareStart, type ShareStartInput } from '@/stacks/operations/shareStart.ts';
-import { ShareStop } from '@/stacks/operations/shareStop.ts';
+import { ShareStart, type ShareStartInput } from '@/stacks/operations/share/start.ts';
+import { ShareStop } from '@/stacks/operations/share/stop.ts';
 import { Status } from '@/stacks/operations/status.ts';
 import { Stop } from '@/stacks/operations/stop.ts';
 import { runWithTrace } from '@/core/trace.ts';

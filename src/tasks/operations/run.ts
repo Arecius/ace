@@ -6,7 +6,7 @@ import { Acquire } from '@/slots/operations/acquire.ts';
 import { FetchFolder } from '@/slots/operations/fetchFolder.ts';
 import type { SlotLease } from '@/slots/pool.ts';
 import { waitNotice } from '@/tasks/lib/slotNotices.ts';
-import { planTask } from '@/tasks/lib/plan.ts';
+import { hostPlace, planTask } from '@/tasks/lib/plan.ts';
 import { type ShardRun } from '@/tasks/shards.ts';
 import { claimDeadlineMs } from '@/tasks/lib/nameClaim.ts';
 import { SweepContainers } from '@/tasks/operations/sweepContainers.ts';
@@ -63,6 +63,8 @@ export type RunInput = {
   context: DerivedContext;
   task: string;
   forwarded: string[];
+  // Where relative arguments start; the workspace folder when not given.
+  directory?: string;
   // The caller shares a JSON channel with the child, which a terminal task cannot do.
   json?: boolean;
   // `--shards N`: how many shards a task with a parallel block runs, whatever ace.yaml says.
@@ -131,7 +133,13 @@ async function validate(input: RunInput) {
 
   return {
     invocation,
-    planned: await planTask(context.manifest, invocation.model, task, forwarded),
+    planned: await planTask(
+      context.manifest,
+      invocation.model,
+      task,
+      forwarded,
+      hostPlace(context, input.directory),
+    ),
   };
 }
 

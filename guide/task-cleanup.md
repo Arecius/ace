@@ -9,7 +9,9 @@ Ctrl-C or SIGTERM, or fails, Ace removes only containers whose inspected ownersh
 that run and Compose project. All removals use immutable container IDs, so a replacement under a
 reusable name is left alone. A timeout exits `124` with `operation_timeout`; cancellation exits
 `130` with `operation_cancelled`. Cleanup failure adds `cleanup_incomplete` and exits `6`, with
-`cleanupComplete: false` and the exact names in `cleanupPending` in the JSON report.
+`cleanupComplete: false` and the exact names in `cleanupPending` in the JSON report; the plain
+output lists the same names, and says so when the command itself exited with code 0 and only
+its cleanup is unproven (`childExitCode: 0` in the report).
 
 ## Watching for the container
 
@@ -38,6 +40,8 @@ removed. Ace keeps the live watch until the remaining cleanup deadline and remov
 ID within that bound. An arbitrary request delayed past the deadline may still create a container;
 Ace does not claim that a longer wait proves absence. An unavailable daemon, unhealthy watch,
 unverified destruction or exhausted cleanup deadline also prevents a completed-cleanup claim.
+A container Docker no longer has is proven gone by its destroy event, which can arrive a moment
+after Docker forgets the container: Ace waits for it within the cleanup deadline.
 Observer shutdown has a bounded allowance of up to one additional second after the cleanup bound.
 
 ## The assumption about a natural exit
@@ -65,8 +69,9 @@ Interactive tasks keep the original terminal on a separate descriptor; the super
 client group the foreground terminal while Ace alone holds the lifetime pipe open. Following
 logs use the same supervision. This does not depend on Docker producing events or on Ace running
 a signal handler. Explicit cancellation retains the normal TERM grace; a dead owner or terminal
-hangup forces the group immediately. Ad-hoc `ace exec` keeps its noninteractive `-T` mode;
-interactive exec-mode tasks use the terminal handoff. With non-terminal inherited input, a private
+hangup forces the group immediately. Ad-hoc `ace exec` run on a terminal and
+interactive exec-mode tasks use the terminal handoff; piped, redirected or with `--json`, `ace exec`
+keeps its noninteractive `-T` mode. With non-terminal inherited input, a private
 temporary FIFO carries the lifetime signal while Compose inherits stdin directly, preserving
 redirected input and EOF without broader permissions. The FIFO folder is removed normally;
 SIGKILL can leave that folder under `TMPDIR`. Host ops scripts

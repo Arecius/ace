@@ -30,8 +30,8 @@ Deno.test(
       'Docker.FetchComposeModel started',
       'Docker.FetchComposeModel completed',
       'Stacks.Prepare completed',
-      'Docker.ComposeLogs started',
-      'Docker.ComposeLogs completed',
+      'Docker.FetchComposeLogs started',
+      'Docker.FetchComposeLogs completed',
       'Stacks.Logs completed',
     ]);
 

@@ -1,5 +1,5 @@
 import { operation } from '@/core/operation.ts';
-import { type ProxySyncInput, trySyncProxy } from '@/stacks/operations/proxySync.ts';
+import { type ProxySyncInput, trySyncProxy } from '@/stacks/operations/proxy/sync.ts';
 
 /**
  * Stacks.SyncProxyAfterTeardown: updates the shared proxy after a stack is removed.

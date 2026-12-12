@@ -428,3 +428,60 @@ Deno.test('after the worktree is deleted by hand, each prune sees only its own s
     ]);
   }),
 );
+
+// What is left of a stack that is down: its volume, and no container to say where it ran.
+const volumeOf = (stack: string): Record<string, Inspection[]> => ({
+  container: [],
+  network: [],
+  volume: [named(`${stack}_cache`, { [stackLabel]: stack })],
+});
+
+Deno.test(
+  'prune leaves the stacks of the other worktrees Git records, wherever their folders are',
+  () =>
+    withRepository(['.'], async ({ root, top }) => {
+      const thread = join(root, 'threads', 'thread-1');
+      const side = join(root, 'threads', 'acme-workspaces', 'side');
+      const removed = join(root, 'threads', 'thread-2');
+
+      await git(top, 'worktree', 'add', '--quiet', '-b', 'thread-1', thread);
+      await git(top, 'worktree', 'add', '--quiet', '-b', 'ace/side', side);
+      await git(top, 'worktree', 'add', '--quiet', '-b', 'thread-2', removed);
+      await Deno.remove(removed, { recursive: true });
+
+      const stack = (workspace: string, folder: string) =>
+        FetchComposeName.execute({ project: 'acme', workspace, folder });
+
+      const ofThread = await stack('default', thread);
+      const ofSide = await stack('side', side);
+      const ofRemoved = await stack('default', removed);
+      const { trace } = tracingNotices();
+
+      const { docker, inspection } = dockerOf(
+        [ofThread, ofSide, ofRemoved, 'ace-acme-idle-55555555'].map(volumeOf),
+      );
+
+      const pruned = await runWithTrace(trace, () =>
+        Prune.execute({
+          docker,
+          inspection,
+          directory: top,
+          volumes: true,
+          images: false,
+          apply: false,
+          confirmed: true,
+          shown: undefined,
+          listed: undefined,
+        }),
+      );
+
+      // A worktree whose folder is gone keeps nothing; a name no folder gives stays unknown.
+      assertEquals(
+        pruned.stacks.map(({ composeProject, owner, volumes }) => [composeProject, owner, volumes]),
+        [
+          ['ace-acme-idle-55555555', 'unknown', ['ace-acme-idle-55555555_cache']],
+          [ofRemoved, 'unknown', [`${ofRemoved}_cache`]],
+        ].sort(([first], [second]) => String(first).localeCompare(String(second))),
+      );
+    }),
+);

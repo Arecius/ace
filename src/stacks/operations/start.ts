@@ -1,4 +1,4 @@
-import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { StartComposeServices } from '@/docker/operations/startComposeServices.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { pause } from '@/infrastructure/localSockets.ts';
 import { ListContainersByLabel } from '@/docker/operations/listContainersByLabel.ts';
@@ -6,7 +6,7 @@ import { operation, reject, rejectTool } from '@/core/operation.ts';
 import type { ComposeInvocation, Docker, DockerInspection, Compose } from '@/docker/docker.ts';
 import { proxyRouteLabel, proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { trySyncProxy } from '@/stacks/operations/proxySync.ts';
+import { trySyncProxy } from '@/stacks/operations/proxy/sync.ts';
 
 type StartInput = {
   compose: Compose;
@@ -62,7 +62,12 @@ async function process(input: StartInput, loaded: ValidatedStart): Promise<Start
     : null;
 
   try {
-    const result = (await ComposeUp.execute({ compose, invocation, services, detached: false }))!;
+    const result = (await StartComposeServices.execute({
+      compose,
+      invocation,
+      services,
+      detached: false,
+    }))!;
 
     if (result.exitCode !== 0) {
       return rejectTool(

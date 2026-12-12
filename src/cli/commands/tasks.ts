@@ -24,8 +24,8 @@ function listTasks(tasks: Manifest['tasks']): TaskListing[] {
 // `ace run [task]`, `ace exec` and `ace plan task <task>`. Tasks and their plans run on the
 // derived context.
 export async function taskCommand(call: Call): Promise<Outcome> {
-  const { input, command, action, operands, trace, runner, signal, abandon } = call;
-  const { notice, cleanupTimeoutMs, inputIsTerminal, complete } = call;
+  const { input, cwd, command, action, operands, trace, runner, signal, abandon } = call;
+  const { notice, cleanupTimeoutMs, inputIsTerminal, outputIsTerminal, complete } = call;
 
   // Reading the manifest needs no Docker: listing actions only selects the workspace.
   if (command === 'run' && action === undefined) {
@@ -50,6 +50,7 @@ export async function taskCommand(call: Call): Promise<Outcome> {
 
   const target = {
     input,
+    cwd,
     context,
     trace: { ...trace, projectId: context.manifest.project.id },
     runner,
@@ -66,6 +67,7 @@ export async function taskCommand(call: Call): Promise<Outcome> {
           context,
           task: operands[0],
           forwarded: input.forwarded,
+          directory: cwd,
         }),
       ),
     );
@@ -74,7 +76,7 @@ export async function taskCommand(call: Call): Promise<Outcome> {
   if (command === 'exec') {
     call.performs('Tasks.Exec');
 
-    return complete(await runExec(target, { inputIsTerminal }));
+    return complete(await runExec(target, { inputIsTerminal, outputIsTerminal }));
   }
 
   call.performs('Tasks.Run');

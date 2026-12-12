@@ -21,6 +21,7 @@ A task runs one command in a container of one service. Give it **exactly one** o
 | `dependsOn`              | `[]`                                     | Tasks run first, once each.                                                                                                   |
 | `forwardArgs`            | `append` for `script`, `none` for `argv` | `append` passes the words after `--` to the command.                                                                          |
 | `targetedArgv`           | none                                     | For `argv` tasks only: the command used instead of `argv` when arguments are forwarded.                                       |
+| `hostFiles`              | none                                     | `readOnly` or `readWrite`: mount the files given after `--`. See [Files from outside the project](#files-from-outside-the-project).|
 | `environmentFiles`       | `[]`                                     | Files read into the task's environment, in order.                                                                             |
 | `environment`            | `{}`                                     | Variables set for the task. They win over files.                                                                              |
 | `timeoutSeconds`         | `600`                                    | Longest run, up to 86400.                                                                                                     |
@@ -32,6 +33,34 @@ The environment reaches the container with `-e KEY=VALUE`.
 
 What happens when a run times out, is cancelled or fails is in
 [How a task run is cleaned up](task-cleanup.md).
+
+## Files from outside the project
+
+A task's container sees what the Compose file mounts into its service, usually the project. A
+task that works on files from anywhere else on the machine (a download, an export on the desktop)
+declares `hostFiles`:
+
+```yaml
+tasks:
+  import: { service: web, argv: [bin/import], forwardArgs: append, hostFiles: readOnly }
+```
+
+```sh
+ace run import -- ~/Downloads/customers.csv 2324
+```
+
+Each word after `--` that names an existing file or folder outside the project is mounted into the
+task's container at the same path, and the command gets its absolute path. A relative path starts
+at the folder `ace` was run from. Every other word passes as it is: an id, a flag (a word that
+starts with `-` is never read as a path), a path inside the project.
+
+- `readOnly`: the command can read the file. `readWrite`: it can also change or delete it; a
+  folder given this way is writable with all it holds.
+- Only what is named is mounted: a file's neighbours stay out of the container.
+- `ace plan task import -- <files>` shows what would be mounted, under `mounts`, without running.
+- `hostFiles` needs a task that takes arguments and runs once in a container of its own: with
+  `mode: exec`, `parallel`, or without `forwardArgs: append` it is `task_host_files_invalid`.
+- A path with a colon cannot be mounted (`host_file_path_invalid`).
 
 ## Running a task in shards
 

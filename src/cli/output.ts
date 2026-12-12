@@ -298,6 +298,10 @@ const messages: Record<string, string> = {
   ports_required: 'The manifest declares no managed ports to resolve.',
   task_command_invalid:
     'A task needs exactly one of argv or script; a script is a relative path without .. that goes with no targetedArgv.',
+  task_host_files_invalid:
+    'hostFiles needs a task that takes arguments (forwardArgs: append) and runs once in a container of its own: not mode exec, not parallel.',
+  host_file_path_invalid:
+    'A file given to the task has a colon in its path, which a mount cannot name. Rename or move it.',
   task_parallel_invalid:
     'A task that runs in shards (parallel) needs mode run and cannot be interactive, nor can its shard setup or teardown.',
   task_shard_failed:
@@ -512,6 +516,7 @@ const exitCodes: Record<number, string[]> = {
     'task_command_invalid',
     'task_cost_invalid',
     'task_environment_path_invalid',
+    'task_host_files_invalid',
     'task_parallel_invalid',
     'task_repository_invalid',
     'task_shards_invalid',
@@ -682,6 +687,23 @@ function renderPending(envelope: Envelope, errors: RejectionError[], style: Styl
     : [];
 }
 
+// The containers a task run could not prove gone, and whether the command itself ended well.
+function renderUnproven(envelope: Envelope, errors: RejectionError[], style: Style): string[] {
+  const { cleanupPending: pending, childExitCode } = envelope.report;
+
+  if (!has(errors, 'cleanup_incomplete') || !Array.isArray(pending) || !pending.length) {
+    return [];
+  }
+
+  return [
+    ...(errors.length === 1 && childExitCode === 0
+      ? ['  The command itself exited with code 0; only its cleanup is unproven.']
+      : []),
+    ...pending.map((name) => `  Not proven gone: ${style.dim(String(name))}`),
+    `  Look for them with: ${style.action('docker ps -a --filter name=<name>')}`,
+  ];
+}
+
 // What a failed cleanup left on disk: the paths it reports, or else the deploy's worktree.
 function renderLeftBehind(envelope: Envelope, errors: RejectionError[], style: Style): string[] {
   const { worktree, cleanupRemaining: remaining } = envelope.report;
@@ -715,6 +737,7 @@ export function renderEnvelope(
     ...renderLead(envelope, style),
     ...lines,
     ...renderPending(envelope, errors, style),
+    ...renderUnproven(envelope, errors, style),
     ...renderLeftBehind(envelope, errors, style),
   ].join('\n')}\n`;
 }

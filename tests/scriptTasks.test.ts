@@ -223,6 +223,28 @@ Deno.test('forwardArgs defaults to append for a script and to none for argv', ()
   assertEquals(manifest({ argv: ['x'], forwardArgs: 'append' }).tasks.check.forwardArgs, 'append');
 });
 
+Deno.test('hostFiles needs a task that takes arguments and runs once in its own container', () => {
+  const mounting = { argv: ['x'], forwardArgs: 'append', hostFiles: 'readOnly' };
+
+  assertEquals(validateReferences(manifest(mounting)), []);
+  assertEquals(validateReferences(manifest({ script: 'bin/t.sh', hostFiles: 'readWrite' })), []);
+  assertEquals(manifest(mounting).tasks.check.hostFiles, 'readOnly');
+  assertEquals(manifest({ argv: ['x'] }).tasks.check.hostFiles, undefined);
+
+  for (const refused of [
+    { ...mounting, mode: 'exec' },
+    { ...mounting, parallel: {} },
+    { argv: ['x'], hostFiles: 'readOnly' },
+    { script: 'bin/t.sh', forwardArgs: 'none', hostFiles: 'readOnly' },
+  ]) {
+    assertEquals(
+      validateReferences(manifest(refused)),
+      ['task_host_files_invalid'],
+      JSON.stringify(refused),
+    );
+  }
+});
+
 Deno.test('a task has exactly one of argv and script', () => {
   assertEquals(validateReferences(manifest({ argv: ['x'], script: 'bin/t.sh' })), [
     'task_command_invalid',

@@ -1,7 +1,7 @@
 // Two checkouts of one project (two clones, two copies of its folder) can be given the same
 // workspaces folder. What is read here, from Git's links and the folder workspaces' markers, keeps
 // each of them to its own workspaces.
-import { join, relative, resolve, SEPARATOR } from '@std/path';
+import { basename, join, relative, resolve, SEPARATOR } from '@std/path';
 import { Rejection } from '@/core/operation.ts';
 import { onSystemError } from '@/core/systemError.ts';
 import { canonical, contains, exists } from '@/infrastructure/paths.ts';
@@ -27,7 +27,8 @@ export type OtherCheckouts = {
   // The names in the folder that are theirs, with whose: held there, or deleted by hand and still
   // recorded by their Git.
   workspaces: Map<string, string>;
-  // The stacks that are theirs: each one's default workspace and those of their names.
+  // The stacks that are theirs: each one's default workspace and those of their names, and the
+  // stacks of every worktree Git records outside this folder.
   stacks: Set<string>;
   // The names in the folder this checkout's Git records a worktree for.
   recorded: Set<string>;
@@ -64,11 +65,14 @@ export async function otherCheckouts(place: Place): Promise<OtherCheckouts> {
     shared: checkouts.length > 0,
     checkouts,
     workspaces,
-    stacks: await stacksOf(
-      { project: manifest.project.id, projectPath, root },
-      workspaces,
-      checkouts,
-    ),
+    stacks: new Set([
+      ...(await stacksOf(
+        { project: manifest.project.id, projectPath, root },
+        workspaces,
+        checkouts,
+      )),
+      ...(await worktreeStacks(own, root)),
+    ]),
     recorded: new Set(await recordedNames(own, root)),
   };
 }
@@ -157,7 +161,7 @@ async function stacksOf(
   place: { project: string; projectPath: string; root: string },
   workspaces: Map<string, string>,
   checkouts: string[],
-): Promise<Set<string>> {
+): Promise<string[]> {
   const { project, projectPath, root } = place;
 
   const folders = [
@@ -170,11 +174,67 @@ async function stacksOf(
     )),
   ];
 
-  const stacks = new Set<string>();
+  return namesOf(project, folders);
+}
+
+// The stacks of the worktrees Git records for the project's repositories outside this checkout's
+// workspaces folder: each can be a checkout of its own (its `default` stack) or a workspace of one
+// (the stack its folder names). A stack with no container says nothing of where it ran, but its
+// name holds the hash of its folder, and these are the folders it can have run from. A worktree
+// whose folder is gone gives none: what it left is not anybody's to keep.
+async function worktreeStacks(own: Place, root: string): Promise<string[]> {
+  const { manifest, projectPath } = await checkoutOf(own.manifest, own.projectRoot);
+  const project = manifest.project.id;
+  const anchor = await canonical(checkoutAnchor(manifest, own.projectRoot, projectPath));
+  const inside = relative(anchor, own.projectRoot);
+  const stacks: string[] = [];
+
+  for (const { path } of Object.values(manifest.repositories)) {
+    const repository = resolve(anchor, path);
+
+    const worktrees = new Set([
+      ...(await ListCheckoutsBehind.execute({ folder: repository })),
+      ...(await ListRecordedWorktrees.execute({ checkout: repository })),
+    ]);
+
+    for (const worktree of worktrees) {
+      const top = await topOf(worktree, path);
+
+      if (top && top !== anchor && !contains(root, top)) {
+        stacks.push(
+          ...(await namesOf(project, [
+            ['default', join(top, inside)],
+            [basename(top), projectPath ? join(top, projectPath) : top],
+          ])),
+        );
+      }
+    }
+  }
+
+  return stacks;
+}
+
+// Where a worktree of the repository at `path` puts the top of its checkout or workspace; null
+// when its folder is gone or it does not end in that path.
+async function topOf(worktree: string, path: string): Promise<string | null> {
+  if (!(await exists(worktree))) {
+    return null;
+  }
+
+  const folder = await canonical(worktree);
+  const up = path.split('/').filter((part) => part && part !== '.');
+  const top = resolve(folder, ...up.map(() => '..'));
+
+  return resolve(top, path) === folder ? top : null;
+}
+
+// The stack name of each workspace name and folder that gives one.
+async function namesOf(project: string, folders: string[][]): Promise<string[]> {
+  const names: string[] = [];
 
   for (const [workspace, folder] of folders) {
     try {
-      stacks.add(await FetchComposeName.execute({ project, workspace, folder }));
+      names.push(await FetchComposeName.execute({ project, workspace, folder }));
     } catch (error) {
       // A name that gives no stack name has no stack to keep.
       if (!(error instanceof Rejection)) {
@@ -183,7 +243,7 @@ async function stacksOf(
     }
   }
 
-  return stacks;
+  return names;
 }
 
 async function usableMarker(folder: string) {

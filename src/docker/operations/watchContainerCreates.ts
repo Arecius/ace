@@ -18,8 +18,8 @@ export type ContainerCreateWatch = ReturnType<Docker['watchCreates']>;
  * destruction of one container, by its name and labels, before anything asks for that container.
  *
  * @returns The watch, already started: `ready` says whether the daemon confirmed the subscription,
- *   `created` settles when the container is seen, `id`, `destroyed` and `healthy` change while it
- *   runs, and `stop` ends it.
+ *   `created` settles when the container is seen, `gone` when its destruction is seen or the
+ *   watch ends, `id`, `destroyed` and `healthy` change while it runs, and `stop` ends it.
  */
 export const WatchContainerCreates = operation({
   name: 'Docker.WatchContainerCreates',

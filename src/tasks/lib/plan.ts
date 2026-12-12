@@ -4,6 +4,7 @@ import type { Manifest, Parallel } from '@/projects/schemas.ts';
 import { PlanServices } from '@/stacks/operations/planServices.ts';
 import { closure } from '@/core/graph.ts';
 import { type ComposeModel } from '@/docker/docker.ts';
+import { type HostMount, type HostPlace, resolveHostFiles } from '@/tasks/lib/hostFiles.ts';
 
 export type PlannedTask = {
   id: string;
@@ -12,6 +13,8 @@ export type PlannedTask = {
   interactive: boolean;
   argv: string[];
   prerequisites: string[];
+  // For a task that declares `hostFiles`: what of the machine its container sees.
+  mounts?: HostMount[];
   // How the task runs as shards, or null when it runs once.
   parallel: Parallel | null;
 };
@@ -27,6 +30,17 @@ export type TaskPlan = {
   startupRoots: string[];
 };
 
+// Where a task's arguments are looked for on the machine, and the folders its container has.
+export function hostPlace(
+  context: { workspaceRoot: string; repositoryRoots: string[] },
+  directory: string | undefined,
+): HostPlace {
+  return {
+    directory: directory ?? context.workspaceRoot,
+    inside: [context.workspaceRoot, ...context.repositoryRoots],
+  };
+}
+
 // The command a task runs: its argv, or its script.
 function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string[] {
   if (task.script !== undefined) {
@@ -40,12 +54,14 @@ function commandOf(task: Manifest['tasks'][string], forwarding: boolean): string
 
 // What running a task takes: its dependencies in order, its shard steps, the images to build and
 // the services to start. Rejects with `task_unknown`, `task_arguments_not_allowed`,
-// `dependency_cycle`, `reference_unknown` or what the stack's plan refuses.
+// `dependency_cycle`, `reference_unknown`, `host_file_path_invalid` or what the stack's plan
+// refuses.
 export async function planTask(
   manifest: Manifest,
   model: ComposeModel,
   taskId: string,
   forwarded: string[],
+  place: HostPlace,
 ): Promise<TaskPlan> {
   const requested = manifest.tasks[taskId];
 
@@ -76,11 +92,15 @@ export async function planTask(
 
   const tasks: PlannedTask[] = [];
 
-  for (const id of [...order.filter((entry) => entry !== taskId), taskId]) {
-    tasks.push(
-      await planned(id, id === taskId ? forwarded : [], manifest, model, builds, repositories),
-    );
+  for (const id of order.filter((entry) => entry !== taskId)) {
+    tasks.push(await planned(id, [], manifest, model, builds, repositories));
   }
+
+  const last = await planned(taskId, forwarded, manifest, model, builds, repositories);
+
+  tasks.push(
+    requested.hostFiles ? await withHostFiles(last, forwarded, place, requested.hostFiles) : last,
+  );
 
   return {
     tasks,
@@ -133,6 +153,19 @@ async function planned(
     prerequisites: prerequisites.runtime,
     parallel: task.parallel ?? null,
   };
+}
+
+// The requested task with its arguments that are files of the machine mounted at their own path.
+async function withHostFiles(
+  task: PlannedTask,
+  forwarded: string[],
+  place: HostPlace,
+  access: 'readOnly' | 'readWrite',
+): Promise<PlannedTask> {
+  const resolved = await resolveHostFiles(forwarded, place, access === 'readOnly');
+  const command = forwarded.length ? task.argv.slice(0, -forwarded.length) : task.argv;
+
+  return { ...task, argv: [...command, ...resolved.forwarded], mounts: resolved.mounts };
 }
 
 async function shardStep(

@@ -14,10 +14,13 @@ import { validateReferences } from '@/projects/lib/validation.ts';
 import { planTask } from '@/tasks/lib/plan.ts';
 import { writeTempFile } from '@/infrastructure/tempFiles.ts';
 import { shardLimitFile, shardLimitOverride } from '@/tasks/lib/shardLimitOverride.ts';
-import { ComposePassthrough } from '@/docker/operations/composePassthrough.ts';
+import { RunComposeCommand } from '@/docker/operations/runComposeCommand.ts';
 import { fakeStack, outcome } from './helpers/fakeDocker.ts';
 import { resultOf } from './helpers/result.ts';
 import { createProject, envelope, runAce, testRoot } from './helpers/derivedProject.ts';
+
+// These plans mount nothing, so where arguments would be looked for does not matter.
+const nowhere = { directory: '/', inside: [] };
 
 const base = {
   schemaVersion: 1,
@@ -244,12 +247,12 @@ const shown = {
 
 Deno.test('the task plan carries the parallel block, and null for a task without one', async () => {
   const model = ComposeSchema.parse({ services: { web: {}, app: {} } });
-  const planned = await resultOf(() => planTask(parallelManifest(), model, 'test', []));
+  const planned = await resultOf(() => planTask(parallelManifest(), model, 'test', [], nowhere));
 
   assert(planned.success);
   assertEquals(planned.data.tasks[0].parallel, shown);
 
-  const plain = await resultOf(() => planTask(parallelManifest(), model, 'test:db', []));
+  const plain = await resultOf(() => planTask(parallelManifest(), model, 'test:db', [], nowhere));
 
   assert(plain.success);
   assertEquals(plain.data.tasks[0].parallel, null);
@@ -416,7 +419,7 @@ Deno.test('a shard run passes its override file to Compose and removes it after'
     };
 
     await resultOf(() =>
-      ComposePassthrough.execute({
+      RunComposeCommand.execute({
         compose,
         invocation: { ...invocation, trailingFiles: [limits.path] },
         argv: ['run', '--rm', 'app'],

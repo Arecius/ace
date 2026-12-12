@@ -4,8 +4,8 @@ import { Rejection } from '@/core/operation.ts';
 import type { Inspection } from '@/docker/docker.ts';
 import { reachesDebugPort } from '@/stacks/lib/debuggers.ts';
 import { FetchDebugTerminal } from '@/stacks/operations/fetchDebugTerminal.ts';
-import { DebugAttach } from '@/stacks/operations/debugAttach.ts';
-import { DebugFetch } from '@/stacks/operations/debugFetch.ts';
+import { DebugAttach } from '@/stacks/operations/debug/attach.ts';
+import { DebugFetch } from '@/stacks/operations/debug/fetch.ts';
 import { container, contextOf, fakeCompose, fakeInspection, modelOf } from './fakes.ts';
 
 const manifest = {

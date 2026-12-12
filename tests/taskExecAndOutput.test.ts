@@ -456,7 +456,7 @@ Deno.test('owner cancellation timeout names colon tasks and explains the bound',
 });
 
 Deno.test(
-  'exec passes piped or redirected input to the command, and never a terminal',
+  'exec passes piped or redirected input to the command, and the terminal only when Ace has one on both ends',
   async () => {
     const execs: ProcessRequest[] = [];
 
@@ -475,13 +475,24 @@ Deno.test(
       inputIsTerminal: true,
     });
 
-    assertEquals([piped.code, fromTerminal.code], [0, 0]);
+    const onTerminal = { cwd: project, runner, inputIsTerminal: true, outputIsTerminal: true };
+    const shell = await runAce({ args: ['exec', 'web', 'bash'], ...onTerminal });
+    const asJson = await runAce({ args: ['exec', 'web', '--json', '--', 'bash'], ...onTerminal });
+
+    assertEquals([piped.code, fromTerminal.code, shell.code, asJson.code], [0, 0, 0, 0]);
 
     assertEquals(
-      execs.map((r) => [r.argv.slice(-4).join(' '), r.stdin]),
+      execs.map((r) => [
+        r.argv.slice(r.argv.indexOf('exec')).join(' '),
+        r.stdin,
+        r.output,
+        r.timeoutMs,
+      ]),
       [
-        ['exec -T web cat', 'inherit'],
-        ['exec -T web cat', 'closed'],
+        ['exec -T web cat', 'inherit', 'stream', 86400000],
+        ['exec -T web cat', 'closed', 'stream', 86400000],
+        ['exec web bash', 'inherit', 'inherit', null],
+        ['exec -T web bash', 'closed', 'stream', 86400000],
       ],
     );
   },

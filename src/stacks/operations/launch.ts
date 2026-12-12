@@ -1,4 +1,4 @@
-import { ComposeUp } from '@/docker/operations/composeUp.ts';
+import { StartComposeServices } from '@/docker/operations/startComposeServices.ts';
 import { operation, rejectTool } from '@/core/operation.ts';
 import type { Compose, DockerInspection, ComposeInvocation } from '@/docker/docker.ts';
 import { processSucceeded } from '@/infrastructure/process/request.ts';
@@ -40,7 +40,7 @@ export const Launch = operation({
 async function process(request: LaunchInput): Promise<void> {
   const { compose, prepared, roots, conflictRetryMs } = request;
   const command = { compose, invocation: prepared, services: roots, detached: true, steps: true };
-  const result = (await ComposeUp.execute(command))!;
+  const result = (await StartComposeServices.execute(command))!;
 
   if (processSucceeded(result)) {
     return;
@@ -53,7 +53,7 @@ async function process(request: LaunchInput): Promise<void> {
       setTimeout(resolve, conflictRetryMs);
     });
 
-    const again = await ComposeUp.execute({ ...command, bestEffort: true });
+    const again = await StartComposeServices.execute({ ...command, bestEffort: true });
 
     if (again && processSucceeded(again)) {
       return;

@@ -1,4 +1,4 @@
-import { ComposeBuild } from '@/docker/operations/composeBuild.ts';
+import { BuildComposeImages } from '@/docker/operations/buildComposeImages.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { InspectNetwork } from '@/docker/operations/inspectNetwork.ts';
 import { InspectContainer } from '@/docker/operations/inspectContainer.ts';
@@ -142,13 +142,13 @@ async function buildImages(
       context,
       model: prepared.model,
       services: builds,
-      build: (services) => ComposeBuild.execute({ compose, invocation: prepared, services }),
+      build: (services) => BuildComposeImages.execute({ compose, invocation: prepared, services }),
       force: input.build ?? false,
     });
   }
 
   if (builds.length) {
-    await ComposeBuild.execute({ compose, invocation: prepared, services: builds });
+    await BuildComposeImages.execute({ compose, invocation: prepared, services: builds });
   }
 
   return undefined;

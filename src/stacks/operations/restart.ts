@@ -1,4 +1,4 @@
-import { ComposeRestart } from '@/docker/operations/composeRestart.ts';
+import { RestartComposeServices } from '@/docker/operations/restartComposeServices.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { processSucceeded } from '@/infrastructure/process/request.ts';
@@ -41,7 +41,7 @@ async function validate({ compose, context, services }: RestartInput): Promise<V
 async function process({ compose, services }: RestartInput, loaded: ValidatedRestart) {
   const { invocation, declared } = loaded;
 
-  const restarted = await ComposeRestart.execute({ compose, invocation, services });
+  const restarted = await RestartComposeServices.execute({ compose, invocation, services });
 
   if (!processSucceeded(restarted)) {
     return rejectTool('docker compose', 'compose_failed', restarted, {

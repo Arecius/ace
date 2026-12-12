@@ -150,6 +150,7 @@ type WatchState = {
   destroyed: boolean;
   acknowledge: (ready: boolean) => void;
   observed: () => void;
+  ended: () => void;
   decoder: TextDecoder;
   name: string;
   labels: Record<string, string>;
@@ -178,6 +179,7 @@ function watchCreates(
     destroyed: false,
     acknowledge: () => {},
     observed: () => {},
+    ended: () => {},
     decoder: new TextDecoder(),
     name,
     labels,
@@ -190,6 +192,11 @@ function watchCreates(
 
   const created = new Promise<void>((resolve) => {
     state.observed = resolve;
+  });
+
+  // Settles when the container's destruction is seen, or when the watch can no longer see it.
+  const gone = new Promise<void>((resolve) => {
+    state.ended = resolve;
   });
 
   const finished = runDocker(runner, {
@@ -215,6 +222,7 @@ function watchCreates(
 
   return {
     created,
+    gone,
     ready,
     get destroyed() {
       return state.destroyed;
@@ -313,6 +321,7 @@ function receiveWatchOutput(
           current.observed();
         } else if (event.Actor.ID === current.id) {
           current.destroyed = true;
+          current.ended();
         }
       }
     } catch {
@@ -332,6 +341,7 @@ function watchFinished(state: WatchState, outcome: ProcessOutcome): void {
 
   current.acknowledge(false);
   current.observed();
+  current.ended();
 }
 
 function watchFailed(state: WatchState): void {
@@ -339,6 +349,7 @@ function watchFailed(state: WatchState): void {
   current.healthy = false;
   current.acknowledge(false);
   current.observed();
+  current.ended();
 }
 
 async function stopWatch(

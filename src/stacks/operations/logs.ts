@@ -1,4 +1,4 @@
-import { ComposeLogs } from '@/docker/operations/composeLogs.ts';
+import { FetchComposeLogs } from '@/docker/operations/fetchComposeLogs.ts';
 import { Prepare } from '@/stacks/operations/prepare.ts';
 import { operation, reject, rejectTool } from '@/core/operation.ts';
 import { processSucceeded } from '@/infrastructure/process/request.ts';
@@ -51,7 +51,7 @@ async function validate({ compose, context, service, tail }: LogsInput): Promise
 async function process(input: LogsInput, { invocation }: ValidatedLogs) {
   const { compose, service, follow, tail } = input;
 
-  const result = await ComposeLogs.execute({
+  const result = await FetchComposeLogs.execute({
     compose,
     invocation,
     service,

@@ -2,7 +2,7 @@ import { operation } from '@/core/operation.ts';
 import type { Docker, DockerInspection } from '@/docker/docker.ts';
 import { proxyRoutesOfContext } from '@/stacks/lib/proxyConfig.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
-import { ProxySync } from '@/stacks/operations/proxySync.ts';
+import { ProxySync } from '@/stacks/operations/proxy/sync.ts';
 
 type SyncDeclaredProxyInput = {
   docker: Docker;

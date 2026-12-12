@@ -2,8 +2,8 @@ import { attempt } from '@/cli/attempt.ts';
 import { createDocker, createDockerInspection, createCompose } from '@/docker/docker.ts';
 import { runWithTrace } from '@/core/trace.ts';
 import { FetchDebugTerminal } from '@/stacks/operations/fetchDebugTerminal.ts';
-import { DebugAttach } from '@/stacks/operations/debugAttach.ts';
-import { DebugFetch, type Reaches } from '@/stacks/operations/debugFetch.ts';
+import { DebugAttach } from '@/stacks/operations/debug/attach.ts';
+import { DebugFetch, type Reaches } from '@/stacks/operations/debug/fetch.ts';
 import type { Call, Outcome } from './call.ts';
 
 // `ace debug [service]`: how the services of the workspace are debugged, and with a service that

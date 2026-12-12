@@ -1,7 +1,7 @@
 import { operation } from '@/core/operation.ts';
 import { type ComposeInput, tryCompose } from '@/docker/lib/compose.ts';
 
-type ComposeUpInput = ComposeInput & {
+type StartComposeServicesInput = ComposeInput & {
   services: string[];
   detached: boolean;
   wait?: boolean;
@@ -13,8 +13,8 @@ type ComposeUpInput = ComposeInput & {
  * @returns The process outcome, or null if a best-effort invocation was interrupted or refused before exit.
  * @error `operation_cancelled`, `operation_timeout`: Compose did not finish.
  */
-export const ComposeUp = operation({
-  name: 'Docker.ComposeUp',
+export const StartComposeServices = operation({
+  name: 'Docker.StartComposeServices',
   validate,
   process(_input, outcome) {
     return outcome;
@@ -29,7 +29,7 @@ function validate({
   wait,
   steps,
   bestEffort,
-}: ComposeUpInput) {
+}: StartComposeServicesInput) {
   const request = {
     invocation,
     argv: ['up', ...(detached ? ['-d'] : []), ...(wait ? ['--wait'] : []), ...services],
