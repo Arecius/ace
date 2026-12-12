@@ -22,6 +22,8 @@
   manifest; for each workspace whether its Compose model passes Ace's checks; stacks whose workspace
   folder is gone, with their volumes and the commands that remove them; stacks with no container
   whose owner Ace cannot tell (`ownerUnknown`, with the date of its newest volume or network and a
-  pointer to `ace workspace prune`, which lists it and removes it when you say yes); and workspace folders whose marker is unreadable or
+  pointer to `ace workspace prune`, which lists it and removes it when you say yes; a stack of
+  another worktree Git records for the repository, a checkout of its own or one of its workspaces,
+  is that worktree's and is not listed while its folder is there); and workspace folders whose marker is unreadable or
   names another workspace; and a workspaces folder other checkouts of the project also use
   (`sharedWorkspaces`). Outside a project it reports only the tools.

@@ -682,6 +682,23 @@ function renderPending(envelope: Envelope, errors: RejectionError[], style: Styl
     : [];
 }
 
+// The containers a task run could not prove gone, and whether the command itself ended well.
+function renderUnproven(envelope: Envelope, errors: RejectionError[], style: Style): string[] {
+  const { cleanupPending: pending, childExitCode } = envelope.report;
+
+  if (!has(errors, 'cleanup_incomplete') || !Array.isArray(pending) || !pending.length) {
+    return [];
+  }
+
+  return [
+    ...(errors.length === 1 && childExitCode === 0
+      ? ['  The command itself exited with code 0; only its cleanup is unproven.']
+      : []),
+    ...pending.map((name) => `  Not proven gone: ${style.dim(String(name))}`),
+    `  Look for them with: ${style.action('docker ps -a --filter name=<name>')}`,
+  ];
+}
+
 // What a failed cleanup left on disk: the paths it reports, or else the deploy's worktree.
 function renderLeftBehind(envelope: Envelope, errors: RejectionError[], style: Style): string[] {
   const { worktree, cleanupRemaining: remaining } = envelope.report;
@@ -715,6 +732,7 @@ export function renderEnvelope(
     ...renderLead(envelope, style),
     ...lines,
     ...renderPending(envelope, errors, style),
+    ...renderUnproven(envelope, errors, style),
     ...renderLeftBehind(envelope, errors, style),
   ].join('\n')}\n`;
 }

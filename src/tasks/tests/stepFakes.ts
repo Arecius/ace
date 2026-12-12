@@ -33,6 +33,7 @@ export function stepDocker({
 
       return {
         created: new Promise<void>(() => {}),
+        gone: new Promise<void>(() => {}),
         ready: Promise.resolve(subscribed),
         destroyed: false,
         id: undefined,

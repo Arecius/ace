@@ -123,8 +123,8 @@ in [commands](references/commands.md#changes-in-report).
 4. `ace doctor` reports the tool versions, the manifest, the isolation checks of each workspace,
    stacks whose workspace folder is gone (with the command that removes their containers and
    network; their volumes are listed with them, and their `deleteDataCommand` deletes data), stacks
-   with no container whose owner is unknown (under `ownerUnknown`) and workspace folders with a bad
-   marker.
+   with no container whose owner is unknown (under `ownerUnknown`; never those of another worktree
+   of the repository whose folder is there) and workspace folders with a bad marker.
 
 ## What not to do
 
