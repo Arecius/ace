@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { Rejection } from '@/core/operation.ts';
 import { runWithTrace } from '@/core/trace.ts';
-import { ComposeCommand } from '@/stacks/operations/composeCommand.ts';
+import { ComposeCommand } from '@/stacks/operations/compose.ts';
 import { contextOf, fakeCompose, tracing } from './fakes.ts';
 
 const context = contextOf();

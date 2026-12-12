@@ -18,7 +18,7 @@ type UpCheckInput = {
 type UpCheckOutput = { childExitCode?: number | null };
 
 /**
- * Stacks.UpCheck: whether `ace up` would find nothing to do, asked before it sets anything up.
+ * Stacks.CheckUp: whether `ace up` would find nothing to do, asked before it sets anything up.
  * Anything that keeps the question from being answered (a Compose file that needs a missing env
  * file, Docker not answering) is left for `ace up` itself to report.
  *
@@ -27,8 +27,8 @@ type UpCheckOutput = { childExitCode?: number | null };
  * @error `stack_already_running` (`workspace`, `services`): every service `up` would start is
  *   already running, or finished successfully when it is a one-shot.
  */
-export const UpCheck = operation({
-  name: 'Stacks.UpCheck',
+export const CheckUp = operation({
+  name: 'Stacks.CheckUp',
   validate,
   process,
 });

@@ -23,7 +23,7 @@ import { refuseRunningStack } from '@/stacks/lib/runningStack.ts';
 import { ownedContainers } from '@/stacks/queries/ownedContainers.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 
-export { UpCheck } from '@/stacks/operations/upCheck.ts';
+export { CheckUp } from '@/stacks/operations/checkUp.ts';
 
 export type { ServiceReadiness } from '@/stacks/operations/awaitReady.ts';
 

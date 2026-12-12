@@ -254,10 +254,10 @@ Deno.test('Workspaces.Up sets up, starts the stack, then runs the startup tasks 
         'Projects.FetchComposeEnvironmentFiles completed',
         'Workspaces.RestoreCopies completed',
         'Workspaces.PrepareUp started',
-        'Stacks.UpCheck started',
+        'Stacks.CheckUp started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
-        'Stacks.UpCheck completed',
+        'Stacks.CheckUp completed',
         'Projects.Setup started',
         'Projects.Setup completed',
         'Workspaces.PrepareUp completed',
@@ -407,7 +407,7 @@ Deno.test('Workspaces.Up creates the named workspace that does not exist yet', (
 
       assertEquals(events.includes('Workspaces.Ensure completed'), true);
       // A workspace made now has no stack to find running.
-      assertEquals(events.includes('Stacks.UpCheck started'), false);
+      assertEquals(events.includes('Stacks.CheckUp started'), false);
     },
     { prefix: 'up-', composeFiles: true },
   ),
@@ -494,7 +494,7 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
         'Projects.FetchComposeEnvironmentFiles completed',
         'Workspaces.RestoreCopies completed',
         'Workspaces.PrepareUp started',
-        'Stacks.UpCheck started',
+        'Stacks.CheckUp started',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
         'Stacks.Prepare started',
@@ -503,7 +503,7 @@ Deno.test('Workspaces.Up answers with the running stack when there is nothing to
         'Stacks.Prepare completed',
         'Docker.ListContainersByLabel started',
         'Docker.ListContainersByLabel completed',
-        'Stacks.UpCheck rejected',
+        'Stacks.CheckUp rejected',
         'Workspaces.PrepareUp completed',
         'Stacks.SyncDeclaredProxy started',
         'Stacks.SyncDeclaredProxy completed',

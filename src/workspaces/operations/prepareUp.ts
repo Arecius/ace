@@ -1,6 +1,6 @@
 import { operation } from '@/core/operation.ts';
 import { Setup } from '@/projects/operations/setup.ts';
-import { UpCheck, variantChanged } from '@/stacks/operations/up.ts';
+import { CheckUp, variantChanged } from '@/stacks/operations/up.ts';
 import type { DerivedContext } from '@/stacks/operations/derive.ts';
 import { isRunning, unlessRunning, withNotes } from '@/workspaces/lib/upProgress.ts';
 import type { AlreadyRunning, UpInput, UpNotes } from '@/workspaces/operations/up.ts';
@@ -11,7 +11,7 @@ type PrepareInput = UpInput & { context: DerivedContext; created: boolean; resto
 /**
  * Workspaces.PrepareUp: checks for an already running stack and sets the project up.
  * @returns The setup notes or the already running stack.
- * @error Rejections from Stacks.UpCheck and Projects.Setup pass through.
+ * @error Rejections from Stacks.CheckUp and Projects.Setup pass through.
  */
 export const PrepareUp = operation({ name: 'Workspaces.PrepareUp', process });
 
@@ -26,7 +26,7 @@ async function process(input: PrepareInput): Promise<UpNotes | (AlreadyRunning &
   // anything. --build still builds, and Compose then recreates what the new images changed;
   // another variant re-renders the stack, and Compose recreates what it changed.
   if (!created && !build && !variantChanged(context)) {
-    checked = await unlessRunning(UpCheck.execute({ compose, inspection, context, services }));
+    checked = await unlessRunning(CheckUp.execute({ compose, inspection, context, services }));
 
     if (isRunning(checked)) {
       return restored.length

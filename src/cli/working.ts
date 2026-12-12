@@ -15,7 +15,7 @@ const labels: Record<string, string> = {
   'Volumes.Seed': 'Seeding volumes',
   'Volumes.Import': 'Importing volumes',
   'Volumes.Copy': 'Copying volumes',
-  'Stacks.UpCheck': 'Checking the stack',
+  'Stacks.CheckUp': 'Checking the stack',
   'Stacks.Up': 'Starting the stack',
   'Stacks.Start': 'Starting the stack',
   'Stacks.Down': 'Taking the stack down',
