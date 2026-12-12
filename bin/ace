@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ace source-checkout launcher (distribution 0.1.0).
+# Ace source-checkout launcher (distribution 0.2.0).
 #
 # Relocatable: resolves its own path (following symlinks), so it works when run by
 # direct path or through a symlink from any directory. Runs src/cli.ts noninteractively.
