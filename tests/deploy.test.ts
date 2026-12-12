@@ -2424,7 +2424,9 @@ const noexecRunner: ProcessRunner = {
     const answer = await runner.run(request);
     const probing = request.argv.at(-1)?.endsWith('/probe');
 
-    return probing ? { ...answer, exitCode: 126 } : answer;
+    return probing
+      ? { ...answer, exitCode: 126, stderr: 'exec: probe: Permission denied\n' }
+      : answer;
   },
 };
 
@@ -2438,6 +2440,8 @@ cleanTest('a temporary folder that cannot run programs is a clear refusal', asyn
   assertEquals(refused.code, 3);
   assertStringIncludes(refused.stdout, 'deploy_temp_not_executable');
   assertStringIncludes(refused.stdout, 'TMPDIR');
+  assertStringIncludes(refused.stdout, 'sh exited with code 126');
+  assertStringIncludes(refused.stdout, 'exec: probe: Permission denied');
   assertEquals(await deployTags(state), []);
   assertEquals(await worktreesLeft(state), []);
   assertEquals(await worktreeCount(project), 1);

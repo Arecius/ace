@@ -1,9 +1,13 @@
 import { dirname, isAbsolute, join } from '@std/path';
-import { operation, reject, Rejection } from '@/core/operation.ts';
+import { MaxStderrLength, operation, reject, Rejection } from '@/core/operation.ts';
 import { shellStart } from '@/deploys/lib/checks.ts';
 import type { Git } from '@/git/git.ts';
 import { AddDetachedWorktree } from '@/git/operations/addDetachedWorktree.ts';
-import { type ProcessRunner, processSucceeded } from '@/infrastructure/process/request.ts';
+import {
+  type ProcessOutcome,
+  type ProcessRunner,
+  processSucceeded,
+} from '@/infrastructure/process/request.ts';
 
 type PrepareWorktreeInput = {
   git: Git;
@@ -24,7 +28,9 @@ type PrepareWorktreeInput = {
  *
  * @returns Nothing.
  * @error `deploy_temp_unavailable`: nothing could be written to the temporary folder.
- * @error `deploy_temp_not_executable` (`folder`): the temporary folder forbids running programs.
+ * @error `deploy_temp_not_executable` (`folder`, `reason`): the check program did not run in the
+ *   temporary folder. `reason` says how it ended (`exited`, `timed_out` or `signalled`), and what
+ *   the shell said goes in the details.
  * @error `operation_cancelled`: the deploy was cancelled during the check, or while Git made the
  *   worktree.
  * @error `deploy_worktree_failed`: Git could not make the worktree; what it said goes in the
@@ -82,8 +88,31 @@ async function checkFolderRuns(input: PrepareWorktreeInput): Promise<void> {
   }
 
   if (!processSucceeded(outcome)) {
-    reject({ id: 'deploy_temp_not_executable', folder: dirname(folder) });
+    rejectProbe(dirname(folder), outcome);
   }
+}
+
+// The refusal keeps how the check ended and what the shell said: a folder that forbids programs, a
+// busy host that ran out the deadline and a killed shell all look alike without them.
+function rejectProbe(folder: string, outcome: ProcessOutcome): never {
+  const { stderr, exitCode } = outcome;
+
+  throw new Rejection([{ id: 'deploy_temp_not_executable', folder, reason: probeEnd(outcome) }], {
+    details: {
+      stderr: stderr.slice(0, MaxStderrLength),
+      exitCode,
+      truncated: outcome.truncated || stderr.length > MaxStderrLength,
+      tool: 'sh',
+    },
+  });
+}
+
+function probeEnd({ timedOut, signal }: ProcessOutcome): 'timed_out' | 'signalled' | 'exited' {
+  if (timedOut) {
+    return 'timed_out';
+  }
+
+  return signal ? 'signalled' : 'exited';
 }
 
 async function addWorktree(input: PrepareWorktreeInput): Promise<void> {

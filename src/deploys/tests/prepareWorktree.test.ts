@@ -82,15 +82,58 @@ Deno.test('Deploys.PrepareWorktree probes the folder for a script given by a rel
 
 Deno.test('Deploys.PrepareWorktree rejects a folder that runs nothing, or cannot be written', () =>
   withProject({}, {}, async ({ root }) => {
-    const mounted = preparing(root, ['scripts/deploy.sh'], { outcome: { exitCode: 126 } });
+    const mounted = preparing(root, ['scripts/deploy.sh'], {
+      outcome: { exitCode: 126, stderr: 'sh: 1: exec: ./probe: Permission denied\n' },
+    });
+
     const unusable = await assertRejects(() => mounted.prepare(), Rejection);
 
-    assertEquals(unusable.errors, [{ id: 'deploy_temp_not_executable', folder: dirname(root) }]);
+    assertEquals(unusable.errors, [
+      { id: 'deploy_temp_not_executable', folder: dirname(root), reason: 'exited' },
+    ]);
+
+    // What the shell said is kept, so a refusal that is not the mount's can be told apart.
+    assertEquals(unusable.details, {
+      stderr: 'sh: 1: exec: ./probe: Permission denied\n',
+      exitCode: 126,
+      truncated: false,
+      tool: 'sh',
+    });
+
     assertEquals(mounted.calls, []);
     assertEquals(mounted.events, [
       'Deploys.PrepareWorktree started',
       'Deploys.PrepareWorktree rejected',
     ]);
+
+    const slow = preparing(root, ['scripts/deploy.sh'], {
+      outcome: { exitCode: null, signal: 'SIGTERM', timedOut: true },
+    });
+
+    const late = await assertRejects(() => slow.prepare(), Rejection);
+
+    assertEquals(late.errors, [
+      { id: 'deploy_temp_not_executable', folder: dirname(root), reason: 'timed_out' },
+    ]);
+
+    assertEquals(late.details, { stderr: '', exitCode: null, truncated: false, tool: 'sh' });
+
+    const killed = preparing(root, ['scripts/deploy.sh'], {
+      outcome: { exitCode: null, signal: 'SIGKILL', stderr: 'x'.repeat(2001) },
+    });
+
+    const ended = await assertRejects(() => killed.prepare(), Rejection);
+
+    assertEquals(ended.errors, [
+      { id: 'deploy_temp_not_executable', folder: dirname(root), reason: 'signalled' },
+    ]);
+
+    assertEquals(ended.details, {
+      stderr: 'x'.repeat(2000),
+      exitCode: null,
+      truncated: true,
+      tool: 'sh',
+    });
 
     const cancelled = preparing(root, ['scripts/deploy.sh'], { outcome: { cancelled: true } });
 

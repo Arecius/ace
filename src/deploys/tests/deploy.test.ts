@@ -475,7 +475,7 @@ Deno.test('Deploys.Run rejects when the worktree cannot be made or the folder ru
     const unusable = await assertRejects(() => mounted.run('scripted'), Rejection);
 
     assertEquals(unusable.errors, [
-      { id: 'deploy_temp_not_executable', folder: await Deno.realPath(testRoot) },
+      { id: 'deploy_temp_not_executable', folder: await Deno.realPath(testRoot), reason: 'exited' },
     ]);
 
     assertEquals(mounted.requests.length, 1);
